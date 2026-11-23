@@ -320,3 +320,8 @@ The helper now decodes with the source reader and converts with the graphics car
 - **Several windows under the icons work.** On the 24H2 layout, two livewall windows (and a web page window) can sit side by side between the icon layer (`SHELLDLL_DefView`) and the `WorkerW`, each covering part of the desktop; both draw and Explorer leaves them alone. Their order has to be kept by hand: the window for one screen right under the icons, the one for the rest below it.
 - **One process per screen, not one swap chain per screen.** The engine's sources (shader, video, picture) are single objects, "one open at a time", so each screen with its own wallpaper gets a copy of the engine (`-screen`). On this PC a copy showing Dunes at 960×1080 measured 48 µs of graphics time per frame, the same as the engine's own half.
 - **The monitor id.** `\.\DISPLAY1` changes with the port. The device interface path from `EnumDisplayDevicesW(szDevice, 0, &dd, EDD_GET_DEVICE_INTERFACE_NAME)` (`\?\DISPLAY#<model>#...`) is the same id Windows' own `IDesktopWallpaper` uses per monitor.
+
+## Pictures in the sandbox (2026-11-23)
+
+- WIC works inside the app container with no capabilities: `CreateDecoderFromFileHandle` on the one inherited file handle decodes JPEG, PNG, BMP and GIF there.
+- A GIF's frames are composited in the helper and copied as a whole canvas into shared memory for each frame (a 4096×4096 limit keeps that under 64 MB). The drawing side's cost per frame in `-check` fell from 226 to 149 µs, because WIC's decoding no longer runs there.

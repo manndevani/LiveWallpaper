@@ -1,61 +1,32 @@
-/* src_image.c - still images and animated GIFs through WIC.
+/* src_image.c - still images and animated GIFs, decoded in the sandboxed
+ * picture helper (picdec.h).
  *
- * Still images are decoded once (scaled down to what the screen can show),
- * uploaded to the GPU, and the CPU copy is freed: zero cost afterwards.
- * GIFs are decoded one frame at a time into a small canvas and uploaded,
- * following the GIF disposal rules, so even long GIFs use little memory. */
+ * Still images arrive once (scaled down to what the screen can show), are
+ * uploaded to the GPU, and the helper and the pixel block are gone again:
+ * zero cost afterwards. A GIF's helper stays and hands over one frame at a
+ * time, the next one prepared while the current one shows. */
 #include "common.h"
 #include "config.h"
 #include "source.h"
-#include <wincodec.h>
+#include "sandbox.h"
+#include "picdec.h"
 #include "ps_blit.h"
 
-#define MAX_DIM 8192
+#define OPEN_WAIT_MS 15000 /* a huge picture can take a few seconds */
 
 static struct {
-    IWICImagingFactory *wic;
-    IWICBitmapDecoder *dec;
+    Sandboxed helper;
+    HANDLE kick, done, map;
+    PicShare *sh;
+    BYTE *pix; /* the shared pixel block (read only here) */
     ID3D11Texture2D *tex;
     ID3D11ShaderResourceView *srv;
     ID3D11PixelShader *ps;
-    UINT w, h;         /* canvas / texture size */
-    BOOL gif;
-    UINT frames, next; /* GIF: frame count, next frame to show */
-    BYTE *canvas, *saved, *tmp;
-    SIZE_T tmp_size;
-    UINT disposal;     /* how to clear the previous frame */
-    RECT prev;         /* where the previous frame was */
-    double due;        /* animation time the next GIF frame is due, <0 = not started */
+    UINT w, h;
+    BOOL gif, broken;
+    double due; /* animation time the next GIF frame is due, <0 = not started */
+    UINT delay_cs; /* the shown frame's delay */
 } im;
-
-static UINT meta_uint(IWICMetadataQueryReader *r, const WCHAR *name, UINT def)
-{
-    PROPVARIANT v;
-    UINT out = def;
-    if (!r)
-        return def;
-    PropVariantInit(&v);
-    if (SUCCEEDED(IWICMetadataQueryReader_GetMetadataByName(r, name, &v))) {
-        if (v.vt == VT_UI1) out = v.bVal;
-        else if (v.vt == VT_UI2) out = v.uiVal;
-        else if (v.vt == VT_UI4) out = v.ulVal;
-        PropVariantClear(&v);
-    }
-    return out;
-}
-
-static BOOL to_pbgra(IWICBitmapSource *s, UINT w, UINT h, BYTE *dst)
-{
-    IWICFormatConverter *c = NULL;
-    HRESULT hr = IWICImagingFactory_CreateFormatConverter(im.wic, &c);
-    if (SUCCEEDED(hr))
-        hr = IWICFormatConverter_Initialize(c, s, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0.0,
-                                            WICBitmapPaletteTypeCustom);
-    if (SUCCEEDED(hr))
-        hr = IWICFormatConverter_CopyPixels(c, NULL, w * 4, w * h * 4, dst);
-    RELEASE(c);
-    return SUCCEEDED(hr);
-}
 
 static BOOL make_texture(const BYTE *init)
 {
@@ -78,88 +49,47 @@ static BOOL make_texture(const BYTE *init)
            SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)im.tex, NULL, &im.srv));
 }
 
+/* Ends the helper and lets go of everything shared with it. */
+static void helper_end(void)
+{
+    if (im.sh) {
+        im.sh->quit = 1;
+        if (im.kick)
+            SetEvent(im.kick);
+        if (im.helper.process)
+            WaitForSingleObject(im.helper.process, 500);
+    }
+    sandbox_end(&im.helper);
+    if (im.pix)
+        UnmapViewOfFile(im.pix);
+    if (im.map)
+        CloseHandle(im.map);
+    if (im.sh)
+        UnmapViewOfFile(im.sh);
+    if (im.kick)
+        CloseHandle(im.kick);
+    if (im.done)
+        CloseHandle(im.done);
+    im.pix = NULL;
+    im.map = im.kick = im.done = NULL;
+    im.sh = NULL;
+}
+
 static void im_close(void)
 {
+    helper_end();
     RELEASE(im.srv);
     RELEASE(im.tex);
     RELEASE(im.ps);
-    RELEASE(im.dec);
-    RELEASE(im.wic);
-    mem_free(im.canvas);
-    mem_free(im.saved);
-    mem_free(im.tmp);
     memset(&im, 0, sizeof im);
 }
 
-/* ---- still images ------------------------------------------------------ */
-
-static BOOL still_open(IWICBitmapFrameDecode *frame, UINT w, UINT h)
+/* Waits for the helper's next answer; FALSE if it failed or stopped. */
+static BOOL wait_done(DWORD ms)
 {
-    IWICBitmapScaler *sc = NULL;
-    IWICBitmapSource *src = (IWICBitmapSource *)frame;
-    float sw = (float)GetSystemMetrics(SM_CXVIRTUALSCREEN), sh = (float)GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    float s = sw / w > sh / h ? sw / w : sh / h; /* scale that covers the screen */
-    BYTE *px;
-    BOOL ok;
-
-    if (s < 1.0f || w > MAX_DIM || h > MAX_DIM) {
-        UINT nw, nh;
-        if (s > 1.0f)
-            s = 1.0f;
-        if (w * s > MAX_DIM) s = (float)MAX_DIM / w;
-        if (h * s > MAX_DIM) s = (float)MAX_DIM / h;
-        nw = max(1, (UINT)(w * s + 0.5f));
-        nh = max(1, (UINT)(h * s + 0.5f));
-        if (SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(im.wic, &sc)) &&
-            SUCCEEDED(IWICBitmapScaler_Initialize(sc, src, nw, nh, WICBitmapInterpolationModeFant))) {
-            src = (IWICBitmapSource *)sc;
-            w = nw;
-            h = nh;
-        }
-    }
-    if (w > MAX_DIM || h > MAX_DIM) {
-        RELEASE(sc);
-        return FALSE;
-    }
-    im.w = w;
-    im.h = h;
-    px = (BYTE *)mem_alloc((SIZE_T)w * h * 4);
-    ok = px && to_pbgra(src, w, h, px) && make_texture(px);
-    mem_free(px); /* the GPU has its copy now */
-    RELEASE(sc);
-    return ok;
-}
-
-/* ---- animated GIFs ----------------------------------------------------- */
-
-static BOOL gif_open(UINT w, UINT h)
-{
-    IWICMetadataQueryReader *r = NULL;
-    SIZE_T size;
-    im.w = w;
-    im.h = h;
-    if (SUCCEEDED(IWICBitmapDecoder_GetMetadataQueryReader(im.dec, &r))) {
-        UINT lw = meta_uint(r, L"/logscrdesc/Width", 0), lh = meta_uint(r, L"/logscrdesc/Height", 0);
-        if (lw && lh) {
-            im.w = lw;
-            im.h = lh;
-        }
-        RELEASE(r);
-    }
-    if (im.w > 4096 || im.h > 4096)
-        return FALSE;
-    size = (SIZE_T)im.w * im.h * 4;
-    im.canvas = (BYTE *)mem_alloc(size);
-    im.saved = (BYTE *)mem_alloc(size);
-    im.due = -1;
-    return im.canvas && im.saved && make_texture(NULL);
-}
-
-static void clear_rect(const RECT *r)
-{
-    LONG y;
-    for (y = r->top; y < r->bottom; y++)
-        memset(im.canvas + ((SIZE_T)y * im.w + r->left) * 4, 0, (SIZE_T)(r->right - r->left) * 4);
+    HANDLE w[2] = {im.done, im.helper.process};
+    DWORD r = WaitForMultipleObjects(2, w, FALSE, ms);
+    return r == WAIT_OBJECT_0 && im.sh->state != PIC_FAILED;
 }
 
 static void upload(void)
@@ -169,104 +99,96 @@ static void upload(void)
     if (FAILED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)im.tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
         return;
     for (y = 0; y < im.h; y++)
-        memcpy((BYTE *)m.pData + (SIZE_T)y * m.RowPitch, im.canvas + (SIZE_T)y * im.w * 4, (SIZE_T)im.w * 4);
+        memcpy((BYTE *)m.pData + (SIZE_T)y * m.RowPitch, im.pix + (SIZE_T)y * im.w * 4, (SIZE_T)im.w * 4);
     ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)im.tex, 0);
 }
 
-/* Composite the next frame onto the canvas. Returns its delay in seconds. */
-static double gif_step(void)
+/* Asks the helper for the next GIF frame, to have it ready when it is due. */
+static void ask_next(void)
 {
-    IWICBitmapFrameDecode *f = NULL;
-    IWICMetadataQueryReader *r = NULL;
-    SIZE_T size = (SIZE_T)im.w * im.h * 4, need;
-    UINT left, top, fw = 0, fh = 0, delay = 10, disp = 0, x, y;
-
-    if (im.next == 0) { /* loop restart: start from an empty canvas */
-        memset(im.canvas, 0, size);
-        im.disposal = 0;
-    } else if (im.disposal == 2) {
-        clear_rect(&im.prev);
-    } else if (im.disposal == 3) {
-        memcpy(im.canvas, im.saved, size);
-    }
-
-    if (SUCCEEDED(IWICBitmapDecoder_GetFrame(im.dec, im.next, &f))) {
-        IWICBitmapFrameDecode_GetMetadataQueryReader(f, &r);
-        left = meta_uint(r, L"/imgdesc/Left", 0);
-        top = meta_uint(r, L"/imgdesc/Top", 0);
-        delay = meta_uint(r, L"/grctlext/Delay", 10);
-        disp = meta_uint(r, L"/grctlext/Disposal", 0);
-        IWICBitmapFrameDecode_GetSize(f, &fw, &fh);
-        if (disp == 3)
-            memcpy(im.saved, im.canvas, size);
-
-        need = (SIZE_T)fw * fh * 4;
-        if (need > im.tmp_size) {
-            mem_free(im.tmp);
-            im.tmp = (BYTE *)mem_alloc(need);
-            im.tmp_size = im.tmp ? need : 0;
-        }
-        if (im.tmp && to_pbgra((IWICBitmapSource *)f, fw, fh, im.tmp)) {
-            for (y = 0; y < fh && top + y < im.h; y++) {
-                const DWORD *s = (const DWORD *)(im.tmp + (SIZE_T)y * fw * 4);
-                DWORD *d = (DWORD *)(im.canvas + ((SIZE_T)(top + y) * im.w + left) * 4);
-                for (x = 0; x < fw && left + x < im.w; x++)
-                    if (s[x] >> 24) /* GIF pixels are fully opaque or fully transparent */
-                        d[x] = s[x];
-            }
-        }
-        im.prev.left = (LONG)min(left, im.w);
-        im.prev.top = (LONG)min(top, im.h);
-        im.prev.right = (LONG)min(left + fw, im.w);
-        im.prev.bottom = (LONG)min(top + fh, im.h);
-        im.disposal = disp;
-        RELEASE(r);
-        RELEASE(f);
-    }
-    im.next = (im.next + 1) % im.frames;
-    upload();
-    if (delay < 2)
-        delay = 10; /* like browsers: 0 or 1 means 100 ms */
-    return delay / 100.0;
+    InterlockedIncrement(&im.sh->want);
+    SetEvent(im.kick);
 }
-
-/* ---- source ------------------------------------------------------------ */
 
 static BOOL im_open(const WCHAR *path, SourceInfo *info)
 {
-    IWICBitmapFrameDecode *f0 = NULL;
-    GUID fmt;
-    UINT w = 0, h = 0;
-    BOOL ok = FALSE;
-    HRESULT hr;
+    SECURITY_ATTRIBUTES inh = {sizeof inh, NULL, TRUE};
+    HANDLE file, share, self = NULL, pass[5], theirs = NULL;
+    WCHAR args[96];
+    SIZE_T size;
+    BOOL ok;
 
     memset(&im, 0, sizeof im);
-    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
-                          (void **)&im.wic);
-    if (SUCCEEDED(hr))
-        hr = IWICImagingFactory_CreateDecoderFromFilename(im.wic, path, NULL, GENERIC_READ,
-                                                          WICDecodeMetadataCacheOnDemand, &im.dec);
-    if (SUCCEEDED(hr))
-        hr = IWICBitmapDecoder_GetFrameCount(im.dec, &im.frames);
-    if (SUCCEEDED(hr))
-        hr = IWICBitmapDecoder_GetFrame(im.dec, 0, &f0);
-    if (SUCCEEDED(hr))
-        hr = IWICBitmapFrameDecode_GetSize(f0, &w, &h);
-    if (SUCCEEDED(hr))
-        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_blit, sizeof g_ps_blit, NULL, &im.ps);
-    if (SUCCEEDED(hr) && w && h) {
-        im.gif = im.frames > 1 && SUCCEEDED(IWICBitmapDecoder_GetContainerFormat(im.dec, &fmt)) &&
-                 !memcmp(&fmt, &GUID_ContainerFormatGif, sizeof fmt);
-        ok = im.gif ? gif_open(w, h) : still_open(f0, w, h);
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &inh, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        log_line(L"image: cannot open %s (%u)", path, GetLastError());
+        return FALSE;
     }
-    RELEASE(f0);
+    share = CreateFileMappingW(INVALID_HANDLE_VALUE, &inh, PAGE_READWRITE, 0, sizeof(PicShare), NULL);
+    im.kick = CreateEventW(&inh, FALSE, FALSE, NULL);
+    im.done = CreateEventW(&inh, FALSE, FALSE, NULL);
+    DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0);
+    im.sh = share ? (PicShare *)MapViewOfFile(share, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(PicShare)) : NULL;
+    ok = im.sh && im.kick && im.done && self;
+    if (ok) {
+        im.sh->file = (UINT64)(ULONG_PTR)file;
+        im.sh->screen_w = (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        im.sh->screen_h = (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        wsprintfW(args, L"%s %u %u %u %u", PICTURE_FLAG, (UINT)(ULONG_PTR)share, (UINT)(ULONG_PTR)im.kick,
+                  (UINT)(ULONG_PTR)im.done, (UINT)(ULONG_PTR)self);
+        pass[0] = share;
+        pass[1] = im.kick;
+        pass[2] = im.done;
+        pass[3] = self;
+        pass[4] = file;
+        ok = sandbox_start(args, pass, 5, &im.helper);
+    }
+    /* The helper has its own copies now. */
+    CloseHandle(file);
+    if (share)
+        CloseHandle(share);
+    if (self)
+        CloseHandle(self);
+
+    /* 1. Its size, checked here too: the helper is not trusted. */
+    ok = ok && wait_done(OPEN_WAIT_MS) && im.sh->state == PIC_SIZED;
+    if (ok) {
+        im.gif = im.sh->gif != 0;
+        im.w = im.sh->out_w;
+        im.h = im.sh->out_h;
+        ok = im.w && im.h && im.w <= (im.gif ? PIC_MAX_GIF : PIC_MAX_STILL) &&
+             im.h <= (im.gif ? PIC_MAX_GIF : PIC_MAX_STILL);
+    }
+    /* 2. The pixel block, and the first picture. */
+    if (ok) {
+        size = (SIZE_T)im.w * im.h * 4;
+        im.map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, (DWORD)((UINT64)size >> 32),
+                                    (DWORD)size, NULL);
+        im.pix = im.map ? (BYTE *)MapViewOfFile(im.map, FILE_MAP_READ, 0, 0, size) : NULL;
+        ok = im.pix && DuplicateHandle(GetCurrentProcess(), im.map, im.helper.process, &theirs, FILE_MAP_WRITE,
+                                       FALSE, 0);
+    }
+    if (ok) {
+        im.sh->pixels = (UINT64)(ULONG_PTR)theirs;
+        ask_next();
+        ok = wait_done(OPEN_WAIT_MS) && im.sh->ready >= 1;
+    }
+    if (ok)
+        ok = SUCCEEDED(ID3D11Device_CreatePixelShader(gfx.dev, g_ps_blit, sizeof g_ps_blit, NULL, &im.ps)) &&
+             make_texture(im.gif ? NULL : im.pix);
     if (!ok) {
-        log_line(L"image: cannot open %s (0x%08X)", path, hr);
+        log_line(L"image: cannot show %s (0x%08X)", path, im.sh ? (UINT)im.sh->error : 0u);
         im_close();
         return FALSE;
     }
-    if (!im.gif)
-        RELEASE(im.dec); /* stills are fully on the GPU now */
+    if (im.gif) {
+        upload();
+        im.delay_cs = im.sh->delay_cs;
+        im.due = -1;
+        ask_next();
+    } else {
+        helper_end(); /* the picture is on the GPU now */
+    }
     info->animated = im.gif;
     info->full_res = TRUE;
     return TRUE;
@@ -280,12 +202,16 @@ static BOOL im_draw(const FrameInfo *f, BOOL force)
         return FALSE;
     if (im.gif) {
         if (im.due < 0)
-            im.due = f->time;
-        if (f->time >= im.due) {
-            double d = gif_step();
+            im.due = f->time + im.delay_cs / 100.0; /* the first frame shows from now */
+        if (f->time >= im.due && im.sh && im.sh->ready == im.sh->want) {
+            double d;
+            upload();
+            im.delay_cs = im.sh->delay_cs;
+            d = im.delay_cs / 100.0;
             im.due += d;
             if (im.due < f->time)
                 im.due = f->time + d; /* fell behind: don't race to catch up */
+            ask_next();
             changed = TRUE;
         }
     }
@@ -297,4 +223,17 @@ static BOOL im_draw(const FrameInfo *f, BOOL force)
     return TRUE;
 }
 
-const Source src_image = {im_open, im_close, im_draw, NULL, NULL};
+/* A GIF's helper that stopped: the engine shows a built-in instead. */
+static BOOL im_failed(void)
+{
+    if (!im.gif || im.broken || !im.helper.process)
+        return FALSE;
+    if (WaitForSingleObject(im.helper.process, 0) == WAIT_OBJECT_0 || im.sh->state == PIC_FAILED) {
+        log_line(L"image: the picture helper stopped");
+        im.broken = TRUE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+const Source src_image = {im_open, im_close, im_draw, NULL, im_failed};

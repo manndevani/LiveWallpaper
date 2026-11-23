@@ -10,6 +10,7 @@
  *   livewall.exe -check <file> <out.png>   the gallery's safety check (preview.c)
  *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
+ *   livewall.exe -picture ...    the sandboxed picture and GIF helper, started by livewall itself (picdec.c)
  *   livewall.exe -web <b> <area> <file> the web page helper, started by livewall itself (web.c)
  *   livewall.exe -screen <id> <pid> <paused>  one screen's own wallpaper, started by the engine (engine.c)
  *   livewall.exe -uninstall      remove livewall (from the list of installed apps, install.c)
@@ -28,6 +29,7 @@
 #include "web.h"
 #include "update.h"
 #include "install.h"
+#include "picdec.h"
 
 /* Copies the next (optionally quoted) argument into out; returns the rest. */
 static const WCHAR *next_arg(const WCHAR *s, WCHAR *out, int cap)
@@ -105,6 +107,8 @@ void __stdcall entry(void)
 
     if (is_flag(arg, DECODE_FLAG)) {
         code = decoder_run(rest); /* first: the sandboxed helper does nothing else */
+    } else if (is_flag(arg, PICTURE_FLAG)) {
+        code = picdec_run(rest); /* the sandboxed picture helper, likewise */
     } else if (is_flag(arg, WEB_FLAG)) {
         code = web_run(rest);
     } else if (is_flag(arg, SCREEN_FLAG)) {

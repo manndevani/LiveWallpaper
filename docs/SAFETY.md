@@ -33,7 +33,7 @@ A live wallpaper runs all day, opens files that other people made, and sits next
   - A test build has the helper try what code taken over by a crafted file would try. Reading a file and listing the Documents folder were refused ("access denied"), and connecting to the internet was refused too.
   - The frames stay on the graphics card, so a 4K video costs what it did before; see FINDINGS.md.
 
-**Still open.** Pictures and GIFs are still decoded inside the wallpaper process with your normal user rights. Fix: decode them in the same kind of helper.
+- **New (2026-11-23): pictures and GIFs too.** They are decoded by the same kind of helper, in the same app container, which hands back only plain pixels. A still picture's helper ends as soon as the picture is on the graphics card; a GIF's helper stays while it plays and costs about 3.5 MB. livewall checks the picture size the helper reports before it reads anything back. Not checked: pictures whose decoder comes from the Microsoft Store (HEIC, AVIF), which may not load inside the app container.
 
 ### Shaders
 
