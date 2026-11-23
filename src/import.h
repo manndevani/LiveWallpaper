@@ -21,6 +21,12 @@ typedef enum {
    .zip (which is unpacked to %APPDATA%\livewall\imported). out: MAX_PATH. */
 ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whymax);
 
+/* The title of the package a library file came from ("title" in
+   project.json, "Title" in LivelyInfo.json), found in the file's folder or
+   up to two above it, and only if that package names this very file.
+   FALSE for an ordinary file. Reads small files: callers should cache. */
+BOOL import_title(const WCHAR *file, WCHAR *out, int cap);
+
 /* Steam's folder of subscribed Wallpaper Engine items, if it exists. */
 BOOL import_workshop_dir(WCHAR *out);
 

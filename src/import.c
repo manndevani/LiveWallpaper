@@ -72,9 +72,20 @@ static BOOL j_string(Json *j, WCHAR *out, int cap)
             default: break; /* \" \\ \/ */
             }
         } else if (c >= 0x80) { /* UTF-8 */
-            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0, k;
+            BOOL ok = more > 0 && j->end - j->p >= more;
+            for (k = 0; ok && k < more; k++)
+                ok = ((BYTE)j->p[k] & 0xC0) == 0x80;
+            if (!ok) {
+                /* Not UTF-8: a file saved in the PC's own code page (é as
+                   one byte). Take the byte as Latin-1 and go on, rather
+                   than eat the letters after it. */
+                if (out && n < cap - 1)
+                    out[n++] = (WCHAR)c;
+                continue;
+            }
             c &= more == 3 ? 0x07 : more == 2 ? 0x0F : 0x1F;
-            for (; more > 0 && j->p < j->end; more--)
+            for (; more > 0; more--)
                 c = (c << 6) | ((BYTE)*j->p++ & 0x3F);
             if (c >= 0x10000) { /* a pair of UTF-16 units */
                 c -= 0x10000;
@@ -465,6 +476,47 @@ ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whyma
     if (exists(probe))
         return from_lively_dir(dir, out, why, whymax);
     return IMPORT_NONE;
+}
+
+BOOL import_title(const WCHAR *file, WCHAR *out, int cap)
+{
+    static const WCHAR *const desc[] = {L"project.json", L"LivelyInfo.json"};
+    static WCHAR dir[MAX_PATH], probe[MAX_PATH], shows[MAX_PATH], why[8], title[128];
+    int up, d, n = 0, i;
+
+    out[0] = 0;
+    str_copy(dir, file, MAX_PATH);
+    for (up = 0; up < 3; up++) {
+        WCHAR *cut = NULL, *p;
+        for (p = dir; *p; p++)
+            if (*p == '\\' || *p == '/')
+                cut = p;
+        if (!cut)
+            return FALSE;
+        *cut = 0;
+        for (d = 0; d < 2; d++) {
+            char *text;
+            int len;
+            join(probe, dir, desc[d]);
+            if (!exists(probe))
+                continue;
+            /* The nearest package decides: it must be the one showing this file. */
+            if (import_resolve(dir, shows, why, 8) != IMPORT_OK || !str_ieq(shows, file) ||
+                !read_small(probe, &text, &len))
+                return FALSE;
+            title[0] = 0;
+            j_get(text, len, "title", title, 128);
+            mem_free(text);
+            for (i = 0; title[i] && n < cap - 1; i++)
+                if (title[i] >= 0x20 && !(n == 0 && title[i] == ' '))
+                    out[n++] = title[i]; /* no line breaks or tabs in a card's name */
+            while (n && out[n - 1] == ' ')
+                n--;
+            out[n] = 0;
+            return n > 0;
+        }
+    }
+    return FALSE;
 }
 
 BOOL import_workshop_dir(WCHAR *out)

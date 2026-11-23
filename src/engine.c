@@ -19,6 +19,7 @@
 #include "deskwall.h"
 #include "preview.h"
 #include "update.h"
+#include "import.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 
@@ -842,7 +843,10 @@ static void tray_menu(void)
     if (cfg.lib_count)
         AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     for (i = 0; i < cfg.lib_count; i++) {
-        menu_label(label, path_file(cfg.lib[i]), L"");
+        static WCHAR title[64]; /* a package's own title, read only when the menu opens */
+        Kind k = kind_of(cfg.lib[i]);
+        BOOL titled = k != KIND_CUSTOM_SHADER && import_title(cfg.lib[i], title, 64);
+        menu_label(label, titled ? title : path_file(cfg.lib[i]), L"");
         AppendMenuW(m, MF_STRING, CMD_LIBRARY + i, label);
         if (str_ieq(cfg.current, cfg.lib[i]))
             cur = CMD_LIBRARY + i;

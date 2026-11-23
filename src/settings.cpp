@@ -452,6 +452,30 @@ void button(D2D1_RECT_F r, const WCHAR *glyph, const WCHAR *label, int id, bool 
         hit(r, id);
 }
 
+/* A wallpaper's name: a built-in's own name, the title of the Wallpaper
+   Engine / Lively package a file came from (import.h), or the file name.
+   Package titles are read once per file and kept. */
+const WCHAR *wall_name(const WCHAR *id)
+{
+    struct Name {
+        WCHAR path[MAX_PATH];
+        WCHAR title[64];
+        bool has;
+    };
+    static Name names[LIB_MAX + 16];
+    static int count, next;
+    Kind k = kind_of(id);
+    if (builtin_find(id) || k == KIND_CUSTOM_SHADER || k == KIND_UNKNOWN)
+        return display_name(id);
+    for (int i = 0; i < count; i++)
+        if (str_ieq(names[i].path, id))
+            return names[i].has ? names[i].title : display_name(id);
+    Name &n = names[count < (int)(sizeof names / sizeof names[0]) ? count++ : next++ % count];
+    str_copy(n.path, id, MAX_PATH);
+    n.has = import_title(id, n.title, 64) != FALSE;
+    return n.has ? n.title : display_name(id);
+}
+
 void toggle(float x, float y, float w, const WCHAR *label, bool on, int id)
 {
     D2D1_RECT_F row = R(x, y, x + w, y + 26);
@@ -994,7 +1018,7 @@ void draw_grid()
         text(type_label(i), R(x + cw - 86, ty, x + cw - 8, ty + 22), s.f_mono, s.th.faint,
              DWRITE_TEXT_ALIGNMENT_TRAILING);
         float tw = text_width(type_label(i), s.f_mono);
-        text(display_name(item_id(i)), R(x + 8, ty, x + cw - 14 - tw, ty + 22), s.f_small,
+        text(wall_name(item_id(i)), R(x + 8, ty, x + cw - 14 - tw, ty + 22), s.f_small,
              sel || hov ? s.th.text : s.th.sub);
         hit(clip, ID_CARD + (int)i);
 
@@ -1033,7 +1057,7 @@ void para(const WCHAR *t, D2D1_RECT_F r, D2D1_COLOR_F c)
 void draw_lock(float x, float y, float w)
 {
     LockState &l = s.lock;
-    text(display_name(shown_id()), R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    text(wall_name(shown_id()), R(x, y, x + w, y + 24), s.f_title, s.th.text);
     y += 26;
     text(L"Click a wallpaper to choose it", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
     y += 26;
@@ -1141,7 +1165,7 @@ void draw_inspector()
     else
         wsprintfW(fps, L"%u FPS cap", cfg.fps);
     float fw = text_width(fps, s.f_mono);
-    text(cur >= 0 ? display_name(cfg.current) : L"Nothing selected", R(x, y, x + w - fw - 8, y + 24), s.f_title,
+    text(cur >= 0 ? wall_name(cfg.current) : L"Nothing selected", R(x, y, x + w - fw - 8, y + 24), s.f_title,
          s.th.text);
     text(fps, R(x + w - fw - 4, y, x + w, y + 24), s.f_mono, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
     y += 32;
@@ -1235,7 +1259,7 @@ void draw_footer()
     const WCHAR *why = current_problem();
     D2D1_COLOR_F tc = s.th.sub;
     if (why || e.status == ST_ERROR) {
-        wsprintfW(t, L"%s can't be shown: %s", display_name(cfg.current),
+        wsprintfW(t, L"%s can't be shown: %s", wall_name(cfg.current),
                   why ? why : L"see livewall.log (Open folder)");
         tc = rgb(0xE5534B);
     } else if (e.status == ST_NOT_RUNNING)
@@ -1392,7 +1416,7 @@ bool web_allowed(const WCHAR *path, AddReport &r)
                   L" while it is on screen. livewall's own wallpapers use " NATIVE_MEMORY_TEXT L".\n\n"
                   L"A web page also runs its own code, inside the browser's safety limits, and can go online.\n\n"
                   L"You can see what the wallpaper uses at the bottom of this window. Add it anyway?",
-                  path_file(path));
+                  wall_name(path));
         r.web_ok = MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES;
     }
     return r.web_ok;
