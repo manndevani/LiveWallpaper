@@ -65,6 +65,13 @@ Last updated: 2026-11-22
   - **Not yet checked:** the screen saver with a video; the gallery's `-check` on GitHub's Windows machines (it will run on the next gallery change); whether playback resumes at the exact same point after a park (it is asked to); AV1, which comes from the Store and may not load inside the sandbox (HEVC from the Store did, on this machine).
   - Correction (2026-11-23): files with B-frames, which almost every encoder makes, gave a white `-snapshot` (the test videos above had none). Fixed with the change below; playing was not affected.
 - [x] Brightness below 100% applied inside the shaders, pictures and GIFs instead of a second pass (2026-11-23): about 12 ms less graphics time per second on the Intel chip at 60%. Full-brightness pictures unchanged to the byte; video still uses the pass. Not yet looked at by eye on the desktop, and the screen saver path not run.
+- [x] Sign-in picture and putting the user's background back (2026-11-23, `deskwall.c`, `-bootstill`). With *Start with Windows* on, Windows' own wallpaper becomes the first frame of the live wallpaper, so sign-in shows the right picture before the engine starts. Checked on this PC with Soft Waves at 1920×1080 (log and Windows' `IDesktopWallpaper::GetWallpaper` after each step):
+  - start: the user's Home.png saved, `livewall_boot_a.png` set; a restart with `-quit` makes no new picture and keeps it;
+  - **Stop** in Settings (posted as the engine gets it): Home.png back, `[desktop]` cleared;
+  - *Start with Windows* off: Home.png back while the shader keeps playing; on again: the picture set again 3 s later;
+  - a background picked in Windows while livewall runs: it becomes the saved one, the sign-in picture is set again (`_b`), and Stop puts that picture back, not Home.png;
+  - engine memory after its usual trim: 2.5 MB working set, as before.
+  - **Not yet checked:** a real power-on (that the picture and the first live frame look the same by eye); videos and GIFs (only a shader was used); the tray **Exit** item (same code as Stop); slideshows, solid colours and several monitors (written, never run); the Spotlight check (registry values, not documented by Microsoft: Spotlight never on here).
 - [x] Video helper rewritten on the source reader (2026-11-23), the media engine kept as a fallback. Checked with generated test videos, old player forced by a test build:
   - Graphics memory about halves: 4K 60 fps 292 → 147 MB on the NVIDIA card; 1080p 84 → 48 MB; on the Intel chip (`integrated_gpu=1`) 4K 343 → 178 MB of RAM. CPU at 720p 1.85% → 0.49%. Commit is higher (4K 160 → ~250 MB, barely touched). Numbers in FINDINGS.md.
   - Same picture as the old player for turned phone videos (90/180/270°), non-square pixels, full-range colour, 10-bit HEVC and VP9 WebM; better colours for standard-definition BT.601 files.
@@ -137,7 +144,7 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 - Video `Stretch` is applied by the video processor's destination rect. Some codecs may still letterbox.
 - Video is the most expensive type (~14 MB and ~140 ms/s GPU for a small 640×360 clip). Larger 4K files will cost more.
 - No audio, by design. No web/HTML wallpapers.
-- Choosing a still picture **changes the Windows wallpaper setting**: that is how it costs nothing. The previous Windows wallpaper is not restored when you switch away. It is hidden behind the live one, and shows again only if livewall exits.
+- Windows Spotlight as the desktop background is never replaced by the sign-in picture (it can't be put back), so Spotlight users see Spotlight for the few seconds before livewall starts. Choosing a still picture does replace it, and Exit can't bring Spotlight back.
 - Settings for a still picture (fit and brightness) are applied by Windows. The cover/contain/stretch modes map to Fill/Fit/Stretch.
 - The tray menu has still not been clicked by hand (2026-11-22): a right-click sent from a script didn't show the menu, probably because Windows only lets the program the user last clicked bring a menu to the front.
 

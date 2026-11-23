@@ -38,7 +38,7 @@ void engine_pause(int mode)
 
 BOOL engine_start(void) { return engine_window() ? TRUE : spawn_self(L""); }
 
-void engine_stop(void)
+void engine_stop(BOOL by_user)
 {
     HWND h = engine_window();
     DWORD pid = 0;
@@ -48,7 +48,7 @@ void engine_stop(void)
     GetWindowThreadProcessId(h, &pid);
     if (pid)
         proc = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    PostMessageW(h, WM_CLOSE, 0, 0);
+    PostMessageW(h, WM_CLOSE, by_user ? ENGINE_STOP_BY_USER : 0, 0);
     if (proc) { /* return only once it is gone, so a restart can follow at once */
         WaitForSingleObject(proc, 3000);
         CloseHandle(proc);

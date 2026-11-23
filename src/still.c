@@ -9,6 +9,7 @@
 #include "config.h"
 #include "preview.h"
 #include "still.h"
+#include "deskwall.h"
 #include <shobjidl.h>
 #include <wincodec.h>
 
@@ -90,14 +91,10 @@ static BOOL make_dimmed(const WCHAR *src, UINT brightness, BOOL in_temp, WCHAR *
 BOOL still_apply(const Config *c)
 {
     static WCHAR path[MAX_PATH];
-    IDesktopWallpaper *dw = NULL;
     DESKTOP_WALLPAPER_POSITION pos = c->fit == FIT_CONTAIN ? DWPOS_FIT
                                      : c->fit == FIT_STRETCH ? DWPOS_STRETCH
                                                              : DWPOS_FILL;
     HRESULT hr;
-
-    if (GetFileAttributesW(c->current) == INVALID_FILE_ATTRIBUTES)
-        return FALSE;
     BOOL dimmed = FALSE;
 
     if (GetFileAttributesW(c->current) == INVALID_FILE_ATTRIBUTES)
@@ -110,20 +107,14 @@ BOOL still_apply(const Config *c)
             str_copy(path, c->current, MAX_PATH);
         }
     }
-    hr = CoCreateInstance(&CLSID_DesktopWallpaper, NULL, CLSCTX_LOCAL_SERVER, &IID_IDesktopWallpaper,
-                          (void **)&dw);
-    if (SUCCEEDED(hr)) {
-        IDesktopWallpaper_SetPosition(dw, pos);
-        hr = IDesktopWallpaper_SetWallpaper(dw, NULL, path); /* NULL: every monitor */
-        /* When livewall runs inside a packaged app, Windows redirects our
-           %APPDATA% to a private folder Explorer cannot see (FINDINGS.md).
-           The temp folder is not redirected, and Windows keeps its own copy
-           of the wallpaper, so a temp file is fine. */
-        if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && dimmed &&
-            make_dimmed(c->current, c->brightness, TRUE, path))
-            hr = IDesktopWallpaper_SetWallpaper(dw, NULL, path);
-        IDesktopWallpaper_Release(dw);
-    }
+    /* deskwall_set also saves the user's own background the first time. */
+    hr = deskwall_set(path, pos);
+    /* When livewall runs inside a packaged app, Windows redirects our
+       %APPDATA% to a private folder Explorer cannot see (FINDINGS.md). The
+       temp folder is not redirected, and Windows keeps its own copy of the
+       wallpaper, so a temp file is fine. */
+    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && dimmed && make_dimmed(c->current, c->brightness, TRUE, path))
+        hr = deskwall_set(path, pos);
     if (FAILED(hr))
         log_line(L"Windows did not accept %s as the wallpaper (0x%08X)", path, (UINT)hr);
     else

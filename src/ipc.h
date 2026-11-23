@@ -20,7 +20,10 @@ EngineInfo engine_query(void);
 void engine_reload(void);    /* re-read config.ini */
 void engine_pause(int mode); /* 0 resume, 1 pause, 2 toggle */
 BOOL engine_start(void);
-void engine_stop(void);
+/* by_user: stopped from Settings, so the engine also puts the user's own
+   Windows background back (deskwall.h). */
+#define ENGINE_STOP_BY_USER 1
+void engine_stop(BOOL by_user);
 const WCHAR *status_text(EngineStatus s);
 BOOL spawn_self(const WCHAR *args);
 

@@ -157,7 +157,7 @@ The output is `build\livewall.exe`. Written in plain C on Direct3D 11, with no C
 
 - **Start with Windows** (on by default) adds a scheduled task named `livewall`.
 - Settings are stored in `%APPDATA%\livewall`, and wallpapers from the Community tab in its `gallery` folder.
-- Choosing a **still picture** sets it as your normal Windows wallpaper.
+- Choosing a **still picture** sets it as your normal Windows wallpaper. With **Start with Windows** on, a still of your live wallpaper is set too, so your desktop already looks right while Windows starts. livewall saves your own wallpaper first and puts it back when you choose **Exit**, **Stop** in the settings, or turn off **Start with Windows**.
 - Only if you turn them on under **Lock screen**: **Show when idle** sets livewall as your Windows screen saver (a copy in `%LOCALAPPDATA%\livewall`), and **Same picture on lock screen** changes your Windows lock screen picture.
 
 Nothing else: no services, no drivers.

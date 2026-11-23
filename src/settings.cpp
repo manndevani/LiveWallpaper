@@ -1630,7 +1630,7 @@ void activate(int id)
         refresh_engine();
     } else if (id == ID_ENGINE) {
         if (engine_window())
-            engine_stop();
+            engine_stop(TRUE);
         else
             engine_start();
         Sleep(250);

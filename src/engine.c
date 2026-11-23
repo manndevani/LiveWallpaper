@@ -15,6 +15,8 @@
 #include "settings.h"
 #include "still.h"
 #include "lock.h"
+#include "deskwall.h"
+#include "preview.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 
@@ -330,6 +332,37 @@ static BOOL go_still(void)
     return TRUE;
 }
 
+/* Windows' own wallpaper (deskwall.h), checked after start-up and after
+   every change. With "Start with Windows" on, it should be the first frame of
+   the live wallpaper, so the desktop looks right at sign-in before the engine
+   runs: -bootstill makes it, in its own process, 3 s after the last change.
+   Otherwise the user's own background is put back. A still picture is
+   Windows' wallpaper anyway (still.c). */
+#define BOOT_TIMER 3
+
+static void boot_sync(void)
+{
+    static WCHAR sig[MAX_PATH + 64], had[MAX_PATH + 64], ini[MAX_PATH];
+    Kind k = kind_of(cfg.current);
+    BOOL want = cfg.autostart && e.src && !e.error && !e.still && k != KIND_IMAGE && k != KIND_UNKNOWN;
+
+    if (!e.quiet_mode || e.still)
+        return; /* not during start-up; pictures are handed over by go_still */
+    if (want && !deskwall_changed() && deskwall_spotlight())
+        want = FALSE; /* Spotlight can't be put back: leave it */
+    if (want) {
+        bootstill_sig(&cfg, sig);
+        deskwall_ini(ini);
+        GetPrivateProfileStringW(L"desktop", L"boot_for", L"", had, MAX_PATH + 64, ini);
+        if (!str_ieq(had, sig) || !deskwall_ours())
+            SetTimer(e.msg, BOOT_TIMER, 3000, NULL);
+    } else {
+        KillTimer(e.msg, BOOT_TIMER);
+        if (k != KIND_IMAGE && deskwall_changed())
+            deskwall_restore();
+    }
+}
+
 /* Open cfg.current, or a built-in if that fails (or fallback is set). */
 static void load_source(BOOL fallback)
 {
@@ -405,6 +438,7 @@ static void load_source(BOOL fallback)
         wall_detach();
     render(FALSE, TRUE);
     update_state();
+    boot_sync();
 }
 
 /* Rebuild the device after a GPU reset or when switching GPUs. */
@@ -466,6 +500,7 @@ static void start_quiet(BOOL attached)
     eco.StateMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
     SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &eco, sizeof eco);
     SetCoalescableTimer(e.msg, 1, POLL_MS, NULL, 100);
+    boot_sync();
 }
 
 /* Speed guard, once a second: a shader that keeps the graphics card busy
@@ -622,6 +657,7 @@ static void reload(void)
     if (e.running)
         update_interval();
     poll();
+    boot_sync(); /* "Start with Windows" or the look may have changed */
 }
 
 static void select_wallpaper(const WCHAR *id)
@@ -698,6 +734,7 @@ static void tray_menu(void)
             if (on)
                 autostart_command(cfg.autostart_exe);
             config_save(&cfg);
+            boot_sync();
         }
     } else if (cmd == CMD_ADD) {
         spawn_self(L"-add");
@@ -710,6 +747,7 @@ static void tray_menu(void)
         config_load(&cfg);
         if (cfg.grace_before[0])
             spawn_self(L"-" GRACE_RESTORE_FLAG);
+        deskwall_restore(); /* the user's own Windows background */
         DestroyWindow(e.msg);
     }
 }
@@ -760,6 +798,11 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         return 0;
     case WM_TIMER:
+        if (w == BOOT_TIMER) {
+            KillTimer(h, BOOT_TIMER);
+            spawn_self(L"-bootstill");
+            return 0;
+        }
         if (w == 2) {
             e.lock_waited += 100;
             if (lock_check(e.lock_waited))
@@ -770,6 +813,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_DISPLAYCHANGE:
         poll();
+        boot_sync(); /* the picture is made at the size of the desktop */
         return 0;
     case WM_WTSSESSION_CHANGE:
         if (w == WTS_SESSION_LOCK) {
@@ -795,6 +839,14 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             tray_menu();
         else if (LOWORD(l) == WM_LBUTTONUP)
             spawn_self(L"-settings");
+        return 0;
+    case WM_CLOSE:
+        /* wParam ENGINE_STOP_BY_USER: stopped in Settings by the user, who is
+           done with livewall for now. -quit (updates, rebuilds) and shutting
+           down keep the sign-in picture. */
+        if (w == ENGINE_STOP_BY_USER)
+            deskwall_restore();
+        DestroyWindow(h);
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);

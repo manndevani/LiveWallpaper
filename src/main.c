@@ -8,6 +8,7 @@
  *   livewall.exe -put-back-grace put back Windows' grace period (engine, on Exit)
  *   livewall.exe -snapshot <id> <out.png> [seconds]   render one frame to a PNG
  *   livewall.exe -check <file> <out.png>   the gallery's safety check (preview.c)
+ *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
  *   livewall.scr /s, /p <hwnd>, /c   the screen saver (see saver.c)
  *
@@ -98,7 +99,7 @@ void __stdcall entry(void)
     if (is_flag(arg, DECODE_FLAG)) {
         code = decoder_run(rest); /* first: the sandboxed helper does nothing else */
     } else if (is_flag(arg, L"quit")) {
-        engine_stop();
+        engine_stop(FALSE);
     } else if (is_flag(arg, L"settings")) {
         settings_run(SETTINGS_MAIN);
     } else if (is_flag(arg, L"add")) {
@@ -107,6 +108,8 @@ void __stdcall entry(void)
         rest = next_arg(rest, id, MAX_PATH);
         next_arg(rest, out, MAX_PATH);
         code = check_run(id, out);
+    } else if (is_flag(arg, L"bootstill")) {
+        code = bootstill_run();
     } else if (is_flag(arg, GRACE_RESTORE_FLAG)) {
         grace_restore_run();
     } else if (is_flag(arg, L"snapshot")) {

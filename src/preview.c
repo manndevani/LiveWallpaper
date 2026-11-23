@@ -4,6 +4,7 @@
 #include "config.h"
 #include "source.h"
 #include "preview.h"
+#include "deskwall.h"
 #include <wincodec.h>
 
 static BOOL own_device;
@@ -12,6 +13,9 @@ static BOOL own_device;
    and stores the average time per frame (waiting for the GPU each time). */
 static UINT g_time_frames;
 static double g_ms_per_frame;
+
+/* -bootstill: draw the frame the engine starts with, with no pretend cursor. */
+static BOOL g_no_mouse;
 
 /* Fractional part, also for negative x. */
 static double frac(double x)
@@ -101,7 +105,10 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     memset(&f, 0, sizeof f);
     f.time = at;
     f.phase = phase_at(at);
-    fake_mouse(&f, w, h, at);
+    if (g_no_mouse)
+        f.click_age = 1.0e4f; /* as the engine draws with no click yet */
+    else
+        fake_mouse(&f, w, h, at);
 
     s = source_for(kind_of(id));
     if (kind_of(id) != KIND_UNKNOWN && s->open(id, &info)) {
@@ -258,4 +265,88 @@ int snapshot_run(const WCHAR *id, const WCHAR *out, double at)
     mem_free(px);
     CoUninitialize();
     return code;
+}
+
+/* What the sign-in picture is made from: when this changes, it is made again. */
+void bootstill_sig(const Config *c, WCHAR *out)
+{
+    wsprintfW(out, L"%s|%u|%u|%ux%u", c->current, (UINT)c->fit, c->brightness,
+              (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN), (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN));
+}
+
+/* livewall.exe -bootstill: started by the engine. Draws the first frame of
+   the live wallpaper (what the engine shows when it starts) at the size of
+   the whole desktop and gives it to Windows, so the desktop already looks
+   right at sign-in, before the engine is running. Spanned across all
+   monitors, as the engine's one window is. */
+int bootstill_run(void)
+{
+    static Config cfg;
+    static WCHAR path[MAX_PATH], prev[MAX_PATH], sig[MAX_PATH + 64], ini[MAX_PATH];
+    Kind k;
+    UINT w, h, mul, i;
+    SIZE_T size;
+    BYTE *px = NULL;
+    BOOL ok = FALSE;
+    HRESULT hr = E_FAIL;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    config_load(&cfg);
+    k = kind_of(cfg.current);
+    if (!cfg.autostart || k == KIND_IMAGE || k == KIND_UNKNOWN || deskwall_spotlight())
+        goto done;
+    w = (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    h = (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (!w || !h || w > 16384 || h > 16384)
+        goto done;
+    size = (SIZE_T)w * h * 4;
+    px = (BYTE *)mem_alloc(size);
+    source_fit = cfg.fit;
+    source_dim = 0; /* brightness is applied below, the same way for every kind */
+    source_speed = cfg.speed / 100.0f;
+    source_fps = cfg.fps;
+    g_no_mouse = TRUE;
+    if (!px || !preview_begin() || !preview_render(cfg.current, w, h, 0.0, px)) {
+        log_line(L"could not draw the sign-in picture for %s", cfg.current);
+        goto done;
+    }
+    preview_end();
+    mul = cfg.brightness * 256 / 100;
+    for (i = 0; i < size; i += 4) {
+        px[i] = (BYTE)(px[i] * mul >> 8);
+        px[i + 1] = (BYTE)(px[i + 1] * mul >> 8);
+        px[i + 2] = (BYTE)(px[i + 2] * mul >> 8);
+        px[i + 3] = 255;
+    }
+    /* Two names in turn: Windows may keep using a file it has seen before
+       under the same name, and its "Recent images" list gets at most two
+       of ours. */
+    deskwall_ini(ini);
+    GetPrivateProfileStringW(L"desktop", L"ours", L"", prev, MAX_PATH, ini);
+    app_dir(path);
+    str_cat(path, str_ieq(path_file(prev), L"livewall_boot_a.png") ? L"\\livewall_boot_b.png" : L"\\livewall_boot_a.png",
+            MAX_PATH);
+    if (preview_save_png(path, w, h, px))
+        hr = deskwall_set(path, DWPOS_SPAN);
+    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) { /* packaged: see still.c */
+        GetTempPathW(MAX_PATH, path);
+        str_cat(path, str_ieq(path_file(prev), L"livewall_boot_a.png") ? L"livewall_boot_b.png" : L"livewall_boot_a.png",
+                MAX_PATH);
+        if (preview_save_png(path, w, h, px))
+            hr = deskwall_set(path, DWPOS_SPAN);
+    }
+    if (SUCCEEDED(hr)) {
+        bootstill_sig(&cfg, sig);
+        WritePrivateProfileStringW(L"desktop", L"boot_for", sig, ini);
+        log_line(L"sign-in picture: the first frame of %s (%ux%u)", cfg.current, w, h);
+        ok = TRUE;
+    } else {
+        log_line(L"Windows did not accept the sign-in picture (0x%08X)", (UINT)hr);
+    }
+
+done:
+    preview_end();
+    mem_free(px);
+    CoUninitialize();
+    return ok ? 0 : 1;
 }

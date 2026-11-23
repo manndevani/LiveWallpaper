@@ -11,6 +11,7 @@
 | `livewall.exe -quit` | Stops the engine and waits until it has exited | instant |
 | `livewall.exe -snapshot <id> <out.png> [sec]` | Renders one frame offscreen (testing) | instant |
 | `livewall.exe -check <file> <out.png>` | The gallery's safety check: opens and draws a wallpaper file the way the engine does, saves the frame at 8 s, and writes `<out.png>.txt` (`ok`, `kind`, `us_per_frame` over 30 frames at 960x540, `blank`). Exit code 0 only if it drew. | a second or two |
+| `livewall.exe -bootstill` | Started by the engine 3 s after a change: draws the first frame of the live wallpaper at the size of the whole desktop and gives it to Windows as its own wallpaper (spanned), so the desktop already looks right at sign-in before the engine runs | a second or two |
 | `livewall.exe -decode <share> <kick> <parent>` | **Video helper** (`decoder.c`), started by whichever process shows a video (engine, screen saver, `-snapshot`, `-check`), never by hand. It runs sandboxed (`sandbox.c`): an AppContainer with no capabilities, low integrity, in a job (no child processes, 1.5 GB memory, ends with its parent). | while that video is open and not parked |
 | `livewall.scr /s`, `/p <hwnd>`, `/c` | **Screen saver** (`saver.c`): full screen, the preview in Windows' dialog, or settings on the Lock screen tab | while the PC is idle |
 
@@ -53,6 +54,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 | `src_video.c` | The engine side of video: opens the file, starts the helper (`decoder.c`) with that one handle, makes the shared texture at the back buffer size and copies each new frame into the back buffer on the card. Parking ends the helper; unparking starts a new one at the same position. Media Foundation is never loaded into the engine. |
 | `src_image.c` | WIC still images (one immutable texture) and animated GIFs (CPU compositing into a dynamic texture) |
 | `still.c/.h` | Hands still pictures to the Windows wallpaper (zero-cost mode) |
+| `deskwall.c/.h` | Windows' own wallpaper: sets livewall's picture, saves the user's background in `config.ini` `[desktop]` the first time (one picture per monitor, position, colour, or a slideshow), and puts it back |
 | `preview.c/.h` | Offscreen rendering through the same sources: settings thumbnails, `-snapshot`, `-check` and the lock screen picture. Videos jump to the requested time first (or a third of the way into a shorter video), so a fade-in from black still gives a picture |
 | `engine.c/.h` | Message loop, tray menu, scheduling, pause logic, recovery |
 | `lock.c/.h` | Turning livewall's screen saver on and off in Windows, keeping the `.scr` copy up to date |
@@ -145,3 +147,13 @@ A separate, small C program (~80 KB) with the same ideas as the Windows engine. 
 - **Lock screen** (since 2026-11-22). livewall never checks a password. `-lock` runs `swaylock-plugin --command '<livewall> -lockbg'` when that locker is installed: swaylock-plugin locks the session with the Wayland lock protocol and runs `-lockbg` inside its own small Wayland server as the background. `-lockbg` is the normal engine with the `[lockscreen] wallpaper` (same key as Windows; empty = the desktop's), no pid file and no autostart, Wayland only, and it exits when the locker closes its server on unlock. Without swaylock-plugin, `-lock` runs `loginctl lock-session` (the desktop's own locker). `-lock-picture` renders a still of the lock wallpaper for lockers that take a picture.
 - When the Wayland connection closes (the desktop or the locker went away), `dispatch` returns false and the engine exits instead of polling a dead connection.
 - `make -C linux` needs the dev packages listed in `docs/LINUX.md`. The layer-shell protocol XML is kept in `linux/protocols/` (from the wlroots project, permissive license).
+
+## Windows' own wallpaper (since 2026-11-23)
+
+Windows draws its own wallpaper from sign-in until the engine's window is on the desktop (about 3 s after a power-on). livewall makes that the first frame of the live wallpaper, so nothing changes when the engine takes over: it starts on that same frame (shaders at time 0, videos and GIFs at their first frame).
+
+- `engine.c` `boot_sync()` runs once the wallpaper is first on the desktop, after a wallpaper or setting change, and after a display change. With *Start with Windows* on and an animated wallpaper, it compares `[desktop] boot_for` with what the picture should be made from (file, fit, brightness, desktop size) and checks that Windows still shows `[desktop] ours`. If either differs, a 3 s timer starts `-bootstill`, so quick changes make one picture. The rendering happens there, not in the engine.
+- `-bootstill` alternates `livewall_boot_a.png` and `_b.png` in `%APPDATA%\livewall` (so Windows' "Recent images" list gets at most two of them), with brightness applied on the CPU.
+- `deskwall_set()` (also used for still pictures by `still.c`) first saves what Windows shows, unless it is livewall's own last picture. A background the user picked while livewall ran becomes the saved one. livewall's own pictures (`livewall_boot_*`, `livewall_still_*`) are never saved as the user's.
+- Put back (`deskwall_restore()`): tray **Exit**, **Stop** in Settings (WM_CLOSE with wParam `ENGINE_STOP_BY_USER`), and turning *Start with Windows* off while an animated wallpaper is shown. Nothing is put back on `-quit` (updates, rebuilds) or at shutdown. If Windows no longer shows livewall's picture, the user changed it, and it is left alone. The same picture on every monitor is put back for all monitors at once, as Windows' Settings does.
+- Windows Spotlight can't be turned back on by any documented call, so a Spotlight desktop is never replaced by the sign-in picture.
