@@ -5,6 +5,7 @@
 #include "source.h"
 #include "preview.h"
 #include "deskwall.h"
+#include "web.h"
 #include <wincodec.h>
 
 static BOOL own_device;
@@ -110,6 +111,14 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     else
         fake_mouse(&f, w, h, at);
 
+    /* A web page has no frame of its own here (web.h): its package's preview
+       picture stands in for it. */
+    if (kind_of(id) == KIND_WEB) {
+        static WCHAR pic[MAX_PATH];
+        if (!web_preview_image(id, pic))
+            goto done;
+        id = pic;
+    }
     s = source_for(kind_of(id));
     if (kind_of(id) != KIND_UNKNOWN && s->open(id, &info)) {
         if (s->play)
@@ -202,7 +211,7 @@ BOOL preview_save_png(const WCHAR *path, UINT w, UINT h, const BYTE *bgra)
    Compiler errors go to the log as usual. Exit code 0 only if ok=1. */
 int check_run(const WCHAR *file, const WCHAR *out)
 {
-    static const char *kinds[] = {"shader", "shader", "video", "gif", "image", "unknown"};
+    static const char *kinds[] = {"shader", "shader", "video", "gif", "image", "web", "unknown"};
     const UINT w = 960, h = 540;
     static WCHAR txt[MAX_PATH + 8];
     static char line[200];
@@ -293,7 +302,7 @@ int bootstill_run(void)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     config_load(&cfg);
     k = kind_of(cfg.current);
-    if (!cfg.autostart || k == KIND_IMAGE || k == KIND_UNKNOWN || deskwall_spotlight())
+    if (!cfg.autostart || k == KIND_IMAGE || k == KIND_WEB || k == KIND_UNKNOWN || deskwall_spotlight())
         goto done;
     w = (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN);
     h = (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN);

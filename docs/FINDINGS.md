@@ -294,3 +294,23 @@ The helper now decodes with the source reader and converts with the graphics car
 - **`HKCU\Control Panel\Desktop\WallPaper` is not updated by `IDesktopWallpaper`.** It kept naming Home.png while Windows showed livewall's picture. Check with `IDesktopWallpaper::GetWallpaper`, not the registry.
 - **Spotlight** has no documented on/off call. The background type is in `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers` `BackgroundType` (0 picture here) and `...\DesktopSpotlight\Settings` `EnabledState` (0 here). That 3 means Spotlight comes from community write-ups, not Microsoft; not seen on this machine. Slideshows can be saved and restored with `GetSlideshow`/`SetSlideshow` (Microsoft Q&A reports it works; not run here).
 - **Packaged shells see a different log.** A shell inside a packaged app (for example a terminal hosted by a Store app) has its own copy of `%APPDATA%\livewall\livewall.log` once it has written there, so it saw a log that stopped the day before while the engine was logging normally. Read the real one through `\localhost\c$\Users\<name>\AppData\Roaming\livewall\livewall.log`.
+
+## Web page wallpapers through WebView2 (2026-11-23, same machine, 1920×1080, runtime 157.0.4341.60)
+
+- **No loader DLL needed.** Microsoft's `WebView2Loader.dll` only finds the runtime and calls one export of it. The installed runtime is named in `HKLM` or `HKCU` `Software\Microsoft\EdgeUpdate\ClientState\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`, value `EBWebView` (a folder; checked in both 32- and 64-bit registry views). The DLL is `<folder>\EBWebView\x64\EmbeddedBrowserWebView.dll`, and its export `CreateWebViewEnvironmentWithOptionsInternal(BOOL, int runtimeType = 0, PCWSTR userDataFolder, IUnknown *options, handler)` makes the environment. OpenWebView2Loader and the webview/webview library do the same. It is not documented by Microsoft, so a future runtime could change it; the helper then exits with "failed" and the engine shows a built-in.
+- `WebView2.h` from the NuGet package (1.0.4370.26) has C interfaces and `COBJMACROS`, so it works from plain C. It needs `<objbase.h>` first (for `interface`).
+- **Costs** (a simple full-screen canvas animation, 40 circles, 60 fps by the page's own `requestAnimationFrame`; in this run the page also changed its title every frame, which adds some CPU in the browser process):
+
+| State | Processes | Memory (private WS, all of them) | Graphics memory | CPU |
+|---|---|---|---|---|
+| Running | 7–8 (helper + browser) | 92–98 MB | 87–96 MB | ~38 % of one core |
+| Paused (hidden + `TrySuspend`), after a few seconds | 7 | 43–78 MB | 78 MB | ~1 % of one core |
+| The engine itself while a page shows | 1 | 1.4 MB | 0 (no device) | – |
+
+  For comparison, from the sections above: a shader ~2–3 MB and a 1080p video ~14 MB of memory while drawing. The browser draws at the page's own rate; the frame cap in Settings does not apply to web pages.
+- **Paused by the display.** A measuring run while the screen was off gave status 5 (`ST_DISPLAY_OFF`) for every wallpaper even with "pause when covered" off: the display state wins, as it should. Measure with the screen on.
+- Killing the helper ends its browser processes too (they are its children and exit when their parent's environment goes away); none were left after four kills in a row.
+
+## Version check (2026-11-23)
+
+- `GET https://api.github.com/repos/manndevani/LiveWallpaper/releases/latest` with `Accept: application/vnd.github+json` answers with the newest non-draft, non-prerelease release; GitHub requires a User-Agent (WinHTTP sends "livewall"). Without signing in, GitHub allows 60 requests an hour per IP address; livewall makes at most one a day. Only `tag_name` is read (`v0.4.0` here); a tag that isn't a plain `X.Y.Z` is ignored.

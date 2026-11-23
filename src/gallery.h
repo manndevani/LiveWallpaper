@@ -69,6 +69,11 @@ void gallery_local_path(const GalleryItem *it, WCHAR *out);
    (also when it already was). */
 BOOL gallery_install(const GalleryItem *it);
 
+/* GET https://host/path through the same WinHTTP (loaded on first use), for
+   the version check (update.h). headers: extra request headers or NULL.
+   *out: the body, mem_free it. Blocks. */
+BOOL net_get_https(const WCHAR *host, const WCHAR *path, const WCHAR *headers, BYTE **out, DWORD *len, DWORD max);
+
 #ifdef __cplusplus
 }
 #endif

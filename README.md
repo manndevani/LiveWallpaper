@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/manndevani/LiveWallpaper/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/manndevani/LiveWallpaper?label=download&style=for-the-badge"></a>
-  <img alt="Size" src="https://img.shields.io/badge/size-126%20KB-2a78d6?style=for-the-badge">
+  <img alt="Size" src="https://img.shields.io/badge/size-210%20KB-2a78d6?style=for-the-badge">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=for-the-badge">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-2a78d6?style=for-the-badge">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2a78d6?style=for-the-badge"></a>
@@ -21,7 +21,7 @@
 
 | The numbers | What they mean |
 |---|---|
-| 🪶 **148 KB** | The whole app is one small file. Nothing to install, nothing extra to download, no account. |
+| 🪶 **210 KB** | The whole app is one small file. Nothing to install, nothing extra to download, no account. |
 | 🧠 **~3 MB** | Memory while an animated wallpaper is playing. |
 | 💤 **0% GPU** | When a window covers the desktop, it stops completely and uses no graphics power. |
 | ⚡ **~0.1% CPU** | Barely touches your processor. The graphics card does the work. |
@@ -45,15 +45,37 @@ Five animated wallpapers come built in, and they repeat smoothly with no visible
   </tr>
   <tr>
     <td><img src="docs/images/glowgrid.jpg" alt="Glow Grid interactive wallpaper" width="400"><br><b>Glow Grid</b> (interactive)</td>
-    <td><b>Add your own</b><br>🎬 Video wallpapers: mp4, mov, mkv, webm, wmv, avi<br>🖼️ GIF and picture wallpapers: gif, png, jpg, webp…<br>✨ Shader wallpapers: write your own in HLSL (<a href="docs/CUSTOM_SHADERS.md">guide</a>)</td>
+    <td><b>Add your own</b><br>🎬 Video wallpapers: mp4, mov, mkv, webm, wmv, avi<br>🖼️ GIF and picture wallpapers: gif, png, jpg, webp…<br>✨ Shader wallpapers: write your own in HLSL (<a href="docs/CUSTOM_SHADERS.md">guide</a>)<br>🌐 Web page wallpapers: html (uses more memory, see below)</td>
   </tr>
 </table>
+
+### Wallpapers from Wallpaper Engine and Lively
+
+Already have wallpapers from **Wallpaper Engine** (Steam) or **Lively Wallpaper**? Drag the wallpaper's folder, or Lively's `.zip`, onto the Settings window. You can even drop Steam's whole Workshop folder (*Add wallpaper* has a shortcut to it) to bring in all of them at once. livewall takes the video, GIF, picture or web page inside and adds it to your library. Wallpaper Engine's *scene* and *application* wallpapers need that app's own engine, so livewall skips them and tells you so.
+
+### What each kind of wallpaper costs
+
+Measured on a 1920×1080 laptop screen with an NVIDIA graphics card, while the wallpaper is playing. The bottom of the Settings window shows the same two numbers for the wallpaper you are using, live.
+
+| Wallpaper | Memory (what Task Manager shows) | Graphics memory |
+|---|---|---|
+| 🖼️ Still picture | 0.5 MB | none (Windows shows it) |
+| ✨ Shader (all the built-in ones) | about 3 MB | about 45 MB |
+| 🎞️ Small GIF (320×180) | about 3 MB | about 45 MB |
+| 🎬 Video, 1080p | about 12 MB | about 45 + 70 MB |
+| 🎬 Video, 4K | about 25 MB | about 45 + 190 to 250 MB |
+| 🌐 Web page (a simple animated page) | **about 95 MB** | about 90 MB |
+| 💤 Paused, while a window covers the desktop | 0.3 to 1.2 MB (a web page: 45 to 80 MB) | the card does no work; a video's decoder is closed |
+
+A web page runs inside a browser (Microsoft Edge's built-in one), which is why it costs about 30 times more than livewall's own kinds. Busier pages cost more. livewall asks before you add one. Paused, a web page is hidden and suspended, and the browser gives back part of its memory.
 
 ## Settings
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. Drag your own files onto the window to add them. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color.
+Click a wallpaper to apply it. Drag your own files onto the window to add them. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color. The bottom of the window shows how much memory and graphics memory the wallpaper uses right now.
+
+When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 
 ## Community wallpapers
 
@@ -101,11 +123,11 @@ After a moment paused, it gives its memory back to Windows (0.3 MB). Still pictu
 
 **Laptop with two graphics chips?** It uses the one that drives your screen. Turn on *Use integrated GPU* to save even more power.
 
-**Is there sound?** No. Video wallpapers are always muted.
+**Is there sound?** No. Video and web page wallpapers are always muted.
 
-**Is it safe?** A wallpaper is only a picture, GIF, video or shader; livewall never runs a program that comes with one. It uses Windows' own decoders, which Windows Update keeps fixed. Videos are opened in a locked-down helper that can't read your files or use the internet. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
+**Is it safe?** livewall never runs a program that comes with a wallpaper, including ones from Wallpaper Engine or Lively. Pictures, GIFs, videos and shaders are only drawn. It uses Windows' own decoders, which Windows Update keeps fixed, and videos are opened in a locked-down helper that can't read your files or use the internet. A **web page** wallpaper is different: it runs its own code, inside Microsoft Edge's browser sandbox, and can go online, so livewall asks before adding one and stops it from leaving for other websites or downloading files. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
-**Does it send my data anywhere?** No. livewall only goes online when you open the **Community** tab, and then only to download the gallery list and the wallpapers you pick. It sends nothing about you.
+**Does it send my data anywhere?** No. livewall goes online for two things only: once a day it asks GitHub whether a new version is out (you can turn this off), and when you open the **Community** tab it downloads the gallery list and the wallpapers you pick. It sends nothing about you. A web page wallpaper you add yourself may go online on its own, like any web page.
 
 ## Coming next
 
@@ -179,7 +201,12 @@ schtasks /Delete /TN livewall /F
 
 livewall collects no data and sends no information about you or your PC anywhere.
 
-It connects to the internet only when you open the **Community** tab in the settings. Then it downloads the gallery list and preview pictures from `manndevani.github.io` (GitHub Pages), and the wallpapers you click. These are ordinary downloads: like any website, GitHub can see your IP address. The wallpaper itself never goes online.
+It connects to the internet in two cases only:
+
+- **Once a day, to check for a new version.** It asks GitHub (`api.github.com`) for the number of the latest livewall release, and nothing else. Turn this off with *Tell me about new versions* in Settings.
+- **When you open the Community tab.** It downloads the gallery list and preview pictures from `manndevani.github.io` (GitHub Pages), and the wallpapers you click.
+
+These are ordinary downloads: like any website, GitHub can see your IP address. Pictures, GIFs, videos and shaders never go online. A web page wallpaper that you add yourself can, like any web page.
 
 ## Code signing policy
 
@@ -191,5 +218,7 @@ Release builds are made by [GitHub Actions](.github/workflows/build.yml) from th
 ## License
 
 MIT: free for everyone to use, change and share. See [LICENSE](LICENSE).
+
+livewall includes Microsoft's `WebView2.h` header (for web page wallpapers) under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt).
 
 <sub>Keywords: live wallpaper for Windows 11, animated wallpaper for Windows 10, video wallpaper, GIF wallpaper, desktop customization, lightweight live wallpaper, free open-source wallpaper app, shader wallpaper, interactive wallpaper, live wallpaper for Linux, Wayland wallpaper, Hyprland and Sway animated wallpaper.</sub>

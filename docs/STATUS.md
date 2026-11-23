@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-22
+Last updated: 2026-11-23
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -78,6 +78,17 @@ Last updated: 2026-11-22
   - Loops without a hitch (30 fps through two loop points), pause / park / resume, broken file, 4:3 fit modes, `-snapshot` at several times: as before.
   - Falls back to the media engine by itself on a software device (`-DLW_FORCE_WARP=1`), logged once.
   - **Not yet checked:** a file whose size changes mid-stream, interlaced video, HDR (PQ/HLG) files, playback speed other than 1, and a long run (hours) for steady memory.
+- [x] Wallpapers made for Wallpaper Engine and Lively (2026-11-23, `import.c`, Settings only). A package folder, its `project.json` / `LivelyInfo.json`, or a Lively `.zip` (unpacked with Windows' own `tar.exe` to `%APPDATA%\livewall\imported\<name>`) is turned into its video, GIF, picture or web page file, which is added like any other file. Dropping Steam's whole Workshop folder (`steamapps\workshop\content\431960`, found from `HKCU\Software\Valve\Steam\SteamPath`) adds every usable item. Checked with generated packages through a test harness and a drop test build (`-DLW_TEST_DROP`, fake APPDATA): videos, GIFs, pictures, Lively zips, a nested file, a `..` escape (refused), scene and application packages (one message: "made for another app's own engine"), a missing file. The real config was not touched. **Not yet checked:** real packages from the Workshop or Lively's library (none on this PC).
+- [x] Memory counter in the Settings footer (2026-11-23, `memuse.c`): "memory X · graphics Y" for the engine and every helper it started (video decoder, web page browser), as Task Manager counts them (private working set; GPU dedicated + shared from the `GPU Process Memory` counters, `pdh.dll` loaded by Settings only). Graphics figure matched Windows' own counters (44 MB for a shader).
+- [x] Web page wallpapers (2026-11-23, `web.c`): `.html` files and Wallpaper Engine / Lively web packages, shown by a helper process (`livewall.exe -web`) with Microsoft Edge WebView2, loaded without Microsoft's loader DLL (FINDINGS.md). Settings asks once before adding one (memory, and that a page runs its own code and can go online). Checked with a generated page (canvas animation, script in a subfolder, `project.json` type web) through a test engine with its own APPDATA:
+  - the page draws behind the icons (PrintWindow of the helper's window), scripts in subfolders load through `https://wallpaper.livewall/`;
+  - covered → paused (status 7), Pause and Resume from the engine: the browser's CPU falls from ~3.8 s to ~0.1 s per 10 s; memory 98 → 78 MB a few seconds after pausing;
+  - brightness 100 → 30 → 100 % applied live without restarting the page (average picture level 36.8 → 10.9 → 36.9);
+  - the helper killed: started again 3 times, the 4th time within a minute shows Aurora with the error status; no browser processes are left behind;
+  - switching to a built-in ends the helper and its browser processes; switching back starts it; `-quit` ends everything;
+  - the engine itself stays at 1.4 MB while a page shows (no Direct3D device).
+  - **Not yet checked:** the "Add it anyway?" question and the WEB thumbnail on screen (the display was off); a PC without WebView2 (the skip message); Explorer restarting while a page shows; real Wallpaper Engine web wallpapers (their property and audio APIs are not provided, so pages that need them may look different); the screen saver (shows a built-in instead).
+- [x] New version notice (2026-11-23, `update.c`): 3 minutes after start and then every 6 hours, the engine starts `livewall.exe -update`, which asks `api.github.com` for the latest release at most once a day (`[update] checked`, day number) and stores it (`[update] latest`). If it is newer than this build and not yet told (`[update] told`), the engine shows one Windows notification from its tray icon; clicking it opens the releases page. Settings shows "Get version X" next to Open folder, and has the switch *Tell me about new versions* (`[update] check`). Checked: against the real GitHub release (0.4.0, nothing shown), and with a copy built as 0.3.9 (told once, logged, a second check stayed quiet). **Not yet checked:** the notification and the Settings link on screen (the display was off); clicking the notification.
 
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
@@ -143,7 +154,9 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 - One swap chain spans all monitors. On mixed-DPI or mixed-refresh setups that works, but it isn't per-monitor. Different wallpapers per monitor are not supported.
 - Video `Stretch` is applied by the video processor's destination rect. Some codecs may still letterbox.
 - Video is the most expensive type (~14 MB and ~140 ms/s GPU for a small 640×360 clip). Larger 4K files will cost more.
-- No audio, by design. No web/HTML wallpapers.
+- No audio, by design. Web page wallpapers are muted too.
+- Wallpaper Engine scene and application wallpapers can't be shown (they need that app's own engine); only its video, GIF, picture and web page wallpapers can.
+- A web page wallpaper costs much more than livewall's own kinds (about 100 MB of memory for a simple page, against about 3 MB), because it runs in a browser.
 - Windows Spotlight as the desktop background is never replaced by the sign-in picture (it can't be put back), so Spotlight users see Spotlight for the few seconds before livewall starts. Choosing a still picture does replace it, and Exit can't bring Spotlight back.
 - Settings for a still picture (fit and brightness) are applied by Windows. The cover/contain/stretch modes map to Fill/Fit/Stretch.
 - The tray menu has still not been clicked by hand (2026-11-22): a right-click sent from a script didn't show the menu, probably because Windows only lets the program the user last clicked bring a menu to the front.

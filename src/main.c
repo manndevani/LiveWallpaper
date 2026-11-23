@@ -10,6 +10,8 @@
  *   livewall.exe -check <file> <out.png>   the gallery's safety check (preview.c)
  *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
+ *   livewall.exe -web <b> <file> the web page helper, started by livewall itself (web.c)
+ *   livewall.exe -update [open]  look for a new version (started by the engine), or open its page
  *   livewall.scr /s, /p <hwnd>, /c   the screen saver (see saver.c)
  *
  * Plain C, no C runtime: see util.c. */
@@ -21,6 +23,8 @@
 #include "autostart.h"
 #include "lock.h"
 #include "decoder.h"
+#include "web.h"
+#include "update.h"
 
 /* Copies the next (optionally quoted) argument into out; returns the rest. */
 static const WCHAR *next_arg(const WCHAR *s, WCHAR *out, int cap)
@@ -98,6 +102,10 @@ void __stdcall entry(void)
 
     if (is_flag(arg, DECODE_FLAG)) {
         code = decoder_run(rest); /* first: the sandboxed helper does nothing else */
+    } else if (is_flag(arg, WEB_FLAG)) {
+        code = web_run(rest);
+    } else if (is_flag(arg, UPDATE_FLAG)) {
+        code = update_run(rest);
     } else if (is_flag(arg, L"quit")) {
         engine_stop(FALSE);
     } else if (is_flag(arg, L"settings")) {

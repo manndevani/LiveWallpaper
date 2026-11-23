@@ -70,6 +70,19 @@ The page loads nothing from other sites (a strict Content-Security-Policy), show
 
 Releases are built from the public source code by GitHub Actions. The exe is not signed yet, so Windows SmartScreen warns about it; signing is planned once the project qualifies for a free certificate.
 
+### Web page wallpapers (2026-11-23)
+
+**The risk.** A web page wallpaper (an `.html` file, often from Wallpaper Engine or Lively) is not just a picture: it runs its own JavaScript code all the time it is on screen, and it can go online. A harmful page could use the graphics card or the processor heavily, or send things it can see to a website.
+
+**What livewall does.**
+- It asks before adding a web page, and says that the page runs its own code and can go online.
+- The page runs in Microsoft Edge's browser engine (WebView2), in its own helper process. The browser keeps the page in the same sandbox as a website: it can't read your files or start programs. The browser engine is updated by Microsoft, not by livewall.
+- The page sees only its own folder (served as `https://wallpaper.livewall/`), not the rest of your PC.
+- It can't take itself to another website, open pop-up windows or download files: livewall stops all three (checked with test pages; nothing reached the Downloads folder). Right-click menus, dev tools and sound are off.
+- When the desktop is covered, the page is hidden and suspended, so it stops running.
+
+**Still open.** A page can still load things from the internet (weather, pictures, or send what it knows to a website) and, while it is on screen, use as much processor as it likes. Fix: an option that blocks a page's internet access.
+
 ## 2. Memory and battery
 
 livewall should cost almost nothing while you work.
@@ -92,7 +105,8 @@ livewall should cost almost nothing while you work.
 
 | What | Now |
 |---|---|
-| Add a file | "Add wallpaper" in Settings, or **drag files onto the Settings window** (new, 2026-11-22). Folders and other file types are skipped. |
+| Add a file | "Add wallpaper" in Settings, or **drag files onto the Settings window** (new, 2026-11-22). Other file types are skipped. |
+| Wallpapers from Wallpaper Engine or Lively (2026-11-23) | Add or drop the package folder, its `.zip` (Lively), or Steam's whole Workshop folder. livewall takes only the video, GIF, picture or web page inside and never runs a program from a package. Files named in a package must be inside its folder. |
 | Get one from the gallery | Community tab, one click to install, most liked first. |
 | A shader with a mistake | Settings says what is wrong and on which line, e.g. "line 12: undeclared identifier 'tme'". |
 | Write a shader | [CUSTOM_SHADERS.md](CUSTOM_SHADERS.md): one `mainImage` function, same inputs as Shadertoy. |

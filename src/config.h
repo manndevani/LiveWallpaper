@@ -10,7 +10,8 @@ extern "C" {
 
 #define LIB_MAX 64
 
-typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_UNKNOWN } Kind;
+/* KIND_WEB pages are shown by a helper process (web.h), never by a Source. */
+typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_UNKNOWN } Kind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 
 typedef struct {
@@ -33,6 +34,7 @@ typedef struct {
     WCHAR lock[MAX_PATH];    /* lock screen wallpaper; empty = same as the desktop */
     BOOL lock_picture;       /* also set the Windows lock screen picture to match */
     BOOL lock_hotkey;        /* Ctrl+Alt+L starts the screen saver (and so the lock) */
+    BOOL update_check;       /* look for a new version of livewall once a day (update.h) */
     WCHAR grace_before[16];  /* Windows' grace period before livewall set it to 0, put back on
                                 Exit. "" = livewall didn't change it, "-" = it was not set */
     UINT lib_count;

@@ -1,0 +1,565 @@
+/* web.c - see web.h. The helper process for web page wallpapers.
+ *
+ * WebView2 without WebView2Loader.dll: like the open-source loaders
+ * (OpenWebView2Loader, webview/webview), we find the installed Evergreen
+ * runtime in the registry and call CreateWebViewEnvironmentWithOptionsInternal
+ * in its EmbeddedBrowserWebView.dll, which is what WebView2Loader.dll does.
+ * See docs/FINDINGS.md.
+ *
+ * Our window is a child of Explorer's desktop window, behind the icons, just
+ * like the engine's own (desktop.h). WebView2 itself is parented to our
+ * window, in this process. The page's folder is served as
+ * https://wallpaper.livewall/ so pages that load their own files work, while
+ * it can't read anything outside that folder. Sound is off; new windows and
+ * pop-ups are refused. */
+#include "common.h"
+#include "desktop.h"
+#include "web.h"
+#include <objbase.h> /* "interface", which WebView2.h uses */
+#include "../third_party/webview2/WebView2.h"
+
+#define HOST L"wallpaper.livewall"
+
+static const IID kEnvDone = {0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
+static const IID kCtlDone = {0x6c4819f3, 0xc9b7, 0x4260, {0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c}};
+static const IID kCtl2 = {0xc979903e, 0xd4ca, 0x4228, {0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}};
+static const IID kWv3 = {0xa0d6df20, 0x3b92, 0x416d, {0xaa, 0x0c, 0x43, 0x7a, 0x9c, 0x72, 0x78, 0x57}};
+static const IID kWv8 = {0xe9632730, 0x6e1e, 0x43ab, {0xb7, 0xb8, 0x7b, 0x2c, 0x9e, 0x62, 0xe0, 0x94}};
+static const IID kWv19 = {0x6921f954, 0x79b0, 0x437f, {0xa9, 0x97, 0xc8, 0x58, 0x11, 0x89, 0x7c, 0x68}};
+static const IID kSuspendDone = {0x00f206a7, 0x9d17, 0x4605, {0x91, 0xf6, 0x4e, 0x8e, 0x4d, 0xe1, 0x92, 0xe3}};
+static const IID kNavDone = {0xd33a35bf, 0x1c49, 0x4f98, {0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c}};
+static const IID kNewWindow = {0xd4c185fe, 0xc81c, 0x4989, {0x97, 0xaf, 0x2d, 0x3f, 0xa7, 0xab, 0x56, 0x51}};
+static const IID kNavStart = {0x9adbe429, 0xf36d, 0x432b, {0x9d, 0xdc, 0xf8, 0x88, 0x1f, 0xbd, 0x76, 0xe3}};
+static const IID kWv4 = {0x20d02d59, 0x6df2, 0x42dc, {0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02}};
+static const IID kDownload = {0xefedc989, 0xc396, 0x41ca, {0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24}};
+static const IID kProcFailed ={0x79e0aea4, 0x990b, 0x42d9, {0x9a, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1}};
+static const IID kUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+
+typedef HRESULT(STDMETHODCALLTYPE *CreateEnvFn)(BOOL, int, PCWSTR, IUnknown *,
+                                                 ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *);
+
+static struct {
+    HWND wnd, host, icons, msg;
+    HMODULE dll;
+    ICoreWebView2Environment *env;
+    ICoreWebView2Controller *ctl;
+    ICoreWebView2 *wv;
+    WCHAR file[MAX_PATH], dir[MAX_PATH];
+    UINT bright, wm_pause, wm_bright;
+    BOOL paused, loaded;
+    int exit_code;
+} w;
+
+/* ---- finding the runtime ------------------------------------------------ */
+
+static BOOL file_exists(const WCHAR *p)
+{
+    DWORD a = GetFileAttributesW(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* <runtime folder>\EBWebView\x64\EmbeddedBrowserWebView.dll. The runtime's
+   updater records the folder as "EBWebView" under ClientState, per machine
+   or per user. */
+static BOOL runtime_dll(WCHAR *out)
+{
+    static const WCHAR key[] = L"Software\\Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    static const HKEY roots[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+    UINT i;
+    for (i = 0; i < 4; i++) { /* machine, user; each in the 32-bit and 64-bit view */
+        DWORD size = MAX_PATH * sizeof(WCHAR);
+        DWORD flags = RRF_RT_REG_SZ | (i & 1 ? RRF_SUBKEY_WOW6464KEY : RRF_SUBKEY_WOW6432KEY);
+        if (RegGetValueW(roots[i / 2], key, L"EBWebView", flags, NULL, out, &size) != ERROR_SUCCESS || !out[0])
+            continue;
+        str_cat(out, L"\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", MAX_PATH);
+        if (file_exists(out))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+BOOL web_runtime_present(void)
+{
+    WCHAR p[MAX_PATH];
+    return runtime_dll(p);
+}
+
+BOOL web_preview_image(const WCHAR *html, WCHAR *out)
+{
+    static const WCHAR *names[] = {L"preview.jpg", L"preview.png", L"preview.gif", L"thumbnail.jpg",
+                                   L"thumbnail.png"};
+    UINT i;
+    int n;
+    str_copy(out, html, MAX_PATH);
+    n = (int)(path_file(out) - out);
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        out[n] = 0;
+        str_cat(out, names[i], MAX_PATH);
+        if (file_exists(out))
+            return TRUE;
+    }
+    out[0] = 0;
+    return FALSE;
+}
+
+/* ---- COM objects for WebView2's callbacks --------------------------------
+   Each is a static object: a vtable pointer and nothing else. They live as
+   long as the process, so AddRef and Release do nothing. */
+
+#define HANDLER(name, iface, iid, ...)                                                                            \
+    static HRESULT STDMETHODCALLTYPE name##_qi(iface *self, REFIID riid, void **out)                              \
+    {                                                                                                             \
+        if (IsEqualIID(riid, &kUnknown) || IsEqualIID(riid, &iid)) {                                              \
+            *out = self;                                                                                          \
+            return S_OK;                                                                                          \
+        }                                                                                                         \
+        *out = NULL;                                                                                              \
+        return E_NOINTERFACE;                                                                                     \
+    }                                                                                                             \
+    static ULONG STDMETHODCALLTYPE name##_ref(iface *self)                                                        \
+    {                                                                                                             \
+        (void)self;                                                                                               \
+        return 1;                                                                                                 \
+    }                                                                                                             \
+    static HRESULT STDMETHODCALLTYPE name##_invoke(iface *self, __VA_ARGS__);                                     \
+    static iface##Vtbl name##_vtbl = {name##_qi, name##_ref, name##_ref, name##_invoke};                         \
+    static iface name = {&name##_vtbl};
+
+static void configure(void);
+static void quit(int code)
+{
+    w.exit_code = code;
+    PostQuitMessage(code);
+}
+
+HANDLER(on_env, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, kEnvDone, HRESULT hr,
+        ICoreWebView2Environment *env)
+HANDLER(on_ctl, ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, kCtlDone, HRESULT hr,
+        ICoreWebView2Controller *ctl)
+HANDLER(on_nav, ICoreWebView2NavigationCompletedEventHandler, kNavDone, ICoreWebView2 *sender,
+        ICoreWebView2NavigationCompletedEventArgs *args)
+HANDLER(on_popup, ICoreWebView2NewWindowRequestedEventHandler, kNewWindow, ICoreWebView2 *sender,
+        ICoreWebView2NewWindowRequestedEventArgs *args)
+HANDLER(on_go, ICoreWebView2NavigationStartingEventHandler, kNavStart, ICoreWebView2 *sender,
+        ICoreWebView2NavigationStartingEventArgs *args)
+HANDLER(on_download, ICoreWebView2DownloadStartingEventHandler, kDownload, ICoreWebView2 *sender,
+        ICoreWebView2DownloadStartingEventArgs *args)
+HANDLER(on_crash, ICoreWebView2ProcessFailedEventHandler, kProcFailed, ICoreWebView2 *sender,
+        ICoreWebView2ProcessFailedEventArgs *args)
+HANDLER(on_suspend, ICoreWebView2TrySuspendCompletedHandler, kSuspendDone, HRESULT hr, BOOL ok)
+
+static HRESULT STDMETHODCALLTYPE on_env_invoke(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *self,
+                                               HRESULT hr, ICoreWebView2Environment *env)
+{
+    (void)self;
+    if (FAILED(hr) || !env) {
+        log_line(L"web: WebView2 did not start (0x%08X)", (UINT)hr);
+        quit(WEB_EXIT_FAILED);
+        return S_OK;
+    }
+    w.env = env;
+    ICoreWebView2Environment_AddRef(env);
+    hr = ICoreWebView2Environment_CreateCoreWebView2Controller(env, w.wnd, &on_ctl);
+    if (FAILED(hr)) {
+        log_line(L"web: no WebView2 view (0x%08X)", (UINT)hr);
+        quit(WEB_EXIT_FAILED);
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_ctl_invoke(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *self,
+                                               HRESULT hr, ICoreWebView2Controller *ctl)
+{
+    (void)self;
+    if (FAILED(hr) || !ctl) {
+        log_line(L"web: no WebView2 view (0x%08X)", (UINT)hr);
+        quit(WEB_EXIT_FAILED);
+        return S_OK;
+    }
+    w.ctl = ctl;
+    ICoreWebView2Controller_AddRef(ctl);
+    configure();
+    return S_OK;
+}
+
+/* Brightness below 100%: a black layer over the page, which clicks pass
+   through. Added again after every page load. */
+static void apply_brightness(void)
+{
+    static WCHAR js[512];
+    UINT dim = w.bright >= 100 ? 0 : 100 - w.bright;
+    if (!w.wv || !w.loaded)
+        return;
+    wsprintfW(js,
+              L"(function(){var d=document.getElementById('__livewall_dim');"
+              L"if(!d){d=document.createElement('div');d.id='__livewall_dim';"
+              L"d.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;background:#000;pointer-events:none;"
+              L"z-index:2147483647';(document.body||document.documentElement).appendChild(d);}"
+              L"d.style.opacity='%u.%02u';})();",
+              dim / 100, dim % 100);
+    ICoreWebView2_ExecuteScript(w.wv, js, NULL);
+}
+
+static HRESULT STDMETHODCALLTYPE on_nav_invoke(ICoreWebView2NavigationCompletedEventHandler *self,
+                                               ICoreWebView2 *sender, ICoreWebView2NavigationCompletedEventArgs *args)
+{
+    BOOL ok = FALSE;
+    (void)self;
+    (void)sender;
+    ICoreWebView2NavigationCompletedEventArgs_get_IsSuccess(args, &ok);
+    if (!ok) {
+        COREWEBVIEW2_WEB_ERROR_STATUS why = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+        ICoreWebView2NavigationCompletedEventArgs_get_WebErrorStatus(args, &why);
+        if (why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
+            return S_OK; /* on_go stopped it; the page is still there */
+        log_line(L"web: %s did not load", w.file);
+    }
+    w.loaded = TRUE;
+    apply_brightness();
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_popup_invoke(ICoreWebView2NewWindowRequestedEventHandler *self,
+                                                 ICoreWebView2 *sender, ICoreWebView2NewWindowRequestedEventArgs *args)
+{
+    (void)self;
+    (void)sender;
+    ICoreWebView2NewWindowRequestedEventArgs_put_Handled(args, TRUE); /* no pop-up windows */
+    return S_OK;
+}
+
+/* The wallpaper stays its own page: it may not take itself to a website. */
+static HRESULT STDMETHODCALLTYPE on_go_invoke(ICoreWebView2NavigationStartingEventHandler *self,
+                                              ICoreWebView2 *sender, ICoreWebView2NavigationStartingEventArgs *args)
+{
+    LPWSTR uri = NULL;
+    (void)self;
+    (void)sender;
+    if (FAILED(ICoreWebView2NavigationStartingEventArgs_get_Uri(args, &uri)) || !uri ||
+        !str_starts(uri, L"https://" HOST L"/")) {
+        ICoreWebView2NavigationStartingEventArgs_put_Cancel(args, TRUE);
+        static BOOL said;
+        if (!said++)
+            log_line(L"web: the page tried to leave for another address; stopped");
+    }
+    CoTaskMemFree(uri);
+    return S_OK;
+}
+
+/* Nor save files on the PC. */
+static HRESULT STDMETHODCALLTYPE on_download_invoke(ICoreWebView2DownloadStartingEventHandler *self,
+                                                    ICoreWebView2 *sender, ICoreWebView2DownloadStartingEventArgs *args)
+{
+    (void)self;
+    (void)sender;
+    ICoreWebView2DownloadStartingEventArgs_put_Cancel(args, TRUE);
+    ICoreWebView2DownloadStartingEventArgs_put_Handled(args, TRUE);
+    static BOOL said;
+    if (!said++)
+        log_line(L"web: the page tried to download a file; stopped");
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_crash_invoke(ICoreWebView2ProcessFailedEventHandler *self, ICoreWebView2 *sender,
+                                                 ICoreWebView2ProcessFailedEventArgs *args)
+{
+    COREWEBVIEW2_PROCESS_FAILED_KIND kind = 0;
+    (void)self;
+    (void)sender;
+    ICoreWebView2ProcessFailedEventArgs_get_ProcessFailedKind(args, &kind);
+    log_line(L"web: a WebView2 process stopped (kind %d)", (int)kind);
+    if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED ||
+        kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED ||
+        kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE)
+        quit(WEB_EXIT_FAILED); /* the engine starts us again */
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_suspend_invoke(ICoreWebView2TrySuspendCompletedHandler *self, HRESULT hr, BOOL ok)
+{
+    (void)self;
+    (void)hr;
+    (void)ok;
+    return S_OK;
+}
+
+/* ---- the view ----------------------------------------------------------- */
+
+/* "my page.html" -> "my%20page.html"; '\' -> '/'. */
+static void url_path(const WCHAR *in, WCHAR *out, int cap)
+{
+    static const WCHAR hex[] = L"0123456789ABCDEF";
+    int n = 0;
+    char u[4];
+    for (; *in && n < cap - 10; in++) {
+        WCHAR c = *in;
+        int k, len;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~' || c == '/') {
+            out[n++] = c;
+            continue;
+        }
+        if (c == '\\') {
+            out[n++] = '/';
+            continue;
+        }
+        len = WideCharToMultiByte(CP_UTF8, 0, &c, 1, u, 4, NULL, NULL);
+        for (k = 0; k < len; k++) {
+            out[n++] = '%';
+            out[n++] = hex[(BYTE)u[k] >> 4];
+            out[n++] = hex[(BYTE)u[k] & 15];
+        }
+    }
+    out[n] = 0;
+}
+
+static void fit_view(void)
+{
+    RECT rc;
+    if (!w.ctl)
+        return;
+    GetClientRect(w.wnd, &rc);
+    ICoreWebView2Controller_put_Bounds(w.ctl, rc);
+}
+
+static void configure(void)
+{
+    static WCHAR url[MAX_PATH * 3 + 32], rel[MAX_PATH * 3];
+    ICoreWebView2Controller2 *c2 = NULL;
+    ICoreWebView2Settings *st = NULL;
+    ICoreWebView2_3 *wv3 = NULL;
+    ICoreWebView2_4 *wv4 = NULL;
+    ICoreWebView2_8 *wv8 = NULL;
+    EventRegistrationToken tok;
+
+    if (SUCCEEDED(ICoreWebView2Controller_QueryInterface(w.ctl, &kCtl2, (void **)&c2))) {
+        COREWEBVIEW2_COLOR black = {255, 0, 0, 0}; /* no white flash while the page loads */
+        ICoreWebView2Controller2_put_DefaultBackgroundColor(c2, black);
+        RELEASE(c2);
+    }
+    fit_view();
+    if (FAILED(ICoreWebView2Controller_get_CoreWebView2(w.ctl, &w.wv)) || !w.wv) {
+        quit(WEB_EXIT_FAILED);
+        return;
+    }
+    if (SUCCEEDED(ICoreWebView2_get_Settings(w.wv, &st))) {
+        ICoreWebView2Settings_put_AreDefaultContextMenusEnabled(st, FALSE);
+        ICoreWebView2Settings_put_AreDevToolsEnabled(st, FALSE);
+        ICoreWebView2Settings_put_IsStatusBarEnabled(st, FALSE);
+        ICoreWebView2Settings_put_IsZoomControlEnabled(st, FALSE);
+        RELEASE(st);
+    }
+    if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv8, (void **)&wv8))) {
+        ICoreWebView2_8_put_IsMuted(wv8, TRUE); /* a wallpaper should never make a sound */
+        RELEASE(wv8);
+    }
+    ICoreWebView2_add_NavigationCompleted(w.wv, &on_nav, &tok);
+    ICoreWebView2_add_NewWindowRequested(w.wv, &on_popup, &tok);
+    ICoreWebView2_add_NavigationStarting(w.wv, &on_go, &tok);
+    ICoreWebView2_add_ProcessFailed(w.wv, &on_crash, &tok);
+    if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv4, (void **)&wv4))) {
+        ICoreWebView2_4_add_DownloadStarting(wv4, &on_download, &tok);
+        RELEASE(wv4);
+    }
+
+    if (FAILED(ICoreWebView2_QueryInterface(w.wv, &kWv3, (void **)&wv3)) ||
+        FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(wv3, HOST, w.dir,
+                                                                 COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS))) {
+        log_line(L"web: this WebView2 is too old to show local pages");
+        RELEASE(wv3);
+        quit(WEB_EXIT_FAILED);
+        return;
+    }
+    RELEASE(wv3);
+    url_path(path_file(w.file), rel, MAX_PATH * 3);
+    wsprintfW(url, L"https://" HOST L"/%s", rel);
+    ICoreWebView2_Navigate(w.wv, url);
+}
+
+/* Pausing: the view is hidden (which stops drawing and timers) and its
+   page process suspended; it uses less memory while suspended. */
+static void set_paused(BOOL paused)
+{
+    ICoreWebView2_3 *wv3 = NULL;
+    ICoreWebView2_19 *wv19 = NULL;
+    if (paused == w.paused || !w.ctl || !w.wv)
+        return;
+    w.paused = paused;
+    if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv19, (void **)&wv19))) {
+        ICoreWebView2_19_put_MemoryUsageTargetLevel(wv19, paused ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                                                                 : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+        RELEASE(wv19);
+    }
+    ICoreWebView2_QueryInterface(w.wv, &kWv3, (void **)&wv3);
+    if (paused) {
+        ICoreWebView2Controller_put_IsVisible(w.ctl, FALSE);
+        if (wv3)
+            ICoreWebView2_3_TrySuspend(wv3, &on_suspend);
+    } else {
+        if (wv3)
+            ICoreWebView2_3_Resume(wv3);
+        ICoreWebView2Controller_put_IsVisible(w.ctl, TRUE);
+    }
+    RELEASE(wv3);
+}
+
+/* ---- the window --------------------------------------------------------- */
+
+static BOOL attach(void)
+{
+    RECT rc;
+    w.host = desktop_host(&w.icons);
+    if (!w.host)
+        return FALSE;
+    GetClientRect(w.host, &rc);
+    w.wnd = CreateWindowExW(WS_EX_NOACTIVATE, WEB_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, rc.right,
+                            rc.bottom, w.host, NULL, GetModuleHandleW(NULL), NULL);
+    if (!w.wnd)
+        return FALSE;
+    if (w.icons)
+        SetWindowPos(w.wnd, w.icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    return TRUE;
+}
+
+/* Once a second: Explorer restarted, the desktop changed size, or something
+   moved above the icons. */
+static void check(void)
+{
+    RECT rc, mine;
+    if (!IsWindow(w.host)) {
+        quit(WEB_EXIT_FAILED); /* the engine starts us again on the new desktop */
+        return;
+    }
+    GetClientRect(w.host, &rc);
+    GetClientRect(w.wnd, &mine);
+    if (rc.right != mine.right || rc.bottom != mine.bottom)
+        SetWindowPos(w.wnd, NULL, 0, 0, rc.right, rc.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (w.icons && GetWindow(w.icons, GW_HWNDNEXT) != w.wnd)
+        SetWindowPos(w.wnd, w.icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m && m == w.wm_pause) {
+        set_paused(wp != 0);
+        return 0;
+    }
+    if (m && m == w.wm_bright) {
+        w.bright = (UINT)wp;
+        apply_brightness();
+        return 0;
+    }
+    switch (m) {
+    case WM_SIZE:
+        fit_view();
+        return 0;
+    case WM_TIMER:
+        check();
+        return 0;
+    case WM_NCHITTEST:
+        return HTTRANSPARENT;
+    case WM_CLOSE:
+        quit(WEB_EXIT_OK);
+        return 0;
+    case WM_DESTROY:
+        if (h == w.wnd) {
+            w.wnd = NULL;
+            quit(w.exit_code);
+        }
+        return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+/* ---- entry ------------------------------------------------------------- */
+
+int web_run(const WCHAR *args)
+{
+    static WCHAR dll[MAX_PATH], data[MAX_PATH];
+    WNDCLASSW wc;
+    CreateEnvFn create;
+    MSG msg;
+    DWORD n;
+    int i;
+
+    /* args: <brightness> <file> (the file may contain spaces) */
+    while (*args == ' ')
+        args++;
+    for (w.bright = 0; *args >= '0' && *args <= '9'; args++)
+        w.bright = w.bright * 10 + (*args - '0');
+    if (!w.bright || w.bright > 100)
+        w.bright = 100;
+    while (*args == ' ' || *args == '"')
+        args++;
+    str_copy(w.file, args, MAX_PATH);
+    for (i = str_len(w.file); i > 0 && (w.file[i - 1] == '"' || w.file[i - 1] == ' '); i--)
+        w.file[i - 1] = 0;
+    str_copy(w.dir, w.file, MAX_PATH);
+    w.dir[path_file(w.dir) - w.dir] = 0;
+    if (!file_exists(w.file)) {
+        log_line(L"web: %s can't be found", w.file);
+        return WEB_EXIT_FAILED;
+    }
+    if (!runtime_dll(dll)) {
+        log_line(L"web: Microsoft Edge WebView2 Runtime is not installed");
+        return WEB_EXIT_NO_RUNTIME;
+    }
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    w.wm_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
+    w.wm_bright = RegisterWindowMessageW(MSG_WEB_BRIGHT);
+    memset(&wc, 0, sizeof wc);
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpfnWndProc = web_proc;
+    wc.lpszClassName = WEB_CLASS;
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    RegisterClassW(&wc);
+    wc.hbrBackground = NULL;
+    wc.lpszClassName = WEB_MSG_CLASS;
+    RegisterClassW(&wc);
+    for (i = 0; i < 50 && !attach(); i++) /* the desktop may not be ready yet at sign-in */
+        Sleep(200);
+    if (!w.wnd) {
+        log_line(L"web: the desktop window was not found");
+        CoUninitialize();
+        return WEB_EXIT_FAILED;
+    }
+    SetTimer(w.wnd, 1, 1000, NULL);
+    w.msg = CreateWindowExW(0, WEB_MSG_CLASS, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+
+    /* WebView2's own files (cache, cookies) go in %LOCALAPPDATA%\livewall\web. */
+    n = GetEnvironmentVariableW(L"LOCALAPPDATA", data, MAX_PATH);
+    if (!n || n >= MAX_PATH - 32)
+        app_dir(data);
+    else {
+        str_cat(data, L"\\livewall", MAX_PATH);
+        CreateDirectoryW(data, NULL);
+    }
+    str_cat(data, L"\\web", MAX_PATH);
+
+    /* Its own folder first, for the runtime's other DLLs. */
+    w.dll = LoadLibraryExW(dll, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    create = w.dll ? (CreateEnvFn)(void *)GetProcAddress(w.dll, "CreateWebViewEnvironmentWithOptionsInternal") : NULL;
+    if (!create || FAILED(create(TRUE, 0, data, NULL, &on_env))) {
+        log_line(L"web: WebView2 could not be started from %s", dll);
+        w.exit_code = WEB_EXIT_FAILED;
+    } else {
+        log_line(L"web: showing %s", w.file);
+        while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    if (w.ctl)
+        ICoreWebView2Controller_Close(w.ctl);
+    RELEASE(w.wv);
+    RELEASE(w.ctl);
+    RELEASE(w.env);
+    if (w.msg)
+        DestroyWindow(w.msg);
+    if (w.wnd)
+        DestroyWindow(w.wnd);
+    CoUninitialize();
+    return w.exit_code;
+}

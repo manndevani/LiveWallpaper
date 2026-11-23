@@ -185,11 +185,12 @@ static BOOL file_matches(const WCHAR *path, const char *hex)
 
 /* ---- HTTPS ------------------------------------------------------------- */
 
-/* GET https://GALLERY_HOST/GALLERY_ROOT<rel>. On success *out holds the body
-   (mem_free it) and *len its size. Fails over max bytes. */
-static BOOL http_get(const WCHAR *rel, BYTE **out, DWORD *len, DWORD max)
+/* GET from host:port (flags: WINHTTP_FLAG_SECURE for HTTPS). On success
+   *out holds the body (mem_free it) and *len its size. Fails over max bytes
+   and on any answer but 200. headers: extra request headers, or NULL. */
+static BOOL get_from(const WCHAR *host, INTERNET_PORT port, DWORD flags, const WCHAR *path, const WCHAR *headers,
+                     BYTE **out, DWORD *len, DWORD max)
 {
-    WCHAR path[300];
     HINTERNET c = NULL, r = NULL;
     DWORD status = 0, size = sizeof status, cap = 64 * 1024, n = 0, got = 0;
     BYTE *buf = NULL;
@@ -197,14 +198,14 @@ static BOOL http_get(const WCHAR *rel, BYTE **out, DWORD *len, DWORD max)
 
     *out = NULL;
     *len = 0;
-    if (!load_api() || str_len(rel) > 200)
+    if (!load_api())
         return FALSE;
-    str_copy(path, GALLERY_ROOT, 300);
-    str_cat(path, rel, 300);
-    c = api.connect(api.session, GALLERY_HOST, GALLERY_PORT, 0);
+    c = api.connect(api.session, host, port, 0);
     if (c)
-        r = api.request(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, GALLERY_SECURE);
-    if (r && api.send(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        r = api.request(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (r &&
+        api.send(r, headers ? headers : WINHTTP_NO_ADDITIONAL_HEADERS, headers ? (DWORD)-1L : 0,
+                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         api.receive(r, NULL) &&
         api.query(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status,
                   &size, WINHTTP_NO_HEADER_INDEX) &&
@@ -248,6 +249,24 @@ static BOOL http_get(const WCHAR *rel, BYTE **out, DWORD *len, DWORD max)
     *out = buf;
     *len = n;
     return TRUE;
+}
+
+/* GET https://GALLERY_HOST/GALLERY_ROOT<rel>. */
+static BOOL http_get(const WCHAR *rel, BYTE **out, DWORD *len, DWORD max)
+{
+    WCHAR path[300];
+    *out = NULL;
+    *len = 0;
+    if (str_len(rel) > 200)
+        return FALSE;
+    str_copy(path, GALLERY_ROOT, 300);
+    str_cat(path, rel, 300);
+    return get_from(GALLERY_HOST, GALLERY_PORT, GALLERY_SECURE, path, NULL, out, len, max);
+}
+
+BOOL net_get_https(const WCHAR *host, const WCHAR *path, const WCHAR *headers, BYTE **out, DWORD *len, DWORD max)
+{
+    return get_from(host, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_FLAG_SECURE, path, headers, out, len, max);
 }
 
 /* Downloads rel, checks it against hex, and saves it to path (through a

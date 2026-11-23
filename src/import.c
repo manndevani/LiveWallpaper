@@ -2,15 +2,16 @@
  *
  * Wallpaper Engine: <folder>\project.json, e.g.
  *     { "type": "video", "file": "clip.mp4", "title": "...", "general": {...} }
- *   Types are "video", "scene", "web" and "application" (any case). Only
- *   video has a file livewall can play; the others need Wallpaper Engine's
- *   own renderer or a web browser.
+ *   Types are "video", "scene", "web" and "application" (any case). Video
+ *   and web are taken (web pages are shown by the web helper, web.h); a
+ *   scene needs Wallpaper Engine's own renderer, and programs aren't run.
  * Lively: <folder or .zip>\LivelyInfo.json, e.g.
  *     { "Title": "...", "Type": 7, "FileName": "clip.mp4", "IsAbsolutePath": false }
  *   Type is Lively's WallpaperType: 0 app, 1 web, 2 webaudio, 3 url,
  *   4 bizhawk, 5 unity, 6 godot, 7 video, 8 gif, 9 unityaudio,
  *   10 videostream, 11 picture. A .zip is read with Windows' own tar.exe,
- *   which takes out only LivelyInfo.json and then the one file it names. */
+ *   which takes out LivelyInfo.json and then the one file it names (all
+ *   of it for a web page, which needs the files beside it). */
 #include "common.h"
 #include "config.h"
 #include "import.h"
@@ -263,12 +264,10 @@ static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *w
     j_get(text, len, "file", file, MAX_PATH);
     mem_free(text);
 
-    if (!ieq_ascii(type, "video")) {
+    if (!ieq_ascii(type, "video") && !ieq_ascii(type, "web")) {
         r = IMPORT_UNSUPPORTED;
         if (ieq_ascii(type, "scene"))
             say(why, max, L"it is a Wallpaper Engine scene, which only Wallpaper Engine can draw");
-        else if (ieq_ascii(type, "web"))
-            say(why, max, L"it is a Wallpaper Engine web page, which needs a web browser to run");
         else if (ieq_ascii(type, "application"))
             say(why, max, L"it is a program, and livewall doesn't run programs as wallpapers");
         else {
@@ -278,8 +277,9 @@ static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *w
         return r;
     }
     join(path, dir, file);
-    if (!safe_relative(file) || !exists(path) || kind_of(path) != KIND_VIDEO) {
-        say(why, max, L"the video its project.json names isn't there");
+    if (!safe_relative(file) || !exists(path) ||
+        kind_of(path) != (ieq_ascii(type, "web") ? KIND_WEB : KIND_VIDEO)) {
+        say(why, max, L"the file its project.json names isn't there");
         return IMPORT_BROKEN;
     }
     str_copy(out, path, MAX_PATH);
@@ -292,7 +292,6 @@ static const WCHAR *lively_reason(UINT type)
 {
     switch (type) {
     case 0: case 5: case 6: case 9: return L"it is a program, and livewall doesn't run programs as wallpapers";
-    case 1: case 2: return L"it is a Lively web page, which needs a web browser to run";
     case 3: return L"it is a link to a website, which needs a web browser to run";
     case 4: return L"it is a game emulator, and livewall doesn't run programs as wallpapers";
     case 10: return L"it is an online video stream, and livewall only plays files on this PC";
@@ -335,16 +334,19 @@ static BOOL lively_info(const WCHAR *dir, UINT *type, WCHAR *file, BOOL *absolut
     return TRUE;
 }
 
+/* 1 web, 2 web with sound (shown without it), 7 video, 8 GIF, 11 picture */
+static BOOL lively_usable(UINT type) { return type == 1 || type == 2 || type == 7 || type == 8 || type == 11; }
+
 static ImportResult lively_check(UINT type, const WCHAR *path, BOOL ok_file, WCHAR *out, WCHAR *why, int max)
 {
     Kind k;
-    if (type != 7 && type != 8 && type != 11) {
+    if (!lively_usable(type)) {
         say(why, max, lively_reason(type));
         return type == 99 ? IMPORT_BROKEN : IMPORT_UNSUPPORTED;
     }
     k = kind_of(path);
-    if (!ok_file || !exists(path) || (k != KIND_VIDEO && k != KIND_GIF && k != KIND_IMAGE)) {
-        say(why, max, L"the file its LivelyInfo.json names isn't there, or isn't a video, GIF or picture");
+    if (!ok_file || !exists(path) || (k != KIND_VIDEO && k != KIND_GIF && k != KIND_IMAGE && k != KIND_WEB)) {
+        say(why, max, L"the file its LivelyInfo.json names isn't there, or isn't a video, GIF, picture or web page");
         return IMPORT_BROKEN;
     }
     str_copy(out, path, MAX_PATH);
@@ -418,7 +420,7 @@ static ImportResult from_lively_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, in
         RemoveDirectoryW(dir); /* only if empty */
         return IMPORT_NONE;    /* not a Lively package: an ordinary .zip */
     }
-    if (type != 7 && type != 8 && type != 11)
+    if (!lively_usable(type))
         return lively_check(type, L"", FALSE, out, why, max);
     if (absolute || !safe_relative(file)) {
         say(why, max, L"the file its LivelyInfo.json names isn't inside the package");
@@ -429,7 +431,10 @@ static ImportResult from_lively_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, in
     member[i] = 0;
     join(path, dir, file);
     if (!exists(path)) {
-        wsprintfW(args, L"-xf \"%s\" -C \"%s\" \"%s\"", zip, dir, member);
+        if (type == 1 || type == 2) /* a page needs the files beside it: take out everything */
+            wsprintfW(args, L"-xf \"%s\" -C \"%s\"", zip, dir);
+        else
+            wsprintfW(args, L"-xf \"%s\" -C \"%s\" \"%s\"", zip, dir, member);
         run_tar(args);
     }
     return lively_check(type, path, TRUE, out, why, max);

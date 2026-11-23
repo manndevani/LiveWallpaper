@@ -166,7 +166,7 @@ static BOOL open_source(void)
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     memset(&v.info, 0, sizeof v.info);
-    if (k != KIND_UNKNOWN) {
+    if (k != KIND_UNKNOWN && k != KIND_WEB) { /* web pages: desktop only (web.h) */
         v.src = source_for(k);
         if (v.src->open(id, &v.info))
             return TRUE;

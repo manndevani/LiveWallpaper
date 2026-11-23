@@ -15,8 +15,10 @@
 #include "settings.h"
 #include "still.h"
 #include "lock.h"
+#include "web.h"
 #include "deskwall.h"
 #include "preview.h"
+#include "update.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 
@@ -49,6 +51,16 @@ static struct {
     WCHAR lost_for[MAX_PATH];
     BOOL still; /* a still picture was handed to Windows: no device, no window */
 
+    /* A web page is shown by the -web helper (web.h): no device, no window
+       here either. The engine still decides when it pauses. */
+    BOOL web;
+    HANDLE web_proc;
+    BOOL web_paused, web_told; /* told: the helper got the current pause state */
+    UINT web_restarts;
+    DWORD web_restart_tick;
+    UINT wm_web_pause, wm_web_bright;
+    UINT wm_update; /* from -update: a new version is out (update.h) */
+
     BOOL parked;            /* the source freed its decoder during a long pause */
     BOOL trimmed;           /* memory handed back since we last drew */
     BOOL settled;           /* startup-only memory handed back since drawing began */
@@ -79,6 +91,37 @@ static struct {
 } e;
 
 /* ---- tray -------------------------------------------------------------- */
+
+/* The version check (update.h): first a few minutes after start, then every
+   few hours. The check itself runs in its own short-lived process. */
+#define UPDATE_TIMER 4
+#define UPDATE_FIRST_MS (3 * 60 * 1000)
+#define UPDATE_EVERY_MS (6 * 60 * 60 * 1000)
+
+static void tray(DWORD op);
+
+/* One Windows notification from the tray icon: a new version is out.
+   Clicking it opens the releases page (WM_TRAY, NIN_BALLOONUSERCLICK). */
+static void tell_update(UINT ver)
+{
+    NOTIFYICONDATAW n;
+    if (ver <= UPDATE_THIS)
+        return;
+    memset(&n, 0, sizeof n);
+    n.cbSize = sizeof n;
+    n.hWnd = e.msg;
+    n.uID = 1;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    str_copy(n.szInfoTitle, L"A new version of livewall is out", 64);
+    wsprintfW(n.szInfo, L"Version %u.%u.%u is ready. Click here to get it. You have %s.", ver >> 16,
+              (ver >> 8) & 255, ver & 255, L"" LW_VERSION_STR);
+    if (!Shell_NotifyIconW(NIM_MODIFY, &n)) {
+        tray(NIM_ADD);
+        Shell_NotifyIconW(NIM_MODIFY, &n);
+    }
+    log_line(L"version %u.%u.%u is out (this is %s)", ver >> 16, (ver >> 8) & 255, ver & 255, L"" LW_VERSION_STR);
+}
 
 static void tray(DWORD op)
 {
@@ -191,6 +234,50 @@ static void render(BOOL advance, BOOL force)
     }
 }
 
+/* ---- web pages (web.h) ------------------------------------------------- */
+
+static HWND web_window(void) { return FindWindowExW(HWND_MESSAGE, NULL, WEB_MSG_CLASS, NULL); }
+
+/* Sends the helper the pause state. Until its window exists (it is still
+   starting), web_told stays FALSE and the poll tries again. */
+static void web_tell(void)
+{
+    HWND h = web_window();
+    if (h)
+        e.web_told = PostMessageW(h, e.wm_web_pause, e.web_paused ? 1 : 0, 0);
+}
+
+static BOOL web_start(void)
+{
+    static WCHAR exe[MAX_PATH], cmd[2 * MAX_PATH + 64];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wsprintfW(cmd, L"\"%s\" -" WEB_FLAG L" %u \"%s\"", exe, cfg.brightness, cfg.current);
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi))
+        return FALSE;
+    CloseHandle(pi.hThread);
+    e.web_proc = pi.hProcess;
+    e.web_paused = FALSE; /* it starts running; update_state tells it otherwise */
+    e.web_told = TRUE;
+    return TRUE;
+}
+
+static void web_stop(void)
+{
+    HWND h = web_window();
+    if (!e.web_proc)
+        return;
+    if (h)
+        PostMessageW(h, WM_CLOSE, 0, 0);
+    if (WaitForSingleObject(e.web_proc, 3000) != WAIT_OBJECT_0)
+        TerminateProcess(e.web_proc, 1);
+    CloseHandle(e.web_proc);
+    e.web_proc = NULL;
+}
+
 /* ---- state ------------------------------------------------------------- */
 
 static void update_state(void)
@@ -199,7 +286,7 @@ static void update_state(void)
     BOOL run;
 
     if (e.still)                                    st = ST_STILL;
-    else if (!e.wall)                               st = ST_WAITING;
+    else if (!e.wall && !e.web)                     st = ST_WAITING;
     else if (e.user_paused)                         st = ST_PAUSED;
     else if (e.locked)                              st = ST_LOCKED;
     else if (e.display_off)                         st = ST_DISPLAY_OFF;
@@ -207,6 +294,12 @@ static void update_state(void)
     else if (e.covered && cfg.pause_covered)        st = ST_COVERED;
     else                                            st = ST_RUNNING;
 
+    if (e.web && (st != ST_RUNNING) != e.web_paused) {
+        e.web_paused = st != ST_RUNNING;
+        e.web_told = FALSE;
+    }
+    if (e.web && !e.web_told)
+        web_tell();
     run = st == ST_RUNNING && e.src && e.info.animated;
     if (run != e.running) {
         if (run) {
@@ -316,6 +409,49 @@ static void trim_memory(void)
     e.trimmed_at = now.QuadPart;
 }
 
+/* Hands a web page to the -web helper and drops everything graphical. */
+static BOOL go_web(void)
+{
+    if (!web_start()) {
+        log_line(L"could not start the web page helper (%u)", GetLastError());
+        return FALSE;
+    }
+    wall_detach();
+    gfx_free();
+    e.web = TRUE;
+    e.still = FALSE;
+    e.running = FALSE;
+    CancelWaitableTimer(e.timer);
+    e.idle_since = 0; /* trim at the next poll */
+    e.trimmed = FALSE;
+    update_state();
+    return TRUE;
+}
+
+/* The helper stopped by itself: start it again, unless it keeps stopping
+   or WebView2 isn't installed; then show a built-in instead. */
+static void load_source(BOOL fallback);
+static void web_check(void)
+{
+    DWORD code = 1, t = GetTickCount();
+    if (!e.web || !e.web_proc || WaitForSingleObject(e.web_proc, 0) != WAIT_OBJECT_0)
+        return;
+    GetExitCodeProcess(e.web_proc, &code);
+    CloseHandle(e.web_proc);
+    e.web_proc = NULL;
+    if (t - e.web_restart_tick > 60000)
+        e.web_restarts = 0;
+    e.web_restart_tick = t;
+    if (code != WEB_EXIT_NO_RUNTIME && ++e.web_restarts <= 3 && web_start()) {
+        log_line(L"the web page helper stopped (%u); started it again", code);
+        return;
+    }
+    log_line(code == WEB_EXIT_NO_RUNTIME ? L"%s needs Microsoft Edge WebView2 Runtime, which is not installed"
+                                         : L"%s keeps stopping",
+             cfg.current);
+    load_source(TRUE);
+}
+
 /* Gives a still picture to Windows and drops everything graphical. */
 static BOOL go_still(void)
 {
@@ -375,6 +511,10 @@ static void load_source(BOOL fallback)
         e.parked = FALSE;
         e.src = NULL;
     }
+    if (e.web) {
+        web_stop();
+        e.web = FALSE;
+    }
     memset(&e.info, 0, sizeof e.info);
     e.error = FALSE;
     e.has_click = FALSE;
@@ -390,13 +530,15 @@ static void load_source(BOOL fallback)
         fallback = TRUE;
     if (!fallback && k == KIND_IMAGE && go_still())
         return;
+    if (!fallback && k == KIND_WEB && go_web())
+        return;
     e.still = FALSE;
     if (!gfx.dev && !gfx_init(cfg.low_power)) {
         update_state(); /* the poll tries again */
         return;
     }
 
-    if (!fallback && k != KIND_UNKNOWN) {
+    if (!fallback && k != KIND_UNKNOWN && k != KIND_WEB) {
         s = source_for(k);
         if (!s->open(id, &e.info))
             s = NULL;
@@ -560,7 +702,8 @@ static void poll(void)
         return;
     busy = TRUE;
 
-    if (!gfx.dev && !e.still)
+    web_check();
+    if (!gfx.dev && !e.still && !e.web)
         load_source(FALSE); /* creates the device, e.g. once the GPU is ready at sign-in */
     if (e.wall && (!IsWindow(e.host) || !IsWindow(e.wall)))
         wall_detach(); /* Explorer restarted */
@@ -587,7 +730,7 @@ static void poll(void)
     }
     if (e.wall && e.icons && GetWindow(e.icons, GW_HWNDNEXT) != e.wall)
         SetWindowPos(e.wall, e.icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    e.covered = e.wall && e.info.animated && cfg.pause_covered && !e.locked && !e.display_off &&
+    e.covered = ((e.wall && e.info.animated) || e.web) && cfg.pause_covered && !e.locked && !e.display_off &&
                 desktop_covered(e.msg);
     if (e.src && e.src->failed && e.src->failed()) {
         log_line(L"playback of %s failed", cfg.current);
@@ -639,7 +782,11 @@ static void reload(void)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
-    if (e.still && str_ieq(prev, cfg.current)) {
+    if (e.web && str_ieq(prev, cfg.current)) {
+        HWND h = web_window();
+        if (bright != cfg.brightness && h)
+            PostMessageW(h, e.wm_web_bright, cfg.brightness, 0);
+    } else if (e.still && str_ieq(prev, cfg.current)) {
         if (fit != cfg.fit || bright != cfg.brightness)
             load_source(FALSE); /* hand the picture over again with the new look */
     } else if (low != cfg.low_power && !e.still) {
@@ -785,6 +932,10 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         update_state();
         return 0;
     }
+    if (m && m == e.wm_update) {
+        tell_update((UINT)w);
+        return 0;
+    }
     if (m && m == e.wm_taskbar) { /* Explorer restarted */
         tray(NIM_ADD);
         poll();
@@ -801,6 +952,14 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (w == BOOT_TIMER) {
             KillTimer(h, BOOT_TIMER);
             spawn_self(L"-bootstill");
+            return 0;
+        }
+        if (w == UPDATE_TIMER) {
+            /* -update itself checks at most once a day; this only gives it
+               the chance, also on a PC that sleeps instead of restarting. */
+            SetTimer(h, UPDATE_TIMER, UPDATE_EVERY_MS, NULL);
+            if (cfg.update_check)
+                spawn_self(L"-" UPDATE_FLAG);
             return 0;
         }
         if (w == 2) {
@@ -839,6 +998,8 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             tray_menu();
         else if (LOWORD(l) == WM_LBUTTONUP)
             spawn_self(L"-settings");
+        else if (LOWORD(l) == NIN_BALLOONUSERCLICK)
+            spawn_self(L"-" UPDATE_FLAG L" open"); /* the only notice livewall shows */
         return 0;
     case WM_CLOSE:
         /* wParam ENGINE_STOP_BY_USER: stopped in Settings by the user, who is
@@ -908,6 +1069,9 @@ void engine_run(BOOL quiet)
     e.wm_reload = RegisterWindowMessageW(MSG_RELOAD);
     e.wm_status = RegisterWindowMessageW(MSG_STATUS);
     e.wm_pause = RegisterWindowMessageW(MSG_PAUSE);
+    e.wm_web_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
+    e.wm_web_bright = RegisterWindowMessageW(MSG_WEB_BRIGHT);
+    e.wm_update = RegisterWindowMessageW(MSG_UPDATE);
     e.msg = CreateWindowExW(WS_EX_TOOLWINDOW, ENGINE_CLASS, APP, WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
     update_hotkey();
 
@@ -919,15 +1083,16 @@ void engine_run(BOOL quiet)
     load_source(FALSE); /* a still picture never even creates a graphics device */
     if (gfx.dev)
         e.gpu_ms = GetTickCount() - e.start_tick + 1;
-    if (!gfx.dev && !e.still)
+    if (!gfx.dev && !e.still && !e.web)
         log_line(L"Direct3D 11 is not available yet; will retry");
 
     WTSRegisterSessionNotification(e.msg, NOTIFY_FOR_THIS_SESSION);
     pn1 = RegisterPowerSettingNotification(e.msg, &kDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
     pn2 = RegisterPowerSettingNotification(e.msg, &kPowerSource, DEVICE_NOTIFY_WINDOW_HANDLE);
     SetCoalescableTimer(e.msg, 1, STARTUP_POLL_MS, NULL, 0);
+    SetTimer(e.msg, UPDATE_TIMER, UPDATE_FIRST_MS, NULL); /* not during sign-in */
     poll();
-    if (e.still && !e.quiet_mode)
+    if ((e.still || e.web) && !e.quiet_mode)
         start_quiet(TRUE); /* a still picture never attaches a window */
     if (first && !quiet)
         spawn_self(L"-settings"); /* first launch by the user: show what it is */
@@ -963,6 +1128,7 @@ done:
     UnregisterPowerSettingNotification(pn2);
     WTSUnRegisterSessionNotification(e.msg);
     tray(NIM_DELETE);
+    web_stop();
     if (e.src)
         e.src->close();
     wall_detach();

@@ -1,7 +1,7 @@
 /* import.h - wallpapers made for other apps: Wallpaper Engine (a folder with
  * project.json) and Lively Wallpaper (a folder or .zip with LivelyInfo.json).
- * Only the kinds livewall can already show are taken: their video, GIF or
- * picture file is added to the library as an ordinary file. Used by the
+ * Only the kinds livewall can show are taken: their video, GIF, picture or
+ * web page file is added to the library as an ordinary file. Used by the
  * settings window only; the engine never sees these packages. */
 #pragma once
 #include "common.h"

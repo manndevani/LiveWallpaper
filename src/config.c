@@ -56,6 +56,7 @@ BOOL config_load(Config *c)
     c->lock_picture = get_uint(path, L"lockscreen", L"match_picture", 0, 0, 1);
     c->lock_hotkey = get_uint(path, L"lockscreen", L"shortcut", 1, 0, 1);
     GetPrivateProfileStringW(L"lockscreen", L"grace_before", L"", c->grace_before, 16, path);
+    c->update_check = get_uint(path, L"update", L"check", 1, 0, 1);
 
     n = get_uint(path, L"library", L"count", 0, 0, LIB_MAX);
     c->lib_count = 0;
@@ -102,6 +103,7 @@ void config_save(const Config *c)
     put_uint(path, L"lockscreen", L"match_picture", c->lock_picture ? 1 : 0);
     put_uint(path, L"lockscreen", L"shortcut", c->lock_hotkey ? 1 : 0);
     WritePrivateProfileStringW(L"lockscreen", L"grace_before", c->grace_before[0] ? c->grace_before : NULL, path);
+    put_uint(path, L"update", L"check", c->update_check ? 1 : 0);
 
     WritePrivateProfileStringW(L"library", NULL, NULL, path); /* rewrite the whole section */
     put_uint(path, L"library", L"count", c->lib_count);
@@ -125,6 +127,8 @@ Kind kind_of(const WCHAR *id)
         return KIND_CUSTOM_SHADER;
     if (str_ieq(e, L".gif"))
         return KIND_GIF;
+    if (str_ieq(e, L".html") || str_ieq(e, L".htm"))
+        return KIND_WEB;
     for (i = 0; i < sizeof video / sizeof video[0]; i++)
         if (str_ieq(e, video[i]))
             return KIND_VIDEO;
@@ -142,6 +146,7 @@ const WCHAR *kind_label(Kind k)
     case KIND_VIDEO: return L"Video";
     case KIND_GIF: return L"GIF";
     case KIND_IMAGE: return L"Image";
+    case KIND_WEB: return L"Web page";
     default: return L"File";
     }
 }

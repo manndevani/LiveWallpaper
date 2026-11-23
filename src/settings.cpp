@@ -17,6 +17,8 @@
 #include "gallery.h"
 #include "import.h"
 #include "memuse.h"
+#include "web.h"
+#include "update.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -54,11 +56,11 @@ enum {
     ID_FILTER = 20,   /* + filter index */
     ID_PAUSE = 30, ID_ENGINE,
     ID_SPEED = 40, ID_BRIGHT,
-    ID_COVERED = 50, ID_BATTERY, ID_AUTOSTART, ID_IGPU,
+    ID_COVERED = 50, ID_BATTERY, ID_AUTOSTART, ID_IGPU, ID_UPDATES,
     ID_FPS = 60,      /* + index */
     ID_QUALITY = 70,  /* + index */
     ID_FIT = 80,      /* + index */
-    ID_FOLDER = 90,
+    ID_FOLDER = 90, ID_GET_UPDATE,
     ID_TAB = 100,     /* + 0 desktop, 1 lock screen */
     ID_LOCK_ON = 110, ID_LOCK_SAME, ID_LOCK_SECURE, ID_LOCK_PICTURE, ID_LOCK_PREVIEW, ID_LOCK_HOTKEY, ID_LOCK_GRACE,
     ID_LOCK_WAIT = 120, /* + index */
@@ -132,6 +134,7 @@ struct State {
     int tab;             /* 0 desktop, 1 lock screen */
     LockState lock;      /* Windows' screen saver settings */
     bool grace_zero;     /* Windows asks for the password with no 5 s grace period */
+    WCHAR update[16];    /* a newer version seen by the last check, or "" (update.h) */
 
     /* Why the chosen custom shader can't be shown (see current_problem). */
     WCHAR err_for[MAX_PATH];
@@ -240,6 +243,7 @@ const WCHAR *type_label(UINT i)
     case KIND_VIDEO: return L"VIDEO";
     case KIND_GIF: return L"GIF";
     case KIND_IMAGE: return L"IMAGE";
+    case KIND_WEB: return L"WEB";
     case KIND_CUSTOM_SHADER: return L"CUSTOM";
     default: return L"SHADER";
     }
@@ -253,6 +257,7 @@ const WCHAR *kind_glyph(UINT i)
     case KIND_VIDEO: return L"\xE714";
     case KIND_GIF:
     case KIND_IMAGE: return L"\xEB9F";
+    case KIND_WEB: return L"\xE774"; /* globe */
     case KIND_CUSTOM_SHADER: return L"\xE943";
     default: return L"\xE790";
     }
@@ -581,7 +586,12 @@ void build_next_thumb()
             continue;
         t->tried = true;
         Kind k = kind_of(t->id);
-        t->bmp = (k == KIND_SHADER || k == KIND_CUSTOM_SHADER) ? render_thumb(t->id) : shell_thumb(t->id);
+        if (k == KIND_WEB) { /* the package's preview picture, if it has one */
+            static WCHAR pic[MAX_PATH];
+            t->bmp = shell_thumb(web_preview_image(t->id, pic) ? pic : t->id);
+        } else {
+            t->bmp = (k == KIND_SHADER || k == KIND_CUSTOM_SHADER) ? render_thumb(t->id) : shell_thumb(t->id);
+        }
         if (t->bmp)
             s.rt->CreateBitmapBrush(t->bmp,
                                     D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP,
@@ -1160,13 +1170,15 @@ void draw_inspector()
 
     /* Toggles. */
     toggle(x, y, w, L"Pause when covered", cfg.pause_covered != 0, ID_COVERED);
-    y += 26;
+    y += 24;
     toggle(x, y, w, L"Pause on battery", cfg.pause_battery != 0, ID_BATTERY);
-    y += 26;
+    y += 24;
     toggle(x, y, w, L"Start with Windows", s.autostart, ID_AUTOSTART);
-    y += 26;
+    y += 24;
     toggle(x, y, w, L"Use integrated GPU", cfg.low_power != 0, ID_IGPU);
-    y += 32;
+    y += 24;
+    toggle(x, y, w, L"Tell me about new versions", cfg.update_check != 0, ID_UPDATES);
+    y += 30;
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 10;
 
@@ -1182,7 +1194,7 @@ void draw_inspector()
         text(L"fit to screen", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         y += 20;
         segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
-    } else {
+    } else if (k != KIND_WEB) { /* a web page draws itself at the screen's size */
         text(L"shader resolution", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         y += 20;
         segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
@@ -1248,8 +1260,6 @@ void draw_footer()
         else
             wsprintfW(t, L"%s \x00B7 %s", status_text(e.status), mem);
     }
-    text(t, R(14, H - FOOT, W - 140, H), s.f_mono, tc);
-
     const WCHAR *label = L"Open folder";
     float lw = text_width(label, s.f_small);
     D2D1_RECT_F r = R(W - 14 - lw - 20, H - FOOT + 4, W - 10, H - 4);
@@ -1258,6 +1268,23 @@ void draw_footer()
     text(L"\xE838", R(r.left + 4, r.top, r.left + 18, r.bottom), s.f_icon_s, s.th.sub);
     text(label, R(r.left + 20, r.top, r.right, r.bottom), s.f_small, s.th.sub);
     hit(r, ID_FOLDER);
+
+    /* A newer version is out (update.h): a link to its page. */
+    float right = r.left - 6;
+    if (s.update[0] && cfg.update_check) {
+        WCHAR news[48];
+        wsprintfW(news, L"Get version %s", s.update);
+        float nw = text_width(news, s.f_small);
+        D2D1_RECT_F u = R(right - nw - 28, H - FOOT + 4, right, H - 4);
+        fill(u, s.hover == ID_GET_UPDATE ? s.th.accent : s.th.card, 4);
+        text(L"\xE896", R(u.left + 6, u.top, u.left + 20, u.bottom), s.f_icon_s,
+             s.hover == ID_GET_UPDATE ? s.th.on_accent : s.th.accent);
+        text(news, R(u.left + 22, u.top, u.right, u.bottom), s.f_small,
+             s.hover == ID_GET_UPDATE ? s.th.on_accent : s.th.text);
+        hit(u, ID_GET_UPDATE);
+        right = u.left - 6;
+    }
+    text(t, R(14, H - FOOT, right, H), s.f_mono, tc);
 }
 
 /* ---- render target ----------------------------------------------------- */
@@ -1336,7 +1363,40 @@ struct AddReport {
     UINT added, skipped;
     WCHAR why[200];  /* the first reason */
     WCHAR what[MAX_PATH]; /* the package it was about */
+    bool web_asked, web_ok; /* asked once per batch: add web pages? */
 };
+
+/* Measured on a 1080p desktop (docs/FINDINGS.md, 2026-11-23): what a web
+   page wallpaper costs next to livewall's own kinds. */
+#define WEB_MEMORY_TEXT L"about 100 MB of memory, and more for a busy page,"
+#define NATIVE_MEMORY_TEXT L"about 3 MB (a video, about 14 MB)"
+
+/* Web pages aren't made for livewall: they run in Microsoft Edge's
+   built-in browser, which costs far more. Say so first, once per batch. */
+bool web_allowed(const WCHAR *path, AddReport &r)
+{
+    if (!web_runtime_present()) {
+        if (!r.skipped++) {
+            str_copy(r.why, L"it is a web page, and Microsoft Edge WebView2 Runtime (which shows web pages) "
+                            L"isn't installed on this PC", 200);
+            str_copy(r.what, path, MAX_PATH);
+        }
+        return false;
+    }
+    if (!r.web_asked) {
+        static WCHAR msg[1024];
+        r.web_asked = true;
+        wsprintfW(msg,
+                  L"%s is a web page wallpaper, made for another app.\n\n"
+                  L"livewall shows it with Microsoft Edge's built-in browser, which uses " WEB_MEMORY_TEXT
+                  L" while it is on screen. livewall's own wallpapers use " NATIVE_MEMORY_TEXT L".\n\n"
+                  L"A web page also runs its own code, inside the browser's safety limits, and can go online.\n\n"
+                  L"You can see what the wallpaper uses at the bottom of this window. Add it anyway?",
+                  path_file(path));
+        r.web_ok = MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES;
+    }
+    return r.web_ok;
+}
 
 /* Adds one path: a file, or a Wallpaper Engine / Lively package (import.h).
    A folder that is not a package itself is searched one level down, so
@@ -1377,6 +1437,8 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
         mem_free(pat);
         return;
     }
+    if (kind_of(path) == KIND_WEB && !web_allowed(path, r))
+        return;
     if (lib_add(&cfg, path) && !r.added++)
         str_copy(cfg.current, path, MAX_PATH); /* show the first one right away */
 }
@@ -1402,7 +1464,7 @@ bool add_paths(const WCHAR *const *paths, UINT n)
             wsprintfW(msg, L"%u of these can't be shown. The first, %s:\n%s.", r.skipped, path_file(r.what), r.why);
         if (r.added)
             str_cat(msg, L"\n\nThe others were added.", MAX_PATH + 600);
-        str_cat(msg, L"\n\nlivewall plays video, GIF and picture wallpapers from Wallpaper Engine and Lively.",
+        str_cat(msg, L"\n\nlivewall shows video, GIF, picture and web page wallpapers from Wallpaper Engine and Lively.",
                 MAX_PATH + 600);
         MessageBoxW(s.hwnd, msg, L"livewall", MB_ICONINFORMATION);
         return true; /* already explained */
@@ -1434,14 +1496,15 @@ void add_files()
         return;
     static const COMDLG_FILTERSPEC types[] = {
         {L"Wallpapers", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;"
-                        L"*.tiff;*.jxr;*.hlsl;*.fx;project.json;LivelyInfo.json;*.zip"},
+                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.html;*.htm;project.json;LivelyInfo.json;*.zip"},
         {L"Videos", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi"},
         {L"Images and GIFs", L"*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.jxr"},
         {L"Shaders (HLSL)", L"*.hlsl;*.fx"},
         {L"Wallpaper Engine and Lively", L"project.json;LivelyInfo.json;*.zip"},
+        {L"Web pages", L"*.html;*.htm"},
     };
     FILEOPENDIALOGOPTIONS o = 0;
-    dlg->SetFileTypes(5, types);
+    dlg->SetFileTypes(6, types);
     { /* Steam's Wallpaper Engine folder, if there is one, in the dialog's side list */
         static WCHAR ws[MAX_PATH];
         IShellItem *place = nullptr;
@@ -1771,6 +1834,11 @@ void activate(int id)
         WCHAR dir[MAX_PATH];
         app_dir(dir);
         ShellExecuteW(s.hwnd, L"open", dir, nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (id == ID_GET_UPDATE) {
+        ShellExecuteW(s.hwnd, L"open", UPDATE_PAGE, nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (id == ID_UPDATES) {
+        cfg.update_check = !cfg.update_check;
+        apply(false);
     }
 }
 
@@ -1819,6 +1887,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             config_load(&cfg);
             refresh_engine();
             refresh_lock();
+            if (!update_available(s.update))
+                s.update[0] = 0;
             s.err_for[0] = 0; /* the shader file may have been edited meanwhile */
             invalidate();
         } else if (LOWORD(w) == WA_INACTIVE && !s.thumb_posted) {
@@ -1970,6 +2040,8 @@ extern "C" void settings_run(int page)
     allow_dark_menus();
     config_load(&cfg);
     s.autostart = autostart_query() != FALSE;
+    if (!update_available(s.update))
+        s.update[0] = 0;
     s.engine = engine_query();
     refresh_lock();
     s.tab = page == SETTINGS_LOCK ? 1 : 0;
