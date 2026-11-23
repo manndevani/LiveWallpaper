@@ -4,7 +4,7 @@
 
 | Command | Role | Lifetime |
 |---|---|---|
-| `livewall.exe` | **Engine**: wallpaper window, tray icon | always running |
+| `livewall.exe` | **Engine**: wallpaper window, tray icon. Started from outside `%LOCALAPPDATA%Programsivewall`, it first installs itself there and hands over (`install.c`) | always running |
 | `livewall.exe -startup` | Engine, started by the sign-in task: never opens a window | always running |
 | `livewall.exe -settings` | **Settings window** | only while open |
 | `livewall.exe -add` | Settings window, opening the file picker | only while open |
@@ -15,6 +15,7 @@
 | `livewall.exe -decode <share> <kick> <parent>` | **Video helper** (`decoder.c`), started by whichever process shows a video (engine, screen saver, `-snapshot`, `-check`), never by hand. It runs sandboxed (`sandbox.c`): an AppContainer with no capabilities, low integrity, in a job (no child processes, 1.5 GB memory, ends with its parent). | while that video is open and not parked |
 | `livewall.exe -screen <id> <engine pid> <paused>` | **A copy of the engine for one screen** that has its own wallpaper (see below). No tray icon, no shortcut, no version check, never writes `config.ini`. | while that screen has its own wallpaper |
 | `livewall.exe -web <brightness> <area> <file>` | **Web page helper** (`web.c`), started by the engine for an `.html` wallpaper. A child window of Explorer's desktop like the engine's own, with Microsoft Edge WebView2 inside (its browser processes are its children). Takes pause and brightness from the engine through two registered messages to its message-only window (`livewall_webmsg`). If it stops, the engine starts it again up to 3 times a minute, then shows a built-in. | while that page is the wallpaper |
+| `livewall.exe -uninstall` | From Windows' list of installed apps (`install.c`): asks, stops the engine (the user's background goes back), removes the start-up task, livewall's screen saver, the Start menu entry, the list entry, the video sandbox profile, and then, from a hidden `cmd` a few seconds after it ends, the program folder and `%LOCALAPPDATA%ivewall`. Keeps `%APPDATA%ivewall` | until the user answers |
 | `livewall.exe -update [open]` | **Version check** (`update.c`), started by the engine every 6 hours: at most once a day asks GitHub for the latest release and, if it is newer, tells the engine (`livewall.update`). `open` opens the releases page. | a second or two |
 | `livewall.scr /s`, `/p <hwnd>`, `/c` | **Screen saver** (`saver.c`): full screen, the preview in Windows' dialog, or settings on the Lock screen tab | while the PC is idle |
 
@@ -49,6 +50,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 | `ipc.c/.h` | Finding, querying, reloading, pausing, starting and stopping the engine from another process |
 | `autostart.c/.h` | Per-user logon task through `schtasks /Create /XML` |
 | `desktop.c/.h` | Getting behind the icons (both Explorer layouts); "is the desktop (or an area of it) fully covered"; "is the cursor over the desktop"; the order of livewall's windows under the icons |
+| `install.c/.h` | Installing into `%LOCALAPPDATA%Programsivewall` (Microsoft's folder for one user's programs) and uninstalling. A different file there (byte for byte) is replaced: the running engine is stopped first, and the old exe is renamed to `livewall.old.exe` (a running exe can be renamed, not overwritten), which the next start deletes |
 | `screens.c/.h` | The monitors and their lasting ids. Test builds with `LW_TEST_SCREENS` split the main monitor into `test-left` and `test-right` |
 | `gfx.c/.h` | D3D11 device on the chosen adapter, swap chain, constants, fullscreen draw, brightness (dim pass for video) |
 | `source.h` | `Source` vtable: `open / close / draw / play / failed / park` + `SourceInfo` |

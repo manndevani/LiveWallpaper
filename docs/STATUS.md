@@ -99,6 +99,14 @@ Last updated: 2026-11-23
   - Settings: the picker shows "All" and then "2"; clicking Dunes with screen 2 chosen writes only `[screens]`, with the green dot on Dunes; choosing screen 1 too makes its wallpaper the main one; "All screens" clears `[screens]` and the copy stops.
   - **Not yet checked:** two real monitors (plugging and unplugging, different scaling), the older Explorer layout, "pause when covered" with one screen covered and the other not (this PC's open windows covered both halves during the test), and the tray menu.
 
+- [x] Installs itself (2026-11-23, `install.c`). Started from anywhere else, the engine copies itself to `%LOCALAPPDATA%Programsivewall`, adds a Start menu entry and an entry in Installed apps (per user, `HKCU`), and starts that copy with the same arguments. Checked with a test build (`LW_TEST_INSTALL`: its own folder, list entry `livewall_test` and shortcut name, and it leaves the real start-up task and screen saver alone), with its own APPDATA:
+  - First run from a download folder: copied (228 KB), list entry with version 0.4.0, size and the uninstall command, Start menu shortcut, and the engine running from the installed copy.
+  - The same file again: nothing copied, the installed engine keeps running.
+  - A changed file while the installed engine runs: that engine stopped, the new file copied, the new engine started, and the old file it renamed was deleted on that start.
+  - Uninstall: OK in the question, engine stopped, list entry and shortcut gone, and the program folder deleted once the last message was closed. The first version deleted the folder on a 3-second timer started before that message, so a message left open kept the folder; now the timer starts after it.
+  - `toolsmeasure.ps1` now finds the engine by its command line, since the process it starts hands over.
+  - **Not yet checked:** the real install (the first run of a new build will move this PC's start-up task to the installed copy); Windows' Installed apps page itself (only the registry entry was read); uninstall with a settings window still open (its exe would stay behind); SmartScreen on the copied file.
+
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
 - [x] `livewall.exe /s` draws the lock wallpaper full screen over every monitor, animates (~1% of one core for Aurora), hides the cursor, and closes on a key press or mouse movement. Memory drops from 35 MB to 2.5 MB after 5 s.

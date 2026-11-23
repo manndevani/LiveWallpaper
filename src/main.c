@@ -12,6 +12,7 @@
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
  *   livewall.exe -web <b> <area> <file> the web page helper, started by livewall itself (web.c)
  *   livewall.exe -screen <id> <pid> <paused>  one screen's own wallpaper, started by the engine (engine.c)
+ *   livewall.exe -uninstall      remove livewall (from the list of installed apps, install.c)
  *   livewall.exe -update [open]  look for a new version (started by the engine), or open its page
  *   livewall.scr /s, /p <hwnd>, /c   the screen saver (see saver.c)
  *
@@ -26,6 +27,7 @@
 #include "decoder.h"
 #include "web.h"
 #include "update.h"
+#include "install.h"
 
 /* Copies the next (optionally quoted) argument into out; returns the rest. */
 static const WCHAR *next_arg(const WCHAR *s, WCHAR *out, int cap)
@@ -116,6 +118,8 @@ void __stdcall entry(void)
         code = engine_run_screen(id, pid, secs[0] == '1');
     } else if (is_flag(arg, UPDATE_FLAG)) {
         code = update_run(rest);
+    } else if (is_flag(arg, UNINSTALL_FLAG)) {
+        code = uninstall_run();
     } else if (is_flag(arg, L"quit")) {
         engine_stop(FALSE);
     } else if (is_flag(arg, L"settings")) {
@@ -138,7 +142,8 @@ void __stdcall entry(void)
     } else if (is_saver_flag(arg) || (!arg[0] && started_as_scr())) {
         code = saver_run(arg, rest);
     } else {
-        engine_run(is_flag(arg, AUTOSTART_FLAG));
+        if (!install_handover(arg))
+            engine_run(is_flag(arg, AUTOSTART_FLAG));
     }
     ExitProcess((UINT)code);
 }

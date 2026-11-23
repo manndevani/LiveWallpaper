@@ -35,8 +35,12 @@ try {
     Write-Config $t
 
     Start-Process $exe -ArgumentList "-quit" -Wait
-    $p = Start-Process $exe -PassThru
+    Start-Process $exe
     Start-Sleep 4
+    # The engine may be a different process from the one started: started
+    # from outside its install folder, livewall hands over to the installed copy.
+    $p = Get-Process livewall | Where-Object { (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Id)").CommandLine -notmatch ' -(settings|add|screen|web|decode|update|bootstill)' } |
+        Select-Object -First 1
 
     $q = Get-Process -Id $p.Id
     $cpu0 = $q.TotalProcessorTime

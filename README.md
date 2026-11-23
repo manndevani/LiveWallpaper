@@ -100,7 +100,7 @@ To go straight to the PIN box, without the Windows clock screen in between (Wind
 ## Download and run
 
 1. Download the zip from **[Releases](https://github.com/manndevani/LiveWallpaper/releases/latest)**. On Linux, see the [Linux guide](docs/LINUX.md).
-2. Unzip it and run `livewall.exe`.
+2. Unzip it and run `livewall.exe`. It copies itself to `%LOCALAPPDATA%Programsivewall`, adds itself to the Start menu and to Windows' list of installed apps, and runs from there, so you can delete the download afterwards. No admin rights are needed. Running a newer download later updates that copy.
 3. Pick a wallpaper. From now on it starts with Windows by itself, quietly, with no window: just a small icon next to the clock.
 
 > Windows may say "Windows protected your PC", because the app isn't code-signed yet. Click **More info → Run anyway**.
@@ -177,6 +177,7 @@ The output is `build\livewall.exe`. Written in plain C on Direct3D 11, with no C
 <details>
 <summary><b>What livewall changes on your PC, and how to uninstall</b></summary>
 
+- livewall itself lives in `%LOCALAPPDATA%Programsivewall`, with a Start menu entry and an entry in **Settings → Apps → Installed apps**.
 - **Start with Windows** (on by default) adds a scheduled task named `livewall`.
 - Settings are stored in `%APPDATA%\livewall`, and wallpapers from the Community tab in its `gallery` folder.
 - Choosing a **still picture** sets it as your normal Windows wallpaper. With **Start with Windows** on, a still of your live wallpaper is set too, so your desktop already looks right while Windows starts. livewall saves your own wallpaper first and puts it back when you choose **Exit**, **Stop** in the settings, or turn off **Start with Windows**.
@@ -184,10 +185,9 @@ The output is `build\livewall.exe`. Written in plain C on Direct3D 11, with no C
 
 Nothing else: no services, no drivers.
 
-**To uninstall:**
-1. Open the settings and turn off **Start with Windows**. On the **Lock screen** tab, turn off **Show when idle**.
-2. Right-click the tray icon → **Exit**.
-3. Delete `livewall.exe` and the `%APPDATA%\livewall` and `%LOCALAPPDATA%\livewall` folders.
+**To uninstall:** open **Settings → Apps → Installed apps**, find **livewall** and choose **Uninstall**. It stops livewall, puts your own wallpaper back, and removes the start-up task, the screen saver, the Start menu entry and its program files. Your settings and downloaded wallpapers stay in `%APPDATA%\livewall`; delete that folder too if you don't need them.
+
+By hand (also for versions before 0.5): turn off **Start with Windows** and, on the **Lock screen** tab, **Show when idle**; right-click the tray icon → **Exit**; then delete `livewall.exe` and the `%APPDATA%\livewall`, `%LOCALAPPDATA%\livewall` and `%LOCALAPPDATA%\Programs\livewall` folders.
 
 If it still starts at sign-in, remove the task with:
 
