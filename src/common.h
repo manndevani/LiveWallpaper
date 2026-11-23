@@ -9,7 +9,11 @@
 
 #define APP L"livewall"
 #define ENGINE_CLASS APP L"_engine"     /* hidden window of the wallpaper engine */
+#ifdef LW_TEST_SCREENS /* a test copy opens beside the real settings window */
+#define SETTINGS_CLASS APP L"_settings_test"
+#else
 #define SETTINGS_CLASS APP L"_settings" /* the settings window */
+#endif
 #define MSG_RELOAD L"livewall.reload"   /* registered message: config.ini changed */
 #define MSG_STATUS L"livewall.status"   /* registered message: returns packed status */
 #define MSG_PAUSE L"livewall.pause"     /* registered message: wParam 0 resume, 1 pause, 2 toggle */

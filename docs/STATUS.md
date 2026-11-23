@@ -92,6 +92,13 @@ Last updated: 2026-11-23
   - **Not yet checked:** a PC without WebView2 (the skip message); Explorer restarting while a page shows; real Wallpaper Engine web wallpapers (their property and audio APIs are not provided, so pages that need them may look different); the screen saver (shows a built-in instead).
 - [x] New version notice (2026-11-23, `update.c`): 3 minutes after start and then every 6 hours, the engine starts `livewall.exe -update`, which asks `api.github.com` for the latest release at most once a day (`[update] checked`, day number) and stores it (`[update] latest`). If it is newer than this build and not yet told (`[update] told`), the engine shows one Windows notification from its tray icon; clicking it opens the releases page. Settings shows "Get version X" next to Open folder, and has the switch *Tell me about new versions* (`[update] check`). Checked: against the real GitHub release (0.4.0, nothing shown), and with a copy built as 0.3.9 (told once, logged, a second check stayed quiet). On screen: the switch fits in the panel, "Get version 0.4.0" shows next to Open folder, and the Windows notification reads "A new version of livewall is out / Version 0.4.0 is ready. Click here to get it. You have 0.3.9." **Not yet checked:** clicking the notification.
 
+- [x] A wallpaper per screen (2026-11-23, see ARCHITECTURE "A wallpaper per screen"). Checked with a test build that splits this 1920×1080 screen into two halves (`LW_TEST_SCREENS`), its own APPDATA:
+  - Aurora on the left half and Dunes on the right, each in its own window of 960×1080; captured. The one-screen window sits right under the icons, the engine's below it.
+  - Changing the right half's wallpaper reloads the copy; pause and resume reach it (status 3, then 1); a killed copy is back within 2 s; removing the screen's own wallpaper stops the copy and the engine takes the whole desktop again; stopping the engine stops the copy.
+  - Web pages: a page on the right half (`-web 100 960,0,960,1080,1`) above a shader, and a page on the left half below a shader on the right.
+  - Settings: the picker shows "All" and then "2"; clicking Dunes with screen 2 chosen writes only `[screens]`, with the green dot on Dunes; choosing screen 1 too makes its wallpaper the main one; "All screens" clears `[screens]` and the copy stops.
+  - **Not yet checked:** two real monitors (plugging and unplugging, different scaling), the older Explorer layout, "pause when covered" with one screen covered and the other not (this PC's open windows covered both halves during the test), and the tray menu.
+
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
 - [x] `livewall.exe /s` draws the lock wallpaper full screen over every monitor, animates (~1% of one core for Aurora), hides the cursor, and closes on a key press or mouse movement. Memory drops from 35 MB to 2.5 MB after 5 s.
@@ -153,7 +160,8 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 
 ## Known limitations
 
-- One swap chain spans all monitors. On mixed-DPI or mixed-refresh setups that works, but it isn't per-monitor. Different wallpapers per monitor are not supported.
+- The engine's window spans the box around the screens it shows. With three screens where only the middle one has its own wallpaper, the engine still draws under the middle one (hidden by the copy's window).
+- The sign-in picture (`-bootstill`) shows the main wallpaper on every screen; a screen with its own wallpaper switches to it when the engine starts its copy.
 - Video `Stretch` is applied by the video processor's destination rect. Some codecs may still letterbox.
 - Video is the most expensive type (~14 MB and ~140 ms/s GPU for a small 640×360 clip). Larger 4K files will cost more.
 - No audio, by design. Web page wallpapers are muted too.

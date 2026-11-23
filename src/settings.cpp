@@ -65,6 +65,7 @@ enum {
     ID_LOCK_ON = 110, ID_LOCK_SAME, ID_LOCK_SECURE, ID_LOCK_PICTURE, ID_LOCK_PREVIEW, ID_LOCK_HOTKEY, ID_LOCK_GRACE,
     ID_LOCK_WAIT = 120, /* + index */
     ID_GSHARE = 130, ID_GRETRY,
+    ID_SCREENS = 140,
     ID_GCARD = 3000,  /* + gallery index */
 };
 
@@ -132,6 +133,9 @@ struct State {
     Thumb thumbs[LIB_MAX + 16];
     int nthumbs;
     int tab;             /* 0 desktop, 1 lock screen */
+    Screen screens[SCREEN_MAX];
+    int nscreens;
+    int screen;          /* the screen the desktop tab is about: 0 all, else 1-based */
     LockState lock;      /* Windows' screen saver settings */
     bool grace_zero;     /* Windows asks for the password with no 5 s grace period */
     WCHAR update[16];    /* a newer version seen by the last check, or "" (update.h) */
@@ -212,8 +216,48 @@ void refresh_lock()
     s.grace_zero = lock_grace_ms() == 0;
 }
 
+/* ---- screens ----------------------------------------------------------- */
+
+void refresh_screens()
+{
+    s.nscreens = screens_list(s.screens, SCREEN_MAX);
+    if (s.screen > s.nscreens || s.nscreens < 2)
+        s.screen = 0;
+}
+
+/* The chosen screen's id; null for all of them. */
+const WCHAR *screen_sel() { return s.screen > 0 ? s.screens[s.screen - 1].id : nullptr; }
+
+/* The desktop wallpaper of the chosen screen (of most screens for "all"). */
+const WCHAR *desk_wall() { return config_wall_for(&cfg, screen_sel()); }
+
+/* When every connected screen has its own wallpaper, one of them becomes
+   the wallpaper of the rest: the engine then always has something to show,
+   and "all screens" in the tray stays meaningful. */
+void normalize_screens()
+{
+    static WCHAR w[MAX_PATH];
+    if (!cfg.screen_count || s.nscreens < 2)
+        return;
+    for (int i = 0; i < s.nscreens; i++)
+        if (str_ieq(config_wall_for(&cfg, s.screens[i].id), cfg.current))
+            return;
+    str_copy(w, config_wall_for(&cfg, s.screens[0].id), MAX_PATH);
+    str_copy(cfg.current, w, MAX_PATH);
+    for (UINT i = cfg.screen_count; i-- > 0;)
+        if (str_ieq(cfg.screen_wall[i], cfg.current))
+            config_set_wall(&cfg, cfg.screen_id[i], cfg.current); /* removes it */
+}
+
+/* Shows id on the chosen screen, or on all of them. */
+void set_desk_wall(const WCHAR *id)
+{
+    config_set_wall(&cfg, screen_sel(), id);
+    normalize_screens();
+}
+
 /* The wallpaper the open tab is about. */
-const WCHAR *shown_id() { return s.tab == 1 && cfg.lock[0] ? cfg.lock : cfg.current; }
+const WCHAR *shown_id() { return s.tab == 1 && cfg.lock[0] ? cfg.lock : desk_wall(); }
 
 int current_index()
 {
@@ -659,6 +703,22 @@ void draw_filters()
         hit(r, ID_FILTER + i);
         x += w + 4;
     }
+    /* With two or more screens: which one a card click is for. */
+    if (s.tab == 0 && s.nscreens >= 2) {
+        WCHAR label[16];
+        if (s.screen)
+            wsprintfW(label, L"%d", s.screen);
+        else
+            str_copy(label, L"All", 16);
+        float w = 14 + 6 + text_width(label, s.f_small) + 6 + 12 + 16;
+        D2D1_RECT_F r = R(LEFT_W - PADG - w, y, LEFT_W - PADG, y + 24);
+        fill(r, s.screen ? s.th.card : (s.hover == ID_SCREENS ? s.th.hover : s.th.bg));
+        outline(r, s.th.line);
+        text(L"\xE7F4", R(r.left + 8, r.top, r.left + 22, r.bottom), s.f_icon_s, s.th.sub); /* monitor */
+        text(label, R(r.left + 28, r.top, r.right - 20, r.bottom), s.f_small, s.screen ? s.th.text : s.th.sub);
+        text(L"\xE70D", R(r.right - 20, r.top, r.right - 6, r.bottom), s.f_icon_s, s.th.faint); /* chevron */
+        hit(r, ID_SCREENS);
+    }
     line(0, BAR - 0.5f, LEFT_W, BAR - 0.5f, s.th.line);
 }
 
@@ -768,7 +828,7 @@ void gallery_installed(int i, bool ok)
         str_copy(cfg.lock, path, MAX_PATH);
         lock_changed();
     } else {
-        str_copy(cfg.current, path, MAX_PATH);
+        set_desk_wall(path);
         apply(true);
     }
 }
@@ -1165,7 +1225,7 @@ void draw_inspector()
     else
         wsprintfW(fps, L"%u FPS cap", cfg.fps);
     float fw = text_width(fps, s.f_mono);
-    text(cur >= 0 ? wall_name(cfg.current) : L"Nothing selected", R(x, y, x + w - fw - 8, y + 24), s.f_title,
+    text(cur >= 0 ? wall_name(desk_wall()) : L"Nothing selected", R(x, y, x + w - fw - 8, y + 24), s.f_title,
          s.th.text);
     text(fps, R(x + w - fw - 4, y, x + w, y + 24), s.f_mono, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
     y += 32;
@@ -1213,7 +1273,7 @@ void draw_inspector()
     int fsel = cfg.fps <= 15 ? 0 : cfg.fps <= 30 ? 1 : 2;
     segmented(x, y, w, kFpsLabel, 3, fsel, ID_FPS);
     y += 36;
-    Kind k = kind_of(cfg.current);
+    Kind k = kind_of(desk_wall());
     if (k == KIND_VIDEO || k == KIND_GIF || k == KIND_IMAGE) {
         text(L"fit to screen", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         y += 20;
@@ -1231,11 +1291,12 @@ void draw_inspector()
    while drawing). */
 const WCHAR *current_problem()
 {
-    if (kind_of(cfg.current) != KIND_CUSTOM_SHADER)
+    const WCHAR *id = desk_wall();
+    if (kind_of(id) != KIND_CUSTOM_SHADER)
         return nullptr;
-    if (!str_ieq(s.err_for, cfg.current)) {
-        str_copy(s.err_for, cfg.current, MAX_PATH);
-        s.err_has = shader_problem(cfg.current, s.err_text, 240) != FALSE;
+    if (!str_ieq(s.err_for, id)) {
+        str_copy(s.err_for, id, MAX_PATH);
+        s.err_has = shader_problem(id, s.err_text, 240) != FALSE;
     }
     return s.err_has ? s.err_text : nullptr;
 }
@@ -1259,7 +1320,7 @@ void draw_footer()
     const WCHAR *why = current_problem();
     D2D1_COLOR_F tc = s.th.sub;
     if (why || e.status == ST_ERROR) {
-        wsprintfW(t, L"%s can't be shown: %s", wall_name(cfg.current),
+        wsprintfW(t, L"%s can't be shown: %s", wall_name(why ? desk_wall() : cfg.current),
                   why ? why : L"see livewall.log (Open folder)");
         tc = rgb(0xE5534B);
     } else if (e.status == ST_NOT_RUNNING)
@@ -1464,7 +1525,7 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
     if (kind_of(path) == KIND_WEB && !web_allowed(path, r))
         return;
     if (lib_add(&cfg, path) && !r.added++)
-        str_copy(cfg.current, path, MAX_PATH); /* show the first one right away */
+        set_desk_wall(path); /* show the first one right away */
 }
 
 /* Adds files to the library and shows the first one. Returns false when none
@@ -1751,12 +1812,49 @@ void set_slider(int id, float px)
     invalidate();
 }
 
+/* The screen picker's menu: all screens, or one of them. */
+void pick_screen()
+{
+    WCHAR label[64];
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING | (s.screen == 0 ? MF_CHECKED : 0), 1, L"All screens");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    for (int i = 0; i < s.nscreens; i++) {
+        const WCHAR *own = config_wall_for(&cfg, s.screens[i].id);
+        wsprintfW(label, L"Screen %d%s%s", i + 1, s.screens[i].primary ? L" (main)" : L"",
+                  own != cfg.current ? L"  \x00B7  its own wallpaper" : L"");
+        AppendMenuW(m, MF_STRING | (s.screen == i + 1 ? MF_CHECKED : 0), 2 + i, label);
+    }
+    D2D1_RECT_F r = {};
+    for (int i = 0; i < s.nhits; i++)
+        if (s.hits[i].id == ID_SCREENS)
+            r = s.hits[i].r;
+    UINT dpi = GetDpiForWindow(s.hwnd);
+    POINT p = {(LONG)(r.left * dpi / 96), (LONG)(r.bottom * dpi / 96 + 2)};
+    ClientToScreen(s.hwnd, &p);
+    UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NONOTIFY, p.x, p.y, 0, s.hwnd,
+                              nullptr);
+    DestroyMenu(m);
+    if (cmd) {
+        s.screen = (int)cmd - 1;
+        s.scroll = 0;
+        invalidate();
+    }
+}
+
 void activate(int id)
 {
     if (id >= ID_REMOVE && id < ID_REMOVE + LIB_MAX) {
         UINT i = (UINT)(id - ID_REMOVE);
+        for (UINT k = cfg.screen_count; k-- > 0;) /* screens showing it show the rest again */
+            if (str_ieq(cfg.screen_wall[k], cfg.lib[i]))
+                config_set_wall(&cfg, cfg.screen_id[k], cfg.current);
         if (str_ieq(cfg.lib[i], cfg.current))
             str_copy(cfg.current, g_builtins[0].id, MAX_PATH);
+        for (UINT k = cfg.screen_count; k-- > 0;)
+            if (str_ieq(cfg.screen_wall[k], cfg.current))
+                config_set_wall(&cfg, cfg.screen_id[k], cfg.current);
+        normalize_screens();
         if (str_ieq(cfg.lib[i], cfg.lock))
             cfg.lock[0] = 0;
         lib_remove(&cfg, i);
@@ -1765,7 +1863,7 @@ void activate(int id)
         str_copy(cfg.lock, item_id((UINT)(id - ID_CARD)), MAX_PATH);
         lock_changed();
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
-        str_copy(cfg.current, item_id((UINT)(id - ID_CARD)), MAX_PATH);
+        set_desk_wall(item_id((UINT)(id - ID_CARD)));
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
             update_lock_picture();
@@ -1810,6 +1908,8 @@ void activate(int id)
         ShellExecuteW(s.hwnd, L"open", GALLERY_SHARE_URL, nullptr, nullptr, SW_SHOWNORMAL);
     } else if (id == ID_ADD) {
         add_files();
+    } else if (id == ID_SCREENS) {
+        pick_screen();
     } else if (id >= ID_FILTER && id < ID_FILTER + FILTERS) {
         s.filter = id - ID_FILTER;
         s.scroll = 0;
@@ -1905,12 +2005,17 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         load_theme();
         invalidate();
         return 0;
+    case WM_DISPLAYCHANGE:
+        refresh_screens();
+        invalidate();
+        break;
     case WM_ACTIVATE:
         if (LOWORD(w) != WA_INACTIVE && !s.drag) { /* pick up changes made from the tray */
             note_input();
             config_load(&cfg);
             refresh_engine();
             refresh_lock();
+            refresh_screens();
             if (!update_available(s.update))
                 s.update[0] = 0;
             s.err_for[0] = 0; /* the shader file may have been edited meanwhile */
@@ -2064,6 +2169,7 @@ extern "C" void settings_run(int page)
     allow_dark_menus();
     config_load(&cfg);
     s.autostart = autostart_query() != FALSE;
+    refresh_screens();
     if (!update_available(s.update))
         s.update[0] = 0;
     s.engine = engine_query();

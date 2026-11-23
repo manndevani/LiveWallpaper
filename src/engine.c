@@ -89,7 +89,29 @@ static struct {
        the engine started (0 = not yet). See start_quiet(). */
     DWORD start_tick, gpu_ms, progman_ms;
     BOOL quiet_mode;
+
+    /* Different wallpapers on different screens. The engine shows
+       cfg.current on the screens that don't have their own wallpaper, and
+       starts one copy of itself (-screen) for each screen that does. A copy
+       has no tray icon and never writes config.ini; it reads its screen's
+       wallpaper into cfg.current and stops when that is gone. */
+    WCHAR screen[SCREEN_ID_MAX]; /* a -screen copy: the screen it shows; "" in the engine */
+    HANDLE parent;               /* a -screen copy: the engine, to stop together with it */
+    RECT area;                   /* what the window covers, in screen coordinates */
+    BOOL has_area;               /* FALSE: the whole desktop */
+    BOOL no_area;                /* every screen has its own wallpaper: nothing to show here */
+    RECT parts[SCREEN_MAX];      /* the screens in area, for the "covered" check */
+    UINT part_count;             /* 0: the whole desktop */
+    LONG host_w, host_h;         /* the desktop's size when area was worked out */
 } e;
+
+/* The engine's -screen copies (see e.screen). */
+static struct {
+    WCHAR id[SCREEN_ID_MAX];
+    HANDLE proc;
+    UINT restarts;
+    DWORD tick;
+} kids[SCREEN_MAX];
 
 /* ---- tray -------------------------------------------------------------- */
 
@@ -127,6 +149,8 @@ static void tell_update(UINT ver)
 static void tray(DWORD op)
 {
     NOTIFYICONDATAW n;
+    if (e.screen[0])
+        return; /* a -screen copy has no icon of its own */
     memset(&n, 0, sizeof n);
     n.cbSize = sizeof n;
     n.hWnd = e.msg;
@@ -194,7 +218,7 @@ static void render(BOOL advance, BOOL force)
         ScreenToClient(e.wall, &c);
         f.mouse[0] = c.x * (float)gfx.bw / (float)gfx.ww;
         f.mouse[1] = c.y * (float)gfx.bh / (float)gfx.wh;
-        f.mouse_on = desktop_under(pt) ? 1.0f : 0.0f;
+        f.mouse_on = desktop_under(pt) && (!e.has_area || PtInRect(&e.area, pt)) ? 1.0f : 0.0f;
         /* Poll the button instead of hooking the mouse: no system-wide hook. */
         down = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
         if (down && !e.was_down && f.mouse_on > 0) {
@@ -237,7 +261,22 @@ static void render(BOOL advance, BOOL force)
 
 /* ---- web pages (web.h) ------------------------------------------------- */
 
-static HWND web_window(void) { return FindWindowExW(HWND_MESSAGE, NULL, WEB_MSG_CLASS, NULL); }
+/* Our own helper's window: with a wallpaper per screen, each -screen copy
+   may have a helper of its own. */
+static HWND web_window(void)
+{
+    HWND h = NULL;
+    DWORD pid = e.web_proc ? GetProcessId(e.web_proc) : 0, p;
+    if (!pid)
+        return NULL;
+    while ((h = FindWindowExW(HWND_MESSAGE, h, WEB_MSG_CLASS, NULL)) != NULL) {
+        p = 0;
+        GetWindowThreadProcessId(h, &p);
+        if (p == pid)
+            return h;
+    }
+    return NULL;
+}
 
 /* Sends the helper the pause state. Until its window exists (it is still
    starting), web_told stays FALSE and the poll tries again. */
@@ -250,11 +289,18 @@ static void web_tell(void)
 
 static BOOL web_start(void)
 {
-    static WCHAR exe[MAX_PATH], cmd[2 * MAX_PATH + 64];
+    static WCHAR exe[MAX_PATH], cmd[2 * MAX_PATH + 128], area[64];
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
+    if (e.no_area)
+        return TRUE; /* nothing to show it on; the area coming back starts it */
     GetModuleFileNameW(NULL, exe, MAX_PATH);
-    wsprintfW(cmd, L"\"%s\" -" WEB_FLAG L" %u \"%s\"", exe, cfg.brightness, cfg.current);
+    if (e.has_area)
+        wsprintfW(area, L"%d,%d,%d,%d%s", e.area.left, e.area.top, e.area.right - e.area.left,
+                  e.area.bottom - e.area.top, e.screen[0] ? L",1" : L"");
+    else
+        str_copy(area, L"-", 64);
+    wsprintfW(cmd, L"\"%s\" -" WEB_FLAG L" %u %s \"%s\"", exe, cfg.brightness, area, cfg.current);
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi))
@@ -349,23 +395,26 @@ static void wall_detach(void)
 static BOOL wall_attach(void)
 {
     RECT rc;
-    HWND icons = NULL, host = desktop_host(&icons);
+    HWND icons = NULL, host;
+    if (e.no_area)
+        return FALSE;
+    host = desktop_host(&icons);
     if (!host)
         return FALSE;
-    GetClientRect(host, &rc);
-    e.wall = CreateWindowExW(WS_EX_NOACTIVATE, APP L"_wall", L"", WS_CHILD | WS_VISIBLE | WS_DISABLED, 0, 0,
-                             rc.right, rc.bottom, host, NULL, GetModuleHandleW(NULL), NULL);
+    desktop_area_in(host, e.has_area ? &e.area : NULL, &rc);
+    e.wall = CreateWindowExW(WS_EX_NOACTIVATE, APP L"_wall", L"", WS_CHILD | WS_VISIBLE | WS_DISABLED, rc.left, rc.top,
+                             rc.right - rc.left, rc.bottom - rc.top, host, NULL, GetModuleHandleW(NULL), NULL);
     if (!e.wall)
         return FALSE;
     e.host = host;
     e.icons = icons;
-    if (icons)
-        SetWindowPos(e.wall, icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    if (!gfx_attach(e.wall, rc.right, rc.bottom, want_scale())) {
+    desktop_keep_order(e.wall, icons, e.screen[0] != 0);
+    if (!gfx_attach(e.wall, rc.right - rc.left, rc.bottom - rc.top, want_scale())) {
         wall_detach();
         return FALSE;
     }
-    log_line(L"attached to the desktop (%s layout, %ux%u)", icons ? L"24H2" : L"legacy", rc.right, rc.bottom);
+    log_line(L"attached to the desktop (%s layout, %ux%u at %d,%d)", icons ? L"24H2" : L"legacy", rc.right - rc.left,
+             rc.bottom - rc.top, rc.left, rc.top);
     render(FALSE, TRUE); /* show a frame right away, even if we start paused */
     return TRUE;
 }
@@ -483,8 +532,8 @@ static void boot_sync(void)
     Kind k = kind_of(cfg.current);
     BOOL want = cfg.autostart && e.src && !e.error && !e.still && k != KIND_IMAGE && k != KIND_UNKNOWN;
 
-    if (!e.quiet_mode || e.still)
-        return; /* not during start-up; pictures are handed over by go_still */
+    if (!e.quiet_mode || e.still || e.screen[0])
+        return; /* not during start-up; pictures are handed over by go_still; the engine does this, not a copy */
     if (want && !deskwall_changed() && deskwall_spotlight())
         want = FALSE; /* Spotlight can't be put back: leave it */
     if (want) {
@@ -529,7 +578,9 @@ static void load_source(BOOL fallback)
        screen for a few seconds, and Windows may block GPU use after many. */
     if (e.losses >= 2 && str_ieq(id, e.lost_for))
         fallback = TRUE;
-    if (!fallback && k == KIND_IMAGE && go_still())
+    /* A -screen copy draws pictures itself: Windows' wallpaper is the
+       engine's, behind every screen. */
+    if (!fallback && k == KIND_IMAGE && !e.screen[0] && go_still())
         return;
     if (!fallback && k == KIND_WEB && go_web())
         return;
@@ -629,12 +680,14 @@ static void start_quiet(BOOL attached)
     /* Housekeeping that can wait until the wallpaper shows. The startup
        task is registered again only on the first run, when the exe moved,
        or for a task from before -startup existed. */
-    autostart_command(cmd);
-    if (cfg.autostart && !str_ieq(cfg.autostart_exe, cmd) && autostart_apply(TRUE)) {
-        str_copy(cfg.autostart_exe, cmd, MAX_PATH + 16);
-        config_save(&cfg);
+    if (!e.screen[0]) {
+        autostart_command(cmd);
+        if (cfg.autostart && !str_ieq(cfg.autostart_exe, cmd) && autostart_apply(TRUE)) {
+            str_copy(cfg.autostart_exe, cmd, MAX_PATH + 16);
+            config_save(&cfg);
+        }
+        lock_refresh(); /* the screen saver copy follows this exe after an update */
     }
-    lock_refresh(); /* the screen saver copy follows this exe after an update */
 
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     memset(&eco, 0, sizeof eco);
@@ -692,6 +745,196 @@ static void speed_guard(void)
     e.gpu_logged = FALSE; /* log the cost at the new level too */
 }
 
+/* ---- a wallpaper per screen -------------------------------------------- */
+
+/* Reads config.ini. In a -screen copy, cfg.current becomes the screen's own
+   wallpaper; FALSE when it has none any more (the copy then stops). */
+static BOOL read_config(void)
+{
+    const WCHAR *own;
+    config_load(&cfg);
+    if (!e.screen[0])
+        return TRUE;
+    own = config_wall_for(&cfg, e.screen);
+    if (own == cfg.current || str_ieq(own, cfg.current))
+        return FALSE;
+    str_copy(cfg.current, own, MAX_PATH);
+    return TRUE;
+}
+
+/* Works out what this process shows: the whole desktop, one screen (a
+   -screen copy), or the screens without a wallpaper of their own (the
+   engine). TRUE when that changed. Called at start, after a reload and when
+   the screens change, not on every check. */
+static BOOL area_update(void)
+{
+    static Screen all[SCREEN_MAX];
+    RECT a, host;
+    BOOL has = FALSE, none = FALSE, changed;
+    int i, n;
+
+    SetRectEmpty(&a);
+    e.part_count = 0;
+    if (e.screen[0]) {
+        if (screens_find(e.screen, &a)) {
+            has = TRUE;
+            e.parts[e.part_count++] = a;
+        } else {
+            none = TRUE;
+        }
+    } else if (cfg.screen_count) {
+        n = screens_list(all, SCREEN_MAX);
+        for (i = 0; i < n; i++)
+            if (str_ieq(config_wall_for(&cfg, all[i].id), cfg.current)) {
+                UnionRect(&a, &a, &all[i].rc);
+                e.parts[e.part_count++] = all[i].rc;
+            }
+        if (e.part_count == (UINT)n) { /* the screens with their own are not connected */
+            SetRectEmpty(&a);
+            e.part_count = 0;
+        } else if (!e.part_count) {
+            none = TRUE;
+        } else {
+            has = TRUE;
+        }
+    }
+    changed = has != e.has_area || none != e.no_area || (has && !EqualRect(&a, &e.area));
+    e.area = a;
+    e.has_area = has;
+    e.no_area = none;
+    SetRectEmpty(&host);
+    if (e.host && IsWindow(e.host))
+        GetClientRect(e.host, &host);
+    e.host_w = host.right;
+    e.host_h = host.bottom;
+    if (changed)
+        log_line(none ? L"nothing to show: every screen has its own wallpaper"
+                      : has ? L"showing %d,%d %dx%d" : L"showing the whole desktop",
+                 a.left, a.top, a.right - a.left, a.bottom - a.top);
+    return changed;
+}
+
+static void kid_start(int i, BOOL paused)
+{
+    static WCHAR exe[MAX_PATH], cmd[MAX_PATH + SCREEN_ID_MAX + 64];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    wsprintfW(cmd, L"\"%s\" -" SCREEN_FLAG L" \"%s\" %u %u", exe, kids[i].id, GetCurrentProcessId(), paused ? 1 : 0);
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        log_line(L"could not start the copy for screen %s (%u)", kids[i].id, GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    kids[i].proc = pi.hProcess;
+}
+
+/* Starts a copy for each connected screen with its own wallpaper, and again
+   for one that stopped while it is still wanted (at most 3 times a minute:
+   a wallpaper that keeps crashing it isn't retried for ever). */
+static void kids_sync(void)
+{
+    static Screen all[SCREEN_MAX];
+    int n = 0, i, j, free_slot;
+    DWORD t = GetTickCount();
+
+    if (e.screen[0])
+        return;
+    for (i = 0; i < SCREEN_MAX; i++)
+        if (kids[i].proc && WaitForSingleObject(kids[i].proc, 0) == WAIT_OBJECT_0) {
+            CloseHandle(kids[i].proc);
+            kids[i].proc = NULL;
+        }
+    if (cfg.screen_count)
+        n = screens_list(all, SCREEN_MAX);
+    for (j = 0; j < n; j++) {
+        if (str_ieq(config_wall_for(&cfg, all[j].id), cfg.current))
+            continue;
+        free_slot = -1;
+        for (i = 0; i < SCREEN_MAX; i++) {
+            if (str_ieq(kids[i].id, all[j].id))
+                break;
+            if (free_slot < 0 && !kids[i].proc)
+                free_slot = i;
+        }
+        if (i == SCREEN_MAX) {
+            if (free_slot < 0)
+                continue;
+            i = free_slot;
+            str_copy(kids[i].id, all[j].id, SCREEN_ID_MAX);
+            kids[i].restarts = 0;
+            kids[i].tick = t;
+        } else if (kids[i].proc) {
+            continue; /* running */
+        } else {
+            if (t - kids[i].tick > 60000)
+                kids[i].restarts = 0;
+            kids[i].tick = t;
+            if (++kids[i].restarts > 3) {
+                if (kids[i].restarts == 4)
+                    log_line(L"the copy for screen %s keeps stopping", kids[i].id);
+                continue;
+            }
+        }
+        kid_start(i, e.user_paused);
+    }
+}
+
+/* Cheap enough for every check: only a copy that stopped needs the full
+   kids_sync. */
+static void kids_check(void)
+{
+    int i;
+    for (i = 0; i < SCREEN_MAX; i++)
+        if (kids[i].proc && WaitForSingleObject(kids[i].proc, 0) == WAIT_OBJECT_0) {
+            kids_sync();
+            return;
+        }
+}
+
+static void kids_post(UINT m, WPARAM w)
+{
+    int i;
+    for (i = 0; i < SCREEN_MAX; i++)
+        if (kids[i].proc) {
+            HWND h = FindWindowW(APP L"_screen", kids[i].id);
+            if (h)
+                PostMessageW(h, m, w, 0);
+        }
+}
+
+static void kids_stop(void)
+{
+    int i;
+    kids_post(WM_CLOSE, 0);
+    for (i = 0; i < SCREEN_MAX; i++)
+        if (kids[i].proc) {
+            if (WaitForSingleObject(kids[i].proc, 3000) != WAIT_OBJECT_0)
+                TerminateProcess(kids[i].proc, 1);
+            CloseHandle(kids[i].proc);
+            kids[i].proc = NULL;
+        }
+}
+
+static void set_paused(BOOL paused)
+{
+    e.user_paused = paused;
+    kids_post(e.wm_pause, paused ? 1 : 0);
+    update_state();
+}
+
+/* The screens changed (plugged in, unplugged, moved, resized). */
+static void screens_changed(void)
+{
+    if (area_update() && e.web)
+        load_source(FALSE); /* the page helper starts again on the new area */
+    if (e.screen[0] && e.no_area)
+        PostMessageW(e.msg, WM_CLOSE, 0, 0); /* our screen is gone */
+    kids_sync();
+}
+
 static void poll(void)
 {
     /* SendMessageTimeout and CreateWindow dispatch incoming messages while
@@ -703,6 +946,12 @@ static void poll(void)
         return;
     busy = TRUE;
 
+    if (e.parent && WaitForSingleObject(e.parent, 0) == WAIT_OBJECT_0) {
+        PostMessageW(e.msg, WM_CLOSE, 0, 0); /* the engine stopped */
+        busy = FALSE;
+        return;
+    }
+    kids_check();
     web_check();
     if (!gfx.dev && !e.still && !e.web)
         load_source(FALSE); /* creates the device, e.g. once the GPU is ready at sign-in */
@@ -721,18 +970,40 @@ static void poll(void)
         start_quiet(FALSE); /* never wait at full speed for long */
     if (e.wall) {
         GetClientRect(e.host, &rc);
-        if ((UINT)rc.right != gfx.ww || (UINT)rc.bottom != gfx.wh) {
-            SetWindowPos(e.wall, NULL, 0, 0, rc.right, rc.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-            if (gfx_resize(rc.right, rc.bottom, want_scale()))
+        if (rc.right != e.host_w || rc.bottom != e.host_h)
+            screens_changed(); /* the desktop changed size: the screens did too */
+    }
+    if (e.wall && e.no_area)
+        wall_detach();
+    if (e.wall) {
+        RECT have;
+        desktop_area_in(e.host, e.has_area ? &e.area : NULL, &rc);
+        GetWindowRect(e.wall, &have);
+        MapWindowPoints(NULL, e.host, (POINT *)&have, 2);
+        if (!EqualRect(&rc, &have)) {
+            UINT w = rc.right - rc.left, h = rc.bottom - rc.top;
+            SetWindowPos(e.wall, NULL, rc.left, rc.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            if (w == gfx.ww && h == gfx.wh)
+                ; /* only moved */
+            else if (gfx_resize(w, h, want_scale()))
                 render(FALSE, TRUE);
             else
                 wall_detach();
         }
     }
-    if (e.wall && e.icons && GetWindow(e.icons, GW_HWNDNEXT) != e.wall)
-        SetWindowPos(e.wall, e.icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    e.covered = ((e.wall && e.info.animated) || e.web) && cfg.pause_covered && !e.locked && !e.display_off &&
-                desktop_covered(e.msg);
+    if (e.wall)
+        desktop_keep_order(e.wall, e.icons, e.screen[0] != 0);
+    e.covered = FALSE;
+    if (((e.wall && e.info.animated) || e.web) && cfg.pause_covered && !e.locked && !e.display_off) {
+        if (!e.part_count) {
+            e.covered = desktop_covered(e.msg);
+        } else { /* covered when each of its screens is */
+            UINT i;
+            for (i = 0; i < e.part_count && desktop_covered_area(e.msg, &e.parts[i]); i++)
+                ;
+            e.covered = i == e.part_count;
+        }
+    }
     if (e.src && e.src->failed && e.src->failed()) {
         log_line(L"playback of %s failed", cfg.current);
         load_source(TRUE);
@@ -757,6 +1028,8 @@ static void poll(void)
 static void update_hotkey(void)
 {
     static BOOL on;
+    if (e.screen[0])
+        return;
     if (cfg.lock_hotkey == on)
         return;
     if (cfg.lock_hotkey) {
@@ -775,15 +1048,28 @@ static void reload(void)
     UINT scale = cfg.scale, speed = cfg.speed, bright = cfg.brightness;
     BOOL low = cfg.low_power;
     Fit fit = cfg.fit;
+    BOOL moved;
 
     str_copy(prev, cfg.current, MAX_PATH);
-    config_load(&cfg);
+    if (!read_config()) {
+        PostMessageW(e.msg, WM_CLOSE, 0, 0); /* a -screen copy whose screen shows the rest again */
+        return;
+    }
+    moved = area_update();
+    if (!e.screen[0]) {
+        UINT i;
+        for (i = 0; i < SCREEN_MAX; i++)
+            if (!kids[i].proc)
+                kids[i].id[0] = 0; /* a fresh choice: start counting restarts again */
+        kids_sync();
+        kids_post(e.wm_reload, 0);
+    }
     update_hotkey();
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
-    if (e.web && str_ieq(prev, cfg.current)) {
+    if (e.web && str_ieq(prev, cfg.current) && !moved) {
         HWND h = web_window();
         if (bright != cfg.brightness && h)
             PostMessageW(h, e.wm_web_bright, cfg.brightness, 0);
@@ -808,11 +1094,14 @@ static void reload(void)
     boot_sync(); /* "Start with Windows" or the look may have changed */
 }
 
+/* From the tray menu: the wallpaper for every screen. */
 static void select_wallpaper(const WCHAR *id)
 {
-    str_copy(cfg.current, id, MAX_PATH);
+    config_set_wall(&cfg, NULL, id);
     config_save(&cfg);
+    area_update();
     load_source(FALSE);
+    kids_post(e.wm_reload, 0); /* the copies see they aren't needed and stop */
 }
 
 static void menu_label(WCHAR *out, const WCHAR *name, const WCHAR *suffix)
@@ -876,8 +1165,7 @@ static void tray_menu(void)
         str_copy(id, cfg.lib[cmd - CMD_LIBRARY], MAX_PATH);
         select_wallpaper(id);
     } else if (cmd == CMD_PAUSE) {
-        e.user_paused = !e.user_paused;
-        update_state();
+        set_paused(!e.user_paused);
     } else if (cmd == CMD_AUTOSTART) {
         BOOL on = !cfg.autostart;
         if (autostart_apply(on)) {
@@ -932,8 +1220,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
                ((LRESULT)gfx.bh << 40) | ((LRESULT)e.ease << 56);
     }
     if (m && m == e.wm_pause) {
-        e.user_paused = w == 2 ? !e.user_paused : w != 0;
-        update_state();
+        set_paused(w == 2 ? !e.user_paused : w != 0);
         return 0;
     }
     if (m && m == e.wm_update) {
@@ -975,6 +1262,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         poll();
         return 0;
     case WM_DISPLAYCHANGE:
+        screens_changed();
         poll();
         boot_sync(); /* the picture is made at the size of the desktop */
         return 0;
@@ -1009,7 +1297,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         /* wParam ENGINE_STOP_BY_USER: stopped in Settings by the user, who is
            done with livewall for now. -quit (updates, rebuilds) and shutting
            down keep the sign-in picture. */
-        if (w == ENGINE_STOP_BY_USER)
+        if (w == ENGINE_STOP_BY_USER && !e.screen[0])
             deskwall_restore();
         DestroyWindow(h);
         return 0;
@@ -1022,36 +1310,33 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 /* ---- entry ------------------------------------------------------------- */
 
-/* quiet: started by the sign-in task (-startup): never open a window. */
-void engine_run(BOOL quiet)
+/* The engine and its -screen copies. quiet: never open a window. */
+static void run(BOOL quiet)
 {
     HINSTANCE inst = GetModuleHandleW(NULL);
     HPOWERNOTIFY pn1, pn2;
     LARGE_INTEGER f;
     WNDCLASSW wc;
-    HANDLE mutex;
-    BOOL first;
+    BOOL first = FALSE;
     MSG m;
 
-    mutex = CreateMutexW(NULL, TRUE, L"Local\\livewall.engine");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        /* Already running. Opened again by the user: show settings.
-           Started again at sign-in: nothing to do. */
-        if (mutex)
-            CloseHandle(mutex);
-        if (!quiet)
-            settings_run(SETTINGS_MAIN);
-        return;
-    }
     e.start_tick = GetTickCount();
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     allow_dark_menus();
     /* Below-normal priority and EcoQoS come once the wallpaper is on the
        desktop (start_quiet), so they don't slow down the start. */
 
-    first = !config_load(&cfg);
-    if (first)
-        config_save(&cfg); /* the startup task is added once the wallpaper shows (start_quiet) */
+    if (e.screen[0]) {
+        if (!read_config()) {
+            CoUninitialize();
+            return; /* this screen shows the same as the rest now */
+        }
+    } else {
+        first = !config_load(&cfg);
+        if (first)
+            config_save(&cfg); /* the startup task is added once the wallpaper shows (start_quiet) */
+    }
+    area_update();
 
     QueryPerformanceFrequency(&f);
     e.qpf = f.QuadPart;
@@ -1067,7 +1352,7 @@ void engine_run(BOOL quiet)
     wc.lpszClassName = APP L"_wall";
     RegisterClassW(&wc);
     wc.lpfnWndProc = msg_proc;
-    wc.lpszClassName = ENGINE_CLASS;
+    wc.lpszClassName = e.screen[0] ? APP L"_screen" : ENGINE_CLASS;
     RegisterClassW(&wc);
     e.wm_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     e.wm_reload = RegisterWindowMessageW(MSG_RELOAD);
@@ -1076,13 +1361,17 @@ void engine_run(BOOL quiet)
     e.wm_web_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
     e.wm_web_bright = RegisterWindowMessageW(MSG_WEB_BRIGHT);
     e.wm_update = RegisterWindowMessageW(MSG_UPDATE);
-    e.msg = CreateWindowExW(WS_EX_TOOLWINDOW, ENGINE_CLASS, APP, WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
+    e.msg = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, e.screen[0] ? e.screen : APP, WS_POPUP, 0, 0, 0, 0,
+                            NULL, NULL, inst, NULL);
     update_hotkey();
 
     e.icon = make_app_icon(GetSystemMetrics(SM_CXSMICON));
     e.status = ST_WAITING;
     tray(NIM_ADD);
-    log_line(L"engine started: %s (%u ms)", cfg.current, GetTickCount() - e.start_tick);
+    if (e.screen[0])
+        log_line(L"screen %s: %s", e.screen, cfg.current);
+    else
+        log_line(L"engine started: %s (%u ms)", cfg.current, GetTickCount() - e.start_tick);
 
     load_source(FALSE); /* a still picture never even creates a graphics device */
     if (gfx.dev)
@@ -1094,7 +1383,9 @@ void engine_run(BOOL quiet)
     pn1 = RegisterPowerSettingNotification(e.msg, &kDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
     pn2 = RegisterPowerSettingNotification(e.msg, &kPowerSource, DEVICE_NOTIFY_WINDOW_HANDLE);
     SetCoalescableTimer(e.msg, 1, STARTUP_POLL_MS, NULL, 0);
-    SetTimer(e.msg, UPDATE_TIMER, UPDATE_FIRST_MS, NULL); /* not during sign-in */
+    if (!e.screen[0])
+        SetTimer(e.msg, UPDATE_TIMER, UPDATE_FIRST_MS, NULL); /* not during sign-in */
+    kids_sync();
     poll();
     if ((e.still || e.web) && !e.quiet_mode)
         start_quiet(TRUE); /* a still picture never attaches a window */
@@ -1127,7 +1418,8 @@ void engine_run(BOOL quiet)
     }
 
 done:
-    log_line(L"engine stopped");
+    log_line(e.screen[0] ? L"screen %s: stopped" : L"engine stopped", e.screen);
+    kids_stop();
     UnregisterPowerSettingNotification(pn1);
     UnregisterPowerSettingNotification(pn2);
     WTSUnRegisterSessionNotification(e.msg);
@@ -1140,6 +1432,34 @@ done:
     if (e.icon)
         DestroyIcon(e.icon);
     CoUninitialize();
+}
+
+/* quiet: started by the sign-in task (-startup): never open a window. */
+void engine_run(BOOL quiet)
+{
+    HANDLE mutex = CreateMutexW(NULL, TRUE, L"Local\\livewall.engine");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        /* Already running. Opened again by the user: show settings.
+           Started again at sign-in: nothing to do. */
+        if (mutex)
+            CloseHandle(mutex);
+        if (!quiet)
+            settings_run(SETTINGS_MAIN);
+        return;
+    }
+    run(quiet);
     ReleaseMutex(mutex);
     CloseHandle(mutex);
+}
+
+int engine_run_screen(const WCHAR *id, DWORD parent, BOOL paused)
+{
+    str_copy(e.screen, id, SCREEN_ID_MAX);
+    e.parent = OpenProcess(SYNCHRONIZE, FALSE, parent);
+    if (!e.screen[0] || !e.parent)
+        return 1;
+    e.user_paused = paused;
+    run(TRUE);
+    CloseHandle(e.parent);
+    return 0;
 }

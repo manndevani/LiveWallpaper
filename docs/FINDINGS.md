@@ -314,3 +314,9 @@ The helper now decodes with the source reader and converts with the graphics car
 ## Version check (2026-11-23)
 
 - `GET https://api.github.com/repos/manndevani/LiveWallpaper/releases/latest` with `Accept: application/vnd.github+json` answers with the newest non-draft, non-prerelease release; GitHub requires a User-Agent (WinHTTP sends "livewall"). Without signing in, GitHub allows 60 requests an hour per IP address; livewall makes at most one a day. Only `tag_name` is read (`v0.4.0` here); a tag that isn't a plain `X.Y.Z` is ignored.
+
+## A wallpaper per screen (2026-11-23)
+
+- **Several windows under the icons work.** On the 24H2 layout, two livewall windows (and a web page window) can sit side by side between the icon layer (`SHELLDLL_DefView`) and the `WorkerW`, each covering part of the desktop; both draw and Explorer leaves them alone. Their order has to be kept by hand: the window for one screen right under the icons, the one for the rest below it.
+- **One process per screen, not one swap chain per screen.** The engine's sources (shader, video, picture) are single objects, "one open at a time", so each screen with its own wallpaper gets a copy of the engine (`-screen`). On this PC a copy showing Dunes at 960×1080 measured 48 µs of graphics time per frame, the same as the engine's own half.
+- **The monitor id.** `\.\DISPLAY1` changes with the port. The device interface path from `EnumDisplayDevicesW(szDevice, 0, &dd, EDD_GET_DEVICE_INTERFACE_NAME)` (`\?\DISPLAY#<model>#...`) is the same id Windows' own `IDesktopWallpaper` uses per monitor.

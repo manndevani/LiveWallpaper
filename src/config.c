@@ -66,6 +66,18 @@ BOOL config_load(Config *c)
         if (c->lib[c->lib_count][0])
             c->lib_count++;
     }
+
+    n = get_uint(path, L"screens", L"count", 0, 0, SCREEN_MAX);
+    c->screen_count = 0;
+    for (i = 0; i < n; i++) {
+        UINT k = c->screen_count;
+        wsprintfW(key, L"id%u", i);
+        GetPrivateProfileStringW(L"screens", key, L"", c->screen_id[k], SCREEN_ID_MAX, path);
+        wsprintfW(key, L"wall%u", i);
+        GetPrivateProfileStringW(L"screens", key, L"", c->screen_wall[k], MAX_PATH, path);
+        if (c->screen_id[k][0] && c->screen_wall[k][0])
+            c->screen_count++;
+    }
     return exists;
 }
 
@@ -110,6 +122,17 @@ void config_save(const Config *c)
     for (i = 0; i < c->lib_count; i++) {
         wsprintfW(key, L"%u", i);
         WritePrivateProfileStringW(L"library", key, c->lib[i], path);
+    }
+
+    WritePrivateProfileStringW(L"screens", NULL, NULL, path);
+    if (c->screen_count) {
+        put_uint(path, L"screens", L"count", c->screen_count);
+        for (i = 0; i < c->screen_count; i++) {
+            wsprintfW(key, L"id%u", i);
+            WritePrivateProfileStringW(L"screens", key, c->screen_id[i], path);
+            wsprintfW(key, L"wall%u", i);
+            WritePrivateProfileStringW(L"screens", key, c->screen_wall[i], path);
+        }
     }
 }
 
@@ -189,4 +212,43 @@ void lib_remove(Config *c, UINT index)
         str_copy(c->lib[i], c->lib[i + 1], MAX_PATH);
     c->lib_count--;
     c->lib[c->lib_count][0] = 0;
+}
+
+const WCHAR *config_wall_for(const Config *c, const WCHAR *screen_id)
+{
+    UINT i;
+    if (screen_id)
+        for (i = 0; i < c->screen_count; i++)
+            if (str_ieq(c->screen_id[i], screen_id))
+                return c->screen_wall[i];
+    return c->current;
+}
+
+void config_set_wall(Config *c, const WCHAR *screen_id, const WCHAR *wall)
+{
+    UINT i;
+    if (!screen_id) {
+        str_copy(c->current, wall, MAX_PATH);
+        c->screen_count = 0;
+        return;
+    }
+    for (i = 0; i < c->screen_count && !str_ieq(c->screen_id[i], screen_id); i++)
+        ;
+    if (str_ieq(wall, c->current)) { /* same as the rest: no override needed */
+        if (i < c->screen_count) {
+            for (; i + 1 < c->screen_count; i++) {
+                str_copy(c->screen_id[i], c->screen_id[i + 1], SCREEN_ID_MAX);
+                str_copy(c->screen_wall[i], c->screen_wall[i + 1], MAX_PATH);
+            }
+            c->screen_count--;
+        }
+        return;
+    }
+    if (i == c->screen_count) {
+        if (i >= SCREEN_MAX)
+            return;
+        str_copy(c->screen_id[i], screen_id, SCREEN_ID_MAX);
+        c->screen_count++;
+    }
+    str_copy(c->screen_wall[i], wall, MAX_PATH);
 }

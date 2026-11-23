@@ -101,3 +101,63 @@ BOOL desktop_under(POINT pt)
         return FALSE;
     return !lstrcmpW(cls, L"Progman") || !lstrcmpW(cls, L"WorkerW");
 }
+
+BOOL desktop_covered_area(HWND self, const RECT *area)
+{
+    RECT box;
+    BOOL covered;
+    HRGN rgn;
+    if (!area)
+        return desktop_covered(self);
+    rgn = CreateRectRgnIndirect(area);
+    cover_self = self;
+    EnumWindows(sub_window, (LPARAM)rgn);
+    covered = GetRgnBox(rgn, &box) == NULLREGION;
+    DeleteObject(rgn);
+    return covered;
+}
+
+void desktop_area_in(HWND host, const RECT *area, RECT *out)
+{
+    if (!area) {
+        GetClientRect(host, out);
+        return;
+    }
+    *out = *area;
+    MapWindowPoints(NULL, host, (POINT *)out, 2);
+}
+
+/* livewall's windows under the icons: the wallpaper (livewall_wall) and a
+   web page (livewall_web), from the engine or from a -screen copy. */
+#define ONE_SCREEN L"livewall.one_screen"
+
+static BOOL ours(HWND h)
+{
+    WCHAR cls[24];
+    return GetClassNameW(h, cls, 24) && (!lstrcmpW(cls, L"livewall_wall") || !lstrcmpW(cls, L"livewall_web"));
+}
+
+void desktop_keep_order(HWND self, HWND icons, BOOL one_screen)
+{
+    HWND h, after = icons;
+    if (!icons) {
+        /* The older layout: our windows are the host's only children. A
+           one-screen window goes on top, the whole-desktop one at the bottom. */
+        if (one_screen ? GetWindow(self, GW_HWNDPREV) != NULL : GetWindow(self, GW_HWNDNEXT) != NULL)
+            SetWindowPos(self, one_screen ? HWND_TOP : HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        return;
+    }
+    if (one_screen && !GetPropW(self, ONE_SCREEN))
+        SetPropW(self, ONE_SCREEN, (HANDLE)1);
+    /* Walk down from the icons over the one-screen windows. */
+    for (h = GetWindow(icons, GW_HWNDNEXT); h && ours(h) && GetPropW(h, ONE_SCREEN); h = GetWindow(h, GW_HWNDNEXT)) {
+        if (h == self)
+            return; /* a one-screen window among the others right under the icons */
+        after = h;
+    }
+    if (one_screen)
+        after = icons; /* above the whole-desktop wallpaper */
+    else if (h == self)
+        return; /* right below the one-screen windows */
+    SetWindowPos(self, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}

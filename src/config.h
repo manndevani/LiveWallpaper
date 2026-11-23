@@ -3,6 +3,7 @@
  * engine and the settings window. */
 #pragma once
 #include "common.h"
+#include "screens.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +40,9 @@ typedef struct {
                                 Exit. "" = livewall didn't change it, "-" = it was not set */
     UINT lib_count;
     WCHAR lib[LIB_MAX][MAX_PATH]; /* files the user added */
+    UINT screen_count;       /* screens with their own wallpaper; the rest show current */
+    WCHAR screen_id[SCREEN_MAX][SCREEN_ID_MAX];
+    WCHAR screen_wall[SCREEN_MAX][MAX_PATH];
 } Config;
 
 BOOL config_load(Config *c); /* FALSE if there was no file yet (defaults filled in) */
@@ -50,6 +54,12 @@ const Builtin *builtin_find(const WCHAR *id);
 const WCHAR *display_name(const WCHAR *id);
 BOOL lib_add(Config *c, const WCHAR *path);
 void lib_remove(Config *c, UINT index);
+
+/* The wallpaper shown on this screen: its own, or current. */
+const WCHAR *config_wall_for(const Config *c, const WCHAR *screen_id);
+/* Show wall on one screen (screen_id), or on all of them (NULL, which also
+   clears every screen's own wallpaper). */
+void config_set_wall(Config *c, const WCHAR *screen_id, const WCHAR *wall);
 
 #ifdef __cplusplus
 }

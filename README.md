@@ -73,7 +73,7 @@ A web page runs inside a browser (Microsoft Edge's built-in one), which is why i
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. Drag your own files onto the window to add them. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color. The bottom of the window shows how much memory and graphics memory the wallpaper uses right now.
+Click a wallpaper to apply it. With more than one monitor, pick a screen at the top right first to give that screen a wallpaper of its own ("All" puts the same one everywhere). Drag your own files onto the window to add them. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color. The bottom of the window shows how much memory and graphics memory the wallpaper uses right now.
 
 When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 

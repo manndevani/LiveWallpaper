@@ -21,7 +21,7 @@ extern "C" {
 #define WEB_EXIT_NO_RUNTIME 2 /* WebView2 is not installed */
 #define WEB_EXIT_FAILED 3     /* it could not start, or the page's process died */
 
-int web_run(const WCHAR *args); /* the helper: "<brightness> <file>" */
+int web_run(const WCHAR *args); /* the helper: "<brightness> <area> <file>", area "-" or "x,y,w,h[,1]" */
 
 /* Is the WebView2 runtime installed? (Settings asks before adding a web page.) */
 BOOL web_runtime_present(void);

@@ -10,7 +10,8 @@
  *   livewall.exe -check <file> <out.png>   the gallery's safety check (preview.c)
  *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
- *   livewall.exe -web <b> <file> the web page helper, started by livewall itself (web.c)
+ *   livewall.exe -web <b> <area> <file> the web page helper, started by livewall itself (web.c)
+ *   livewall.exe -screen <id> <pid> <paused>  one screen's own wallpaper, started by the engine (engine.c)
  *   livewall.exe -update [open]  look for a new version (started by the engine), or open its page
  *   livewall.scr /s, /p <hwnd>, /c   the screen saver (see saver.c)
  *
@@ -104,6 +105,15 @@ void __stdcall entry(void)
         code = decoder_run(rest); /* first: the sandboxed helper does nothing else */
     } else if (is_flag(arg, WEB_FLAG)) {
         code = web_run(rest);
+    } else if (is_flag(arg, SCREEN_FLAG)) {
+        DWORD pid = 0;
+        const WCHAR *p;
+        rest = next_arg(rest, id, MAX_PATH);
+        rest = next_arg(rest, secs, 32);
+        for (p = secs; *p >= '0' && *p <= '9'; p++)
+            pid = pid * 10 + (*p - '0');
+        next_arg(rest, secs, 32);
+        code = engine_run_screen(id, pid, secs[0] == '1');
     } else if (is_flag(arg, UPDATE_FLAG)) {
         code = update_run(rest);
     } else if (is_flag(arg, L"quit")) {

@@ -46,6 +46,9 @@ static struct {
     ICoreWebView2 *wv;
     WCHAR file[MAX_PATH], dir[MAX_PATH];
     UINT bright, wm_pause, wm_bright;
+    RECT area;     /* screen coordinates */
+    BOOL has_area; /* FALSE: the whole desktop */
+    BOOL one;      /* it shows one screen (a -screen engine's page) */
     BOOL paused, loaded;
     int exit_code;
 } w;
@@ -411,13 +414,12 @@ static BOOL attach(void)
     w.host = desktop_host(&w.icons);
     if (!w.host)
         return FALSE;
-    GetClientRect(w.host, &rc);
-    w.wnd = CreateWindowExW(WS_EX_NOACTIVATE, WEB_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, rc.right,
-                            rc.bottom, w.host, NULL, GetModuleHandleW(NULL), NULL);
+    desktop_area_in(w.host, w.has_area ? &w.area : NULL, &rc);
+    w.wnd = CreateWindowExW(WS_EX_NOACTIVATE, WEB_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rc.left, rc.top,
+                            rc.right - rc.left, rc.bottom - rc.top, w.host, NULL, GetModuleHandleW(NULL), NULL);
     if (!w.wnd)
         return FALSE;
-    if (w.icons)
-        SetWindowPos(w.wnd, w.icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    desktop_keep_order(w.wnd, w.icons, w.one);
     return TRUE;
 }
 
@@ -430,12 +432,12 @@ static void check(void)
         quit(WEB_EXIT_FAILED); /* the engine starts us again on the new desktop */
         return;
     }
-    GetClientRect(w.host, &rc);
-    GetClientRect(w.wnd, &mine);
-    if (rc.right != mine.right || rc.bottom != mine.bottom)
-        SetWindowPos(w.wnd, NULL, 0, 0, rc.right, rc.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
-    if (w.icons && GetWindow(w.icons, GW_HWNDNEXT) != w.wnd)
-        SetWindowPos(w.wnd, w.icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    desktop_area_in(w.host, w.has_area ? &w.area : NULL, &rc);
+    GetWindowRect(w.wnd, &mine);
+    MapWindowPoints(NULL, w.host, (POINT *)&mine, 2);
+    if (!EqualRect(&rc, &mine))
+        SetWindowPos(w.wnd, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    desktop_keep_order(w.wnd, w.icons, w.one);
 }
 
 static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -482,13 +484,38 @@ int web_run(const WCHAR *args)
     DWORD n;
     int i;
 
-    /* args: <brightness> <file> (the file may contain spaces) */
+    /* args: <brightness> <area> <file> (the file may contain spaces). area is
+       "-" for the whole desktop, or "x,y,w,h" in screen coordinates, with
+       ",1" added when it shows one screen of several. */
     while (*args == ' ')
         args++;
     for (w.bright = 0; *args >= '0' && *args <= '9'; args++)
         w.bright = w.bright * 10 + (*args - '0');
     if (!w.bright || w.bright > 100)
         w.bright = 100;
+    while (*args == ' ')
+        args++;
+    if (*args == '-') {
+        args++;
+    } else {
+        int v[4], k;
+        for (k = 0; k < 4; k++) {
+            BOOL neg = *args == '-';
+            if (neg)
+                args++;
+            for (v[k] = 0; *args >= '0' && *args <= '9'; args++)
+                v[k] = v[k] * 10 + (*args - '0');
+            if (neg)
+                v[k] = -v[k];
+            if (*args == ',')
+                args++;
+        }
+        SetRect(&w.area, v[0], v[1], v[0] + v[2], v[1] + v[3]);
+        w.has_area = v[2] > 0 && v[3] > 0;
+        w.one = *args == '1'; /* "x,y,w,h,1" */
+        if (w.one)
+            args++;
+    }
     while (*args == ' ' || *args == '"')
         args++;
     str_copy(w.file, args, MAX_PATH);
