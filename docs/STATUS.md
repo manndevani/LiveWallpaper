@@ -109,6 +109,8 @@ Last updated: 2026-11-23
 
 - [x] Pictures and GIFs decoded in the sandbox (2026-11-23, `picdec.c`, `src_image.c`). Checked: a 4000×3000 JPEG (scaled down), a half-transparent PNG, a BMP and a 20-frame GIF give the same `-snapshot` files byte for byte as the build before; `-check` on the GIF lands on the same later frame as before (both differ from the first frame), at 149 µs per frame instead of 226 (decoding left the drawing process); the helper runs in the AppContainer (token checked) at 3.5 MB; killing a GIF's helper makes the engine log it and show Aurora. **Not yet checked:** the GIF moving on the live desktop (the display was off during the test, so the engine was paused); WebP, HEIC and AVIF pictures; the screen saver and the Settings thumbnails with a picture (same source code).
 
+- [ ] Web pages offline by default (2026-11-23, `web.c`, `[web] internet`, switch "Let it use the internet" in Settings for a web page). Blocked: every request outside the page's own folder gets 403, and the browser is pointed at a proxy that isn't there (through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`), which should also stop WebSockets and WebRTC. Builds; **nothing tested yet**: that WebView2 reads that variable without its loader DLL, that a page's fetch, image, WebSocket and IP-address requests really fail, that the page's own files still load, and the switch on screen. Changing the switch, or the area of a page, now restarts the helper (that restart was missing before).
+
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
 - [x] `livewall.exe /s` draws the lock wallpaper full screen over every monitor, animates (~1% of one core for Aurora), hides the cursor, and closes on a key press or mouse movement. Memory drops from 35 MB to 2.5 MB after 5 s.

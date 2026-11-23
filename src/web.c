@@ -33,6 +33,7 @@ static const IID kNavStart = {0x9adbe429, 0xf36d, 0x432b, {0x9d, 0xdc, 0xf8, 0x8
 static const IID kWv4 = {0x20d02d59, 0x6df2, 0x42dc, {0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02}};
 static const IID kDownload = {0xefedc989, 0xc396, 0x41ca, {0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24}};
 static const IID kProcFailed ={0x79e0aea4, 0x990b, 0x42d9, {0x9a, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1}};
+static const IID kResReq = {0xab00b74c, 0x15f1, 0x4646, {0x80, 0xe8, 0xe7, 0x63, 0x41, 0xd2, 0x5d, 0x71}};
 static const IID kUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 
 typedef HRESULT(STDMETHODCALLTYPE *CreateEnvFn)(BOOL, int, PCWSTR, IUnknown *,
@@ -49,6 +50,7 @@ static struct {
     RECT area;     /* screen coordinates */
     BOOL has_area; /* FALSE: the whole desktop */
     BOOL one;      /* it shows one screen (a -screen engine's page) */
+    BOOL online;   /* the page may use the internet ([web] internet) */
     BOOL paused, loaded;
     int exit_code;
 } w;
@@ -149,6 +151,8 @@ HANDLER(on_download, ICoreWebView2DownloadStartingEventHandler, kDownload, ICore
         ICoreWebView2DownloadStartingEventArgs *args)
 HANDLER(on_crash, ICoreWebView2ProcessFailedEventHandler, kProcFailed, ICoreWebView2 *sender,
         ICoreWebView2ProcessFailedEventArgs *args)
+HANDLER(on_request, ICoreWebView2WebResourceRequestedEventHandler, kResReq, ICoreWebView2 *sender,
+        ICoreWebView2WebResourceRequestedEventArgs *args)
 HANDLER(on_suspend, ICoreWebView2TrySuspendCompletedHandler, kSuspendDone, HRESULT hr, BOOL ok)
 
 static HRESULT STDMETHODCALLTYPE on_env_invoke(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *self,
@@ -278,6 +282,31 @@ static HRESULT STDMETHODCALLTYPE on_crash_invoke(ICoreWebView2ProcessFailedEvent
     return S_OK;
 }
 
+/* Offline: anything but the page's own folder gets "403 Blocked". The
+   browser's traffic also goes to a proxy that isn't there (web_run), which
+   covers what this event doesn't see, such as WebSockets. */
+static HRESULT STDMETHODCALLTYPE on_request_invoke(ICoreWebView2WebResourceRequestedEventHandler *self,
+                                                   ICoreWebView2 *sender, ICoreWebView2WebResourceRequestedEventArgs *args)
+{
+    ICoreWebView2WebResourceRequest *req = NULL;
+    ICoreWebView2WebResourceResponse *resp = NULL;
+    LPWSTR uri = NULL;
+    (void)self;
+    (void)sender;
+    if (SUCCEEDED(ICoreWebView2WebResourceRequestedEventArgs_get_Request(args, &req)) &&
+        SUCCEEDED(ICoreWebView2WebResourceRequest_get_Uri(req, &uri)) && uri && !str_starts(uri, L"https://" HOST L"/") &&
+        SUCCEEDED(ICoreWebView2Environment_CreateWebResourceResponse(w.env, NULL, 403, L"Blocked", L"", &resp))) {
+        static BOOL said;
+        ICoreWebView2WebResourceRequestedEventArgs_put_Response(args, resp);
+        if (!said++)
+            log_line(L"web: the page tried to go online; blocked");
+    }
+    RELEASE(resp);
+    CoTaskMemFree(uri);
+    RELEASE(req);
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE on_suspend_invoke(ICoreWebView2TrySuspendCompletedHandler *self, HRESULT hr, BOOL ok)
 {
     (void)self;
@@ -360,6 +389,10 @@ static void configure(void)
     ICoreWebView2_add_NewWindowRequested(w.wv, &on_popup, &tok);
     ICoreWebView2_add_NavigationStarting(w.wv, &on_go, &tok);
     ICoreWebView2_add_ProcessFailed(w.wv, &on_crash, &tok);
+    if (!w.online) {
+        ICoreWebView2_AddWebResourceRequestedFilter(w.wv, L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        ICoreWebView2_add_WebResourceRequested(w.wv, &on_request, &tok);
+    }
     if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv4, (void **)&wv4))) {
         ICoreWebView2_4_add_DownloadStarting(wv4, &on_download, &tok);
         RELEASE(wv4);
@@ -484,7 +517,8 @@ int web_run(const WCHAR *args)
     DWORD n;
     int i;
 
-    /* args: <brightness> <area> <file> (the file may contain spaces). area is
+    /* args: <brightness> <area> <internet> <file> (the file may contain spaces).
+       internet is 1 when the page may go online, 0 when not. area is
        "-" for the whole desktop, or "x,y,w,h" in screen coordinates, with
        ",1" added when it shows one screen of several. */
     while (*args == ' ')
@@ -516,6 +550,11 @@ int web_run(const WCHAR *args)
         if (w.one)
             args++;
     }
+    while (*args == ' ')
+        args++;
+    w.online = *args == '1';
+    if (*args == '0' || *args == '1')
+        args++;
     while (*args == ' ' || *args == '"')
         args++;
     str_copy(w.file, args, MAX_PATH);
@@ -563,6 +602,14 @@ int web_run(const WCHAR *args)
         CreateDirectoryW(data, NULL);
     }
     str_cat(data, L"\\web", MAX_PATH);
+
+    /* Offline: every connection the browser makes goes to a proxy on a port
+       nothing listens on, including the PC itself (<-loopback>), and WebRTC
+       may not go around it. The page's own files don't use the network. */
+    if (!w.online)
+        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                                L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> "
+                                L"--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
 
     /* Its own folder first, for the runtime's other DLLs. */
     w.dll = LoadLibraryExW(dll, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);

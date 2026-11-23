@@ -56,7 +56,7 @@ enum {
     ID_FILTER = 20,   /* + filter index */
     ID_PAUSE = 30, ID_ENGINE,
     ID_SPEED = 40, ID_BRIGHT,
-    ID_COVERED = 50, ID_BATTERY, ID_AUTOSTART, ID_IGPU, ID_UPDATES,
+    ID_COVERED = 50, ID_BATTERY, ID_AUTOSTART, ID_IGPU, ID_UPDATES, ID_WEB_NET,
     ID_FPS = 60,      /* + index */
     ID_QUALITY = 70,  /* + index */
     ID_FIT = 80,      /* + index */
@@ -1282,6 +1282,10 @@ void draw_inspector()
         text(L"shader resolution", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         y += 20;
         segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
+    } else {
+        text(L"web page", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+        y += 22;
+        toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
     }
 }
 
@@ -1963,6 +1967,9 @@ void activate(int id)
     } else if (id == ID_UPDATES) {
         cfg.update_check = !cfg.update_check;
         apply(false);
+    } else if (id == ID_WEB_NET) {
+        cfg.web_internet = !cfg.web_internet;
+        apply(false); /* the engine starts the page again */
     }
 }
 

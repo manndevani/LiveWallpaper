@@ -57,6 +57,7 @@ BOOL config_load(Config *c)
     c->lock_hotkey = get_uint(path, L"lockscreen", L"shortcut", 1, 0, 1);
     GetPrivateProfileStringW(L"lockscreen", L"grace_before", L"", c->grace_before, 16, path);
     c->update_check = get_uint(path, L"update", L"check", 1, 0, 1);
+    c->web_internet = get_uint(path, L"web", L"internet", 0, 0, 1);
 
     n = get_uint(path, L"library", L"count", 0, 0, LIB_MAX);
     c->lib_count = 0;
@@ -116,6 +117,7 @@ void config_save(const Config *c)
     put_uint(path, L"lockscreen", L"shortcut", c->lock_hotkey ? 1 : 0);
     WritePrivateProfileStringW(L"lockscreen", L"grace_before", c->grace_before[0] ? c->grace_before : NULL, path);
     put_uint(path, L"update", L"check", c->update_check ? 1 : 0);
+    put_uint(path, L"web", L"internet", c->web_internet ? 1 : 0);
 
     WritePrivateProfileStringW(L"library", NULL, NULL, path); /* rewrite the whole section */
     put_uint(path, L"library", L"count", c->lib_count);
