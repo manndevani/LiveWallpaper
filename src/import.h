@@ -1,0 +1,29 @@
+/* import.h - wallpapers made for other apps: Wallpaper Engine (a folder with
+ * project.json) and Lively Wallpaper (a folder or .zip with LivelyInfo.json).
+ * Only the kinds livewall can already show are taken: their video, GIF or
+ * picture file is added to the library as an ordinary file. Used by the
+ * settings window only; the engine never sees these packages. */
+#pragma once
+#include "common.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    IMPORT_NONE,        /* not a package: treat the path as an ordinary file */
+    IMPORT_OK,          /* out holds the file to add */
+    IMPORT_UNSUPPORTED, /* a package of a kind livewall can't show; why says which */
+    IMPORT_BROKEN,      /* a package, but its description or file is missing; why says so */
+} ImportResult;
+
+/* path: a package folder, its project.json / LivelyInfo.json, or a Lively
+   .zip (which is unpacked to %APPDATA%\livewall\imported). out: MAX_PATH. */
+ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whymax);
+
+/* Steam's folder of subscribed Wallpaper Engine items, if it exists. */
+BOOL import_workshop_dir(WCHAR *out);
+
+#ifdef __cplusplus
+}
+#endif

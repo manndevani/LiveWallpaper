@@ -15,6 +15,8 @@
 #include "settings.h"
 #include "lock.h"
 #include "gallery.h"
+#include "import.h"
+#include "memuse.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -120,6 +122,7 @@ struct State {
     D2D1_RECT_F grid;
     D2D1_RECT_F slider[2]; /* track rects for drag math */
     EngineInfo engine;
+    MemUse mem;          /* what the running wallpaper costs (memuse.h) */
     bool autostart;
     bool thumb_posted;
     bool trimmed;        /* memory handed back since the last input */
@@ -1201,6 +1204,16 @@ const WCHAR *current_problem()
     return s.err_has ? s.err_text : nullptr;
 }
 
+/* "0.3 MB" below 10 MB, "147 MB" above. */
+void mb_text(UINT kb, WCHAR *out)
+{
+    UINT tenths = (kb * 10 + 512) / 1024;
+    if (tenths < 100)
+        wsprintfW(out, L"%u.%u MB", tenths / 10, tenths % 10);
+    else
+        wsprintfW(out, L"%u MB", (tenths + 5) / 10);
+}
+
 void draw_footer()
 {
     fill(R(0, H - FOOT, W, H), s.th.panel, 0);
@@ -1220,10 +1233,21 @@ void draw_footer()
         wsprintfW(t, L"%u fps at %u\x00D7%u \x00B7 lowered: this shader is heavy for your graphics card", e.fps, e.w,
                   e.h);
         tc = rgb(0xD29922);
-    } else if (e.status == ST_RUNNING && e.fps)
-        wsprintfW(t, L"rendering %u fps at %u\x00D7%u \x00B7 runs in the tray", e.fps, e.w, e.h);
-    else
-        wsprintfW(t, L"0 fps \x00B7 %s \x00B7 runs in the tray", status_text(e.status));
+    } else {
+        /* What the wallpaper costs right now: livewall and the helpers it
+           started, as Task Manager counts them. */
+        WCHAR mem[80], ram[24], gpu[24];
+        if (s.mem.procs) {
+            mb_text(s.mem.ram_kb, ram);
+            mb_text(s.mem.gpu_kb, gpu);
+            wsprintfW(mem, L"memory %s \x00B7 graphics %s", ram, gpu);
+        } else
+            str_copy(mem, L"runs in the tray", 80);
+        if (e.status == ST_RUNNING && e.fps)
+            wsprintfW(t, L"%u fps at %u\x00D7%u \x00B7 %s", e.fps, e.w, e.h, mem);
+        else
+            wsprintfW(t, L"%s \x00B7 %s", status_text(e.status), mem);
+    }
     text(t, R(14, H - FOOT, W - 140, H), s.f_mono, tc);
 
     const WCHAR *label = L"Open folder";
@@ -1282,8 +1306,17 @@ void paint()
 void refresh_engine()
 {
     EngineInfo e = engine_query();
-    if (e.status != s.engine.status || e.fps != s.engine.fps || e.w != s.engine.w || e.eased != s.engine.eased) {
+    MemUse m = {};
+    DWORD pid = 0;
+    HWND h = engine_window();
+    if (h)
+        GetWindowThreadProcessId(h, &pid);
+    if (!pid || !memuse_measure(pid, &m))
+        m = MemUse{};
+    if (e.status != s.engine.status || e.fps != s.engine.fps || e.w != s.engine.w || e.eased != s.engine.eased ||
+        m.procs != s.mem.procs || m.ram_kb / 100 != s.mem.ram_kb / 100 || m.gpu_kb / 100 != s.mem.gpu_kb / 100) {
         s.engine = e;
+        s.mem = m;
         invalidate();
     }
 }
@@ -1298,32 +1331,93 @@ void apply(bool start)
     invalidate();
 }
 
+/* What add_paths found that it couldn't add, for one message at the end. */
+struct AddReport {
+    UINT added, skipped;
+    WCHAR why[200];  /* the first reason */
+    WCHAR what[MAX_PATH]; /* the package it was about */
+};
+
+/* Adds one path: a file, or a Wallpaper Engine / Lively package (import.h).
+   A folder that is not a package itself is searched one level down, so
+   Steam's whole Workshop folder can be dropped at once. */
+void add_one(const WCHAR *path, AddReport &r, bool search)
+{
+    static WCHAR file[MAX_PATH], why[200];
+    ImportResult ir = import_resolve(path, file, why, 200);
+    if (ir == IMPORT_OK) {
+        path = file;
+    } else if (ir != IMPORT_NONE) {
+        if (!r.skipped++) {
+            str_copy(r.why, why, 200);
+            str_copy(r.what, path, MAX_PATH);
+        }
+        return;
+    } else if (GetFileAttributesW(path) & FILE_ATTRIBUTE_DIRECTORY) {
+        if (!search || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+            return;
+        WCHAR *pat = (WCHAR *)mem_alloc(MAX_PATH * sizeof(WCHAR) * 2), *sub = pat + MAX_PATH;
+        WIN32_FIND_DATAW fd;
+        if (!pat)
+            return;
+        str_copy(pat, path, MAX_PATH);
+        str_cat(pat, L"\\*", MAX_PATH);
+        HANDLE f = FindFirstFileW(pat, &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
+                    continue;
+                str_copy(sub, path, MAX_PATH);
+                str_cat(sub, L"\\", MAX_PATH);
+                str_cat(sub, fd.cFileName, MAX_PATH);
+                add_one(sub, r, false);
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+        mem_free(pat);
+        return;
+    }
+    if (lib_add(&cfg, path) && !r.added++)
+        str_copy(cfg.current, path, MAX_PATH); /* show the first one right away */
+}
+
 /* Adds files to the library and shows the first one. Returns false when none
    of them is a kind livewall can show. */
 bool add_paths(const WCHAR *const *paths, UINT n)
 {
-    bool any = false;
+    static AddReport r;
+    memset(&r, 0, sizeof r);
     for (UINT i = 0; i < n; i++)
-        if (lib_add(&cfg, paths[i]) && !any) {
-            str_copy(cfg.current, paths[i], MAX_PATH); /* show the first one right away */
-            any = true;
-        }
-    if (any) {
+        add_one(paths[i], r, true);
+    if (r.added) {
         s.filter = 0;
         s.scroll = 1e6f; /* scroll to the end, where new items are */
         apply(true);
     }
-    return any;
+    if (r.skipped) {
+        static WCHAR msg[MAX_PATH + 600];
+        if (r.skipped == 1)
+            wsprintfW(msg, L"livewall can't show %s:\n%s.", path_file(r.what), r.why);
+        else
+            wsprintfW(msg, L"%u of these can't be shown. The first, %s:\n%s.", r.skipped, path_file(r.what), r.why);
+        if (r.added)
+            str_cat(msg, L"\n\nThe others were added.", MAX_PATH + 600);
+        str_cat(msg, L"\n\nlivewall plays video, GIF and picture wallpapers from Wallpaper Engine and Lively.",
+                MAX_PATH + 600);
+        MessageBoxW(s.hwnd, msg, L"livewall", MB_ICONINFORMATION);
+        return true; /* already explained */
+    }
+    return r.added > 0;
 }
 
-/* Files dragged onto the window from File Explorer. */
+/* Files and folders dragged onto the window from File Explorer. */
 void drop_files(HDROP drop)
 {
     static WCHAR names[16][MAX_PATH];
     const WCHAR *list[16];
     UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0), k = 0;
     for (UINT i = 0; i < n && k < 16; i++)
-        if (DragQueryFileW(drop, i, names[k], MAX_PATH) && !(GetFileAttributesW(names[k]) & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (DragQueryFileW(drop, i, names[k], MAX_PATH)) {
             list[k] = names[k];
             k++;
         }
@@ -1340,13 +1434,22 @@ void add_files()
         return;
     static const COMDLG_FILTERSPEC types[] = {
         {L"Wallpapers", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;"
-                        L"*.tiff;*.jxr;*.hlsl;*.fx"},
+                        L"*.tiff;*.jxr;*.hlsl;*.fx;project.json;LivelyInfo.json;*.zip"},
         {L"Videos", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi"},
         {L"Images and GIFs", L"*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.jxr"},
         {L"Shaders (HLSL)", L"*.hlsl;*.fx"},
+        {L"Wallpaper Engine and Lively", L"project.json;LivelyInfo.json;*.zip"},
     };
     FILEOPENDIALOGOPTIONS o = 0;
-    dlg->SetFileTypes(4, types);
+    dlg->SetFileTypes(5, types);
+    { /* Steam's Wallpaper Engine folder, if there is one, in the dialog's side list */
+        static WCHAR ws[MAX_PATH];
+        IShellItem *place = nullptr;
+        if (import_workshop_dir(ws) && SUCCEEDED(SHCreateItemFromParsingName(ws, nullptr, IID_PPV_ARGS(&place)))) {
+            dlg->AddPlace(place, FDAP_TOP);
+            RELEASE(place);
+        }
+    }
     dlg->GetOptions(&o);
     dlg->SetOptions(o | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
     dlg->SetTitle(L"Add wallpapers");
@@ -1955,5 +2058,6 @@ extern "C" void settings_run(int page)
     RELEASE(s.dash);
     RELEASE(s.dw);
     RELEASE(s.d2d);
+    memuse_close();
     CoUninitialize();
 }

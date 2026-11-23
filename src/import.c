@@ -1,0 +1,477 @@
+/* import.c - see import.h.
+ *
+ * Wallpaper Engine: <folder>\project.json, e.g.
+ *     { "type": "video", "file": "clip.mp4", "title": "...", "general": {...} }
+ *   Types are "video", "scene", "web" and "application" (any case). Only
+ *   video has a file livewall can play; the others need Wallpaper Engine's
+ *   own renderer or a web browser.
+ * Lively: <folder or .zip>\LivelyInfo.json, e.g.
+ *     { "Title": "...", "Type": 7, "FileName": "clip.mp4", "IsAbsolutePath": false }
+ *   Type is Lively's WallpaperType: 0 app, 1 web, 2 webaudio, 3 url,
+ *   4 bizhawk, 5 unity, 6 godot, 7 video, 8 gif, 9 unityaudio,
+ *   10 videostream, 11 picture. A .zip is read with Windows' own tar.exe,
+ *   which takes out only LivelyInfo.json and then the one file it names. */
+#include "common.h"
+#include "config.h"
+#include "import.h"
+
+/* ---- a small JSON reader: top-level keys only -------------------------- */
+
+typedef struct {
+    const char *p, *end;
+} Json;
+
+static void j_ws(Json *j)
+{
+    while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\r' || *j->p == '\n'))
+        j->p++;
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Reads a string at j->p (which is '"') into out as UTF-16. FALSE if broken. */
+static BOOL j_string(Json *j, WCHAR *out, int cap)
+{
+    int n = 0;
+    if (j->p >= j->end || *j->p != '"')
+        return FALSE;
+    j->p++;
+    while (j->p < j->end && *j->p != '"') {
+        UINT c = (BYTE)*j->p++;
+        if (c == '\\') {
+            if (j->p >= j->end)
+                return FALSE;
+            c = (BYTE)*j->p++;
+            switch (c) {
+            case 'n': c = '\n'; break;
+            case 't': c = '\t'; break;
+            case 'r': c = '\r'; break;
+            case 'b': c = '\b'; break;
+            case 'f': c = '\f'; break;
+            case 'u': {
+                int i, v = 0;
+                if (j->end - j->p < 4)
+                    return FALSE;
+                for (i = 0; i < 4; i++) {
+                    int h = hexval(j->p[i]);
+                    if (h < 0)
+                        return FALSE;
+                    v = v * 16 + h;
+                }
+                j->p += 4;
+                c = (UINT)v;
+                break;
+            }
+            default: break; /* \" \\ \/ */
+            }
+        } else if (c >= 0x80) { /* UTF-8 */
+            int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            c &= more == 3 ? 0x07 : more == 2 ? 0x0F : 0x1F;
+            for (; more > 0 && j->p < j->end; more--)
+                c = (c << 6) | ((BYTE)*j->p++ & 0x3F);
+            if (c >= 0x10000) { /* a pair of UTF-16 units */
+                c -= 0x10000;
+                if (out && n < cap - 1)
+                    out[n++] = (WCHAR)(0xD800 + (c >> 10));
+                c = 0xDC00 + (c & 0x3FF);
+            }
+        }
+        if (out && n < cap - 1)
+            out[n++] = (WCHAR)c;
+    }
+    if (j->p >= j->end)
+        return FALSE;
+    j->p++; /* closing quote */
+    if (out)
+        out[n] = 0;
+    return TRUE;
+}
+
+/* Skips any value: string, number, literal, object or array. */
+static BOOL j_skip(Json *j)
+{
+    int depth = 0;
+    j_ws(j);
+    do {
+        if (j->p >= j->end)
+            return FALSE;
+        if (*j->p == '"') {
+            if (!j_string(j, NULL, 0))
+                return FALSE;
+        } else if (*j->p == '{' || *j->p == '[') {
+            depth++;
+            j->p++;
+        } else if (*j->p == '}' || *j->p == ']') {
+            if (--depth < 0)
+                return FALSE;
+            j->p++;
+        } else if (depth == 0) {
+            while (j->p < j->end && *j->p != ',' && *j->p != '}' && *j->p != ']')
+                j->p++;
+        } else {
+            j->p++;
+        }
+    } while (depth > 0);
+    return TRUE;
+}
+
+static BOOL ieq_ascii(const WCHAR *a, const char *b)
+{
+    for (; *a && *b; a++, b++) {
+        WCHAR x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a;
+        char y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        if (x != (WCHAR)y)
+            return FALSE;
+    }
+    return *a == 0 && *b == 0;
+}
+
+/* The top-level value for key (any case): a string goes to out; a number
+   or true/false is written out as text. FALSE if the key is not there. */
+static BOOL j_get(const char *text, int len, const char *key, WCHAR *out, int cap)
+{
+    static WCHAR name[64];
+    Json j;
+    j.p = text;
+    j.end = text + len;
+    if (len >= 3 && (BYTE)text[0] == 0xEF && (BYTE)text[1] == 0xBB && (BYTE)text[2] == 0xBF)
+        j.p += 3;
+    j_ws(&j);
+    if (j.p >= j.end || *j.p != '{')
+        return FALSE;
+    j.p++;
+    for (;;) {
+        j_ws(&j);
+        if (j.p >= j.end || *j.p == '}')
+            return FALSE;
+        if (!j_string(&j, name, 64))
+            return FALSE;
+        j_ws(&j);
+        if (j.p >= j.end || *j.p != ':')
+            return FALSE;
+        j.p++;
+        j_ws(&j);
+        if (ieq_ascii(name, key)) {
+            if (j.p < j.end && *j.p == '"')
+                return j_string(&j, out, cap);
+            {
+                int n = 0;
+                while (j.p < j.end && n < cap - 1 && *j.p != ',' && *j.p != '}' && *j.p != ' ' &&
+                       *j.p != '\t' && *j.p != '\r' && *j.p != '\n')
+                    out[n++] = (WCHAR)*j.p++;
+                out[n] = 0;
+                return n > 0;
+            }
+        }
+        if (!j_skip(&j))
+            return FALSE;
+        j_ws(&j);
+        if (j.p < j.end && *j.p == ',')
+            j.p++;
+    }
+}
+
+/* ---- files ------------------------------------------------------------- */
+
+#define JSON_MAX (256 * 1024)
+
+/* Reads a whole small file. The caller frees *text. */
+static BOOL read_small(const WCHAR *path, char **text, int *len)
+{
+    LARGE_INTEGER size;
+    DWORD got = 0;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    *text = NULL;
+    if (f == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= JSON_MAX) {
+        *text = (char *)mem_alloc((SIZE_T)size.QuadPart + 1);
+        if (*text && !ReadFile(f, *text, (DWORD)size.QuadPart, &got, NULL)) {
+            mem_free(*text);
+            *text = NULL;
+        }
+    }
+    CloseHandle(f);
+    *len = (int)got;
+    return *text != NULL;
+}
+
+static BOOL is_dir(const WCHAR *p)
+{
+    DWORD a = GetFileAttributesW(p);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static BOOL exists(const WCHAR *p)
+{
+    DWORD a = GetFileAttributesW(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void join(WCHAR *out, const WCHAR *dir, const WCHAR *name)
+{
+    WCHAR *p;
+    str_copy(out, dir, MAX_PATH);
+    if (out[0] && out[str_len(out) - 1] != '\\')
+        str_cat(out, L"\\", MAX_PATH);
+    p = out + str_len(out);
+    str_cat(out, name, MAX_PATH);
+    for (; *p; p++) /* "sub/clip.mp4" as written by Lively */
+        if (*p == '/')
+            *p = '\\';
+}
+
+/* A file name from a description must stay inside the package folder. */
+static BOOL safe_relative(const WCHAR *name)
+{
+    const WCHAR *p;
+    if (!name[0] || name[0] == '\\' || name[0] == '/')
+        return FALSE;
+    for (p = name; *p; p++) {
+        if (*p == ':')
+            return FALSE;
+        if (p[0] == '.' && p[1] == '.' && (p == name || p[-1] == '\\' || p[-1] == '/'))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void say(WCHAR *why, int max, const WCHAR *text) { str_copy(why, text, max); }
+
+/* ---- Wallpaper Engine ---------------------------------------------------- */
+
+static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *why, int max)
+{
+    static WCHAR path[MAX_PATH], type[32], file[MAX_PATH];
+    char *text;
+    int len;
+    ImportResult r = IMPORT_BROKEN;
+
+    join(path, dir, L"project.json");
+    if (!read_small(path, &text, &len)) {
+        say(why, max, L"its project.json can't be read");
+        return IMPORT_BROKEN;
+    }
+    type[0] = file[0] = 0;
+    j_get(text, len, "type", type, 32);
+    j_get(text, len, "file", file, MAX_PATH);
+    mem_free(text);
+
+    if (!ieq_ascii(type, "video")) {
+        r = IMPORT_UNSUPPORTED;
+        if (ieq_ascii(type, "scene"))
+            say(why, max, L"it is a Wallpaper Engine scene, which only Wallpaper Engine can draw");
+        else if (ieq_ascii(type, "web"))
+            say(why, max, L"it is a Wallpaper Engine web page, which needs a web browser to run");
+        else if (ieq_ascii(type, "application"))
+            say(why, max, L"it is a program, and livewall doesn't run programs as wallpapers");
+        else {
+            say(why, max, L"its project.json doesn't say what kind of wallpaper it is");
+            r = IMPORT_BROKEN;
+        }
+        return r;
+    }
+    join(path, dir, file);
+    if (!safe_relative(file) || !exists(path) || kind_of(path) != KIND_VIDEO) {
+        say(why, max, L"the video its project.json names isn't there");
+        return IMPORT_BROKEN;
+    }
+    str_copy(out, path, MAX_PATH);
+    return IMPORT_OK;
+}
+
+/* ---- Lively ------------------------------------------------------------- */
+
+static const WCHAR *lively_reason(UINT type)
+{
+    switch (type) {
+    case 0: case 5: case 6: case 9: return L"it is a program, and livewall doesn't run programs as wallpapers";
+    case 1: case 2: return L"it is a Lively web page, which needs a web browser to run";
+    case 3: return L"it is a link to a website, which needs a web browser to run";
+    case 4: return L"it is a game emulator, and livewall doesn't run programs as wallpapers";
+    case 10: return L"it is an online video stream, and livewall only plays files on this PC";
+    default: return L"Lively's description doesn't say what kind of wallpaper it is";
+    }
+}
+
+static UINT lively_type(const WCHAR *t)
+{
+    static const char *names[] = {"app", "web", "webaudio", "url", "bizhawk", "unity", "godot",
+                                  "video", "gif", "unityaudio", "videostream", "picture"};
+    UINT i, v = 0;
+    if (t[0] >= '0' && t[0] <= '9') {
+        for (; *t >= '0' && *t <= '9'; t++)
+            v = v * 10 + (*t - '0');
+        return v;
+    }
+    for (i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (ieq_ascii(t, names[i]))
+            return i;
+    return 99;
+}
+
+/* Reads the LivelyInfo.json in dir. Fills type and file (FileName as given). */
+static BOOL lively_info(const WCHAR *dir, UINT *type, WCHAR *file, BOOL *absolute)
+{
+    static WCHAR path[MAX_PATH], t[32], a[16];
+    char *text;
+    int len;
+    join(path, dir, L"LivelyInfo.json");
+    if (!read_small(path, &text, &len))
+        return FALSE;
+    t[0] = a[0] = file[0] = 0;
+    j_get(text, len, "Type", t, 32);
+    j_get(text, len, "FileName", file, MAX_PATH);
+    j_get(text, len, "IsAbsolutePath", a, 16);
+    mem_free(text);
+    *type = t[0] ? lively_type(t) : 1; /* Lively's own default is web */
+    *absolute = ieq_ascii(a, "true");
+    return TRUE;
+}
+
+static ImportResult lively_check(UINT type, const WCHAR *path, BOOL ok_file, WCHAR *out, WCHAR *why, int max)
+{
+    Kind k;
+    if (type != 7 && type != 8 && type != 11) {
+        say(why, max, lively_reason(type));
+        return type == 99 ? IMPORT_BROKEN : IMPORT_UNSUPPORTED;
+    }
+    k = kind_of(path);
+    if (!ok_file || !exists(path) || (k != KIND_VIDEO && k != KIND_GIF && k != KIND_IMAGE)) {
+        say(why, max, L"the file its LivelyInfo.json names isn't there, or isn't a video, GIF or picture");
+        return IMPORT_BROKEN;
+    }
+    str_copy(out, path, MAX_PATH);
+    return IMPORT_OK;
+}
+
+static ImportResult from_lively_dir(const WCHAR *dir, WCHAR *out, WCHAR *why, int max)
+{
+    static WCHAR file[MAX_PATH], path[MAX_PATH];
+    UINT type;
+    BOOL absolute, ok;
+    if (!lively_info(dir, &type, file, &absolute)) {
+        say(why, max, L"its LivelyInfo.json can't be read");
+        return IMPORT_BROKEN;
+    }
+    if (absolute) {
+        str_copy(path, file, MAX_PATH);
+        ok = file[0] != 0;
+    } else {
+        join(path, dir, file);
+        ok = safe_relative(file);
+    }
+    return lively_check(type, path, ok, out, why, max);
+}
+
+/* Runs System32\tar.exe with args, hidden; TRUE if it exited with 0. */
+static BOOL run_tar(const WCHAR *args)
+{
+    static WCHAR exe[MAX_PATH], cmd[3 * MAX_PATH + 64];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    if (!GetSystemDirectoryW(exe, MAX_PATH))
+        return FALSE;
+    str_cat(exe, L"\\tar.exe", MAX_PATH);
+    if (!exists(exe))
+        return FALSE;
+    wsprintfW(cmd, L"\"%s\" %s", exe, args);
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+        return FALSE;
+    if (WaitForSingleObject(pi.hProcess, 120000) != WAIT_OBJECT_0)
+        TerminateProcess(pi.hProcess, 1);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
+static ImportResult from_lively_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
+{
+    static WCHAR dir[MAX_PATH], file[MAX_PATH], member[MAX_PATH], args[3 * MAX_PATH], path[MAX_PATH];
+    const WCHAR *name = path_file(zip);
+    UINT type, i;
+    BOOL absolute;
+    int n;
+
+    /* %APPDATA%\livewall\imported\<zip name without .zip> */
+    app_dir(dir);
+    str_cat(dir, L"\\imported", MAX_PATH);
+    CreateDirectoryW(dir, NULL);
+    str_cat(dir, L"\\", MAX_PATH);
+    n = str_len(dir);
+    str_cat(dir, name, MAX_PATH);
+    dir[n + (path_ext(name) - name)] = 0;
+    CreateDirectoryW(dir, NULL);
+
+    wsprintfW(args, L"-xf \"%s\" -C \"%s\" LivelyInfo.json", zip, dir);
+    if (!run_tar(args) || !lively_info(dir, &type, file, &absolute)) {
+        RemoveDirectoryW(dir); /* only if empty */
+        return IMPORT_NONE;    /* not a Lively package: an ordinary .zip */
+    }
+    if (type != 7 && type != 8 && type != 11)
+        return lively_check(type, L"", FALSE, out, why, max);
+    if (absolute || !safe_relative(file)) {
+        say(why, max, L"the file its LivelyInfo.json names isn't inside the package");
+        return IMPORT_BROKEN;
+    }
+    for (i = 0; file[i] && i < MAX_PATH - 1; i++) /* names inside a zip use '/' */
+        member[i] = file[i] == '\\' ? '/' : file[i];
+    member[i] = 0;
+    join(path, dir, file);
+    if (!exists(path)) {
+        wsprintfW(args, L"-xf \"%s\" -C \"%s\" \"%s\"", zip, dir, member);
+        run_tar(args);
+    }
+    return lively_check(type, path, TRUE, out, why, max);
+}
+
+/* ---- public ------------------------------------------------------------- */
+
+ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whymax)
+{
+    static WCHAR dir[MAX_PATH], probe[MAX_PATH];
+    const WCHAR *name = path_file(path);
+    out[0] = why[0] = 0;
+
+    if (is_dir(path)) {
+        str_copy(dir, path, MAX_PATH);
+    } else if (str_ieq(name, L"project.json") || str_ieq(name, L"LivelyInfo.json")) {
+        str_copy(dir, path, MAX_PATH);
+        dir[name - path] = 0;
+    } else if (str_ieq(path_ext(path), L".zip")) {
+        return from_lively_zip(path, out, why, whymax);
+    } else {
+        return IMPORT_NONE;
+    }
+    join(probe, dir, L"project.json");
+    if (exists(probe))
+        return from_wallpaper_engine(dir, out, why, whymax);
+    join(probe, dir, L"LivelyInfo.json");
+    if (exists(probe))
+        return from_lively_dir(dir, out, why, whymax);
+    return IMPORT_NONE;
+}
+
+BOOL import_workshop_dir(WCHAR *out)
+{
+    DWORD type, size = MAX_PATH * sizeof(WCHAR);
+    WCHAR *p;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, &type, out, &size) !=
+        ERROR_SUCCESS)
+        return FALSE;
+    for (p = out; *p; p++)
+        if (*p == '/')
+            *p = '\\';
+    str_cat(out, L"\\steamapps\\workshop\\content\\431960", MAX_PATH);
+    return is_dir(out);
+}
