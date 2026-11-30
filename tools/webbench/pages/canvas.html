@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{display:block}</style></head><body><canvas id="c"></canvas><script src="fps.js"></script><script>
+const c=document.getElementById('c'),g=c.getContext('2d');function fit(){c.width=innerWidth*devicePixelRatio;c.height=innerHeight*devicePixelRatio;}fit();onresize=fit;
+const P=[];for(let i=0;i<200;i++)P.push({x:Math.random(),y:Math.random(),r:20+Math.random()*80,vx:(Math.random()-.5)*.002,vy:(Math.random()-.5)*.002,h:Math.random()*360});
+function draw(t){g.fillStyle='rgba(5,8,20,0.25)';g.fillRect(0,0,c.width,c.height);
+for(const p of P){p.x=(p.x+p.vx+1)%1;p.y=(p.y+p.vy+1)%1;const x=p.x*c.width,y=p.y*c.height;const gr=g.createRadialGradient(x,y,0,x,y,p.r);gr.addColorStop(0,`hsla(${(p.h+t/50)%360},80%,60%,.6)`);gr.addColorStop(1,'transparent');g.fillStyle=gr;g.beginPath();g.arc(x,y,p.r,0,7);g.fill();}
+requestAnimationFrame(draw);}requestAnimationFrame(draw);
+</script></body></html>

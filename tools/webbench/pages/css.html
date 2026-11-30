@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:linear-gradient(120deg,#0b1d3a,#3a0b2d,#0b3a2a);background-size:300% 300%;animation:bg 20s ease infinite}
+@keyframes bg{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+.b{position:absolute;border-radius:50%;filter:blur(30px);opacity:.5;animation:fl 12s ease-in-out infinite alternate}
+@keyframes fl{to{transform:translate(40vw,30vh) scale(1.6)}}
+.clock{position:absolute;bottom:8vh;left:6vw;color:#fff;font:600 12vh/1 Segoe UI,sans-serif;opacity:.85}
+</style></head><body><div class="clock" id="k"></div><script src="fps.js"></script><script>
+for(let i=0;i<12;i++){const d=document.createElement('div');d.className='b';const s=10+Math.random()*25;Object.assign(d.style,{width:s+'vw',height:s+'vw',left:Math.random()*80+'vw',top:Math.random()*70+'vh',background:`hsl(${Math.random()*360},70%,55%)`,animationDelay:(-Math.random()*12)+'s'});document.body.appendChild(d);}
+setInterval(()=>{document.getElementById('k').textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})},1000);
+</script></body></html>
