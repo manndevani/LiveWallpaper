@@ -15,7 +15,6 @@
 #include "common.h"
 #include "desktop.h"
 #include "web.h"
-#include "webcomp.h"
 #include <objbase.h> /* "interface", which WebView2.h uses */
 #include "../third_party/webview2/WebView2.h"
 
@@ -35,9 +34,6 @@ static const IID kWv4 = {0x20d02d59, 0x6df2, 0x42dc, {0xbd, 0x06, 0xf9, 0x8a, 0x
 static const IID kDownload = {0xefedc989, 0xc396, 0x41ca, {0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24}};
 static const IID kProcFailed ={0x79e0aea4, 0x990b, 0x42d9, {0x9a, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1}};
 static const IID kResReq = {0xab00b74c, 0x15f1, 0x4646, {0x80, 0xe8, 0xe7, 0x63, 0x41, 0xd2, 0x5d, 0x71}};
-static const IID kEnv3 = {0x80a22ae3, 0xbe7c, 0x4ce2, {0xaf, 0xe1, 0x5a, 0x50, 0x05, 0x6c, 0xde, 0xeb}};
-static const IID kCompDone = {0x02fab84b, 0x1428, 0x4fb7, {0xad, 0x45, 0x1b, 0x2e, 0x64, 0x73, 0x61, 0x84}};
-static const IID kCtl = {0x4d00c0d1, 0x9434, 0x4eb6, {0x80, 0x78, 0x86, 0x97, 0xa5, 0x60, 0x33, 0x4f}};
 static const IID kUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 
 typedef HRESULT(STDMETHODCALLTYPE *CreateEnvFn)(BOOL, int, PCWSTR, IUnknown *,
@@ -57,8 +53,6 @@ static struct {
     BOOL online;   /* the page may use the internet ([web] internet) */
     BOOL paused, loaded;
     UINT fps;      /* frame cap for the page's requestAnimationFrame; 0 = none */
-    int scale;     /* 1 full resolution, 2 half (drawn smaller and stretched) */
-    void *visual;  /* webcomp.cpp's visual when scale > 1 */
     int exit_code;
 } w;
 
@@ -148,8 +142,6 @@ HANDLER(on_env, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, kEnv
         ICoreWebView2Environment *env)
 HANDLER(on_ctl, ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, kCtlDone, HRESULT hr,
         ICoreWebView2Controller *ctl)
-HANDLER(on_comp, ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler, kCompDone, HRESULT hr,
-        ICoreWebView2CompositionController *comp)
 HANDLER(on_nav, ICoreWebView2NavigationCompletedEventHandler, kNavDone, ICoreWebView2 *sender,
         ICoreWebView2NavigationCompletedEventArgs *args)
 HANDLER(on_popup, ICoreWebView2NewWindowRequestedEventHandler, kNewWindow, ICoreWebView2 *sender,
@@ -175,20 +167,6 @@ static HRESULT STDMETHODCALLTYPE on_env_invoke(ICoreWebView2CreateCoreWebView2En
     }
     w.env = env;
     ICoreWebView2Environment_AddRef(env);
-    if (w.scale > 1) { /* below the screen's resolution: through a visual that is stretched */
-        ICoreWebView2Environment3 *env3 = NULL;
-        if (SUCCEEDED(ICoreWebView2Environment_QueryInterface(env, &kEnv3, (void **)&env3)) &&
-            (w.visual = webcomp_init(w.wnd)) != NULL &&
-            SUCCEEDED(ICoreWebView2Environment3_CreateCoreWebView2CompositionController(env3, w.wnd, &on_comp))) {
-            RELEASE(env3);
-            return S_OK;
-        }
-        RELEASE(env3);
-        webcomp_free();
-        w.visual = NULL;
-        w.scale = 1;
-        log_line(L"web: drawing at full resolution (no composition hosting)");
-    }
     hr = ICoreWebView2Environment_CreateCoreWebView2Controller(env, w.wnd, &on_ctl);
     if (FAILED(hr)) {
         log_line(L"web: no WebView2 view (0x%08X)", (UINT)hr);
@@ -208,22 +186,6 @@ static HRESULT STDMETHODCALLTYPE on_ctl_invoke(ICoreWebView2CreateCoreWebView2Co
     }
     w.ctl = ctl;
     ICoreWebView2Controller_AddRef(ctl);
-    configure();
-    return S_OK;
-}
-
-static HRESULT STDMETHODCALLTYPE on_comp_invoke(
-    ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler *self, HRESULT hr,
-    ICoreWebView2CompositionController *comp)
-{
-    (void)self;
-    if (FAILED(hr) || !comp || FAILED(ICoreWebView2CompositionController_put_RootVisualTarget(comp, (IUnknown *)w.visual)) ||
-        FAILED(ICoreWebView2CompositionController_QueryInterface(comp, &kCtl, (void **)&w.ctl))) {
-        log_line(L"web: no WebView2 view (0x%08X)", (UINT)hr);
-        quit(WEB_EXIT_FAILED);
-        return S_OK;
-    }
-    webcomp_scale((float)w.scale);
     configure();
     return S_OK;
 }
@@ -390,13 +352,6 @@ static void fit_view(void)
     if (!w.ctl)
         return;
     GetClientRect(w.wnd, &rc);
-    if (w.scale > 1) {
-        /* A smaller view, stretched by the visual; zoomed out by the same
-           amount, so the page's layout is the same as at full size. */
-        rc.right = (rc.right + w.scale - 1) / w.scale;
-        rc.bottom = (rc.bottom + w.scale - 1) / w.scale;
-        ICoreWebView2Controller_put_ZoomFactor(w.ctl, 1.0 / w.scale);
-    }
     ICoreWebView2Controller_put_Bounds(w.ctl, rc);
 }
 
@@ -694,7 +649,6 @@ int web_run(const WCHAR *args)
         if (GetEnvironmentVariableW(L"LW_WEB_FPS", v, 8))
             for (w.fps = 0, i = 0; v[i] >= '0' && v[i] <= '9'; i++)
                 w.fps = w.fps * 10 + (v[i] - '0');
-        w.scale = GetEnvironmentVariableW(L"LW_WEB_SCALE", v, 8) && v[0] == '2' ? 2 : 1;
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     w.wm_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
@@ -759,7 +713,6 @@ int web_run(const WCHAR *args)
     RELEASE(w.wv);
     RELEASE(w.ctl);
     RELEASE(w.env);
-    webcomp_free();
     if (w.msg)
         DestroyWindow(w.msg);
     if (w.wnd)

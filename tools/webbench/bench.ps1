@@ -1,7 +1,7 @@
 # Interleaved A/B benchmark of web page wallpapers: every round runs every
 # setup once per page, so drift (heat, the user's own apps) hits all alike.
 param([string]$Exe = "", [int]$Rounds=3, [int]$Warm=8, [int]$Secs=12, [string[]]$Pages=@('canvas','webgl','css'), [string]$Only='')
-# Needs a build that reads LW_WEB_FPS / LW_WEB_SCALE (the experiment in web.c).
+# Needs a build that reads LW_WEB_FPS (the frame cap experiment in web.c).
 # Runs the -web helper alone, with its own APPDATA under %TEMP%; the user's
 # engine and config are not touched. Results: %TEMP%\livewall-webbench\results.csv,
 # summed up by summary.ps1 -Csv <that file>.
@@ -18,8 +18,6 @@ $V = [ordered]@{
   'no-dcomp'   = @{ a='--disable-direct-composition'; f=0; s=1 }
   'no-bgnet'   = @{ a='--disable-background-networking --disable-component-update --disable-domain-reliability'; f=0; s=1 }
   'fps30'      = @{ a=''; f=30; s=1 }
-  'half'       = @{ a=''; f=0; s=2 }
-  'half+fps30' = @{ a=''; f=30; s=2 }
 }
 if ($Only) { $keep = $Only -split ','; foreach ($k in @($V.Keys)) { if ($keep -notcontains $k) { $V.Remove($k) } } }
 $csv = "$T\results.csv"
@@ -27,7 +25,7 @@ function Pids($helper) { $l = @($helper); Get-CimInstance Win32_Process -Filter 
 function Gpu($pids) { $h = @{}; foreach ($x in (Get-Counter "\GPU Engine(*)\Running Time" -ErrorAction SilentlyContinue).CounterSamples) { if ($x.InstanceName -match '^pid_(\d+)_luid_(0x[0-9a-f]+_0x[0-9a-f]+)' -and $pids -contains [int]$matches[1]) { $h[$matches[2]] += $x.RawValue } }; $h }
 function GpuMem($pids) { $t = 0; foreach ($x in (Get-Counter "\GPU Process Memory(*)\Dedicated Usage","\GPU Process Memory(*)\Shared Usage" -ErrorAction SilentlyContinue).CounterSamples) { if ($x.InstanceName -match '^pid_(\d+)_' -and $pids -contains [int]$matches[1]) { $t += $x.CookedValue } }; $t }
 function Run($page, $name, $v, $round) {
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $v.a; $env:LW_WEB_FPS = "$($v.f)"; $env:LW_WEB_SCALE = "$($v.s)"
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $v.a; $env:LW_WEB_FPS = "$($v.f)"
   Get-ChildItem "$T\local\livewall" -Recurse -Directory -Filter "Local Storage" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
   $p = Start-Process $Exe -ArgumentList "-web 100 - 1 `"$B\pages\$page.html`"" -PassThru
   Start-Sleep $Warm
