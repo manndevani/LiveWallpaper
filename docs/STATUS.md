@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-23
+Last updated: 2026-11-30
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -109,7 +109,12 @@ Last updated: 2026-11-23
 
 - [x] Pictures and GIFs decoded in the sandbox (2026-11-23, `picdec.c`, `src_image.c`). Checked: a 4000×3000 JPEG (scaled down), a half-transparent PNG, a BMP and a 20-frame GIF give the same `-snapshot` files byte for byte as the build before; `-check` on the GIF lands on the same later frame as before (both differ from the first frame), at 149 µs per frame instead of 226 (decoding left the drawing process); the helper runs in the AppContainer (token checked) at 3.5 MB; killing a GIF's helper makes the engine log it and show Aurora. **Not yet checked:** the GIF moving on the live desktop (the display was off during the test, so the engine was paused); WebP, HEIC and AVIF pictures; the screen saver and the Settings thumbnails with a picture (same source code).
 
-- [ ] Web pages offline by default (2026-11-23, `web.c`, `[web] internet`, switch "Let it use the internet" in Settings for a web page). Blocked: every request outside the page's own folder gets 403, and the browser is pointed at a proxy that isn't there (through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`), which should also stop WebSockets and WebRTC. Builds; **nothing tested yet**: that WebView2 reads that variable without its loader DLL, that a page's fetch, image, WebSocket and IP-address requests really fail, that the page's own files still load, and the switch on screen. Changing the switch, or the area of a page, now restarts the helper (that restart was missing before).
+- [x] Web pages offline by default (2026-11-23, checked 2026-11-30; `web.c`, `[web] internet`, switch "Let it use the internet" in Settings for a web page). Every request outside the page's own folder gets 403, the browser is pointed at a proxy that isn't there (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, read even without the loader DLL), and WebRTC is held to that proxy by a setting written into the offline profile. Details in FINDINGS.md.
+  - Test page, offline: fetch, image, CSS, font, EventSource, beacon, iframe, worker fetch and WebSockets to 127.0.0.1, the LAN address and the internet all failed, and a listener on 127.0.0.1 saw nothing. The page's own script, image, fetch and worker file loaded. With the internet allowed, the same page reached the listener 9 ways and the internet.
+  - **Found and fixed:** WebRTC went around the proxy. Offline, a page still learned the PC's public address from a STUN server, because Edge ignores the `--force-webrtc-ip-handling-policy` switch. The offline profile now carries `webrtc.ip_handling_policy = disable_non_proxied_udp` (no candidates at all), and pages allowed online use a separate folder (`%LOCALAPPDATA%\livewall\web-online`) so that limit doesn't follow them.
+  - Engine and Settings (test-screens build, own APPDATA, beside the real engine): the switch shows under "web page" and fits. Clicking it writes `[web] internet=1`, and the engine restarts the helper with `1` in the online folder. Clicking again goes back to `0` and the offline folder, and the old browser processes end. `-quit` leaves nothing behind.
+  - **Not yet checked:** a real page that needs the internet (a weather or clock site), and DNS lookups watched at the network level (only Windows' DNS cache was checked).
+- [x] Test builds (`LW_TEST_SCREENS`) use their own engine window name and single-instance lock (2026-11-30), so a test engine runs beside the user's real one without stopping it.
 
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
@@ -185,7 +190,7 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 
 ## Ideas / next
 
-- From the safety review (details in [SAFETY.md](SAFETY.md)): decode pictures and GIFs in the sandboxed helper too (videos already are); share wallpapers through an issue form instead of a pull request; accept `.glsl` on Windows; show names without `.hlsl`; measure Linux memory on a real graphics card.
+- From the safety review (details in [SAFETY.md](SAFETY.md)): share wallpapers through an issue form instead of a pull request; accept `.glsl` on Windows; show names without `.hlsl`; measure Linux memory on a real graphics card.
 
 - Other platforms: Android and macOS next. They will reuse `shaders/glsl/`.
 - Lock screen on the other platforms, always through the system's own lock (never a home-made password screen):
@@ -193,6 +198,3 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
   - Android: a live wallpaper shows on the lock screen by itself;
   - macOS: a `.saver` plus "Require password";
   - iOS: export a video or Live Photo only.
-
-- Per-monitor wallpapers (one swap chain per monitor).
-- An installer or "copy to %LOCALAPPDATA%" option so the task doesn't point into a build folder.

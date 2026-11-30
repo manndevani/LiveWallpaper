@@ -75,13 +75,14 @@ Releases are built from the public source code by GitHub Actions. The exe is not
 **The risk.** A web page wallpaper (an `.html` file, often from Wallpaper Engine or Lively) is not just a picture: it runs its own JavaScript code all the time it is on screen, and it can go online. A harmful page could use the graphics card or the processor heavily, or send things it can see to a website.
 
 **What livewall does.**
-- It asks before adding a web page, and says that the page runs its own code and can go online.
+- It asks before adding a web page, and says that the page runs its own code.
+- The page stays offline unless you turn on *Let it use the internet* for it. Offline, it can load only the files in its own folder: requests to websites, to other computers on your network and to your own PC are all refused, including live connections (WebSockets) and video-call connections (WebRTC), which could otherwise reveal your internet address (checked with a test page on 2026-11-30).
 - The page runs in Microsoft Edge's browser engine (WebView2), in its own helper process. The browser keeps the page in the same sandbox as a website: it can't read your files or start programs. The browser engine is updated by Microsoft, not by livewall.
 - The page sees only its own folder (served as `https://wallpaper.livewall/`), not the rest of your PC.
 - It can't take itself to another website, open pop-up windows or download files: livewall stops all three (checked with test pages; nothing reached the Downloads folder). Right-click menus, dev tools and sound are off.
 - When the desktop is covered, the page is hidden and suspended, so it stops running.
 
-**Still open.** A page can still load things from the internet (weather, pictures, or send what it knows to a website) and, while it is on screen, use as much processor as it likes. Fix: an option that blocks a page's internet access.
+**Still open.** While it is on screen, a page can use as much processor as it likes. A page you allow online can load things from the internet and send what it knows to a website, like any web page.
 
 ## 2. Memory and battery
 

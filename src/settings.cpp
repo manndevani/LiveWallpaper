@@ -1479,7 +1479,8 @@ bool web_allowed(const WCHAR *path, AddReport &r)
                   L"%s is a web page wallpaper, made for another app.\n\n"
                   L"livewall shows it with Microsoft Edge's built-in browser, which uses " WEB_MEMORY_TEXT
                   L" while it is on screen. livewall's own wallpapers use " NATIVE_MEMORY_TEXT L".\n\n"
-                  L"A web page also runs its own code, inside the browser's safety limits, and can go online.\n\n"
+                  L"A web page also runs its own code, inside the browser's safety limits. It stays offline "
+                  L"unless you turn on \"Let it use the internet\".\n\n"
                   L"You can see what the wallpaper uses at the bottom of this window. Add it anyway?",
                   wall_name(path));
         r.web_ok = MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES;

@@ -506,6 +506,57 @@ static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcW(h, m, wp, lp);
 }
 
+/* WebRTC does not use the proxy: with it alone, a page still learned the
+   PC's public address from a STUN server. Edge's switch for that
+   (--force-webrtc-ip-handling-policy) is ignored; the browser takes the
+   profile setting instead, the one Edge's WebRtcLocalhostIpHandling policy
+   sets. "disable_non_proxied_udp" lets WebRTC use only the proxy, which
+   isn't there. Written when missing; the browser keeps it (2026-11-30). */
+static void offline_profile(const WCHAR *data)
+{
+    static const char want[] = "\"ip_handling_policy\":\"disable_non_proxied_udp\"";
+    static const char fresh[] = "{\"webrtc\":{\"ip_handling_policy\":\"disable_non_proxied_udp\"}}";
+    static WCHAR path[MAX_PATH];
+    HANDLE f;
+    DWORD size = 0, got = 0, k, i;
+    char *buf = NULL;
+    BOOL found = FALSE;
+
+    str_copy(path, data, MAX_PATH);
+    CreateDirectoryW(path, NULL);
+    str_cat(path, L"\\EBWebView", MAX_PATH);
+    CreateDirectoryW(path, NULL);
+    str_cat(path, L"\\Default", MAX_PATH);
+    CreateDirectoryW(path, NULL);
+    str_cat(path, L"\\Preferences", MAX_PATH);
+
+    f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                    0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        size = GetFileSize(f, NULL);
+        if (size != INVALID_FILE_SIZE && size < (8u << 20) && (buf = (char *)mem_alloc(size + 1)) != NULL)
+            ReadFile(f, buf, size, &got, NULL);
+        CloseHandle(f);
+        for (i = 0; buf && i + sizeof want - 1 <= got && !found; i++) {
+            for (k = 0; k < sizeof want - 1 && buf[i + k] == want[k]; k++)
+                ;
+            found = k == sizeof want - 1;
+        }
+        mem_free(buf);
+    }
+    if (found)
+        return;
+    /* The rest of the file is the browser's own small choices, nothing a
+       wallpaper needs, so it is replaced rather than merged. */
+    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE || !WriteFile(f, fresh, sizeof fresh - 1, &got, NULL) || got != sizeof fresh - 1)
+        log_line(L"web: the offline WebRTC setting could not be written (%u)", GetLastError());
+    else
+        log_line(L"web: offline WebRTC setting written");
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+}
+
 /* ---- entry ------------------------------------------------------------- */
 
 int web_run(const WCHAR *args)
@@ -601,15 +652,19 @@ int web_run(const WCHAR *args)
         str_cat(data, L"\\livewall", MAX_PATH);
         CreateDirectoryW(data, NULL);
     }
-    str_cat(data, L"\\web", MAX_PATH);
+    /* Pages that may go online get their own folder, so the offline
+       profile's WebRTC setting (offline_profile) never follows them. */
+    str_cat(data, w.online ? L"\\web-online" : L"\\web", MAX_PATH);
 
     /* Offline: every connection the browser makes goes to a proxy on a port
-       nothing listens on, including the PC itself (<-loopback>), and WebRTC
-       may not go around it. The page's own files don't use the network. */
-    if (!w.online)
+       nothing listens on, including the PC itself (<-loopback>). The page's
+       own files don't use the network. WebView2 reads this variable even
+       without its loader DLL (checked 2026-11-30). */
+    if (!w.online) {
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                                L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> "
-                                L"--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+                                L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback>");
+        offline_profile(data);
+    }
 
     /* Its own folder first, for the runtime's other DLLs. */
     w.dll = LoadLibraryExW(dll, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);

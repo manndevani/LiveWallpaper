@@ -125,7 +125,7 @@ After a moment paused, it gives its memory back to Windows (0.3 MB). Still pictu
 
 **Is there sound?** No. Video and web page wallpapers are always muted.
 
-**Is it safe?** livewall never runs a program that comes with a wallpaper, including ones from Wallpaper Engine or Lively. Pictures, GIFs, videos and shaders are only drawn. It uses Windows' own decoders, which Windows Update keeps fixed, and videos are opened in a locked-down helper that can't read your files or use the internet. A **web page** wallpaper is different: it runs its own code, inside Microsoft Edge's browser sandbox, and can go online, so livewall asks before adding one and stops it from leaving for other websites or downloading files. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
+**Is it safe?** livewall never runs a program that comes with a wallpaper, including ones from Wallpaper Engine or Lively. Pictures, GIFs, videos and shaders are only drawn. It uses Windows' own decoders, which Windows Update keeps fixed, and videos are opened in a locked-down helper that can't read your files or use the internet. A **web page** wallpaper is different: it runs its own code, inside Microsoft Edge's browser sandbox, so livewall asks before adding one, stops it from leaving for other websites or downloading files, and keeps it offline unless you turn on *Let it use the internet*. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
 **Does it send my data anywhere?** No. livewall goes online for two things only: once a day it asks GitHub whether a new version is out (you can turn this off), and when you open the **Community** tab it downloads the gallery list and the wallpapers you pick. It sends nothing about you. A web page wallpaper you add yourself may go online on its own, like any web page.
 
@@ -206,7 +206,7 @@ It connects to the internet in two cases only:
 - **Once a day, to check for a new version.** It asks GitHub (`api.github.com`) for the number of the latest livewall release, and nothing else. Turn this off with *Tell me about new versions* in Settings.
 - **When you open the Community tab.** It downloads the gallery list and preview pictures from `manndevani.github.io` (GitHub Pages), and the wallpapers you click.
 
-These are ordinary downloads: like any website, GitHub can see your IP address. Pictures, GIFs, videos and shaders never go online. A web page wallpaper that you add yourself can, like any web page.
+These are ordinary downloads: like any website, GitHub can see your IP address. Pictures, GIFs, videos and shaders never go online. A web page wallpaper that you add yourself stays offline too, unless you turn on *Let it use the internet* for it.
 
 ## Code signing policy
 

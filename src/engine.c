@@ -1440,7 +1440,7 @@ done:
 /* quiet: started by the sign-in task (-startup): never open a window. */
 void engine_run(BOOL quiet)
 {
-    HANDLE mutex = CreateMutexW(NULL, TRUE, L"Local\\livewall.engine");
+    HANDLE mutex = CreateMutexW(NULL, TRUE, ENGINE_MUTEX);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         /* Already running. Opened again by the user: show settings.
            Started again at sign-in: nothing to do. */

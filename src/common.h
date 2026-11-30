@@ -8,10 +8,13 @@
 #include <windows.h>
 
 #define APP L"livewall"
-#define ENGINE_CLASS APP L"_engine"     /* hidden window of the wallpaper engine */
-#ifdef LW_TEST_SCREENS /* a test copy opens beside the real settings window */
+#ifdef LW_TEST_SCREENS /* a test copy runs beside the real engine and settings window */
+#define ENGINE_CLASS APP L"_engine_test"
+#define ENGINE_MUTEX L"Local\\livewall.engine_test"
 #define SETTINGS_CLASS APP L"_settings_test"
 #else
+#define ENGINE_CLASS APP L"_engine"     /* hidden window of the wallpaper engine */
+#define ENGINE_MUTEX L"Local\\livewall.engine" /* one engine per sign-in */
 #define SETTINGS_CLASS APP L"_settings" /* the settings window */
 #endif
 #define MSG_RELOAD L"livewall.reload"   /* registered message: config.ini changed */
