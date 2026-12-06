@@ -326,6 +326,12 @@ Checked with a test page that tries every way out and saves what it saw in its o
 - **Rejected:** low-end device mode (memory −80% on canvas, but CPU +19–35% and WebGL fell to 53 fps); no renderer accessibility and no background networking (no measurable gain); half resolution (−32 to −72% graphics time, but blurry; the user chose native resolution only).
 - **A `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` already set on the PC is replaced.** Appending to it would let a later `--no-proxy-server` take an offline page online, or `--disable-direct-composition` hide the page. Checked: with `--no-proxy-server` set beforehand, an offline page still reached nothing.
 
+### Settings that come with imported pages (2026-12-06)
+
+- **Wallpaper Engine** keeps a web wallpaper's settings in `project.json` under `general.properties`, each as `{type, value, ...}`. The page sets `window.wallpaperPropertyListener` and gets `applyUserProperties(properties)` with all of them on load (later calls carry only changed ones), each read as `properties.<key>.value`. Colors are `"r g b"` with 0–1 parts, e.g. `"1 0 0"`. `applyGeneralProperties({fps})` carries the user's frame limit. Pages call `wallpaperRegisterAudioListener` at the end of the body; without it, that script stops with an error. (docs.wallpaperengine.io, web: properties, fps, audio.)
+- **Lively** keeps them in `LivelyProperties.json` beside the page and calls the page's `livelyPropertyListener(name, value)` once per entry when the page has loaded: slider a number, color `#RRGGBB`, checkbox true/false, dropdown the item's index, `folderDropdown` a path relative to the page (the wiki doesn't say which slash; `/` works in a URL), textbox a string. Buttons and labels have no value to give. (Lively wiki, Web Guide IV.)
+- Passing the file's text into the page as a JavaScript string for `JSON.parse` keeps the settings from running as code: a value written to break out of the string arrived as plain text.
+
 ## Version check (2026-11-23)
 
 - `GET https://api.github.com/repos/manndevani/LiveWallpaper/releases/latest` with `Accept: application/vnd.github+json` answers with the newest non-draft, non-prerelease release; GitHub requires a User-Agent (WinHTTP sends "livewall"). Without signing in, GitHub allows 60 requests an hour per IP address; livewall makes at most one a day. Only `tag_name` is read (`v0.4.0` here); a tag that isn't a plain `X.Y.Z` is ignored.

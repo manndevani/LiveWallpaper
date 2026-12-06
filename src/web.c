@@ -392,6 +392,115 @@ static void frame_cap(void)
     ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
 
+/* A small file (under 256 KB) as UTF-16 on the heap, without a BOM; NULL if
+   it isn't there. */
+static WCHAR *read_utf8(const WCHAR *path, int *n)
+{
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size, got = 0;
+    char *text;
+    WCHAR *out = NULL;
+    int skip;
+    if (f == INVALID_HANDLE_VALUE)
+        return NULL;
+    size = GetFileSize(f, NULL);
+    text = size && size < 256 * 1024 ? (char *)mem_alloc(size) : NULL;
+    if (text && ReadFile(f, text, size, &got, NULL) && got == size) {
+        skip = size >= 3 && (BYTE)text[0] == 0xEF && (BYTE)text[1] == 0xBB && (BYTE)text[2] == 0xBF ? 3 : 0;
+        *n = MultiByteToWideChar(CP_UTF8, 0, text + skip, (int)size - skip, NULL, 0);
+        out = *n > 0 ? (WCHAR *)mem_alloc((*n + 1) * sizeof(WCHAR)) : NULL;
+        if (out)
+            MultiByteToWideChar(CP_UTF8, 0, text + skip, (int)size - skip, out, *n);
+    }
+    mem_free(text);
+    CloseHandle(f);
+    return out;
+}
+
+/* The settings an imported page comes with. Wallpaper Engine keeps them in
+   project.json under general.properties and gives them to the page's
+   window.wallpaperPropertyListener.applyUserProperties, with the frame cap
+   through applyGeneralProperties({fps}); Lively keeps them in
+   LivelyProperties.json and calls the page's livelyPropertyListener(name,
+   value) once for each. Both apps do this after the page has loaded, with
+   the default values; so do we. The file sits beside the page or one folder
+   up. Its text goes into the script as a string for JSON.parse, so nothing
+   in it runs. Wallpaper Engine's sound and random-file calls do nothing
+   here, so pages that call them keep working. */
+static void page_properties(void)
+{
+    static const WCHAR *const names[] = {L"project.json", L"LivelyProperties.json"};
+    static const WCHAR we_head[] =
+        L"(function(){window.wallpaperRegisterAudioListener=function(){};"
+        L"window.wallpaperRequestRandomFileForProperty=function(){};var P;try{P=JSON.parse(\"";
+    static const WCHAR we_tail[] =
+        L"\");P=(P.general&&P.general.properties)||{};}catch(e){return;}"
+        L"window.addEventListener('load',function(){setTimeout(function(){var l=window.wallpaperPropertyListener;"
+        L"if(!l)return;try{if(l.applyGeneralProperties)l.applyGeneralProperties({fps:%u});}"
+        L"catch(e){setTimeout(function(){throw e;});}"
+        L"try{if(l.applyUserProperties)l.applyUserProperties(P);}catch(e){setTimeout(function(){throw e;});}},0);});"
+        L"})();";
+    static const WCHAR lively_head[] = L"(function(){var P;try{P=JSON.parse(\"";
+    static const WCHAR lively_tail[] =
+        L"\");}catch(e){return;}"
+        L"window.addEventListener('load',function(){setTimeout(function(){"
+        L"if(typeof window.livelyPropertyListener!=='function')return;"
+        L"for(var k in P){var p=P[k];if(!p||p.type==='button'||p.type==='label')continue;var v=p.value;"
+        L"if(p.type==='folderDropdown')v=v?(p.folder?p.folder+'/':'')+v:null;"
+        L"try{window.livelyPropertyListener(k,v);}catch(e){setTimeout(function(){throw e;});}}},0);});})();";
+    static WCHAR path[MAX_PATH], tail[1024];
+    WCHAR *text = NULL, *js, *o;
+    int n = 0, up, k = 0, i;
+    UINT hz;
+
+    for (up = 0; up < 2 && !text; up++) {
+        str_copy(path, w.dir, MAX_PATH); /* ends with '\' */
+        if (up) {
+            for (i = str_len(path) - 1; i > 0 && path[i - 1] != '\\'; i--)
+                ;
+            if (i <= 0)
+                break;
+            path[i] = 0;
+        }
+        i = str_len(path);
+        for (k = 0; k < 2 && !text; k++) {
+            path[i] = 0;
+            str_cat(path, names[k], MAX_PATH);
+            text = read_utf8(path, &n);
+        }
+    }
+    if (!text)
+        return;
+    k--; /* the loop counted one past the file it found */
+    hz = screen_hz();
+    if (k == 0)
+        wsprintfW(tail, we_tail, w.fps && w.fps < hz ? w.fps : hz);
+    else
+        str_copy(tail, lively_tail, 1024);
+    js = (WCHAR *)mem_alloc(((SIZE_T)n * 6 + 2048) * sizeof(WCHAR));
+    if (js) {
+        str_copy(js, k == 0 ? we_head : lively_head, 256);
+        o = js + str_len(js);
+        for (i = 0; i < n; i++) { /* a JavaScript string with the file's text */
+            WCHAR c = text[i];
+            if (c == '\\' || c == '"') {
+                *o++ = '\\';
+                *o++ = c;
+            } else if (c < 0x20 || c == 0x2028 || c == 0x2029) {
+                o += wsprintfW(o, L"\\u%04x", c);
+            } else {
+                *o++ = c;
+            }
+        }
+        *o = 0;
+        str_cat(js, tail, n * 6 + 2048);
+        ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
+        log_line(L"web: the page's own settings: %s", path);
+        mem_free(js);
+    }
+    mem_free(text);
+}
+
 static void configure(void)
 {
     static WCHAR url[MAX_PATH * 3 + 32], rel[MAX_PATH * 3];
@@ -436,6 +545,7 @@ static void configure(void)
         RELEASE(wv4);
     }
     frame_cap();
+    page_properties();
 
     if (FAILED(ICoreWebView2_QueryInterface(w.wv, &kWv3, (void **)&wv3)) ||
         FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(wv3, HOST, w.dir,
