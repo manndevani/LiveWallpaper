@@ -73,7 +73,7 @@ A web page runs inside a browser (Microsoft Edge's built-in one), which is why i
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. With more than one monitor, pick a screen at the top right first to give that screen a wallpaper of its own ("All" puts the same one everywhere). Drag your own files onto the window to add them. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color. The bottom of the window shows how much memory and graphics memory the wallpaper uses right now.
+Click a wallpaper to apply it. With more than one monitor, pick a screen at the top right first to give that screen a wallpaper of its own ("All" puts the same one everywhere). Drag your own files onto the window to add them. Removed one by mistake? **Undo** at the bottom (or Ctrl+Z) puts it back. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color. The bottom of the window shows how much memory and graphics memory the wallpaper uses right now.
 
 **Change wallpaper** moves on to the next wallpaper by itself: every 5 minutes up to once a day, or each time you sign in. Open it, turn on *Change automatically*, then click the wallpapers you want in the list (they get a check mark). Pick *In order* or *Shuffle*. It waits while the wallpaper is paused, so the change happens when you can see it. **Next wallpaper** in the tray menu moves on right away.
 
@@ -83,7 +83,7 @@ Click a wallpaper to apply it. With more than one monitor, pick a screen at the 
 
 **High contrast and larger text:** With a high contrast theme on (Settings → Accessibility → Contrast themes), Settings uses only that theme's colors. With bigger text (Settings → Accessibility → Text size), the whole window grows with it, as far as it still fits on your screen.
 
-When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
+The version you have shows at the bottom right of Settings (click it to see what it brought). When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 
 ## Community wallpapers
 

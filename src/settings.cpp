@@ -70,7 +70,7 @@ enum {
     ID_FPS = 60,      /* + index */
     ID_QUALITY = 70,  /* + index */
     ID_FIT = 80,      /* + index */
-    ID_FOLDER = 90, ID_GET_UPDATE,
+    ID_FOLDER = 90, ID_GET_UPDATE, ID_UNDO, ID_VERSION,
     ID_TAB = 100,     /* + 0 desktop, 1 lock screen */
     ID_LOCK_ON = 110, ID_LOCK_SAME, ID_LOCK_SECURE, ID_LOCK_PICTURE, ID_LOCK_PREVIEW, ID_LOCK_HOTKEY, ID_LOCK_GRACE,
     ID_LOCK_WAIT = 120, /* + index */
@@ -229,6 +229,23 @@ struct State {
     HFONT edit_font;
     HBRUSH edit_brush;
 } s;
+
+/* The last wallpaper removed, while it can still be put back ("undo a removal"). */
+struct Display { /* what the desktop shows: everywhere, and screens of their own */
+    WCHAR current[MAX_PATH];
+    UINT n;
+    WCHAR id[SCREEN_MAX][SCREEN_ID_MAX];
+    WCHAR wall[SCREEN_MAX][MAX_PATH];
+};
+
+struct Undo {
+    bool on;
+    WCHAR path[MAX_PATH];
+    UINT index;          /* its place in the library */
+    int rot;             /* its place in the Change wallpaper list, or -1 */
+    bool lock;           /* it was the lock screen's */
+    Display before, after;
+} g_undo;
 
 /* Like the engine: most of what Direct2D and the driver hold is needed only
    while building the window and its thumbnails. Hand it back to Windows once
@@ -2422,8 +2439,18 @@ void draw_footer()
     hit(r, ID_FOLDER);
     hit_label(RB_BUTTON, label, t); /* the status line is read with it */
 
+    /* Which version this is, quietly; a click shows what it brought. */
+    const WCHAR *ver = L"v" LW_VERSION_STR;
+    float vw = text_width(ver, s.f_mono);
+    D2D1_RECT_F vr = R(r.left - 6 - vw - 12, H - FOOT + 4, r.left - 6, H - 4);
+    if (s.hover == ID_VERSION)
+        fill(vr, s.th.hover, 4);
+    text(ver, vr, s.f_mono, s.hover == ID_VERSION ? s.th.text : s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
+    hit(vr, ID_VERSION);
+    hit_label(RB_BUTTON, L"livewall version " LW_VERSION_STR, L"what's new");
+
     /* A newer version is out (update.h): a link to its page. */
-    float right = r.left - 6;
+    float right = vr.left - 6;
     if (s.update[0] && cfg.update_check) {
         WCHAR news[48];
         wsprintfW(news, L"Get version %s", s.update);
@@ -2437,6 +2464,23 @@ void draw_footer()
         hit(u, ID_GET_UPDATE);
         hit_label(RB_BUTTON, news);
         right = u.left - 6;
+    }
+    if (g_undo.on) { /* a wallpaper was just removed: say so, with Undo */
+        const WCHAR *undo = L"Undo";
+        float uw = text_width(undo, s.f_small);
+        D2D1_RECT_F u = R(right - uw - 30, H - FOOT + 4, right, H - 4);
+        fill(u, s.hover == ID_UNDO ? s.th.accent : s.th.card, 4);
+        outline(u, s.th.line, 4);
+        D2D1_COLOR_F fg = s.hover == ID_UNDO ? s.th.on_accent : s.th.text;
+        text(L"\xE7A7", R(u.left + 6, u.top, u.left + 20, u.bottom), s.f_icon_s, fg); /* undo arrow */
+        text(undo, R(u.left + 22, u.top, u.right, u.bottom), s.f_small, fg);
+        hit(u, ID_UNDO);
+        WCHAR say[120];
+        wsprintfW(say, L"Undo removing %s", wall_name(g_undo.path));
+        hit_label(RB_BUTTON, say);
+        right = u.left - 6;
+        wsprintfW(t, L"%s removed from your library \x00B7 Ctrl+Z", wall_name(g_undo.path));
+        tc = s.th.text;
     }
     text(t, R(14, H - FOOT, right, H), s.f_mono, tc);
 }
@@ -2513,8 +2557,11 @@ void refresh_engine()
     }
 }
 
+void undo_end();
+
 void apply(bool start)
 {
+    undo_end(); /* any change ends the Undo of a removal */
     config_save(&cfg);
     if (engine_window())
         engine_reload();
@@ -2932,10 +2979,98 @@ void pick_screen()
     }
 }
 
+/* ---- undo a removal ---------------------------------------------------- */
+/* Removing a wallpaper happens at once, with Undo offered in the status bar
+   (and Ctrl+Z) until the next change, instead of a "Are you sure?" box:
+   the advice of Material, elementary and others for anything that can be
+   taken back. Removing deletes no file, only the entry and the settings that
+   pointed at it, so Undo puts back exactly those. What the desktop showed is
+   put back only if nothing has changed it since (Display, Undo above). */
+
+void display_get(Display *d)
+{
+    str_copy(d->current, cfg.current, MAX_PATH);
+    d->n = cfg.screen_count;
+    for (UINT k = 0; k < cfg.screen_count && k < SCREEN_MAX; k++) {
+        str_copy(d->id[k], cfg.screen_id[k], SCREEN_ID_MAX);
+        str_copy(d->wall[k], cfg.screen_wall[k], MAX_PATH);
+    }
+}
+
+bool display_same(const Display *a, const Display *b)
+{
+    if (!str_ieq(a->current, b->current) || a->n != b->n)
+        return false;
+    for (UINT k = 0; k < a->n && k < SCREEN_MAX; k++)
+        if (!str_ieq(a->id[k], b->id[k]) || !str_ieq(a->wall[k], b->wall[k]))
+            return false;
+    return true;
+}
+
+void display_set(const Display *d)
+{
+    str_copy(cfg.current, d->current, MAX_PATH);
+    cfg.screen_count = d->n;
+    for (UINT k = 0; k < d->n && k < SCREEN_MAX; k++) {
+        str_copy(cfg.screen_id[k], d->id[k], SCREEN_ID_MAX);
+        str_copy(cfg.screen_wall[k], d->wall[k], MAX_PATH);
+    }
+}
+
+void uia_say(const WCHAR *t);
+
+void undo_end() { g_undo.on = false; }
+
+void undo_remove()
+{
+    if (!g_undo.on)
+        return;
+    g_undo.on = false;
+    const WCHAR *p = g_undo.path;
+    if (!lib_add(&cfg, p)) { /* the library filled up meanwhile */
+        invalidate();
+        return;
+    }
+    UINT at = g_undo.index < cfg.lib_count ? g_undo.index : cfg.lib_count - 1;
+    for (UINT k = cfg.lib_count - 1; k > at; k--) /* lib_add put it last: back to its place */
+        str_copy(cfg.lib[k], cfg.lib[k - 1], MAX_PATH);
+    str_copy(cfg.lib[at], p, MAX_PATH);
+    static Display now; /* (too big for the stack) */
+    display_get(&now);
+    if (display_same(&now, &g_undo.after))
+        display_set(&g_undo.before);
+    if (g_undo.rot >= 0 && rot_index(&cfg, p) < 0 && cfg.rot_count < ROT_MAX) {
+        UINT r = (UINT)g_undo.rot < cfg.rot_count ? (UINT)g_undo.rot : cfg.rot_count;
+        for (UINT k = cfg.rot_count; k > r; k--)
+            str_copy(cfg.rot[k], cfg.rot[k - 1], MAX_PATH);
+        str_copy(cfg.rot[r], p, MAX_PATH);
+        cfg.rot_count++;
+    }
+    bool lock = g_undo.lock && !cfg.lock[0];
+    if (lock)
+        str_copy(cfg.lock, p, MAX_PATH);
+    apply(false);
+    if (lock && cfg.lock_picture)
+        update_lock_picture();
+    WCHAR say[160];
+    wsprintfW(say, L"%s is back", wall_name(p));
+    uia_say(say);
+}
+
 void activate(int id)
 {
+    if (id == ID_UNDO) {
+        undo_remove();
+        return;
+    }
     if (id >= ID_REMOVE && id < ID_REMOVE + LIB_MAX) {
         UINT i = (UINT)(id - ID_REMOVE);
+        Undo &u = g_undo;
+        str_copy(u.path, cfg.lib[i], MAX_PATH);
+        u.index = i;
+        u.rot = rot_index(&cfg, cfg.lib[i]);
+        u.lock = str_ieq(cfg.lib[i], cfg.lock) != FALSE;
+        display_get(&u.before);
         for (UINT k = cfg.screen_count; k-- > 0;) /* screens showing it show the rest again */
             if (str_ieq(cfg.screen_wall[k], cfg.lib[i]))
                 config_set_wall(&cfg, cfg.screen_id[k], cfg.current);
@@ -2949,7 +3084,12 @@ void activate(int id)
             cfg.lock[0] = 0;
         rot_remove(cfg.lib[i]);
         lib_remove(&cfg, i);
-        apply(false);
+        apply(false); /* (which ends the undo of anything removed before) */
+        display_get(&u.after);
+        u.on = true;
+        WCHAR say[200];
+        wsprintfW(say, L"%s removed. Press Ctrl+Z to undo.", wall_name(u.path));
+        uia_say(say);
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.tab == 1) {
         str_copy(cfg.lock, item_id((UINT)(id - ID_CARD)), MAX_PATH);
         lock_changed();
@@ -3053,6 +3193,9 @@ void activate(int id)
         WCHAR dir[MAX_PATH];
         app_dir(dir);
         ShellExecuteW(s.hwnd, L"open", dir, nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (id == ID_VERSION) { /* this version's release notes: a fixed address */
+        ShellExecuteW(s.hwnd, L"open", L"https://github.com/manndevani/LiveWallpaper/releases/tag/v" LW_VERSION_STR, nullptr,
+                      nullptr, SW_SHOWNORMAL);
     } else if (id == ID_GET_UPDATE) {
         ShellExecuteW(s.hwnd, L"open", UPDATE_PAGE, nullptr, nullptr, SW_SHOWNORMAL);
     } else if (id == ID_UPDATES) {
@@ -3250,6 +3393,10 @@ void press(int id)
 bool on_key(UINT vk)
 {
     bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+    if (vk == 'Z' && ctrl) { /* Ctrl+Z: put back the wallpaper just removed */
+        undo_remove();
+        return true;
+    }
     if (vk == VK_TAB && ctrl) { /* Ctrl+Tab: the Desktop / Lock screen switch */
         activate(ID_TAB + (s.tab ? 0 : 1));
         focus_group(ID_TAB);
@@ -3371,6 +3518,7 @@ struct UiaApi {
     HRESULT(WINAPI *structure)(IRawElementProviderSimple *, StructureChangeType, int *, int);
     BOOL(WINAPI *listening)();
     HRESULT(WINAPI *disconnect)(IRawElementProviderSimple *);
+    HRESULT(WINAPI *notify)(IRawElementProviderSimple *, NotificationKind, NotificationProcessing, BSTR, BSTR); /* may be missing (Windows 10 before 1709) */
 } uia;
 
 bool uia_load()
@@ -3386,6 +3534,7 @@ bool uia_load()
     *(FARPROC *)&uia.structure = GetProcAddress(uia.dll, "UiaRaiseStructureChangedEvent");
     *(FARPROC *)&uia.listening = GetProcAddress(uia.dll, "UiaClientsAreListening");
     *(FARPROC *)&uia.disconnect = GetProcAddress(uia.dll, "UiaDisconnectProvider");
+    *(FARPROC *)&uia.notify = GetProcAddress(uia.dll, "UiaRaiseNotificationEvent");
     if (uia.host && uia.event && uia.prop && uia.structure && uia.listening && uia.disconnect)
         *(FARPROC *)&uia.ret = GetProcAddress(uia.dll, "UiaReturnRawElementProvider");
     return uia.ret != nullptr;
@@ -3940,6 +4089,20 @@ void uia_after_paint()
         }
         e->Release();
     }
+}
+
+/* Something a screen reader should say that no control shows by focus
+   (a removal and its Undo). */
+void uia_say(const WCHAR *t)
+{
+    if (!s.uia_root || !uia.notify || !uia.listening())
+        return;
+    BSTR text = SysAllocString(t), act = SysAllocString(L"livewall.library");
+    if (text && act)
+        uia.notify(s.uia_root, NotificationKind_ActionCompleted, NotificationProcessing_ImportantMostRecent, text,
+                   act);
+    SysFreeString(text);
+    SysFreeString(act);
 }
 
 /* The window is closing: screen readers let go of the controls. */

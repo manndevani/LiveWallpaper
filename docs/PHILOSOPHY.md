@@ -46,7 +46,7 @@ Cooper also lists what makes software "polite". The ones that matter most here:
 
 1. **Show what is happening:** the status badge (Running, Paused · covered…) and the memory line at the bottom.
 2. **Use the user's words, not ours:** "Pause when covered", not "occlusion detection". See also the plain-words rule for all text.
-3. **Control and a way out:** Back in every panel, Escape closes the window. Missing: an undo for removing a wallpaper (see section 7).
+3. **Control and a way out:** Back in every panel, Escape closes the window. Removing a wallpaper can be undone (Undo in the status bar, Ctrl+Z).
 4. **Consistency with Windows:** dark/light theme, accent colour, Windows' own file dialogs and menus.
 5. **Prevent errors:** files that can't be shown are refused when added, with the reason, not when they fail later.
 6. **Recognition over recall:** thumbnails, not file names; lists of open apps, not typing an exe name.
@@ -138,8 +138,8 @@ Checked against the code, not guessed:
 - ~~**Keyboard:** Settings handles only Escape. There is no Tab focus, so nothing can be reached or changed without a mouse.~~ Done 2026-12-06: Tab focus, arrow keys, a focus ring (see STATUS.md).
 - ~~**Screen readers:** there is no UI Automation provider (no `WM_GETOBJECT` handling), so Narrator can't see any control in Settings.~~ Done 2026-12-06: every control has a name, a role and its state (see STATUS.md).
 - ~~**High contrast and larger text:** Settings doesn't read the high-contrast setting or Windows' text size.~~ Done 2026-12-06: Windows' own colors in high contrast; the window grows with the text size, as far as it fits the screen (see STATUS.md).
-- **Undo:** the ✕ on a wallpaper removes it from the library at once, with no undo.
-- **Version:** Settings doesn't show which version is running; only Windows' Installed apps list and the file's properties do.
+- ~~**Undo:** the ✕ on a wallpaper removes it from the library at once, with no undo.~~ Done 2026-12-06: Undo in the status bar and Ctrl+Z, until the next change.
+- ~~**Version:** Settings doesn't show which version is running; only Windows' Installed apps list and the file's properties do.~~ Done 2026-12-06: the status bar shows it, as a link to that version's release notes.
 - **Crashes:** a crash of the engine leaves only the log behind; nothing tells the user or records where it happened.
 - **Language:** all text is in English, written in the code rather than in a separate table.
 
