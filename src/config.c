@@ -71,6 +71,19 @@ BOOL config_load(Config *c)
             c->pause_app_count++;
     }
 
+    c->rot_on = get_uint(path, L"rotation", L"on", 0, 0, 1);
+    c->rot_every = get_uint(path, L"rotation", L"every", 60, 0, 60 * 24 * 7);
+    c->rot_shuffle = get_uint(path, L"rotation", L"shuffle", 0, 0, 1);
+    c->rot_changed = GetPrivateProfileIntW(L"rotation", L"changed", 0, path);
+    n = get_uint(path, L"rotation", L"count", 0, 0, ROT_MAX);
+    c->rot_count = 0;
+    for (i = 0; i < n; i++) {
+        wsprintfW(key, L"%u", i);
+        GetPrivateProfileStringW(L"rotation", key, L"", c->rot[c->rot_count], MAX_PATH, path);
+        if (c->rot[c->rot_count][0] && rot_index(c, c->rot[c->rot_count]) < 0) /* looks at the ones before */
+            c->rot_count++; /* skips empty keys and repeats */
+    }
+
     n = get_uint(path, L"library", L"count", 0, 0, LIB_MAX);
     c->lib_count = 0;
     for (i = 0; i < n; i++) {
@@ -140,6 +153,20 @@ void config_save(const Config *c)
             wsprintfW(key, L"name%u", i);
             WritePrivateProfileStringW(L"pause_apps", key, c->pause_app_label[i][0] ? c->pause_app_label[i] : NULL,
                                        path);
+        }
+    }
+
+    /* Key by key: [rotation] changed belongs to the engine (config_rotated)
+       and must survive Settings saving. */
+    put_uint(path, L"rotation", L"on", c->rot_on ? 1 : 0);
+    put_uint(path, L"rotation", L"every", c->rot_every);
+    put_uint(path, L"rotation", L"shuffle", c->rot_shuffle ? 1 : 0);
+    {
+        UINT old = get_uint(path, L"rotation", L"count", 0, 0, ROT_MAX);
+        put_uint(path, L"rotation", L"count", c->rot_count);
+        for (i = 0; i < c->rot_count || i < old; i++) {
+            wsprintfW(key, L"%u", i);
+            WritePrivateProfileStringW(L"rotation", key, i < c->rot_count ? c->rot[i] : NULL, path);
         }
     }
 
@@ -277,4 +304,81 @@ void config_set_wall(Config *c, const WCHAR *screen_id, const WCHAR *wall)
         c->screen_count++;
     }
     str_copy(c->screen_wall[i], wall, MAX_PATH);
+}
+
+UINT config_minutes(void)
+{
+    FILETIME ft;
+    ULARGE_INTEGER u;
+    GetSystemTimeAsFileTime(&ft);
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (UINT)(u.QuadPart / 600000000ull); /* 100 ns ticks per minute */
+}
+
+int rot_index(const Config *c, const WCHAR *id)
+{
+    UINT i;
+    for (i = 0; i < c->rot_count; i++)
+        if (str_ieq(c->rot[i], id))
+            return (int)i;
+    return -1;
+}
+
+static BOOL rot_usable(const WCHAR *id)
+{
+    if (str_starts(id, L"builtin:"))
+        return builtin_find(id) != NULL;
+    return GetFileAttributesW(id) != INVALID_FILE_ATTRIBUTES;
+}
+
+const WCHAR *rot_next(const Config *c)
+{
+    static UINT64 seed;
+    int at = rot_index(c, c->current);
+    UINT i, n = 0, pick;
+    BOOL ok[ROT_MAX];
+
+    for (i = 0; i < c->rot_count; i++) {
+        ok[i] = (int)i != at && rot_usable(c->rot[i]);
+        n += ok[i];
+    }
+    if (!n)
+        return NULL;
+    if (c->rot_shuffle) {
+        if (!seed) {
+            LARGE_INTEGER q;
+            QueryPerformanceCounter(&q);
+            seed = (UINT64)q.QuadPart | 1;
+        }
+        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; /* xorshift64 */
+        pick = (UINT)(seed % n);
+        for (i = 0; i < c->rot_count; i++)
+            if (ok[i] && !pick--)
+                return c->rot[i];
+    }
+    /* In order: the first usable one after current, wrapping round; from the
+       start if current isn't in the list. */
+    for (i = 1; i <= c->rot_count; i++) {
+        UINT k = (UINT)(at + (int)i) % c->rot_count;
+        if (ok[k])
+            return c->rot[k];
+    }
+    return NULL;
+}
+
+void config_rotated(const WCHAR *id)
+{
+    WCHAR path[MAX_PATH];
+    ini_path(path);
+    if (id)
+        WritePrivateProfileStringW(L"wallpaper", L"current", id, path);
+    put_uint(path, L"rotation", L"changed", config_minutes());
+}
+
+void config_current_on_disk(WCHAR *out)
+{
+    WCHAR path[MAX_PATH];
+    ini_path(path);
+    GetPrivateProfileStringW(L"wallpaper", L"current", g_builtins[0].id, out, MAX_PATH, path);
 }

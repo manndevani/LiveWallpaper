@@ -75,6 +75,14 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 | `gallery.c/.h` | Community tab downloads (settings process only, on worker threads): `index.json`, previews and wallpapers over HTTPS from `manndevani.github.io/livewall-gallery/` only, with size limits (list 1 MB, preview 8 MB, file 60 MB). Each file goes to a `.part` file, is checked against the SHA-256 in the list, then moved into place as `%APPDATA%\livewall\gallery\<id>\<name><ext>` (previews in `gallery\previews\`); file names come from livewall, never from the download. Only wallpapers in the maintainer's signed list (`signed.txt`: id, file SHA-256 and preview SHA-256 per line, ECDSA P-256 signature over the SHA-256 of the rest) are listed; the public keys are `gallery_keys` in `gallery.c`. The last accepted list is kept as `gallery\signed.txt`, and a list with a lower `seq` is refused. WinHTTP and BCrypt are loaded from System32 on first use, so the engine never loads them. Installed wallpapers are added to the library like any other file |
 | `shaders/` | HLSL. `fullscreen.hlsl` (VS), `blit` (textures + fit), `dim` (brightness), one file per built-in |
 
+## Change wallpaper: rotation (since 2026-12-06)
+
+- `config.ini` `[rotation]`: `on`, `every` (minutes; 0 = at each sign-in), `shuffle`, `count`, `0..N` (wallpaper ids), and `changed` (minutes since 1601 UTC, `config_minutes()`). Settings owns everything but `changed`; only the engine writes that, through `config_rotated(id)`, which touches nothing but `[wallpaper] current` and `changed`. `config_save` writes `[rotation]` key by key (never deleting the section) so a save from Settings keeps `changed`.
+- The engine (never a `-screen` copy) checks in `rot_check()` at the end of each poll: when `every` minutes have passed and the status isn't a pause, it posts `WM_APP+2` to itself, and `rotate_now()` picks `rot_next()` (the next existing one after current, or a random other one), writes it and reloads, as if the user had picked it. `rotate_now()` first re-reads `current` from disk: if the user picked one meanwhile, that wins.
+- A reload where `current`, `on` or `every` changed (not by a rotation), and a tray pick, restart the wait (`changed` = now). A missing or future `changed` is set to now.
+- *Each sign-in*: in `run()` with `-startup`, before the first `load_source`.
+- Settings re-reads `[wallpaper] current` once a second while rotation is on, so its copy of the config never puts the old wallpaper back.
+
 ## A wallpaper per screen (since 2026-11-23)
 
 - `config.ini` `[screens]`: `count`, then `id<n>` and `wall<n>` for each screen with a wallpaper of its own. Every other screen shows `[wallpaper] current`. The id is the monitor's device path (`\\?\DISPLAY#...`, from `EnumDisplayDevices` with `EDD_GET_DEVICE_INTERFACE_NAME`), which stays the same across ports, restarts and resolution changes (`screens.c`).

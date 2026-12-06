@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/manndevani/LiveWallpaper/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/manndevani/LiveWallpaper?label=download&style=for-the-badge"></a>
-  <img alt="Size" src="https://img.shields.io/badge/size-260%20KB-2a78d6?style=for-the-badge">
+  <img alt="Size" src="https://img.shields.io/badge/size-270%20KB-2a78d6?style=for-the-badge">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=for-the-badge">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-2a78d6?style=for-the-badge">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2a78d6?style=for-the-badge"></a>
@@ -21,7 +21,7 @@
 
 | The numbers | What they mean |
 |---|---|
-| 🪶 **~260 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller and Pause for apps added the rest.) |
+| 🪶 **~270 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added the rest.) |
 | 🧠 **~3 MB** | Memory while an animated wallpaper is playing. |
 | 💤 **0% GPU** | When a window covers the desktop, it stops completely and uses no graphics power. |
 | ⚡ **~0.1% CPU** | Barely touches your processor. The graphics card does the work. |
@@ -74,6 +74,8 @@ A web page runs inside a browser (Microsoft Edge's built-in one), which is why i
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
 Click a wallpaper to apply it. With more than one monitor, pick a screen at the top right first to give that screen a wallpaper of its own ("All" puts the same one everywhere). Drag your own files onto the window to add them. Adjust speed, brightness, frame rate, resolution and fit. It follows your light/dark theme and accent color. The bottom of the window shows how much memory and graphics memory the wallpaper uses right now.
+
+**Change wallpaper** moves on to the next wallpaper by itself: every 5 minutes up to once a day, or each time you sign in. Open it, turn on *Change automatically*, then click the wallpapers you want in the list (they get a check mark). Pick *In order* or *Shuffle*. It waits while the wallpaper is paused, so the change happens when you can see it. **Next wallpaper** in the tray menu moves on right away.
 
 When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 

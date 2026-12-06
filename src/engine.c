@@ -24,10 +24,11 @@
 #include <wtsapi32.h>
 
 #define WM_TRAY (WM_APP + 1)
+#define WM_ROTATE (WM_APP + 2) /* the rotation is due (rotate_now) */
 #define POLL_MS 500
 #define NO_CLICK 1.0e4f
 
-enum { CMD_PAUSE = 1, CMD_EXIT, CMD_ADD, CMD_SETTINGS, CMD_AUTOSTART, CMD_BUILTIN = 100, CMD_LIBRARY = 200 };
+enum { CMD_PAUSE = 1, CMD_EXIT, CMD_ADD, CMD_SETTINGS, CMD_AUTOSTART, CMD_NEXT, CMD_BUILTIN = 100, CMD_LIBRARY = 200 };
 
 static const GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 static const GUID kPowerSource = {0x5d3e9a59, 0xe9d5, 0x4b00, {0xa6, 0xbd, 0xff, 0x34, 0xff, 0x51, 0x65, 0x48}};
@@ -73,6 +74,7 @@ static struct {
 
     BOOL running, user_paused, covered, locked, display_off, on_battery;
     BOOL app_front; /* one of cfg.pause_app is the window in front */
+    BOOL rot_posted, rotating; /* WM_ROTATE is on its way; rotate_now is reloading */
     EngineStatus status;
 
     BOOL was_down, has_click;
@@ -980,6 +982,62 @@ static BOOL front_app_listed(void)
     return FALSE;
 }
 
+/* ---- rotation (config.h: rot_*) ---------------------------------------- */
+
+/* Starts the wait for the next change again from now. */
+static void rot_touch(void)
+{
+    config_rotated(NULL);
+    cfg.rot_changed = config_minutes();
+}
+
+/* Every poll, but only arithmetic: the files are looked at when it's due. A
+   change waits while the wallpaper is paused, so it happens when it can be
+   seen. Only the engine rotates, never a -screen copy. */
+static void rot_check(void)
+{
+    UINT now;
+    if (e.screen[0] || !cfg.rot_on || !cfg.rot_every || cfg.rot_count < 2 || e.rot_posted)
+        return;
+    now = config_minutes();
+    if (!cfg.rot_changed || now < cfg.rot_changed) { /* never counted yet, or the clock went back */
+        rot_touch();
+        return;
+    }
+    if (now - cfg.rot_changed < cfg.rot_every)
+        return;
+    if (e.user_paused || e.locked || e.display_off)
+        return;
+    if (e.status != ST_RUNNING && e.status != ST_STILL && e.status != ST_ERROR)
+        return;
+    e.rot_posted = TRUE; /* not from inside poll: reload() polls itself */
+    PostMessageW(e.msg, WM_ROTATE, 0, 0);
+}
+
+/* The next wallpaper in the rotation, now (also from the tray, paused or not). */
+static void reload(void);
+static void rotate_now(void)
+{
+    static WCHAR disk[MAX_PATH];
+    const WCHAR *next;
+    e.rot_posted = FALSE;
+    config_current_on_disk(disk);
+    if (!str_ieq(disk, cfg.current)) { /* the user just chose one: that wins, and the wait starts again */
+        reload();
+        return;
+    }
+    next = rot_next(&cfg);
+    if (!next) { /* fewer than two still exist: try again after another wait */
+        rot_touch();
+        return;
+    }
+    log_line(L"rotation: %s", next);
+    config_rotated(next);
+    e.rotating = TRUE;
+    reload();
+    e.rotating = FALSE;
+}
+
 static void poll(void)
 {
     /* SendMessageTimeout and CreateWindow dispatch incoming messages while
@@ -1065,6 +1123,7 @@ static void poll(void)
     }
 
     update_state();
+    rot_check();
     if (e.lost)
         recover();
     trim_memory();
@@ -1094,15 +1153,18 @@ static void reload(void)
     WCHAR prev[MAX_PATH];
     UINT scale = cfg.scale, speed = cfg.speed, bright = cfg.brightness;
     BOOL low = cfg.low_power, net = cfg.web_internet;
-    UINT fps = cfg.fps;
+    UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
-    BOOL moved;
+    BOOL moved, rot_was_on = cfg.rot_on;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
         PostMessageW(e.msg, WM_CLOSE, 0, 0); /* a -screen copy whose screen shows the rest again */
         return;
     }
+    if (!e.screen[0] && !e.rotating && cfg.rot_on &&
+        (!str_ieq(prev, cfg.current) || !rot_was_on || rot_every != cfg.rot_every))
+        rot_touch(); /* the user chose a wallpaper or changed the timing: a full wait from now */
     moved = area_update();
     if (!e.screen[0]) {
         UINT i;
@@ -1151,6 +1213,8 @@ static void select_wallpaper(const WCHAR *id)
 {
     config_set_wall(&cfg, NULL, id);
     config_save(&cfg);
+    if (cfg.rot_on)
+        rot_touch();
     area_update();
     load_source(FALSE);
     kids_post(e.wm_reload, 0); /* the copies see they aren't needed and stop */
@@ -1195,6 +1259,8 @@ static void tray_menu(void)
     if (cur)
         CheckMenuRadioItem(m, CMD_BUILTIN, CMD_LIBRARY + LIB_MAX, cur, MF_BYCOMMAND);
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    if (cfg.rot_on && cfg.rot_count >= 2)
+        AppendMenuW(m, MF_STRING, CMD_NEXT, L"Next wallpaper");
     AppendMenuW(m, MF_STRING, CMD_ADD, L"Add wallpaper\x2026");
     AppendMenuW(m, MF_STRING, CMD_SETTINGS, L"Settings\x2026");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -1216,6 +1282,8 @@ static void tray_menu(void)
         WCHAR id[MAX_PATH];
         str_copy(id, cfg.lib[cmd - CMD_LIBRARY], MAX_PATH);
         select_wallpaper(id);
+    } else if (cmd == CMD_NEXT) {
+        rotate_now();
     } else if (cmd == CMD_PAUSE) {
         set_paused(!e.user_paused);
     } else if (cmd == CMD_AUTOSTART) {
@@ -1285,6 +1353,9 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     switch (m) {
+    case WM_ROTATE:
+        rotate_now();
+        return 0;
     case WM_HOTKEY:
         if (w == 1 && lock_now()) {
             e.lock_waited = 0;
@@ -1387,6 +1458,14 @@ static void run(BOOL quiet)
         first = !config_load(&cfg);
         if (first)
             config_save(&cfg); /* the startup task is added once the wallpaper shows (start_quiet) */
+        if (quiet && cfg.rot_on && !cfg.rot_every && cfg.rot_count >= 2) { /* "Each sign-in" */
+            const WCHAR *next = rot_next(&cfg);
+            if (next) {
+                log_line(L"rotation at sign-in: %s", next);
+                config_rotated(next);
+                config_load(&cfg);
+            }
+        }
     }
     area_update();
 

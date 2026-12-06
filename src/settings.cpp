@@ -40,7 +40,7 @@ namespace {
 
 /* ---- layout (DIPs) ----------------------------------------------------- */
 
-const float W = 780, H = 564;
+const float W = 780, H = 588;
 const float TABS = 38;          /* Desktop / Lock screen switch above the inspector */
 const float FOOT = 30;          /* status bar height */
 const float SIDE = 252;         /* inspector width */
@@ -71,6 +71,8 @@ enum {
     ID_CUSTOM = 150, ID_CBACK, ID_CRESET, /* the page's own settings (props.h) */
     ID_APPS = 160, ID_ABACK, ID_AADD, /* the "Pause for apps" panel */
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
+    ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
+    ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -84,6 +86,13 @@ const WCHAR *const kFpsLabel[] = {L"15", L"30", L"60"};
 const UINT kQuality[] = {0, 1, 2}; /* config scale: auto, full, half */
 const WCHAR *const kQualityLabel[] = {L"Auto", L"Full", L"Half"};
 const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
+const UINT kEvery[] = {5, 15, 30, 60, 180, 1440, 0}; /* minutes; 0 = at each sign-in */
+const WCHAR *const kEveryLabel[] = {L"5 minutes", L"15 minutes", L"30 minutes", L"1 hour",
+                                    L"3 hours",   L"1 day",      L"Each sign-in"};
+const WCHAR *const kEveryShort[] = {L"Every 5 min", L"Every 15 min", L"Every 30 min", L"Every hour",
+                                    L"Every 3 hours", L"Every day",  L"Each sign-in"};
+const int EVERY = 7;
+const WCHAR *const kOrderLabel[] = {L"In order", L"Shuffle"};
 const WCHAR *const kFilters[] = {L"All", L"Shaders", L"Interactive", L"Videos", L"Images", L"Community"};
 const int FILTERS = 6;
 const int COMMUNITY = 5; /* the filter that shows the gallery */
@@ -166,6 +175,7 @@ struct State {
     int ginstalling;     /* index being downloaded, -1 if none */
 
     bool apps;           /* the "Pause for apps" panel is open */
+    bool rot;            /* the "Change wallpaper" panel is open: a card click adds or removes it */
 
     /* The Customise panel: a web page's own settings (props.h). */
     bool custom;         /* the panel is open */
@@ -1096,6 +1106,12 @@ void draw_grid()
         }
         if (sel)
             dot(tr.right - 9, tr.top + 9, 4, rgb(0x3FB950));
+        bool picking = s.rot && s.tab == 0; /* the "Change wallpaper" panel: clicks add or remove */
+        if (picking && rot_index(&cfg, item_id(i)) >= 0) {
+            D2D1_RECT_F cr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
+            fill(cr, s.th.accent, 10);
+            text(L"\xE73E", cr, s.f_icon_s, rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
 
         float ty = tr.bottom + 4;
         text(type_label(i), R(x + cw - 86, ty, x + cw - 8, ty + 22), s.f_mono, s.th.faint,
@@ -1105,7 +1121,7 @@ void draw_grid()
              sel || hov ? s.th.text : s.th.sub);
         hit(clip, ID_CARD + (int)i);
 
-        if (lib && hov) { /* remove button on hover */
+        if (lib && hov && !picking) { /* remove button on hover */
             D2D1_RECT_F xr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
             fill(xr, s.hover == rid ? rgb(0xC42B1C) : rgb(0x000000, 0.55f), 10);
             text(L"\xE711", xr, s.f_icon_s, rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -1750,6 +1766,129 @@ void draw_apps(float x, float y, float w)
     button(R(x, y, x + w, y + 30), L"\xE710", room ? L"Add app" : L"The list is full", ID_AADD, room, room);
 }
 
+/* A row that opens a panel or a menu: the label, and its value in the accent color. */
+void link_row(float x, float y, float w, const WCHAR *label, const WCHAR *value, int id)
+{
+    D2D1_RECT_F row = R(x, y, x + w, y + 26);
+    if (s.hover == id)
+        fill(R(x - 6, y, x + w + 6, y + 26), s.th.hover, 4);
+    text(label, R(x, y, x + w - 110, y + 26), s.f_small, s.th.text);
+    text(value, R(x + w - 110, y, x + w, y + 26), s.f_small, s.th.accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    hit(row, id);
+}
+
+/* ---- rotation: "Change wallpaper" (config.h: rot_*) ---- */
+
+int every_index(UINT minutes)
+{
+    for (int i = 0; i < EVERY; i++)
+        if (kEvery[i] == minutes)
+            return i;
+    return -1;
+}
+
+void rot_remove(const WCHAR *id)
+{
+    int i = rot_index(&cfg, id);
+    if (i < 0)
+        return;
+    for (UINT k = (UINT)i; k + 1 < cfg.rot_count; k++)
+        str_copy(cfg.rot[k], cfg.rot[k + 1], MAX_PATH);
+    cfg.rot[--cfg.rot_count][0] = 0;
+}
+
+void rot_add(const WCHAR *id)
+{
+    if (rot_index(&cfg, id) < 0 && cfg.rot_count < ROT_MAX)
+        str_copy(cfg.rot[cfg.rot_count++], id, MAX_PATH);
+}
+
+/* A card click while the panel is open. */
+void rot_toggle(const WCHAR *id)
+{
+    if (rot_index(&cfg, id) >= 0)
+        rot_remove(id);
+    else
+        rot_add(id);
+    apply(false);
+}
+
+void pick_every()
+{
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < EVERY; i++) {
+        if (i == EVERY - 1)
+            AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING | (kEvery[i] == cfg.rot_every ? MF_CHECKED : 0), 1 + i, kEveryLabel[i]);
+    }
+    UINT c = popup_at(ID_REVERY, m);
+    if (c >= 1 && (int)c <= EVERY) {
+        cfg.rot_every = kEvery[c - 1];
+        apply(false);
+    }
+}
+
+/* What the inspector's row says. */
+const WCHAR *rot_summary()
+{
+    static WCHAR b[32];
+    if (!cfg.rot_on)
+        return L"Off \x203A";
+    int i = every_index(cfg.rot_every);
+    if (i >= 0)
+        wsprintfW(b, L"%s \x203A", kEveryShort[i]);
+    else
+        wsprintfW(b, L"Every %u min \x203A", cfg.rot_every);
+    return b;
+}
+
+void draw_rot(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_RBACK, false);
+    y += 38;
+    text(L"Change wallpaper", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 28;
+    para(L"Moves on to the next wallpaper in your list. It waits while the wallpaper is paused, so you see "
+         L"the change.",
+         R(x, y, x + w, y + 52), s.th.sub);
+    y += 58;
+    toggle(x, y, w, L"Change automatically", cfg.rot_on != 0, ID_RON);
+    y += 28;
+    int ei = every_index(cfg.rot_every);
+    WCHAR v[32];
+    if (ei >= 0)
+        wsprintfW(v, L"%s \x25BE", kEveryLabel[ei]);
+    else
+        wsprintfW(v, L"%u minutes \x25BE", cfg.rot_every);
+    link_row(x, y, w, cfg.rot_every ? L"Every" : L"When", v, ID_REVERY);
+    y += 34;
+    segmented(x, y, w, kOrderLabel, 2, cfg.rot_shuffle ? 1 : 0, ID_RORDER);
+    y += 42;
+    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+    y += 10;
+
+    WCHAR n[48];
+    if (cfg.rot_count)
+        wsprintfW(n, L"%u wallpaper%s in the list", cfg.rot_count, cfg.rot_count == 1 ? L"" : L"s");
+    else
+        str_copy(n, L"No wallpapers in the list", 48);
+    text(n, R(x, y, x + w - 50, y + 24), s.f_small, s.th.text);
+    if (cfg.rot_count) {
+        const WCHAR *c = L"Clear";
+        float cw = text_width(c, s.f_small);
+        D2D1_RECT_F r = R(x + w - cw - 12, y + 1, x + w, y + 23);
+        if (s.hover == ID_RCLEAR)
+            fill(r, s.th.hover, 4);
+        text(c, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.accent);
+        hit(r, ID_RCLEAR);
+    }
+    y += 28;
+    para(cfg.rot_count < 2 ? L"Click wallpapers on the left to add them. It needs at least two."
+                           : L"Click wallpapers on the left to add or remove them. The ones in the list have a "
+                             L"check mark.",
+         R(x, y, x + w, y + 52), cfg.rot_count < 2 && cfg.rot_on ? s.th.accent : s.th.faint);
+}
+
 bool is_prop_slider(int id)
 {
     int i = id - ID_PROP;
@@ -1769,6 +1908,10 @@ void draw_inspector()
     }
     if (s.apps) {
         draw_apps(x, 14 + TABS, w);
+        return;
+    }
+    if (s.rot) {
+        draw_rot(x, 14 + TABS, w);
         return;
     }
     if (s.custom) {
@@ -1846,13 +1989,10 @@ void draw_inspector()
             wsprintfW(n, L"%u app%s \x203A", cfg.pause_app_count, cfg.pause_app_count == 1 ? L"" : L"s");
         else
             str_copy(n, L"None \x203A", 32);
-        D2D1_RECT_F row = R(x, y, x + w, y + 26);
-        if (s.hover == ID_APPS)
-            fill(R(x - 6, y, x + w + 6, y + 26), s.th.hover, 4);
-        text(L"Pause for apps", R(x, y, x + w - 90, y + 26), s.f_small, s.th.text);
-        text(n, R(x + w - 90, y, x + w, y + 26), s.f_small, s.th.accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        hit(row, ID_APPS);
+        link_row(x, y, w, L"Pause for apps", n, ID_APPS);
     }
+    y += 24;
+    link_row(x, y, w, L"Change wallpaper", rot_summary(), ID_ROT);
     y += 24;
     toggle(x, y, w, L"Start with Windows", s.autostart, ID_AUTOSTART);
     y += 24;
@@ -2477,11 +2617,14 @@ void activate(int id)
         normalize_screens();
         if (str_ieq(cfg.lib[i], cfg.lock))
             cfg.lock[0] = 0;
+        rot_remove(cfg.lib[i]);
         lib_remove(&cfg, i);
         apply(false);
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.tab == 1) {
         str_copy(cfg.lock, item_id((UINT)(id - ID_CARD)), MAX_PATH);
         lock_changed();
+    } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.rot) {
+        rot_toggle(item_id((UINT)(id - ID_CARD)));
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
         s.custom = false;
         s.apps = false;
@@ -2599,6 +2742,26 @@ void activate(int id)
     } else if (id == ID_ABACK) {
         s.apps = false;
         invalidate();
+    } else if (id == ID_ROT) {
+        s.rot = true;
+        s.custom = false;
+        invalidate();
+    } else if (id == ID_RBACK) {
+        s.rot = false;
+        invalidate();
+    } else if (id == ID_RON) {
+        cfg.rot_on = !cfg.rot_on;
+        if (cfg.rot_on && !cfg.rot_count)
+            rot_add(cfg.current); /* a start: the one showing now */
+        apply(false);
+    } else if (id == ID_REVERY) {
+        pick_every();
+    } else if (id >= ID_RORDER && id < ID_RORDER + 2) {
+        cfg.rot_shuffle = id - ID_RORDER;
+        apply(false);
+    } else if (id == ID_RCLEAR) {
+        cfg.rot_count = 0;
+        apply(false);
     } else if (id == ID_AADD) {
         pick_pause_app();
     } else if (id >= ID_AREMOVE && id < ID_AREMOVE + PAUSE_APP_MAX) {
@@ -2677,6 +2840,14 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         break;
     case WM_TIMER:
+        if (cfg.rot_on) { /* the engine moved on: show it, and don't save the old one back */
+            WCHAR now[MAX_PATH];
+            config_current_on_disk(now);
+            if (!str_ieq(now, cfg.current)) {
+                str_copy(cfg.current, now, MAX_PATH);
+                invalidate();
+            }
+        }
         refresh_engine();
         trim_if_quiet();
         return 0;

@@ -12,6 +12,7 @@ extern "C" {
 #define LIB_MAX 64
 #define PAUSE_APP_MAX 10 /* as many as fit in Settings' panel */
 #define PAUSE_APP_NAME 64
+#define ROT_MAX 32 /* wallpapers in the rotation */
 
 /* KIND_WEB pages are shown by a helper process (web.h), never by a Source. */
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_UNKNOWN } Kind;
@@ -44,6 +45,14 @@ typedef struct {
     UINT pause_app_count;    /* the wallpaper pauses while one of these is the window in front */
     WCHAR pause_app[PAUSE_APP_MAX][PAUSE_APP_NAME];       /* the program's file name, "blender.exe" */
     WCHAR pause_app_label[PAUSE_APP_MAX][PAUSE_APP_NAME]; /* what Settings shows, "Blender" */
+    /* Rotation: the engine moves current to the next of these wallpapers
+       every rot_every minutes (0: at each sign-in), waiting while it's
+       paused. rot_changed is written by the engine only (config_rotated). */
+    BOOL rot_on, rot_shuffle;
+    UINT rot_every;
+    UINT rot_changed;        /* minutes since 1601 (config_minutes) of the last change */
+    UINT rot_count;
+    WCHAR rot[ROT_MAX][MAX_PATH];
     UINT lib_count;
     WCHAR lib[LIB_MAX][MAX_PATH]; /* files the user added */
     UINT screen_count;       /* screens with their own wallpaper; the rest show current */
@@ -66,6 +75,18 @@ const WCHAR *config_wall_for(const Config *c, const WCHAR *screen_id);
 /* Show wall on one screen (screen_id), or on all of them (NULL, which also
    clears every screen's own wallpaper). */
 void config_set_wall(Config *c, const WCHAR *screen_id, const WCHAR *wall);
+
+/* Rotation. Minutes since 1601 (UTC), the clock rotation counts in. */
+UINT config_minutes(void);
+/* The wallpaper rotation moves to after c->current, or NULL if there is none
+   (fewer than two that still exist). */
+const WCHAR *rot_next(const Config *c);
+int rot_index(const Config *c, const WCHAR *id); /* -1 if not in the rotation */
+/* Writes only [wallpaper] current (if id) and [rotation] changed = now, so
+   nothing else the user set is overwritten. */
+void config_rotated(const WCHAR *id);
+/* [wallpaper] current as it is on disk now. */
+void config_current_on_disk(WCHAR *out);
 
 #ifdef __cplusplus
 }
