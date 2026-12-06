@@ -300,8 +300,8 @@ static BOOL web_start(void)
                   e.area.bottom - e.area.top, e.screen[0] ? L",1" : L"");
     else
         str_copy(area, L"-", 64);
-    wsprintfW(cmd, L"\"%s\" -" WEB_FLAG L" %u %s %u \"%s\"", exe, cfg.brightness, area, cfg.web_internet ? 1 : 0,
-              cfg.current);
+    wsprintfW(cmd, L"\"%s\" -" WEB_FLAG L" %u %s %u %u \"%s\"", exe, cfg.brightness, area, cfg.web_internet ? 1 : 0,
+              cfg.fps, cfg.current);
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi))
@@ -1048,6 +1048,7 @@ static void reload(void)
     WCHAR prev[MAX_PATH];
     UINT scale = cfg.scale, speed = cfg.speed, bright = cfg.brightness;
     BOOL low = cfg.low_power, net = cfg.web_internet;
+    UINT fps = cfg.fps;
     Fit fit = cfg.fit;
     BOOL moved;
 
@@ -1070,12 +1071,12 @@ static void reload(void)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
-    if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet) {
+    if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
         HWND h = web_window();
         if (bright != cfg.brightness && h)
             PostMessageW(h, e.wm_web_bright, cfg.brightness, 0);
     } else if (e.web) {
-        load_source(FALSE); /* another page, area or internet setting: the helper starts again */
+        load_source(FALSE); /* another page, area, internet setting or frame cap: the helper starts again */
     } else if (e.still && str_ieq(prev, cfg.current)) {
         if (fit != cfg.fit || bright != cfg.brightness)
             load_source(FALSE); /* hand the picture over again with the new look */

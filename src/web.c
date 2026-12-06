@@ -355,23 +355,40 @@ static void fit_view(void)
     ICoreWebView2Controller_put_Bounds(w.ctl, rc);
 }
 
-/* The frame cap. A page draws from requestAnimationFrame, which the browser
-   calls at the screen's rate. This script, run before the page's own,
-   hands the page's callbacks one frame in every 1000/fps ms instead; the
-   frames in between have nothing to draw. CSS animations and videos are
-   not affected. */
+/* The refresh rate of the screen the page is on; 60 if Windows doesn't say. */
+static UINT screen_hz(void)
+{
+    MONITORINFOEXW mi;
+    DEVMODEW dm;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    if (GetMonitorInfoW(MonitorFromWindow(w.wnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi) &&
+        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+        return dm.dmDisplayFrequency;
+    return 60;
+}
+
+/* The frame cap (Settings' frame cap, as for livewall's own wallpapers). A
+   page draws from requestAnimationFrame, which the browser calls at the
+   screen's rate. This script, run before the page's own, hands the page's
+   callbacks at most fps frames a second, on a steady schedule; the frames
+   in between have nothing new to draw. CSS animations and videos keep the
+   screen's rate. Not added when the cap is at or above the screen's rate. */
 static void frame_cap(void)
 {
     static WCHAR js[1024];
-    if (!w.fps || w.fps >= 60)
+    if (!w.fps || w.fps >= screen_hz())
         return;
     wsprintfW(js,
-              L"(function(){var I=%u,raf=window.requestAnimationFrame.bind(window),q=new Map(),n=0,on=false,last=-1e9;"
-              L"function pump(t){if(t-last<I-4){raf(pump);return;}last=t;on=false;var l=Array.from(q.values());q.clear();"
+              L"(function(){var I=1000/%u,raf=window.requestAnimationFrame.bind(window),q=new Map(),n=0,on=false,"
+              L"next=0;function pump(t){if(t<next-2){raf(pump);return;}next=Math.max(next+I,t+I-2);on=false;"
+              L"var l=Array.from(q.values());q.clear();"
               L"for(var i=0;i<l.length;i++){try{l[i](t);}catch(e){setTimeout(function(){throw e;});}}}"
               L"window.requestAnimationFrame=function(f){var k=++n;q.set(k,f);if(!on){on=true;raf(pump);}return k;};"
               L"window.cancelAnimationFrame=function(k){q.delete(k);};})();",
-              1000 / w.fps);
+              w.fps);
     ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
 
@@ -590,8 +607,9 @@ int web_run(const WCHAR *args)
     DWORD n;
     int i;
 
-    /* args: <brightness> <area> <internet> <file> (the file may contain spaces).
-       internet is 1 when the page may go online, 0 when not. area is
+    /* args: <brightness> <area> <internet> <fps> "<file>" (the file may contain
+       spaces). internet is 1 when the page may go online, 0 when not; fps is
+       Settings' frame cap (frame_cap). area is
        "-" for the whole desktop, or "x,y,w,h" in screen coordinates, with
        ",1" added when it shows one screen of several. */
     while (*args == ' ')
@@ -628,6 +646,10 @@ int web_run(const WCHAR *args)
     w.online = *args == '1';
     if (*args == '0' || *args == '1')
         args++;
+    while (*args == ' ')
+        args++;
+    for (w.fps = 0; *args >= '0' && *args <= '9'; args++) /* the file is quoted, so it can't start here */
+        w.fps = w.fps * 10 + (*args - '0');
     while (*args == ' ' || *args == '"')
         args++;
     str_copy(w.file, args, MAX_PATH);
@@ -644,12 +666,6 @@ int web_run(const WCHAR *args)
         return WEB_EXIT_NO_RUNTIME;
     }
 
-    { /* EXPERIMENT: frame cap from the environment until the engine passes it */
-        WCHAR v[8];
-        if (GetEnvironmentVariableW(L"LW_WEB_FPS", v, 8))
-            for (w.fps = 0, i = 0; v[i] >= '0' && v[i] <= '9'; i++)
-                w.fps = w.fps * 10 + (v[i] - '0');
-    }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     w.wm_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
     w.wm_bright = RegisterWindowMessageW(MSG_WEB_BRIGHT);
@@ -684,11 +700,17 @@ int web_run(const WCHAR *args)
        profile's WebRTC setting (offline_profile) never follows them. */
     str_cat(data, w.online ? L"\\web-online" : L"\\web", MAX_PATH);
 
-    /* Offline: every connection the browser makes goes to a proxy on a port
+    /* The browser's switches, through a variable WebView2 reads even without
+       its loader DLL (checked 2026-11-30). A value already set on the PC is
+       replaced, not kept: a later --proxy-server, or --no-proxy-server, would
+       otherwise take an offline page back online, and some switches keep the
+       page off the screen (--disable-direct-composition, see FINDINGS.md).
+       Offline: every connection the browser makes goes to a proxy on a port
        nothing listens on, including the PC itself (<-loopback>). The page's
-       own files don't use the network. WebView2 reads this variable even
-       without its loader DLL (checked 2026-11-30). */
-    if (!w.online) {
+       own files don't use the network. */
+    if (w.online) {
+        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", NULL);
+    } else {
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                                 L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback>");
         offline_profile(data);

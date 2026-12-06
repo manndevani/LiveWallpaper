@@ -1,0 +1,24 @@
+﻿
+== canvas  (median of 3 rounds; change vs base)
+setup             cpu %core          gpu ms/s          mem MB      gpu mem MB   fps  spread cpu/gpu
+main            12.0     0%      281.3     0%    528.9     0%     91.4     0%    60  12-20.1 / 237.9-517.6
+new-60fps       13.9   +16%      505.3   +80%    548.6    +4%     91.4     0%    60  13-22.8 / 252.1-509.3
+new-30fps        6.9   -43%      233.2   -17%    125.5   -76%     83.0    -9%    30  6.3-7.8 / 230.8-99604939592534.1
+
+== webgl  (median of 3 rounds; change vs base)
+setup             cpu %core          gpu ms/s          mem MB      gpu mem MB   fps  spread cpu/gpu
+main            12.7     0%      303.2     0%     82.6     0%    164.3     0%    60  11.7-17.6 / 275-355
+new-60fps       11.2   -12%      303.6     0%     83.2    +1%    164.3     0%    60  8.3-11.2 / 269.7-353.8
+new-30fps        6.1   -52%      152.3   -50%     81.9    -1%    155.2    -6%    30  6-8.7 / 151.8-152.8
+
+== css  (median of 3 rounds; change vs base)
+setup             cpu %core          gpu ms/s          mem MB      gpu mem MB   fps  spread cpu/gpu
+main            17.9     0%      427.6     0%    154.2     0%    227.1     0%    60  15.8-18.3 / 385.1-433.1
+new-60fps       19.8   +11%      412.5    -4%    151.9    -1%    220.7    -3%    60  18.5-19.9 / 384.3-439.5
+new-30fps       18.1    +1%      368.3   -14%    160.3    +4%    221.9    -2%    30  17-20.6 / 356.5-440.6
+
+== video  (median of 3 rounds; change vs base)
+setup             cpu %core          gpu ms/s          mem MB      gpu mem MB   fps  spread cpu/gpu
+main             6.5     0%      229.2     0%    203.7     0%    154.1     0%    60  6.2-8.8 / 227.6-231.4
+new-60fps        7.6   +17%      232.8    +2%    205.0    +1%    154.2     0%    60  4.7-13.2 / 224.2-237.8
+new-30fps        8.5   +31%      239.6    +5%    203.3     0%    154.1     0%    30  7.7-12.8 / 223.2-240.6

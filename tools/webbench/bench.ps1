@@ -1,7 +1,11 @@
 # Interleaved A/B benchmark of web page wallpapers: every round runs every
 # setup once per page, so drift (heat, the user's own apps) hits all alike.
 param([string]$Exe = "", [int]$Rounds=3, [int]$Warm=8, [int]$Secs=12, [string[]]$Pages=@('canvas','webgl','css'), [string]$Only='')
-# Needs a build that reads LW_WEB_FPS (the frame cap experiment in web.c).
+# The page must be the visible desktop: stop your own livewall first (livewall.exe -quit;
+# start it again through its sign-in task). A setup that keeps the page off the screen
+# looks cheap: --disable-direct-composition did (2026-12-06, FINDINGS.md). Check by eye.
+# The browser-switch setups need a test build whose web.c keeps WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+# since 2026-12-06 the helper replaces it. The frame cap is the helper's own fps argument.
 # Runs the -web helper alone, with its own APPDATA under %TEMP%; the user's
 # engine and config are not touched. Results: %TEMP%\livewall-webbench\results.csv,
 # summed up by summary.ps1 -Csv <that file>.
@@ -15,7 +19,6 @@ $V = [ordered]@{
   'inproc-gpu' = @{ a='--in-process-gpu'; f=0; s=1 }
   'no-a11y'    = @{ a='--disable-renderer-accessibility'; f=0; s=1 }
   'low-end'    = @{ a='--enable-low-end-device-mode'; f=0; s=1 }
-  'no-dcomp'   = @{ a='--disable-direct-composition'; f=0; s=1 }
   'no-bgnet'   = @{ a='--disable-background-networking --disable-component-update --disable-domain-reliability'; f=0; s=1 }
   'fps30'      = @{ a=''; f=30; s=1 }
 }
@@ -25,9 +28,9 @@ function Pids($helper) { $l = @($helper); Get-CimInstance Win32_Process -Filter 
 function Gpu($pids) { $h = @{}; foreach ($x in (Get-Counter "\GPU Engine(*)\Running Time" -ErrorAction SilentlyContinue).CounterSamples) { if ($x.InstanceName -match '^pid_(\d+)_luid_(0x[0-9a-f]+_0x[0-9a-f]+)' -and $pids -contains [int]$matches[1]) { $h[$matches[2]] += $x.RawValue } }; $h }
 function GpuMem($pids) { $t = 0; foreach ($x in (Get-Counter "\GPU Process Memory(*)\Dedicated Usage","\GPU Process Memory(*)\Shared Usage" -ErrorAction SilentlyContinue).CounterSamples) { if ($x.InstanceName -match '^pid_(\d+)_' -and $pids -contains [int]$matches[1]) { $t += $x.CookedValue } }; $t }
 function Run($page, $name, $v, $round) {
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $v.a; $env:LW_WEB_FPS = "$($v.f)"
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $v.a
   Get-ChildItem "$T\local\livewall" -Recurse -Directory -Filter "Local Storage" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-  $p = Start-Process $Exe -ArgumentList "-web 100 - 1 `"$B\pages\$page.html`"" -PassThru
+  $p = Start-Process $Exe -ArgumentList "-web 100 - 1 $($v.f) `"$B\pages\$page.html`"" -PassThru
   Start-Sleep $Warm
   $pids = Pids $p.Id
   $c0 = 0; foreach ($i in $pids) { $c0 += (Get-Process -Id $i -ErrorAction SilentlyContinue).TotalProcessorTime.TotalMilliseconds }
