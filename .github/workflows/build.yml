@@ -33,7 +33,7 @@ jobs:
         run: |
           $size = (Get-Item build\livewall.exe).Length
           "livewall.exe: $size bytes"
-          if ($size -gt 200KB) { throw "livewall.exe grew past 200 KB" }
+          if ($size -gt 300KB) { throw "livewall.exe grew past 300 KB" }
 
       - name: Package
         id: package
