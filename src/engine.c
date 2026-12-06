@@ -20,6 +20,7 @@
 #include "preview.h"
 #include "update.h"
 #include "import.h"
+#include "crash.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 
@@ -106,6 +107,7 @@ static struct {
     RECT parts[SCREEN_MAX];      /* the screens in area, for the "covered" check */
     UINT part_count;             /* 0: the whole desktop */
     LONG host_w, host_h;         /* the desktop's size when area was worked out */
+    BOOL notice_crash;           /* the notification shown is about a crash (a click opens Settings) */
 } e;
 
 /* The engine's -screen copies (see e.screen). */
@@ -133,6 +135,7 @@ static void tell_update(UINT ver)
     NOTIFYICONDATAW n;
     if (ver <= UPDATE_THIS)
         return;
+    e.notice_crash = FALSE;
     memset(&n, 0, sizeof n);
     n.cbSize = sizeof n;
     n.hWnd = e.msg;
@@ -147,6 +150,31 @@ static void tell_update(UINT ver)
         Shell_NotifyIconW(NIM_MODIFY, &n);
     }
     log_line(L"version %u.%u.%u is out (this is %s)", ver >> 16, (ver >> 8) & 255, ver & 255, L"" LW_VERSION_STR);
+}
+
+/* livewall stopped unexpectedly last time (crash.h): say so once. A click
+   opens Settings, which shows it with "Report it". */
+static void tell_crash(void)
+{
+    NOTIFYICONDATAW n;
+    WCHAR name[80];
+    BOOL told;
+    if (e.screen[0] || !crash_pending(name, 80, &told) || told)
+        return;
+    crash_mark_told();
+    e.notice_crash = TRUE;
+    memset(&n, 0, sizeof n);
+    n.cbSize = sizeof n;
+    n.hWnd = e.msg;
+    n.uID = 1;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = NIIF_WARNING | NIIF_RESPECT_QUIET_TIME;
+    str_copy(n.szInfoTitle, L"livewall stopped unexpectedly", 64);
+    str_copy(n.szInfo, L"It saved a report on this PC. Click here to see it and, if you like, send it to us.", 256);
+    if (!Shell_NotifyIconW(NIM_MODIFY, &n)) {
+        tray(NIM_ADD);
+        Shell_NotifyIconW(NIM_MODIFY, &n);
+    }
 }
 
 static void tray(DWORD op)
@@ -1414,7 +1442,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         else if (LOWORD(l) == WM_LBUTTONUP)
             spawn_self(L"-settings");
         else if (LOWORD(l) == NIN_BALLOONUSERCLICK)
-            spawn_self(L"-" UPDATE_FLAG L" open"); /* the only notice livewall shows */
+            spawn_self(e.notice_crash ? L"-settings" : L"-" UPDATE_FLAG L" open"); /* tell_update, tell_crash */
         return 0;
     case WM_CLOSE:
         /* wParam ENGINE_STOP_BY_USER: stopped in Settings by the user, who is
@@ -1500,6 +1528,7 @@ static void run(BOOL quiet)
     e.icon = make_app_icon(GetSystemMetrics(SM_CXSMICON));
     e.status = ST_WAITING;
     tray(NIM_ADD);
+    tell_crash();
     if (e.screen[0])
         log_line(L"screen %s: %s", e.screen, cfg.current);
     else

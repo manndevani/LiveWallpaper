@@ -46,14 +46,22 @@ jobs:
           Copy-Item examples\plasma.hlsl "$dir\examples"
           $zip = "livewall-$version-windows-x64.zip"
           Compress-Archive -Path "$dir\*" -DestinationPath "build\$zip" -Force
+          # The symbols, kept with the release (not in the download): with the
+          # exe they turn a crash report's place into a function and line
+          # (tools\crash.ps1).
+          $sym = "livewall-$version-symbols.zip"
+          Compress-Archive -Path build\livewall.exe, build\livewall.pdb -DestinationPath "build\$sym" -Force
           "zip=$zip" >> $env:GITHUB_OUTPUT
+          "sym=$sym" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: build/${{ steps.package.outputs.zip }}
+          path: |
+            build/${{ steps.package.outputs.zip }}
+            build/${{ steps.package.outputs.sym }}
 
   linux:
     runs-on: ubuntu-24.04

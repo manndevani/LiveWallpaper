@@ -18,6 +18,7 @@
 | `livewall.exe -web <brightness> <area> <internet> <fps> "<file>"` | **Web page helper** (`web.c`), started by the engine for an `.html` wallpaper. A child window of Explorer's desktop like the engine's own, with Microsoft Edge WebView2 inside (its browser processes are its children). Hands an imported page the settings it came with (Wallpaper Engine `project.json`, Lively `LivelyProperties.json`), with the values picked in Settings, and later changes live (`livewall.web.props` from the engine on a reload). Caps the page's requestAnimationFrame at `<fps>` (Settings' frame cap) when that is below the screen's rate. Takes pause and brightness from the engine through two registered messages to its message-only window (`livewall_webmsg`). If it stops, the engine starts it again up to 3 times a minute, then shows a built-in. | while that page is the wallpaper |
 | `livewall.exe -uninstall` | From Windows' list of installed apps (`install.c`): asks, stops the engine (the user's background goes back), removes the start-up task, livewall's screen saver, the Start menu entry, the list entry, the video sandbox profile, and then, from a hidden `cmd` a few seconds after it ends, the program folder and `%LOCALAPPDATA%ivewall`. Keeps `%APPDATA%ivewall` | until the user answers |
 | `livewall.exe -update [open]` | **Version check** (`update.c`), started by the engine every 6 hours: at most once a day asks GitHub for the latest release and, if it is newer, tells the engine (`livewall.update`). `open` opens the releases page. | a second or two |
+| `livewall.exe -crash <pid> <thread> <pointers> <part> <seconds>` | **Crash helper** (`crash.c`), started by a part of livewall that has just faulted (its unhandled exception filter), which waits for it: saves a minidump and a short report of the stopped process in `%APPDATA%\livewall\crashes` (newest 5), ends it, records `[crash] report=` in config.ini, and starts the engine again (`-startup`) if it was the engine, had run 60 s and hasn't stopped 3 times this hour | a second |
 | `livewall.scr /s`, `/p <hwnd>`, `/c` | **Screen saver** (`saver.c`): full screen, the preview in Windows' dialog, or settings on the Lock screen tab | while the PC is idle |
 
 The UI lives in a separate process so the engine never pays for Direct2D, DirectWrite, the shell or thumbnails.
@@ -46,6 +47,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 |---|---|
 | `version.h`, `livewall.rc` | Version number and the exe's file details |
 | `main.c` | `entry()`: argument parsing and role dispatch, per-monitor DPI v2 |
+| `crash.c/.h` | Crash reports: `crash_watch()` (the filter, set in `entry()` for every part but the sandboxed decoders), the `-crash` helper, and `crash_pending()` and friends for the engine's one notification and Settings' Report it |
 | `util.c` | CRT replacements (`memset/memcpy`, strings), app dir, log file, drawn app icon, dark popup menus |
 | `config.c/.h` | `Config` load/save, built-in list, `kind_of()` by extension, library add/remove |
 | `ipc.c/.h` | Finding, querying, reloading, pausing, starting and stopping the engine from another process |

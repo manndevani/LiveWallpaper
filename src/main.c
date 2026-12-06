@@ -13,7 +13,8 @@
  *   livewall.exe -picture ...    the sandboxed picture and GIF helper, started by livewall itself (picdec.c)
  *   livewall.exe -web <b> <area> <file> the web page helper, started by livewall itself (web.c)
  *   livewall.exe -screen <id> <pid> <paused>  one screen's own wallpaper, started by the engine (engine.c)
- *   livewall.exe -uninstall      remove livewall (from the list of installed apps, install.c)
+ *   livewall.exe -crash ...      save a report on a part that stopped unexpectedly (crash.c)
+ *   livewall.exe -uninstall     remove livewall (from the list of installed apps, install.c)
  *   livewall.exe -update [open]  look for a new version (started by the engine), or open its page
  *   livewall.scr /s, /p <hwnd>, /c   the screen saver (see saver.c)
  *
@@ -30,6 +31,7 @@
 #include "update.h"
 #include "install.h"
 #include "picdec.h"
+#include "crash.h"
 
 /* Copies the next (optionally quoted) argument into out; returns the rest. */
 static const WCHAR *next_arg(const WCHAR *s, WCHAR *out, int cap)
@@ -105,7 +107,21 @@ void __stdcall entry(void)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     rest = next_arg(rest, arg, MAX_PATH);
 
-    if (is_flag(arg, DECODE_FLAG)) {
+    /* Every part but the sandboxed decoders (the engine copes when one
+       stops) and the crash helper itself: a fault is saved as a report. */
+    if (!is_flag(arg, DECODE_FLAG) && !is_flag(arg, PICTURE_FLAG) && !is_flag(arg, CRASH_FLAG))
+        crash_watch(is_flag(arg, WEB_FLAG)                                  ? L"web"
+                    : is_flag(arg, SCREEN_FLAG)                             ? L"screen"
+                    : is_flag(arg, UPDATE_FLAG)                             ? L"update"
+                    : is_flag(arg, L"settings") || is_flag(arg, L"add")     ? L"settings"
+                    : is_saver_flag(arg) || (!arg[0] && started_as_scr())   ? L"saver"
+                    : !arg[0] || is_flag(arg, AUTOSTART_FLAG)               ? L"engine"
+                    : arg[0] == '-' || arg[0] == '/'                        ? arg + 1
+                                                                            : L"engine");
+
+    if (is_flag(arg, CRASH_FLAG)) {
+        code = crash_run(rest);
+    } else if (is_flag(arg, DECODE_FLAG)) {
         code = decoder_run(rest); /* first: the sandboxed helper does nothing else */
     } else if (is_flag(arg, PICTURE_FLAG)) {
         code = picdec_run(rest); /* the sandboxed picture helper, likewise */

@@ -115,7 +115,7 @@ ISO/IEC 25010 lists what "quality" means for software. Using its headings as a c
 | Speed and lightness (performance efficiency) | The core promise; measured and recorded. |
 | Plays well with others (compatibility) | Lives inside Explorer's desktop; restores Windows' settings; pauses for games and chosen apps. |
 | Easy to use (usability) | Good for mouse, keyboard and screen-reader users (screen readers checked through UI Automation, not yet heard with Narrator). Follows high contrast themes and Windows' text size (section 7). |
-| Keeps working (reliability) | Recovers from Explorer restarts, GPU loss and failed files. **No crash report** if the engine itself crashes; only the log. |
+| Keeps working (reliability) | Recovers from Explorer restarts, GPU loss and failed files. If a part of livewall itself stops, it saves a report, starts the wallpaper again and tells the user once, who can send the report (section 7). |
 | Safe (security) | Never runs a wallpaper's programs; videos and web pages are sandboxed; signed gallery. Not code-signed yet (refused for now). |
 | Easy to change (maintainability) | Small C files, one config file, docs kept current. |
 | Runs elsewhere (portability) | Windows 10/11; Linux from the command line; macOS and Android planned. |
@@ -140,7 +140,7 @@ Checked against the code, not guessed:
 - ~~**High contrast and larger text:** Settings doesn't read the high-contrast setting or Windows' text size.~~ Done 2026-12-06: Windows' own colors in high contrast; the window grows with the text size, as far as it fits the screen (see STATUS.md).
 - ~~**Undo:** the ✕ on a wallpaper removes it from the library at once, with no undo.~~ Done 2026-12-06: Undo in the status bar and Ctrl+Z, until the next change.
 - ~~**Version:** Settings doesn't show which version is running; only Windows' Installed apps list and the file's properties do.~~ Done 2026-12-06: the status bar shows it, as a link to that version's release notes.
-- **Crashes:** a crash of the engine leaves only the log behind; nothing tells the user or records where it happened.
+- ~~**Crashes:** a crash of the engine leaves only the log behind; nothing tells the user or records where it happened.~~ Done 2026-12-06: a report and a dump in `crashes\`, the wallpaper started again, one notification, and **Report it** in Settings (see STATUS.md).
 - **Language:** all text is in English, written in the code rather than in a separate table.
 
 These are candidates, not plans. Each one still goes through section 6.

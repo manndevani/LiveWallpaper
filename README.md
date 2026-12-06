@@ -21,7 +21,7 @@
 
 | The numbers | What they mean |
 |---|---|
-| 🪶 **~280 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added the rest.) |
+| 🪶 **~295 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added the rest.) |
 | 🧠 **~3 MB** | Memory while an animated wallpaper is playing. |
 | 💤 **0% GPU** | When a window covers the desktop, it stops completely and uses no graphics power. |
 | ⚡ **~0.1% CPU** | Barely touches your processor. The graphics card does the work. |
@@ -83,6 +83,8 @@ Click a wallpaper to apply it. With more than one monitor, pick a screen at the 
 
 **High contrast and larger text:** With a high contrast theme on (Settings → Accessibility → Contrast themes), Settings uses only that theme's colors. With bigger text (Settings → Accessibility → Text size), the whole window grows with it, as far as it still fits on your screen.
 
+If livewall ever stops unexpectedly, it starts the wallpaper again by itself and tells you once. A short report is saved on your PC; Settings shows it with **Report it**, which opens a GitHub issue already filled in with it, for you to read and send if you want to. Nothing is sent by itself.
+
 The version you have shows at the bottom right of Settings (click it to see what it brought). When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 
 ## Community wallpapers
@@ -138,7 +140,7 @@ After a moment paused, it gives its memory back to Windows (0.3 MB). Still pictu
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper, including ones from Wallpaper Engine or Lively. Pictures, GIFs, videos and shaders are only drawn. It uses Windows' own decoders, which Windows Update keeps fixed, and videos are opened in a locked-down helper that can't read your files or use the internet. A **web page** wallpaper is different: it runs its own code, inside Microsoft Edge's browser sandbox, so livewall asks before adding one, stops it from leaving for other websites or downloading files, and keeps it offline unless you turn on *Let it use the internet*. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
-**Does it send my data anywhere?** No. livewall goes online for two things only: once a day it asks GitHub whether a new version is out (you can turn this off), and when you open the **Community** tab it downloads the gallery list and the wallpapers you pick. It sends nothing about you. A web page wallpaper you add yourself may go online on its own, like any web page.
+**Does it send my data anywhere?** No. livewall goes online for two things only: once a day it asks GitHub whether a new version is out (you can turn this off), and when you open the **Community** tab it downloads the gallery list and the wallpapers you pick. It sends nothing about you; if livewall stops unexpectedly, the report stays on your PC unless you choose **Report it** and send it yourself. A web page wallpaper you add yourself may go online on its own, like any web page.
 
 ## Coming next
 
@@ -218,6 +220,8 @@ It connects to the internet in two cases only:
 
 - **Once a day, to check for a new version.** It asks GitHub (`api.github.com`) for the number of the latest livewall release, and nothing else. Turn this off with *Tell me about new versions* in Settings.
 - **When you open the Community tab.** It downloads the gallery list and preview pictures from `manndevani.github.io` (GitHub Pages), and the wallpapers you click.
+
+If livewall stops unexpectedly, it saves a report (the version, which part stopped and where in the code, and Windows' version number) and a memory dump in `%APPDATA%\livewall\crashes`, on your PC only. **Report it** in Settings opens a GitHub issue page with the report filled in; nothing goes anywhere unless you press Submit there.
 
 These are ordinary downloads: like any website, GitHub can see your IP address. Pictures, GIFs, videos and shaders never go online. A web page wallpaper that you add yourself stays offline too, unless you turn on *Let it use the internet* for it.
 

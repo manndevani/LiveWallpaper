@@ -363,3 +363,12 @@ Checked with a test page that tries every way out and saves what it saw in its o
 
 - DirectWrite doesn't apply Windows' *Text size* on its own (Microsoft's text scaling page: only menus, icons and toolbars get it in Win32); an app reads `UISettings.TextScaleFactor` itself. Reading it in Settings loads `Windows.UI.dll` and cost nothing measurable (13.4–14.2 MB working set with or without, two runs each).
 - On a 1920×1080 screen at 100 % scale, the 780×588 window can grow to about 169 % before it no longer fits the work area, so the top text sizes (up to 225 %) are cut down there.
+
+## Crash reports (2026-12-06, same machine)
+
+- An unhandled exception filter (`SetUnhandledExceptionFilter`) set in `entry()` sees faults on any thread, and with a stack overflow too, as long as it does its work on a **new thread**: the faulting thread has only a few KB left. Starting a thread and a process from the filter worked after a deliberate stack overflow in Settings (`0xC00000FD`).
+- The minidump is written from a second process (the `-crash` helper, with `ClientPointers=TRUE` and the faulting thread's id), as Breakpad and Crashpad do: their documentation calls writing it inside the crashed process "generally considered unsafe", since that process's memory may be damaged. The helper also ends the stopped process with `TerminateProcess`, so Windows' own error dialog never shows.
+- Dump sizes with `MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules`: about 100 KB for the engine; 1.1 MB after a stack overflow (the full 1 MB stack is in it).
+- This PC reports Windows build **26300** through `RtlGetVersion`, which the report uses.
+- `/Zi /DEBUG /PDBALTPATH:%_PDB%` (`%%_PDB%%` in a .bat) leaves the exe at the same size (301,056 bytes) and puts only `livewall.pdb` in it, not the build folder. dbghelp's `SymLoadModuleExW` with the exe and the pdb in the search path turns `livewall.exe+0x3B3C` into `test_fault+0x2C`, `crash.c:83`.
+- The exe grew from 290,816 to 301,056 bytes with crash reports; CI's limit is 300 KB (307,200 bytes).

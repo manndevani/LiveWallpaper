@@ -20,6 +20,7 @@
 #include "web.h"
 #include "update.h"
 #include "props.h"
+#include "crash.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -70,7 +71,7 @@ enum {
     ID_FPS = 60,      /* + index */
     ID_QUALITY = 70,  /* + index */
     ID_FIT = 80,      /* + index */
-    ID_FOLDER = 90, ID_GET_UPDATE, ID_UNDO, ID_VERSION,
+    ID_FOLDER = 90, ID_GET_UPDATE, ID_UNDO, ID_VERSION, ID_CRASH_REPORT, ID_CRASH_DISMISS,
     ID_TAB = 100,     /* + 0 desktop, 1 lock screen */
     ID_LOCK_ON = 110, ID_LOCK_SAME, ID_LOCK_SECURE, ID_LOCK_PICTURE, ID_LOCK_PREVIEW, ID_LOCK_HOTKEY, ID_LOCK_GRACE,
     ID_LOCK_WAIT = 120, /* + index */
@@ -193,6 +194,7 @@ struct State {
     LockState lock;      /* Windows' screen saver settings */
     bool grace_zero;     /* Windows asks for the password with no 5 s grace period */
     WCHAR update[16];    /* a newer version seen by the last check, or "" (update.h) */
+    WCHAR crash[80];     /* livewall stopped unexpectedly: the report's name, or "" (crash.h) */
 
     /* Why the chosen custom shader can't be shown (see current_problem). */
     WCHAR err_for[MAX_PATH];
@@ -2465,6 +2467,29 @@ void draw_footer()
         hit_label(RB_BUTTON, news);
         right = u.left - 6;
     }
+    if (s.crash[0]) { /* livewall stopped unexpectedly (crash.h): say so, with Report it and Dismiss */
+        const WCHAR *no = L"Dismiss", *yes = L"Report it";
+        float dw = text_width(no, s.f_small), rw = text_width(yes, s.f_small);
+        D2D1_RECT_F d = R(right - dw - 16, H - FOOT + 4, right, H - 4);
+        if (s.hover == ID_CRASH_DISMISS)
+            fill(d, s.th.hover, 4);
+        text(no, d, s.f_small, s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
+        hit(d, ID_CRASH_DISMISS);
+        hit_label(RB_BUTTON, L"Dismiss the crash notice");
+        D2D1_RECT_F u = R(d.left - 6 - rw - 28, H - FOOT + 4, d.left - 6, H - 4);
+        fill(u, s.hover == ID_CRASH_REPORT ? s.th.accent : s.th.card, 4);
+        outline(u, s.th.line, 4);
+        D2D1_COLOR_F fg = s.hover == ID_CRASH_REPORT ? s.th.on_accent : s.th.text;
+        text(L"\xE8BD", R(u.left + 6, u.top, u.left + 20, u.bottom), s.f_icon_s, fg); /* a speech bubble */
+        text(yes, R(u.left + 22, u.top, u.right, u.bottom), s.f_small, fg);
+        hit(u, ID_CRASH_REPORT);
+        right = u.left - 6;
+        const WCHAR *n = s.crash + 6; /* crash-YYYYMMDD-HHMMSS-... */
+        wsprintfW(t, L"livewall stopped unexpectedly on %.4s-%.2s-%.2s at %.2s:%.2s",
+                  n, n + 4, n + 6, n + 9, n + 11);
+        hit_label(RB_BUTTON, yes, t);
+        tc = s.th.warn;
+    }
     if (g_undo.on) { /* a wallpaper was just removed: say so, with Undo */
         const WCHAR *undo = L"Undo";
         float uw = text_width(undo, s.f_small);
@@ -2483,6 +2508,67 @@ void draw_footer()
         tc = s.th.text;
     }
     text(t, R(14, H - FOOT, right, H), s.f_mono, tc);
+}
+
+/* ---- crash reports (crash.h) -------------------------------------------- */
+
+/* Adds text to a web address, with everything but letters, digits and -_.~
+   written as %XX (UTF-8). */
+static void url_add(WCHAR *url, int cap, const WCHAR *text)
+{
+    static char u8[4096];
+    int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, u8, sizeof u8, nullptr, nullptr) - 1;
+    int at = str_len(url);
+    for (int i = 0; i < n && at < cap - 4; i++) {
+        unsigned char c = (unsigned char)u8[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~')
+            url[at++] = c;
+        else {
+            static const char hex[] = "0123456789ABCDEF";
+            url[at++] = '%';
+            url[at++] = hex[c >> 4];
+            url[at++] = hex[c & 15];
+        }
+    }
+    url[at] = 0;
+}
+
+/* "Report it": opens a new GitHub issue with the report filled in. Nothing
+   is sent until the user reads it and presses Submit there; the dump file
+   stays on this PC. */
+void crash_report()
+{
+    static WCHAR rep[2048], title[160], url[8192];
+    crash_read_report(s.crash, rep, 2048);
+    str_copy(title, L"livewall stopped unexpectedly", 160);
+    for (const WCHAR *p = rep; *p; p++)
+        if (str_starts(p, L"Where: ")) {
+            int n = 0;
+            WCHAR at[100];
+            for (p += 7; *p && *p != '\r' && *p != '\n' && n < 99; p++)
+                at[n++] = *p;
+            at[n] = 0;
+            str_cat(title, L" at ", 160);
+            str_cat(title, at, 160);
+            break;
+        }
+    str_copy(url, L"https://github.com/manndevani/LiveWallpaper/issues/new?title=", 8192);
+    url_add(url, 8192, title);
+    str_cat(url, L"&body=", 8192);
+    url_add(url, 8192, L"```\n");
+    url_add(url, 8192, rep);
+    url_add(url, 8192, L"```\n\nWhat were you doing when it stopped? (you can leave this out)\n\n");
+#ifdef LW_TEST_SCREENS /* tests read the address from the log instead of opening a browser */
+    static char u8[8192];
+    log_text(u8, WideCharToMultiByte(CP_UTF8, 0, url, -1, u8, sizeof u8, nullptr, nullptr) - 1);
+    log_text("\r\n", 2);
+#else
+    ShellExecuteW(s.hwnd, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+    crash_forget();
+    s.crash[0] = 0;
+    invalidate();
 }
 
 /* ---- render target ----------------------------------------------------- */
@@ -3196,6 +3282,12 @@ void activate(int id)
     } else if (id == ID_VERSION) { /* this version's release notes: a fixed address */
         ShellExecuteW(s.hwnd, L"open", L"https://github.com/manndevani/LiveWallpaper/releases/tag/v" LW_VERSION_STR, nullptr,
                       nullptr, SW_SHOWNORMAL);
+    } else if (id == ID_CRASH_REPORT) {
+        crash_report();
+    } else if (id == ID_CRASH_DISMISS) {
+        crash_forget();
+        s.crash[0] = 0;
+        invalidate();
     } else if (id == ID_GET_UPDATE) {
         ShellExecuteW(s.hwnd, L"open", UPDATE_PAGE, nullptr, nullptr, SW_SHOWNORMAL);
     } else if (id == ID_UPDATES) {
@@ -4173,6 +4265,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             refresh_screens();
             if (!update_available(s.update))
                 s.update[0] = 0;
+            if (!crash_pending(s.crash, 80, nullptr))
+                s.crash[0] = 0;
             s.err_for[0] = 0; /* the shader file may have been edited meanwhile */
             s.props_stale = true; /* and the page's settings */
             check_zoom();         /* and Windows' text size */
@@ -4394,6 +4488,8 @@ extern "C" void settings_run(int page)
     refresh_screens();
     if (!update_available(s.update))
         s.update[0] = 0;
+    if (!crash_pending(s.crash, 80, nullptr))
+        s.crash[0] = 0;
     s.engine = engine_query();
     refresh_lock();
     s.tab = page == SETTINGS_LOCK ? 1 : 0;
