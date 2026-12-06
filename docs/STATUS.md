@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-30
+Last updated: 2026-12-06
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -117,7 +117,7 @@ Last updated: 2026-11-30
   - A changed file while the installed engine runs: that engine stopped, the new file copied, the new engine started, and the old file it renamed was deleted on that start.
   - Uninstall: OK in the question, engine stopped, list entry and shortcut gone, and the program folder deleted once the last message was closed. The first version deleted the folder on a 3-second timer started before that message, so a message left open kept the folder; now the timer starts after it.
   - `toolsmeasure.ps1` now finds the engine by its command line, since the process it starts hands over.
-  - **Not yet checked:** the real install (the first run of a new build will move this PC's start-up task to the installed copy); Windows' Installed apps page itself (only the registry entry was read); uninstall with a settings window still open (its exe would stay behind); SmartScreen on the copied file.
+  - **Checked 2026-12-06, the real install on this PC:** the sign-in task started `build\livewall.exe -startup`, which installed version 0.4.0 into `%LOCALAPPDATA%\Programs\livewall` (same file, hash checked), moved the sign-in task to it (`schtasks /Query` shows the installed path), wrote the uninstall entry (livewall 0.4.0) and handed over; the user's video wallpaper kept playing. **Not yet checked:** Windows' Installed apps page itself (only the registry entry was read); uninstall with a settings window still open (its exe would stay behind); SmartScreen on the copied file.
 
 - [x] Pictures and GIFs decoded in the sandbox (2026-11-23, `picdec.c`, `src_image.c`). Checked: a 4000×3000 JPEG (scaled down), a half-transparent PNG, a BMP and a 20-frame GIF give the same `-snapshot` files byte for byte as the build before; `-check` on the GIF lands on the same later frame as before (both differ from the first frame), at 149 µs per frame instead of 226 (decoding left the drawing process); the helper runs in the AppContainer (token checked) at 3.5 MB; killing a GIF's helper makes the engine log it and show Aurora. **Not yet checked:** the GIF moving on the live desktop (the display was off during the test, so the engine was paused); WebP, HEIC and AVIF pictures; the screen saver and the Settings thumbnails with a picture (same source code).
 
