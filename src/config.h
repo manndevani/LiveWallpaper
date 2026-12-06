@@ -10,6 +10,8 @@ extern "C" {
 #endif
 
 #define LIB_MAX 64
+#define PAUSE_APP_MAX 10 /* as many as fit in Settings' panel */
+#define PAUSE_APP_NAME 64
 
 /* KIND_WEB pages are shown by a helper process (web.h), never by a Source. */
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_UNKNOWN } Kind;
@@ -39,6 +41,9 @@ typedef struct {
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
     WCHAR grace_before[16];  /* Windows' grace period before livewall set it to 0, put back on
                                 Exit. "" = livewall didn't change it, "-" = it was not set */
+    UINT pause_app_count;    /* the wallpaper pauses while one of these is the window in front */
+    WCHAR pause_app[PAUSE_APP_MAX][PAUSE_APP_NAME];       /* the program's file name, "blender.exe" */
+    WCHAR pause_app_label[PAUSE_APP_MAX][PAUSE_APP_NAME]; /* what Settings shows, "Blender" */
     UINT lib_count;
     WCHAR lib[LIB_MAX][MAX_PATH]; /* files the user added */
     UINT screen_count;       /* screens with their own wallpaper; the rest show current */

@@ -39,6 +39,7 @@ typedef enum {
     ST_COVERED,
     ST_ERROR,           /* the chosen file failed; a built-in is shown instead */
     ST_STILL,           /* a still image: drawn once, nothing to animate */
+    ST_APP,             /* one of the user's "pause for apps" is the window in front */
 } EngineStatus;
 
 void *mem_alloc(SIZE_T n); /* zeroed */

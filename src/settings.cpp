@@ -40,7 +40,7 @@ namespace {
 
 /* ---- layout (DIPs) ----------------------------------------------------- */
 
-const float W = 780, H = 540;
+const float W = 780, H = 564;
 const float TABS = 38;          /* Desktop / Lock screen switch above the inspector */
 const float FOOT = 30;          /* status bar height */
 const float SIDE = 252;         /* inspector width */
@@ -69,6 +69,8 @@ enum {
     ID_GSHARE = 130, ID_GRETRY,
     ID_SCREENS = 140,
     ID_CUSTOM = 150, ID_CBACK, ID_CRESET, /* the page's own settings (props.h) */
+    ID_APPS = 160, ID_ABACK, ID_AADD, /* the "Pause for apps" panel */
+    ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -162,6 +164,8 @@ struct State {
         bool failed;     /* the last install of this one failed */
     } gview[GALLERY_MAX];
     int ginstalling;     /* index being downloaded, -1 if none */
+
+    bool apps;           /* the "Pause for apps" panel is open */
 
     /* The Customise panel: a web page's own settings (props.h). */
     bool custom;         /* the panel is open */
@@ -1540,6 +1544,212 @@ void activate_prop(int i)
     }
 }
 
+/* ---- the "Pause for apps" panel (config.h pause_app) --------------------- */
+
+/* What to call a program: its own description ("Blender"), or its file name
+   without ".exe". version.dll is loaded only here, never in the engine. */
+void app_label(const WCHAR *path, WCHAR *out)
+{
+    typedef DWORD(WINAPI * SizeFn)(LPCWSTR, LPDWORD);
+    typedef BOOL(WINAPI * InfoFn)(LPCWSTR, DWORD, DWORD, LPVOID);
+    typedef BOOL(WINAPI * QueryFn)(LPCVOID, LPCWSTR, LPVOID *, PUINT);
+    struct LangCp {
+        WORD lang, cp;
+    };
+    out[0] = 0;
+    HMODULE dll = LoadLibraryExW(L"version.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (dll) {
+        SizeFn size = (SizeFn)(void *)GetProcAddress(dll, "GetFileVersionInfoSizeW");
+        InfoFn info = (InfoFn)(void *)GetProcAddress(dll, "GetFileVersionInfoW");
+        QueryFn query = (QueryFn)(void *)GetProcAddress(dll, "VerQueryValueW");
+        DWORD z = 0, n = size && info && query ? size(path, &z) : 0;
+        void *buf = n && n < (1u << 22) ? mem_alloc(n) : nullptr;
+        LangCp *tr = nullptr;
+        WCHAR *v = nullptr, key[64];
+        UINT len = 0;
+        if (buf && info(path, 0, n, buf) && query(buf, L"\\VarFileInfo\\Translation", (void **)&tr, &len) &&
+            len >= sizeof(LangCp)) {
+            wsprintfW(key, L"\\StringFileInfo\\%04x%04x\\FileDescription", tr->lang, tr->cp);
+            if (query(buf, key, (void **)&v, &len) && len > 1)
+                str_copy(out, v, PAUSE_APP_NAME);
+        }
+        mem_free(buf);
+        FreeLibrary(dll);
+    }
+    int k = str_len(out);
+    while (k > 0 && out[k - 1] == ' ')
+        out[--k] = 0;
+    if (!out[0]) {
+        str_copy(out, path_file(path), PAUSE_APP_NAME);
+        if (str_ieq(path_ext(out), L".exe"))
+            out[str_len(out) - 4] = 0;
+    }
+}
+
+int pause_app_index(const WCHAR *name)
+{
+    for (UINT i = 0; i < cfg.pause_app_count; i++)
+        if (str_ieq(cfg.pause_app[i], name))
+            return (int)i;
+    return -1;
+}
+
+void add_pause_app(const WCHAR *path)
+{
+    const WCHAR *name = path_file(path);
+    if (!name[0] || str_len(name) >= PAUSE_APP_NAME || pause_app_index(name) >= 0 ||
+        cfg.pause_app_count >= PAUSE_APP_MAX)
+        return;
+    UINT i = cfg.pause_app_count++;
+    str_copy(cfg.pause_app[i], name, PAUSE_APP_NAME);
+    app_label(path, cfg.pause_app_label[i]);
+    apply(false);
+}
+
+void remove_pause_app(UINT i)
+{
+    if (i >= cfg.pause_app_count)
+        return;
+    for (UINT k = i + 1; k < cfg.pause_app_count; k++) {
+        str_copy(cfg.pause_app[k - 1], cfg.pause_app[k], PAUSE_APP_NAME);
+        str_copy(cfg.pause_app_label[k - 1], cfg.pause_app_label[k], PAUSE_APP_NAME);
+    }
+    cfg.pause_app_count--;
+    apply(false);
+}
+
+/* The apps with a window open now, one entry per program. */
+struct OpenApp {
+    WCHAR path[MAX_PATH];
+    WCHAR label[PAUSE_APP_NAME];
+};
+struct OpenApps {
+    OpenApp app[24];
+    int count;
+};
+
+BOOL CALLBACK open_app_cb(HWND h, LPARAM l)
+{
+    OpenApps &a = *(OpenApps *)l;
+    WCHAR cls[64], path[MAX_PATH];
+    DWORD pid = 0, n = MAX_PATH;
+    BOOL cloaked = FALSE;
+    if (a.count >= 24)
+        return FALSE;
+    if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) ||
+        !GetWindowTextLengthW(h))
+        return TRUE;
+    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+        return TRUE; /* on another virtual desktop, or a suspended store app */
+    GetClassNameW(h, cls, 64);
+    if (str_ieq(cls, L"Progman") || str_ieq(cls, L"WorkerW"))
+        return TRUE; /* the desktop itself */
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == GetCurrentProcessId())
+        return TRUE;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p)
+        return TRUE;
+    BOOL ok = QueryFullProcessImageNameW(p, 0, path, &n);
+    CloseHandle(p);
+    WCHAR self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    /* Store apps' windows belong to ApplicationFrameHost, which hosts all of
+       them; and livewall pausing for itself makes no sense. */
+    if (!ok || str_ieq(path_file(path), L"ApplicationFrameHost.exe") || str_ieq(path_file(path), path_file(self)) ||
+        str_len(path_file(path)) >= PAUSE_APP_NAME)
+        return TRUE;
+    for (int i = 0; i < a.count; i++)
+        if (str_ieq(path_file(a.app[i].path), path_file(path)))
+            return TRUE;
+    str_copy(a.app[a.count].path, path, MAX_PATH);
+    app_label(path, a.app[a.count].label);
+    a.count++;
+    return TRUE;
+}
+
+void browse_pause_app()
+{
+    IFileOpenDialog *dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return;
+    static const COMDLG_FILTERSPEC types[] = {{L"Programs", L"*.exe"}};
+    FILEOPENDIALOGOPTIONS o = 0;
+    dlg->SetFileTypes(1, types);
+    dlg->GetOptions(&o);
+    dlg->SetOptions(o | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    dlg->SetTitle(L"Pause the wallpaper for this app");
+    if (SUCCEEDED(dlg->Show(s.hwnd))) {
+        IShellItem *it = nullptr;
+        PWSTR path = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            add_pause_app(path);
+            CoTaskMemFree(path);
+        }
+        RELEASE(it);
+    }
+    RELEASE(dlg);
+}
+
+/* "Add app": the apps open now, then "Browse…" for any other. */
+void pick_pause_app()
+{
+    OpenApps *a = (OpenApps *)mem_alloc(sizeof(OpenApps));
+    if (!a)
+        return;
+    HCURSOR old = SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32514) /* IDC_WAIT */));
+    EnumWindows(open_app_cb, (LPARAM)a);
+    SetCursor(old);
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < a->count; i++) {
+        WCHAR t[PAUSE_APP_NAME * 2 + 4];
+        wsprintfW(t, L"%s\t%s", a->app[i].label, path_file(a->app[i].path));
+        bool have = pause_app_index(path_file(a->app[i].path)) >= 0;
+        AppendMenuW(m, MF_STRING | (have ? MF_CHECKED | MF_GRAYED : 0), 1 + i, t);
+    }
+    if (!a->count)
+        AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"No other apps are open");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, 100, L"Browse for a program\x2026");
+    UINT c = popup_at(ID_AADD, m);
+    if (c >= 1 && (int)c <= a->count)
+        add_pause_app(a->app[c - 1].path);
+    mem_free(a);
+    if (c == 100)
+        browse_pause_app();
+}
+
+void draw_apps(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_ABACK, false);
+    y += 38;
+    text(L"Pause for apps", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 28;
+    para(L"The wallpaper pauses while you use one of these apps, even when its window doesn't fill the screen.",
+         R(x, y, x + w, y + 52), s.th.sub);
+    y += 58;
+    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+    y += 6;
+    if (!cfg.pause_app_count) {
+        text(L"No apps yet", R(x, y, x + w, y + 28), s.f_small, s.th.faint);
+        y += 28;
+    }
+    for (UINT i = 0; i < cfg.pause_app_count; i++) {
+        int id = ID_AREMOVE + (int)i;
+        const WCHAR *label = cfg.pause_app_label[i][0] ? cfg.pause_app_label[i] : cfg.pause_app[i];
+        text(label, R(x, y, x + w - 34, y + 28), s.f_small, s.th.text);
+        D2D1_RECT_F xr = R(x + w - 26, y + 2, x + w, y + 26);
+        if (s.hover == id)
+            fill(xr, s.th.hover, 4);
+        text(L"\xE711", R(xr.left + 7, xr.top, xr.right, xr.bottom), s.f_icon_s, s.th.sub);
+        hit(xr, id);
+        y += 28;
+    }
+    y += 8;
+    bool room = cfg.pause_app_count < PAUSE_APP_MAX;
+    button(R(x, y, x + w, y + 30), L"\xE710", room ? L"Add app" : L"The list is full", ID_AADD, room, room);
+}
+
 bool is_prop_slider(int id)
 {
     int i = id - ID_PROP;
@@ -1555,6 +1765,10 @@ void draw_inspector()
     segmented(x, 14, w, kTabLabel, 2, s.tab, ID_TAB);
     if (s.tab == 1) {
         draw_lock(x, 14 + TABS, w);
+        return;
+    }
+    if (s.apps) {
+        draw_apps(x, 14 + TABS, w);
         return;
     }
     if (s.custom) {
@@ -1625,6 +1839,20 @@ void draw_inspector()
     toggle(x, y, w, L"Pause when covered", cfg.pause_covered != 0, ID_COVERED);
     y += 24;
     toggle(x, y, w, L"Pause on battery", cfg.pause_battery != 0, ID_BATTERY);
+    y += 24;
+    { /* opens the "Pause for apps" panel */
+        WCHAR n[32];
+        if (cfg.pause_app_count)
+            wsprintfW(n, L"%u app%s \x203A", cfg.pause_app_count, cfg.pause_app_count == 1 ? L"" : L"s");
+        else
+            str_copy(n, L"None \x203A", 32);
+        D2D1_RECT_F row = R(x, y, x + w, y + 26);
+        if (s.hover == ID_APPS)
+            fill(R(x - 6, y, x + w + 6, y + 26), s.th.hover, 4);
+        text(L"Pause for apps", R(x, y, x + w - 90, y + 26), s.f_small, s.th.text);
+        text(n, R(x + w - 90, y, x + w, y + 26), s.f_small, s.th.accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        hit(row, ID_APPS);
+    }
     y += 24;
     toggle(x, y, w, L"Start with Windows", s.autostart, ID_AUTOSTART);
     y += 24;
@@ -2256,6 +2484,7 @@ void activate(int id)
         lock_changed();
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
         s.custom = false;
+        s.apps = false;
         set_desk_wall(item_id((UINT)(id - ID_CARD)));
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
@@ -2363,6 +2592,17 @@ void activate(int id)
     } else if (id == ID_CBACK) {
         s.custom = false;
         invalidate();
+    } else if (id == ID_APPS) {
+        s.apps = true;
+        s.custom = false;
+        invalidate();
+    } else if (id == ID_ABACK) {
+        s.apps = false;
+        invalidate();
+    } else if (id == ID_AADD) {
+        pick_pause_app();
+    } else if (id >= ID_AREMOVE && id < ID_AREMOVE + PAUSE_APP_MAX) {
+        remove_pause_app((UINT)(id - ID_AREMOVE));
     } else if (id == ID_CRESET) {
         props_reset(s.props_for);
         s.props_for[0] = 0; /* read the defaults again */

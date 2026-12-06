@@ -72,6 +72,7 @@ static struct {
     double anim; /* seconds of animation */
 
     BOOL running, user_paused, covered, locked, display_off, on_battery;
+    BOOL app_front; /* one of cfg.pause_app is the window in front */
     EngineStatus status;
 
     BOOL was_down, has_click;
@@ -340,6 +341,7 @@ static void update_state(void)
     else if (e.display_off)                         st = ST_DISPLAY_OFF;
     else if (e.on_battery && cfg.pause_battery)     st = ST_BATTERY;
     else if (e.covered && cfg.pause_covered)        st = ST_COVERED;
+    else if (e.app_front)                           st = ST_APP;
     else                                            st = ST_RUNNING;
 
     if (e.web && (st != ST_RUNNING) != e.web_paused) {
@@ -936,6 +938,48 @@ static void screens_changed(void)
     kids_sync();
 }
 
+/* Whether the window in front belongs to one of the user's "pause for apps"
+   (config.h). The program's name is looked up only when the window in front
+   changes; otherwise this is one GetForegroundWindow call per poll. */
+static BOOL front_app_listed(void)
+{
+    static HWND last_win;
+    static DWORD last_pid;
+    static WCHAR name[MAX_PATH];
+    HWND h = GetForegroundWindow();
+    DWORD pid = 0;
+    UINT i;
+
+    if (!h)
+        return FALSE;
+    GetWindowThreadProcessId(h, &pid);
+    if (h != last_win || pid != last_pid) {
+        WCHAR path[MAX_PATH], cls[32];
+        DWORD n = MAX_PATH;
+        HANDLE p = NULL;
+        name[0] = 0;
+        GetClassNameW(h, cls, 32);
+        /* The desktop and the taskbar belong to explorer.exe too, but using
+           them isn't using File Explorer. */
+        if (!str_ieq(cls, L"Progman") && !str_ieq(cls, L"WorkerW") && !str_ieq(cls, L"Shell_TrayWnd") &&
+            !str_ieq(cls, L"Shell_SecondaryTrayWnd"))
+            p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (p) {
+            if (QueryFullProcessImageNameW(p, 0, path, &n))
+                str_copy(name, path_file(path), MAX_PATH);
+            CloseHandle(p);
+        }
+        last_win = h;
+        last_pid = pid;
+    }
+    if (!name[0])
+        return FALSE;
+    for (i = 0; i < cfg.pause_app_count; i++)
+        if (str_ieq(name, cfg.pause_app[i]))
+            return TRUE;
+    return FALSE;
+}
+
 static void poll(void)
 {
     /* SendMessageTimeout and CreateWindow dispatch incoming messages while
@@ -1005,6 +1049,8 @@ static void poll(void)
             e.covered = i == e.part_count;
         }
     }
+    e.app_front = cfg.pause_app_count && ((e.wall && e.info.animated) || e.web) && !e.locked && !e.display_off &&
+                  front_app_listed();
     if (e.src && e.src->failed && e.src->failed()) {
         log_line(L"playback of %s failed", cfg.current);
         load_source(TRUE);

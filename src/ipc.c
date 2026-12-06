@@ -65,6 +65,7 @@ const WCHAR *status_text(EngineStatus s)
     case ST_DISPLAY_OFF: return L"Paused \x00B7 display off";
     case ST_BATTERY: return L"Paused \x00B7 on battery";
     case ST_COVERED: return L"Paused \x00B7 covered";
+    case ST_APP: return L"Paused \x00B7 app in use";
     case ST_ERROR: return L"File failed \x00B7 see log";
     case ST_STILL: return L"Picture \x00B7 drawn by Windows";
     default: return L"Not running";

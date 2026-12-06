@@ -59,6 +59,18 @@ BOOL config_load(Config *c)
     c->update_check = get_uint(path, L"update", L"check", 1, 0, 1);
     c->web_internet = get_uint(path, L"web", L"internet", 0, 0, 1);
 
+    n = get_uint(path, L"pause_apps", L"count", 0, 0, PAUSE_APP_MAX);
+    c->pause_app_count = 0;
+    for (i = 0; i < n; i++) {
+        UINT k = c->pause_app_count;
+        wsprintfW(key, L"app%u", i);
+        GetPrivateProfileStringW(L"pause_apps", key, L"", c->pause_app[k], PAUSE_APP_NAME, path);
+        wsprintfW(key, L"name%u", i);
+        GetPrivateProfileStringW(L"pause_apps", key, L"", c->pause_app_label[k], PAUSE_APP_NAME, path);
+        if (c->pause_app[k][0])
+            c->pause_app_count++;
+    }
+
     n = get_uint(path, L"library", L"count", 0, 0, LIB_MAX);
     c->lib_count = 0;
     for (i = 0; i < n; i++) {
@@ -118,6 +130,18 @@ void config_save(const Config *c)
     WritePrivateProfileStringW(L"lockscreen", L"grace_before", c->grace_before[0] ? c->grace_before : NULL, path);
     put_uint(path, L"update", L"check", c->update_check ? 1 : 0);
     put_uint(path, L"web", L"internet", c->web_internet ? 1 : 0);
+
+    WritePrivateProfileStringW(L"pause_apps", NULL, NULL, path);
+    if (c->pause_app_count) {
+        put_uint(path, L"pause_apps", L"count", c->pause_app_count);
+        for (i = 0; i < c->pause_app_count; i++) {
+            wsprintfW(key, L"app%u", i);
+            WritePrivateProfileStringW(L"pause_apps", key, c->pause_app[i], path);
+            wsprintfW(key, L"name%u", i);
+            WritePrivateProfileStringW(L"pause_apps", key, c->pause_app_label[i][0] ? c->pause_app_label[i] : NULL,
+                                       path);
+        }
+    }
 
     WritePrivateProfileStringW(L"library", NULL, NULL, path); /* rewrite the whole section */
     put_uint(path, L"library", L"count", c->lib_count);
