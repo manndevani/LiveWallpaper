@@ -4,7 +4,7 @@
 
 | Command | Role | Lifetime |
 |---|---|---|
-| `livewall.exe` | **Engine**: wallpaper window, tray icon. Started from outside `%LOCALAPPDATA%Programsivewall`, it first installs itself there and hands over (`install.c`) | always running |
+| `livewall.exe` | **Engine**: wallpaper window, tray icon. Started from outside `%LOCALAPPDATA%\Programs\livewall`, it first installs itself there and hands over (`install.c`) | always running |
 | `livewall.exe -startup` | Engine, started by the sign-in task: never opens a window | always running |
 | `livewall.exe -settings` | **Settings window** | only while open |
 | `livewall.exe -add` | Settings window, opening the file picker | only while open |
@@ -51,7 +51,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 | `ipc.c/.h` | Finding, querying, reloading, pausing, starting and stopping the engine from another process |
 | `autostart.c/.h` | Per-user logon task through `schtasks /Create /XML` |
 | `desktop.c/.h` | Getting behind the icons (both Explorer layouts); "is the desktop (or an area of it) fully covered"; "is the cursor over the desktop"; the order of livewall's windows under the icons |
-| `install.c/.h` | Installing into `%LOCALAPPDATA%Programsivewall` (Microsoft's folder for one user's programs) and uninstalling. A different file there (byte for byte) is replaced: the running engine is stopped first, and the old exe is renamed to `livewall.old.exe` (a running exe can be renamed, not overwritten), which the next start deletes |
+| `install.c/.h` | Installing into `%LOCALAPPDATA%\Programs\livewall` (Microsoft's folder for one user's programs) and uninstalling. A different file there (byte for byte) is replaced: the running engine is stopped first, and the old exe is renamed to `livewall.old.exe` (a running exe can be renamed, not overwritten), which the next start deletes |
 | `screens.c/.h` | The monitors and their lasting ids. Test builds with `LW_TEST_SCREENS` split the main monitor into `test-left` and `test-right` |
 | `gfx.c/.h` | D3D11 device on the chosen adapter, swap chain, constants, fullscreen draw, brightness (dim pass for video) |
 | `source.h` | `Source` vtable: `open / close / draw / play / failed / park` + `SourceInfo` |
