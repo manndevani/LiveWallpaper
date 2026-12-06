@@ -36,6 +36,7 @@
 #include <windows.storage.h>
 #include <windows.system.userprofile.h>
 #include <uiautomation.h> /* screen readers; uiautomationcore.dll is loaded only when one asks */
+#include <windows.ui.viewmanagement.h> /* UISettings: Windows' text size */
 
 /* Placement new for the few COM objects made here (there is no C runtime to
    bring <new>); a tag of our own so it can't clash with the standard one. */
@@ -135,7 +136,13 @@ struct Thumb {
 
 struct Theme {
     bool dark;
+    bool hc; /* Windows' high contrast: only its own colors are used */
     D2D1_COLOR_F bg, panel, card, hover, line, text, sub, faint, accent, on_accent;
+    D2D1_COLOR_F link;                    /* accent-colored text on the background */
+    D2D1_COLOR_F ok, warn, bad;           /* status: running, paused, failed */
+    D2D1_COLOR_F knob, blank;             /* a slider's knob; a picture not loaded yet */
+    D2D1_COLOR_F scrim, on_scrim;         /* a dark layer over a picture, and text on it */
+    D2D1_COLOR_F danger, on_danger;       /* the remove button under the mouse */
 };
 
 Config cfg;
@@ -150,6 +157,7 @@ struct State {
     IDWriteTextFormat *f_title, *f_body, *f_small, *f_mono, *f_icon, *f_icon_s;
     IDWriteInlineObject *ellipsis;
     Theme th;
+    float zoom; /* Windows' text size, as far as the window still fits the screen */
     Hit hits[200];
     int nhits, hover, pressed, drag;
     /* Keyboard: the control with focus (a hit id) and whether its ring shows
@@ -372,7 +380,43 @@ const WCHAR *kind_glyph(UINT i)
 
 void invalidate() { InvalidateRect(s.hwnd, nullptr, FALSE); }
 
+/* Pixels per inch of the drawing: the screen's, times Windows' text size
+   (s.zoom, see "text size"), so everything grows with the text. */
+UINT view_dpi() { return (UINT)(GetDpiForWindow(s.hwnd) * (s.zoom > 0 ? s.zoom : 1.0f) + 0.5f); }
+
 /* ---- theme ------------------------------------------------------------- */
+
+/* A test copy can fake a high contrast theme (LW_TEST_HC=1) with the colors
+   of Windows 11's "Aquatic", so it is tested without changing the user's
+   screen. */
+#ifdef LW_TEST_SCREENS
+bool fake_hc() { return GetEnvironmentVariableW(L"LW_TEST_HC", nullptr, 0) != 0; }
+#else
+bool fake_hc() { return false; }
+#endif
+
+bool high_contrast()
+{
+    HIGHCONTRASTW hc = {sizeof hc};
+    return fake_hc() || (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) &&
+                         (hc.dwFlags & HCF_HIGHCONTRASTON));
+}
+
+D2D1_COLOR_F sys_color(int i)
+{
+    COLORREF c = GetSysColor(i);
+    if (fake_hc()) {
+        switch (i) {
+        case COLOR_WINDOW: c = RGB(0x20, 0x20, 0x20); break;
+        case COLOR_WINDOWTEXT: c = RGB(0xFF, 0xFF, 0xFF); break;
+        case COLOR_HIGHLIGHT: c = RGB(0x8E, 0xE3, 0xF0); break;
+        case COLOR_HIGHLIGHTTEXT: c = RGB(0x26, 0x3B, 0x50); break;
+        case COLOR_HOTLIGHT: c = RGB(0x75, 0xE9, 0xFC); break;
+        case COLOR_GRAYTEXT: c = RGB(0xA6, 0xA6, 0xA6); break;
+        }
+    }
+    return rgb((UINT)GetRValue(c) << 16 | (UINT)GetGValue(c) << 8 | GetBValue(c));
+}
 
 void load_theme()
 {
@@ -417,11 +461,139 @@ void load_theme()
         t.accent = rgb(c & 0xFFFFFF);
     }
     t.on_accent = t.dark ? rgb(0x000000) : rgb(0xFFFFFF);
+    t.link = t.accent;
+    t.ok = rgb(0x3FB950);
+    t.warn = rgb(0xD29922);
+    t.bad = rgb(0xE5534B);
+    t.knob = t.dark ? rgb(0xF2F2F2) : rgb(0xFFFFFF);
+    t.blank = t.dark ? rgb(0x161616) : rgb(0xE9E9E9);
+    t.scrim = rgb(0x000000, 0.55f);
+    t.on_scrim = rgb(0xFFFFFF);
+    t.danger = rgb(0xC42B1C);
+    t.on_danger = rgb(0xFFFFFF);
+
+    t.hc = high_contrast();
+    if (t.hc) {
+        /* Microsoft's rule for high contrast: the user's own colors and
+           nothing else, in their pairs: text on the window, highlight text
+           on the highlight, links in the link color. Borders and lines use
+           the disabled-text color, which every high contrast theme keeps
+           readable on the window, so each control's edge shows. */
+        D2D1_COLOR_F win = sys_color(COLOR_WINDOW), txt = sys_color(COLOR_WINDOWTEXT);
+        D2D1_COLOR_F hi = sys_color(COLOR_HIGHLIGHT), hitxt = sys_color(COLOR_HIGHLIGHTTEXT);
+        t.dark = win.r * 0.2126f + win.g * 0.7152f + win.b * 0.0722f < 0.5f;
+        t.bg = t.panel = t.card = t.hover = t.blank = t.scrim = win;
+        t.line = sys_color(COLOR_GRAYTEXT);
+        t.text = t.sub = t.faint = t.ok = t.warn = t.bad = t.knob = t.on_scrim = txt;
+        t.accent = t.danger = hi;
+        t.on_accent = t.on_danger = hitxt;
+        t.link = sys_color(COLOR_HOTLIGHT);
+    }
 
     BOOL dark = t.dark;
     DwmSetWindowAttribute(s.hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    COLORREF cap = t.dark ? RGB(0x1C, 0x1C, 0x1C) : RGB(0xF7, 0xF7, 0xF7);
+    COLORREF cap = t.hc ? 0xFFFFFFFF /* DWMWA_COLOR_DEFAULT: Windows' own */
+                        : t.dark ? RGB(0x1C, 0x1C, 0x1C) : RGB(0xF7, 0xF7, 0xF7);
     DwmSetWindowAttribute(s.hwnd, 35 /* DWMWA_CAPTION_COLOR (Windows 11) */, &cap, sizeof cap);
+}
+
+/* ---- text size --------------------------------------------------------- */
+/* Windows' "Text size" (Accessibility) reaches only apps that ask for it:
+   DirectWrite doesn't apply it. Microsoft asks that controls grow with the
+   text so nothing is cut off, so the whole window grows by it (UISettings'
+   TextScaleFactor, 1 to 2.25), as far as it still fits the screen. Read
+   again whenever the window comes back to the front or a setting changes. */
+
+double text_scale()
+{
+#ifdef LW_TEST_SCREENS /* a test copy can fake it (LW_TEST_TEXT=150), leaving the user's setting alone */
+    WCHAR t[8];
+    if (GetEnvironmentVariableW(L"LW_TEST_TEXT", t, 8)) {
+        int v = 0;
+        for (WCHAR *p = t; *p >= '0' && *p <= '9'; p++)
+            v = v * 10 + (*p - '0');
+        return v / 100.0;
+    }
+#endif
+    using namespace ABI::Windows::UI::ViewManagement;
+    double f = 1;
+    HSTRING_HEADER h;
+    HSTRING name;
+    IInspectable *obj = nullptr;
+    IUISettings2 *ui = nullptr;
+    const WCHAR *cls = RuntimeClass_Windows_UI_ViewManagement_UISettings;
+    if (SUCCEEDED(WindowsCreateStringReference(cls, (UINT32)str_len(cls), &h, &name)) &&
+        SUCCEEDED(RoActivateInstance(name, &obj)) &&
+        SUCCEEDED(obj->QueryInterface(__uuidof(IUISettings2), (void **)&ui)))
+        ui->get_TextScaleFactor(&f);
+    RELEASE(ui);
+    RELEASE(obj);
+    return f < 1 ? 1 : f > 2.25 ? 2.25 : f;
+}
+
+/* The window's outer size for a zoom, in pixels. */
+SIZE window_size(float zoom)
+{
+    UINT dpi = GetDpiForWindow(s.hwnd);
+    RECT r = {0, 0, (LONG)(W * zoom * dpi / 96 + 0.5f), (LONG)(H * zoom * dpi / 96 + 0.5f)};
+    AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongPtrW(s.hwnd, GWL_STYLE), FALSE, 0, dpi);
+    SIZE z = {r.right - r.left, r.bottom - r.top};
+    return z;
+}
+
+RECT work_area()
+{
+    MONITORINFO mi;
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(MonitorFromWindow(s.hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    return mi.rcWork;
+}
+
+/* Windows' text size, cut down until the window fits its screen. */
+float fit_zoom()
+{
+    float z = (float)text_scale();
+    RECT a = work_area();
+    SIZE one = window_size(1);
+    UINT dpi = GetDpiForWindow(s.hwnd);
+    float fw = one.cx - W * dpi / 96.0f, fh = one.cy - H * dpi / 96.0f; /* the frame */
+    float mw = (a.right - a.left - fw) / (W * dpi / 96.0f), mh = (a.bottom - a.top - fh) / (H * dpi / 96.0f);
+    if (z > mw)
+        z = mw;
+    if (z > mh)
+        z = mh;
+    return z < 1 ? 1 : z;
+}
+
+/* Sizes the window for s.zoom: centered on the screen at first, else
+   around its own center, kept on the screen. */
+void place_window(bool first)
+{
+    SIZE z = window_size(s.zoom);
+    RECT a = work_area(), now;
+    GetWindowRect(s.hwnd, &now);
+    int cx = first ? (a.left + a.right) / 2 : (now.left + now.right) / 2;
+    int cy = first ? (a.top + a.bottom) / 2 : (now.top + now.bottom) / 2;
+    int x = cx - z.cx / 2, y = cy - z.cy / 2;
+    x = x + z.cx > a.right ? a.right - z.cx : x;
+    y = y + z.cy > a.bottom ? a.bottom - z.cy : y;
+    x = x < a.left ? (int)a.left : x;
+    y = y < a.top ? (int)a.top : y;
+    SetWindowPos(s.hwnd, nullptr, x, y, z.cx, z.cy, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void drop_target();
+
+/* The text size may have changed: grow or shrink the window to it. */
+void check_zoom()
+{
+    float z = fit_zoom();
+    if (z > s.zoom - 0.01f && z < s.zoom + 0.01f)
+        return;
+    s.zoom = z;
+    place_window(false);
+    drop_target(); /* made again at the new size and pixels per inch */
+    invalidate();
 }
 
 /* ---- text -------------------------------------------------------------- */
@@ -589,7 +761,7 @@ void button(D2D1_RECT_F r, const WCHAR *glyph, const WCHAR *label, int id, bool 
     if (!primary)
         outline(r, s.th.line);
     else if (hov)
-        fill(r, s.th.dark ? rgb(0xFFFFFF, 0.10f) : rgb(0x000000, 0.10f));
+        fill(r, s.th.hc ? s.th.accent : s.th.dark ? rgb(0xFFFFFF, 0.10f) : rgb(0x000000, 0.10f));
     float gw = glyph ? 18.0f : 0.0f;
     float tw = text_width(label, s.f_small);
     float x = (r.left + r.right - (gw + tw)) / 2;
@@ -696,7 +868,7 @@ void slider(float x, float y, float w, const WCHAR *label, const WCHAR *value, f
     float kx = track.left + (track.right - track.left) * clampf(t, 0, 1);
     fill(R(track.left, ty - 2, kx, ty + 2), s.th.accent, 2);
     bool active = s.hover == id || s.drag == id;
-    dot(kx, ty, active ? 7.0f : 6.0f, s.th.dark ? rgb(0xF2F2F2) : rgb(0xFFFFFF));
+    dot(kx, ty, active ? 7.0f : 6.0f, s.th.knob);
     color(s.th.line);
     D2D1_ELLIPSE e = {D2D1::Point2F(kx, ty), active ? 7.0f : 6.0f, active ? 7.0f : 6.0f};
     s.rt->DrawEllipse(e, s.brush, 1.0f);
@@ -1103,14 +1275,14 @@ void draw_community()
             t.brush = v.brush;
             draw_thumb(&t, tr);
         } else {
-            fill(tr, s.th.dark ? rgb(0x161616) : rgb(0xE9E9E9), 4);
+            fill(tr, s.th.blank, 4);
         }
         if (busy) {
-            fill(tr, rgb(0x000000, 0.55f), 4);
-            text(L"Downloading\x2026", tr, s.f_small, rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
+            fill(tr, s.th.scrim, 4);
+            text(L"Downloading\x2026", tr, s.f_small, s.th.on_scrim, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         if (sel)
-            dot(tr.right - 9, tr.top + 9, 4, rgb(0x3FB950));
+            dot(tr.right - 9, tr.top + 9, 4, s.th.ok);
 
         float ty = tr.bottom + 3;
         const WCHAR *kind = gallery_kind(gi);
@@ -1130,7 +1302,7 @@ void draw_community()
             text(lk, R(x + cw - 8 - lw, ty + 18, x + cw - 8, ty + 36), s.f_small, s.th.faint,
                  DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
-        text(by, R(x + 8, ty + 18, x + cw - 8 - lw, ty + 36), s.f_small, v.failed ? rgb(0xE5534B) : s.th.faint);
+        text(by, R(x + 8, ty + 18, x + cw - 8 - lw, ty + 36), s.f_small, v.failed ? s.th.bad : s.th.faint);
         hit(clip, ID_GCARD + i);
         hit_label(RB_ITEM, gi.name, busy ? L"downloading" : by, sel);
     }
@@ -1224,18 +1396,18 @@ void draw_grid()
         if (t && t->brush) {
             draw_thumb(t, tr);
         } else {
-            fill(tr, s.th.dark ? rgb(0x161616) : rgb(0xE9E9E9), 4);
+            fill(tr, s.th.blank, 4);
             text(kind_glyph(i), tr, s.f_icon, s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
             if (t && !t->tried)
                 missing = true;
         }
         if (sel)
-            dot(tr.right - 9, tr.top + 9, 4, rgb(0x3FB950));
+            dot(tr.right - 9, tr.top + 9, 4, s.th.ok);
         bool picking = s.rot && s.tab == 0; /* the "Change wallpaper" panel: clicks add or remove */
         if (picking && rot_index(&cfg, item_id(i)) >= 0) {
             D2D1_RECT_F cr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
             fill(cr, s.th.accent, 10);
-            text(L"\xE73E", cr, s.f_icon_s, rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(L"\xE73E", cr, s.f_icon_s, s.th.hc ? s.th.on_accent : rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
         float ty = tr.bottom + 4;
@@ -1258,8 +1430,8 @@ void draw_grid()
 
         if (lib && hov && !picking) { /* remove button on hover */
             D2D1_RECT_F xr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
-            fill(xr, s.hover == rid ? rgb(0xC42B1C) : rgb(0x000000, 0.55f), 10);
-            text(L"\xE711", xr, s.f_icon_s, rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
+            fill(xr, s.hover == rid ? s.th.danger : s.th.scrim, 10);
+            text(L"\xE711", xr, s.f_icon_s, s.hover == rid ? s.th.on_danger : s.th.on_scrim, DWRITE_TEXT_ALIGNMENT_CENTER);
             hit(xr, rid);
             hit_label(RB_BUTTON, L"Remove", wall_name(item_id(i)));
         }
@@ -1356,7 +1528,7 @@ void draw_lock(float x, float y, float w)
     DWORD secs = lock_grace_ms() / 1000;
     wsprintfW(warn, L"For the first %u second%s, a click or key press goes back to the desktop with no PIN. "
                     L"Turn on \"Ask for PIN right away\" to stop that.", secs, secs == 1 ? L"" : L"s");
-    para(warn, R(x, y, x + w, H - FOOT - 8), s.th.accent);
+    para(warn, R(x, y, x + w, H - FOOT - 8), s.th.link);
 }
 
 /* ---- the Customise panel: a web page's own settings (props.h) ------------ */
@@ -1529,7 +1701,7 @@ UINT popup_at(int id, HMENU m)
     for (int i = 0; i < s.nhits; i++)
         if (s.hits[i].id == id)
             r = s.hits[i].r;
-    UINT dpi = GetDpiForWindow(s.hwnd);
+    UINT dpi = view_dpi();
     POINT p = {(LONG)(r.left * dpi / 96), (LONG)(r.bottom * dpi / 96 + 2)};
     ClientToScreen(s.hwnd, &p);
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NONOTIFY, p.x, p.y, 0, s.hwnd,
@@ -1656,7 +1828,7 @@ void start_edit(int i)
     for (int k = 0; k < s.nhits; k++)
         if (s.hits[k].id == ID_PROP + i)
             r = s.hits[k].r;
-    int dpi = (int)GetDpiForWindow(s.hwnd);
+    int dpi = (int)view_dpi();
     WCHAR t[PROP_LIT];
     prop_text(s.props->p[i].lit, t, PROP_LIT);
     if (s.edit_font)
@@ -1915,7 +2087,7 @@ void link_row(float x, float y, float w, const WCHAR *label, const WCHAR *value,
     if (s.hover == id)
         fill(R(x - 6, y, x + w + 6, y + 26), s.th.hover, 4);
     text(label, R(x, y, x + w - 110, y + 26), s.f_small, s.th.text);
-    text(value, R(x + w - 110, y, x + w, y + 26), s.f_small, s.th.accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(value, R(x + w - 110, y, x + w, y + 26), s.f_small, s.th.link, DWRITE_TEXT_ALIGNMENT_TRAILING);
     hit(row, id);
     hit_label(RB_BUTTON, label, value);
 }
@@ -2022,7 +2194,7 @@ void draw_rot(float x, float y, float w)
         D2D1_RECT_F r = R(x + w - cw - 12, y + 1, x + w, y + 23);
         if (s.hover == ID_RCLEAR)
             fill(r, s.th.hover, 4);
-        text(c, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.accent);
+        text(c, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
         hit(r, ID_RCLEAR);
         hit_label(RB_BUTTON, L"Clear the list");
     }
@@ -2030,7 +2202,7 @@ void draw_rot(float x, float y, float w)
     para(cfg.rot_count < 2 ? L"Click wallpapers on the left to add them. It needs at least two."
                            : L"Click wallpapers on the left to add or remove them. The ones in the list have a "
                              L"check mark.",
-         R(x, y, x + w, y + 52), cfg.rot_count < 2 && cfg.rot_on ? s.th.accent : s.th.faint);
+         R(x, y, x + w, y + 52), cfg.rot_count < 2 && cfg.rot_on ? s.th.link : s.th.faint);
 }
 
 bool is_prop_slider(int id)
@@ -2072,9 +2244,9 @@ void draw_inspector()
     float y = 14 + TABS;
 
     /* Status badge + type tag. */
-    D2D1_COLOR_F dc = st == ST_RUNNING || st == ST_STILL ? rgb(0x3FB950)
-                      : st == ST_ERROR                    ? rgb(0xE5534B)
-                      : running                           ? rgb(0xD29922)
+    D2D1_COLOR_F dc = st == ST_RUNNING || st == ST_STILL ? s.th.ok
+                      : st == ST_ERROR                    ? s.th.bad
+                      : running                           ? s.th.warn
                                                           : s.th.faint;
     const WCHAR *stext = status_text(st);
     float bw = text_width(stext, s.f_small) + 26;
@@ -2171,7 +2343,7 @@ void draw_inspector()
             D2D1_RECT_F r = R(x + w - lw - 12, y - 3, x + w, y + 19);
             if (s.hover == ID_CUSTOM)
                 fill(r, s.th.hover, 4);
-            text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.accent);
+            text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
             hit(r, ID_CUSTOM);
             hit_label(RB_BUTTON, L"Customize the web page");
         }
@@ -2217,14 +2389,14 @@ void draw_footer()
     if (why || e.status == ST_ERROR) {
         wsprintfW(t, L"%s can't be shown: %s", wall_name(why ? desk_wall() : cfg.current),
                   why ? why : L"see livewall.log (Open folder)");
-        tc = rgb(0xE5534B);
+        tc = s.th.bad;
     } else if (e.status == ST_NOT_RUNNING)
         str_copy(t, L"engine stopped \x00B7 wallpaper is not running", 128);
     else if (e.status == ST_RUNNING && e.fps && e.eased) {
         /* the engine's speed guard stepped a heavy shader down */
         wsprintfW(t, L"%u fps at %u\x00D7%u \x00B7 lowered: this shader is heavy for your graphics card", e.fps, e.w,
                   e.h);
-        tc = rgb(0xD29922);
+        tc = s.th.warn;
     } else {
         /* What the wallpaper costs right now: livewall and the helpers it
            started, as Task Manager counts them. */
@@ -2259,7 +2431,7 @@ void draw_footer()
         D2D1_RECT_F u = R(right - nw - 28, H - FOOT + 4, right, H - 4);
         fill(u, s.hover == ID_GET_UPDATE ? s.th.accent : s.th.card, 4);
         text(L"\xE896", R(u.left + 6, u.top, u.left + 20, u.bottom), s.f_icon_s,
-             s.hover == ID_GET_UPDATE ? s.th.on_accent : s.th.accent);
+             s.hover == ID_GET_UPDATE ? s.th.on_accent : s.th.link);
         text(news, R(u.left + 22, u.top, u.right, u.bottom), s.f_small,
              s.hover == ID_GET_UPDATE ? s.th.on_accent : s.th.text);
         hit(u, ID_GET_UPDATE);
@@ -2282,7 +2454,7 @@ bool create_target()
 {
     RECT rc;
     GetClientRect(s.hwnd, &rc);
-    float dpi = (float)GetDpiForWindow(s.hwnd);
+    float dpi = (float)view_dpi();
     D2D1_RENDER_TARGET_PROPERTIES p =
         D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                      D2D1::PixelFormat(), dpi, dpi);
@@ -2747,7 +2919,7 @@ void pick_screen()
     for (int i = 0; i < s.nhits; i++)
         if (s.hits[i].id == ID_SCREENS)
             r = s.hits[i].r;
-    UINT dpi = GetDpiForWindow(s.hwnd);
+    UINT dpi = view_dpi();
     POINT p = {(LONG)(r.left * dpi / 96), (LONG)(r.bottom * dpi / 96 + 2)};
     ClientToScreen(s.hwnd, &p);
     UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NONOTIFY, p.x, p.y, 0, s.hwnd,
@@ -3450,7 +3622,7 @@ struct UiaElem : IRawElementProviderSimple, IRawElementProviderFragment, IInvoke
         const Hit *x = h();
         if (!x)
             return UIA_E_ELEMENTNOTAVAILABLE;
-        double k = GetDpiForWindow(s.hwnd) / 96.0;
+        double k = view_dpi() / 96.0;
         POINT o = {0, 0};
         ClientToScreen(s.hwnd, &o);
         r->left = o.x + x->r.left * k;
@@ -3783,7 +3955,7 @@ void uia_close()
 
 /* ---- window ------------------------------------------------------------ */
 
-float dip(int px) { return px * 96.0f / (float)GetDpiForWindow(s.hwnd); }
+float dip(int px) { return px * 96.0f / (float)view_dpi(); }
 
 LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -3806,15 +3978,20 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
         if (s.rt)
-            s.rt->SetDpi((float)HIWORD(w), (float)HIWORD(w));
+            s.rt->SetDpi((float)view_dpi(), (float)view_dpi());
         invalidate();
         return 0;
     }
     case WM_SETTINGCHANGE:
-        if (l && !lstrcmpW((LPCWSTR)l, L"ImmersiveColorSet")) {
+        if (w == SPI_SETHIGHCONTRAST || (l && !lstrcmpW((LPCWSTR)l, L"ImmersiveColorSet"))) {
             load_theme();
             invalidate();
         }
+        check_zoom();
+        return 0;
+    case WM_SYSCOLORCHANGE: /* a high contrast theme was turned on, off or changed */
+        load_theme();
+        invalidate();
         return 0;
     case WM_DWMCOLORIZATIONCOLORCHANGED:
         load_theme();
@@ -3835,6 +4012,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 s.update[0] = 0;
             s.err_for[0] = 0; /* the shader file may have been edited meanwhile */
             s.props_stale = true; /* and the page's settings */
+            check_zoom();         /* and Windows' text size */
             invalidate();
         } else if (LOWORD(w) == WA_INACTIVE && !s.thumb_posted) {
             trim_memory(); /* in the background: give it back right away */
@@ -4108,15 +4286,8 @@ extern "C" void settings_run(int page)
         }
     }
 #endif
-    UINT dpi = GetDpiForWindow(s.hwnd);
-    RECT r = {0, 0, (LONG)(W * dpi / 96), (LONG)(H * dpi / 96)};
-    AdjustWindowRectExForDpi(&r, style, FALSE, 0, dpi);
-    MONITORINFO mi;
-    mi.cbSize = sizeof mi;
-    GetMonitorInfoW(MonitorFromWindow(s.hwnd, MONITOR_DEFAULTTONEAREST), &mi);
-    int ww = r.right - r.left, wh = r.bottom - r.top;
-    SetWindowPos(s.hwnd, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - ww) / 2,
-                 mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - wh) / 2, ww, wh, SWP_NOZORDER);
+    s.zoom = fit_zoom();
+    place_window(true);
     load_theme();
     SetTimer(s.hwnd, 1, 1000, nullptr);
     ShowWindow(s.hwnd, SW_SHOW);

@@ -81,6 +81,8 @@ Click a wallpaper to apply it. With more than one monitor, pick a screen at the 
 
 **Screen readers:** Narrator and other screen readers can read every control in Settings, with its name, what kind of control it is and its state (on or off, the value of a slider, which choice is picked), and can use it. They hear about each change as it happens.
 
+**High contrast and larger text:** With a high contrast theme on (Settings → Accessibility → Contrast themes), Settings uses only that theme's colors. With bigger text (Settings → Accessibility → Text size), the whole window grows with it, as far as it still fits on your screen.
+
 When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 
 ## Community wallpapers
