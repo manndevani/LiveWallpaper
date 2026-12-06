@@ -144,6 +144,8 @@ After a moment paused, it gives its memory back to Windows (0.3 MB). Still pictu
 | Android | 🛠️ Planned |
 | iPhone / iPad | ⚠️ iOS doesn't allow live wallpapers; video/Live Photo export planned |
 
+For new features too (what just arrived, what's next and what won't be added), see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)** in the wiki.
+
 ## Support livewall
 
 livewall is free and always will be. If it makes your desktop nicer:
