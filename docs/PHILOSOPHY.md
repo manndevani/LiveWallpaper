@@ -114,7 +114,7 @@ ISO/IEC 25010 lists what "quality" means for software. Using its headings as a c
 | Does the job (functional suitability) | Shaders, videos, GIFs, pictures, web pages, imports, a wallpaper per screen, lock screen, rotation. |
 | Speed and lightness (performance efficiency) | The core promise; measured and recorded. |
 | Plays well with others (compatibility) | Lives inside Explorer's desktop; restores Windows' settings; pauses for games and chosen apps. |
-| Easy to use (usability) | Good for mouse and keyboard users. **Not yet for screen-reader users** (section 7). |
+| Easy to use (usability) | Good for mouse, keyboard and screen-reader users (screen readers checked through UI Automation, not yet heard with Narrator). Not yet: high contrast and larger text (section 7). |
 | Keeps working (reliability) | Recovers from Explorer restarts, GPU loss and failed files. **No crash report** if the engine itself crashes; only the log. |
 | Safe (security) | Never runs a wallpaper's programs; videos and web pages are sandboxed; signed gallery. Not code-signed yet (refused for now). |
 | Easy to change (maintainability) | Small C files, one config file, docs kept current. |
@@ -136,7 +136,7 @@ ISO/IEC 25010 lists what "quality" means for software. Using its headings as a c
 Checked against the code, not guessed:
 
 - ~~**Keyboard:** Settings handles only Escape. There is no Tab focus, so nothing can be reached or changed without a mouse.~~ Done 2026-12-06: Tab focus, arrow keys, a focus ring (see STATUS.md).
-- **Screen readers:** there is no UI Automation provider (no `WM_GETOBJECT` handling), so Narrator can't see any control in Settings.
+- ~~**Screen readers:** there is no UI Automation provider (no `WM_GETOBJECT` handling), so Narrator can't see any control in Settings.~~ Done 2026-12-06: every control has a name, a role and its state (see STATUS.md).
 - **High contrast and larger text:** Settings doesn't read the high-contrast setting or Windows' text size.
 - **Undo:** the ✕ on a wallpaper removes it from the library at once, with no undo.
 - **Version:** Settings doesn't show which version is running; only Windows' Installed apps list and the file's properties do.

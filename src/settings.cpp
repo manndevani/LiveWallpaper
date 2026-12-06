@@ -35,6 +35,13 @@
 #include <winstring.h>
 #include <windows.storage.h>
 #include <windows.system.userprofile.h>
+#include <uiautomation.h> /* screen readers; uiautomationcore.dll is loaded only when one asks */
+
+/* Placement new for the few COM objects made here (there is no C runtime to
+   bring <new>); a tag of our own so it can't clash with the standard one. */
+struct Place {};
+inline void *operator new(size_t, void *p, Place) { return p; }
+inline void operator delete(void *, void *, Place) {}
 
 namespace {
 
@@ -104,11 +111,19 @@ const int COMMUNITY = 5; /* the filter that shows the gallery */
 #define WM_APP_GPREVIEW (WM_APP + 5) /* wParam: index, lParam: ok */
 #define WM_APP_GINSTALL (WM_APP + 6) /* wParam: index, lParam: ok */
 #define WM_APP_ENDEDIT (WM_APP + 7)  /* the text box of a page setting lost focus */
+#define WM_APP_UIA_PRESS (WM_APP + 8) /* wParam: a control a screen reader pressed */
+
+/* What a screen reader is told a control is (UI Automation, see "screen readers"). */
+enum Role : BYTE { RB_BUTTON, RB_TOGGLE, RB_RADIO, RB_TAB, RB_SLIDER, RB_ITEM };
 
 struct Hit {
     D2D1_RECT_F r;
     int id;
-    bool sel; /* the chosen one of its group (keyboard focus lands here first) */
+    bool sel;      /* the chosen one of its group (keyboard focus lands here first) */
+    bool on;       /* a switch that is on, the chosen choice, the wallpaper showing */
+    Role role;
+    WCHAR name[96];  /* what a screen reader says */
+    WCHAR value[48]; /* a slider's value as shown */
 };
 
 struct Thumb {
@@ -144,6 +159,13 @@ struct State {
     bool focus_visible;
     int tile_id[96], tile_n, tile_cur;
     float tile_ch;
+    /* Screen readers: the root of the window's UI Automation tree (made when
+       one first asks), and what they were last told, to tell them changes. */
+    IRawElementProviderSimple *uia_root;
+    Hit uia_hits[200]; /* the controls as last painted (uia_snapshot) */
+    int uia_n;
+    int uia_focus;
+    UINT uia_state, uia_ids;
     int filter;
     float scroll, scroll_max;
     D2D1_RECT_F grid;
@@ -504,6 +526,10 @@ void hit(D2D1_RECT_F r, int id)
         s.hits[s.nhits].r = r;
         s.hits[s.nhits].id = id;
         s.hits[s.nhits].sel = false;
+        s.hits[s.nhits].on = false;
+        s.hits[s.nhits].role = RB_BUTTON;
+        s.hits[s.nhits].name[0] = 0;
+        s.hits[s.nhits].value[0] = 0;
         s.nhits++;
     }
 }
@@ -513,6 +539,35 @@ void mark_sel()
 {
     if (s.nhits)
         s.hits[s.nhits - 1].sel = true;
+}
+
+/* Copies a label for a screen reader, without the arrows drawn after it (› ▾). */
+void label_copy(WCHAR *out, const WCHAR *t, int n)
+{
+    str_copy(out, t, n);
+    int k = str_len(out);
+    while (k && (out[k - 1] == 0x203A || out[k - 1] == 0x25BE || out[k - 1] == ' '))
+        out[--k] = 0;
+}
+
+/* What the hit just added is, for a screen reader: its role and name; a
+   second part of the name (a row's value) is joined with ", ". */
+void hit_label(Role role, const WCHAR *name, const WCHAR *more = nullptr, bool on = false)
+{
+    if (!s.nhits)
+        return;
+    Hit &h = s.hits[s.nhits - 1];
+    h.role = role;
+    h.on = on;
+    label_copy(h.name, name, 96);
+    if (more && more[0]) {
+        int k = str_len(h.name);
+        if (k + 2 < 96) {
+            h.name[k] = ',';
+            h.name[k + 1] = ' ';
+            label_copy(h.name + k + 2, more, 96 - k - 2);
+        }
+    }
 }
 
 int hit_at(float x, float y)
@@ -541,8 +596,10 @@ void button(D2D1_RECT_F r, const WCHAR *glyph, const WCHAR *label, int id, bool 
     if (glyph)
         text(glyph, R(x, r.top, x + 14, r.bottom), s.f_icon_s, fg);
     text(label, R(x + gw, r.top, r.right, r.bottom), s.f_small, fg);
-    if (enabled)
+    if (enabled) {
         hit(r, id);
+        hit_label(RB_BUTTON, label);
+    }
 }
 
 /* A wallpaper's name: a built-in's own name, the title of the Wallpaper
@@ -583,6 +640,29 @@ void toggle(float x, float y, float w, const WCHAR *label, bool on, int id)
     float r = s.hover == id ? 5.0f : 4.0f;
     dot(on ? sw.right - 8 : sw.left + 8, y + 13, r, on ? s.th.on_accent : s.th.sub);
     hit(row, id);
+    hit_label(RB_TOGGLE, label, nullptr, on);
+}
+
+/* A choice in a row, named with what the row is about ("Frame cap 30"),
+   since the choice alone ("30") says little to someone who can't see the row. */
+void seg_label(int base, const WCHAR *label, bool on)
+{
+    WCHAR t[64];
+    if (base == ID_TAB) {
+        hit_label(RB_TAB, label, nullptr, on);
+        return;
+    }
+    if (base == ID_FPS)
+        wsprintfW(t, L"Frame cap %s", label);
+    else if (base == ID_QUALITY)
+        wsprintfW(t, L"Shader resolution %s", label);
+    else if (base == ID_FIT)
+        wsprintfW(t, L"Fit to screen: %s", label);
+    else if (base == ID_LOCK_WAIT)
+        wsprintfW(t, L"Start after %s minute%s", label, label[0] == '1' && !label[1] ? L"" : L"s");
+    else
+        str_copy(t, label, 64);
+    hit_label(RB_RADIO, t, nullptr, on);
 }
 
 void segmented(float x, float y, float w, const WCHAR *const *labels, int n, int sel, int base)
@@ -599,6 +679,7 @@ void segmented(float x, float y, float w, const WCHAR *const *labels, int n, int
             fill(c, s.th.hover, 4);
         text(labels[i], c, s.f_mono, i == sel ? s.th.on_accent : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
         hit(c, base + i);
+        seg_label(base, labels[i], i == sel);
         if (i == sel)
             mark_sel();
     }
@@ -620,6 +701,8 @@ void slider(float x, float y, float w, const WCHAR *label, const WCHAR *value, f
     D2D1_ELLIPSE e = {D2D1::Point2F(kx, ty), active ? 7.0f : 6.0f, active ? 7.0f : 6.0f};
     s.rt->DrawEllipse(e, s.brush, 1.0f);
     hit(R(x, y + 18, x + w, y + 38), id);
+    hit_label(RB_SLIDER, label);
+    label_copy(s.hits[s.nhits - 1].value, value, 48);
 }
 
 /* ---- thumbnails -------------------------------------------------------- */
@@ -752,6 +835,7 @@ void draw_filters()
         }
         text(kFilters[i], r, s.f_small, sel ? s.th.text : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
         hit(r, ID_FILTER + i);
+        hit_label(RB_TAB, kFilters[i], nullptr, sel);
         if (sel)
             mark_sel();
         x += w + 4;
@@ -771,6 +855,9 @@ void draw_filters()
         text(label, R(r.left + 28, r.top, r.right - 20, r.bottom), s.f_small, s.screen ? s.th.text : s.th.sub);
         text(L"\xE70D", R(r.right - 20, r.top, r.right - 6, r.bottom), s.f_icon_s, s.th.faint); /* chevron */
         hit(r, ID_SCREENS);
+        WCHAR say[32];
+        wsprintfW(say, s.screen ? L"screen %d" : L"all screens", s.screen);
+        hit_label(RB_BUTTON, L"Wallpaper for", say);
     }
     line(0, BAR - 0.5f, LEFT_W, BAR - 0.5f, s.th.line);
 }
@@ -977,6 +1064,7 @@ void draw_community()
             text(L"how to add yours", R(x + 4, cy + 12, x + cw - 4, cy + 28), s.f_small, s.th.faint,
                  DWRITE_TEXT_ALIGNMENT_CENTER);
             hit(clip, ID_GSHARE);
+            hit_label(RB_BUTTON, L"Share your own", L"how to add yours");
             continue;
         }
 
@@ -1044,6 +1132,7 @@ void draw_community()
         }
         text(by, R(x + 8, ty + 18, x + cw - 8 - lw, ty + 36), s.f_small, v.failed ? rgb(0xE5534B) : s.th.faint);
         hit(clip, ID_GCARD + i);
+        hit_label(RB_ITEM, gi.name, busy ? L"downloading" : by, sel);
     }
 
     if (s.scroll_max > 0) {
@@ -1112,6 +1201,7 @@ void draw_grid()
             text(L"or drop files here", R(x + 4, cy + 12, x + cw - 4, cy + 28), s.f_small, s.th.faint,
                  DWRITE_TEXT_ALIGNMENT_CENTER);
             hit(clip, ID_ADD);
+            hit_label(RB_BUTTON, L"Add wallpaper");
             continue;
         }
 
@@ -1155,12 +1245,23 @@ void draw_grid()
         text(wall_name(item_id(i)), R(x + 8, ty, x + cw - 14 - tw, ty + 22), s.f_small,
              sel || hov ? s.th.text : s.th.sub);
         hit(clip, ID_CARD + (int)i);
+        { /* "Dunes, shader", and in the Change wallpaper panel whether it is in the list */
+            WCHAR kind[24], say[48];
+            label_copy(kind, type_label(i), 24);
+            CharLowerW(kind);
+            if (picking)
+                wsprintfW(say, rot_index(&cfg, item_id(i)) >= 0 ? L"%s, in the list" : L"%s, not in the list", kind);
+            else
+                str_copy(say, kind, 48);
+            hit_label(RB_ITEM, wall_name(item_id(i)), say, sel);
+        }
 
         if (lib && hov && !picking) { /* remove button on hover */
             D2D1_RECT_F xr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
             fill(xr, s.hover == rid ? rgb(0xC42B1C) : rgb(0x000000, 0.55f), 10);
             text(L"\xE711", xr, s.f_icon_s, rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
             hit(xr, rid);
+            hit_label(RB_BUTTON, L"Remove", wall_name(item_id(i)));
         }
     }
     s.rt->PopAxisAlignedClip();
@@ -1378,6 +1479,7 @@ void draw_prop(int i, float x, float y, float w)
             text(L"\xE70D", R(in.right - 12, box.top, in.right, box.bottom), s.f_icon_s, s.th.sub);
     }
     hit(box, id);
+    hit_label(RB_BUTTON, p.label, v);
 }
 
 void draw_custom(float x, float y, float w)
@@ -1798,6 +1900,7 @@ void draw_apps(float x, float y, float w)
             fill(xr, s.th.hover, 4);
         text(L"\xE711", R(xr.left + 7, xr.top, xr.right, xr.bottom), s.f_icon_s, s.th.sub);
         hit(xr, id);
+        hit_label(RB_BUTTON, L"Remove", label);
         y += 28;
     }
     y += 8;
@@ -1814,6 +1917,7 @@ void link_row(float x, float y, float w, const WCHAR *label, const WCHAR *value,
     text(label, R(x, y, x + w - 110, y + 26), s.f_small, s.th.text);
     text(value, R(x + w - 110, y, x + w, y + 26), s.f_small, s.th.accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
     hit(row, id);
+    hit_label(RB_BUTTON, label, value);
 }
 
 /* ---- rotation: "Change wallpaper" (config.h: rot_*) ---- */
@@ -1920,6 +2024,7 @@ void draw_rot(float x, float y, float w)
             fill(r, s.th.hover, 4);
         text(c, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.accent);
         hit(r, ID_RCLEAR);
+        hit_label(RB_BUTTON, L"Clear the list");
     }
     y += 28;
     para(cfg.rot_count < 2 ? L"Click wallpapers on the left to add them. It needs at least two."
@@ -2068,6 +2173,7 @@ void draw_inspector()
                 fill(r, s.th.hover, 4);
             text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.accent);
             hit(r, ID_CUSTOM);
+            hit_label(RB_BUTTON, L"Customize the web page");
         }
         y += 22;
         toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
@@ -2142,6 +2248,7 @@ void draw_footer()
     text(L"\xE838", R(r.left + 4, r.top, r.left + 18, r.bottom), s.f_icon_s, s.th.sub);
     text(label, R(r.left + 20, r.top, r.right, r.bottom), s.f_small, s.th.sub);
     hit(r, ID_FOLDER);
+    hit_label(RB_BUTTON, label, t); /* the status line is read with it */
 
     /* A newer version is out (update.h): a link to its page. */
     float right = r.left - 6;
@@ -2156,6 +2263,7 @@ void draw_footer()
         text(news, R(u.left + 22, u.top, u.right, u.bottom), s.f_small,
              s.hover == ID_GET_UPDATE ? s.th.on_accent : s.th.text);
         hit(u, ID_GET_UPDATE);
+        hit_label(RB_BUTTON, news);
         right = u.left - 6;
     }
     text(t, R(14, H - FOOT, right, H), s.f_mono, tc);
@@ -2187,6 +2295,8 @@ bool create_target()
     return true;
 }
 
+void uia_after_paint();
+
 void paint()
 {
     if (!s.rt && !create_target())
@@ -2208,6 +2318,7 @@ void paint()
             }
     if (s.rt->EndDraw() == D2DERR_RECREATE_TARGET)
         drop_target();
+    uia_after_paint();
 }
 
 /* ---- actions ----------------------------------------------------------- */
@@ -2833,18 +2944,25 @@ void activate(int id)
    between groups, the arrow keys move inside one (the grid of wallpapers, a
    row of choices, a slider), Space or Enter presses, Escape goes back. */
 
+/* A row of choices (filters, frame cap, ...): the id of its first, else 0. */
+int row_of(int id)
+{
+    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
+                                   {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2}};
+    for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
+        if (id >= range[i][0] && id < range[i][0] + range[i][1])
+            return range[i][0];
+    return 0;
+}
+
 /* Controls that form one Tab stop: the id of the group. */
 int group_of(int id)
 {
     if ((id >= ID_CARD && id < ID_REMOVE) || id == ID_ADD || (id >= ID_GCARD && id < ID_GCARD + GALLERY_MAX) ||
         id == ID_GSHARE)
         return ID_CARD;
-    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
-                                   {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2}};
-    for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
-        if (id >= range[i][0] && id < range[i][0] + range[i][1])
-            return range[i][0];
-    return id;
+    int row = row_of(id);
+    return row ? row : id;
 }
 
 bool is_slider(int id) { return id == ID_SPEED || id == ID_BRIGHT || is_prop_slider(id); }
@@ -3007,7 +3125,7 @@ bool on_key(UINT vk)
         focus_set(s.tile_id[k < 0 ? 0 : k >= n ? n - 1 : k]);
         return true;
     }
-    if (arrow && g != id) { /* a row of choices: the arrows choose, as in a radio group */
+    if (arrow && row_of(id)) { /* a row of choices: the arrows choose, as in a radio group */
         int members[16], m = 0, at = 0;
         for (int i = 0; i < s.nhits && m < 16; i++)
             if (group_of(s.hits[i].id) == g) {
@@ -3061,6 +3179,606 @@ LRESULT CALLBACK edit_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     return CallWindowProcW(g_edit_proc, h, m, w, l);
+}
+
+/* ---- screen readers ---------------------------------------------------- */
+/* Windows can't see controls that are only drawn, so the window describes
+   them itself through UI Automation (Microsoft's "server-side provider"):
+   a root for the window and one element per control, made from the same
+   list of hits that the mouse and keyboard use, so it is never out of date.
+   An element is only a hit id; it looks itself up on every question and
+   says "not available" once its control is gone. uiautomationcore.dll is
+   loaded only when a screen reader (or another UI Automation client) asks. */
+
+struct UiaApi {
+    HMODULE dll;
+    LRESULT(WINAPI *ret)(HWND, WPARAM, LPARAM, IRawElementProviderSimple *);
+    HRESULT(WINAPI *host)(HWND, IRawElementProviderSimple **);
+    HRESULT(WINAPI *event)(IRawElementProviderSimple *, EVENTID);
+    HRESULT(WINAPI *prop)(IRawElementProviderSimple *, PROPERTYID, VARIANT, VARIANT);
+    HRESULT(WINAPI *structure)(IRawElementProviderSimple *, StructureChangeType, int *, int);
+    BOOL(WINAPI *listening)();
+    HRESULT(WINAPI *disconnect)(IRawElementProviderSimple *);
+} uia;
+
+bool uia_load()
+{
+    if (uia.dll)
+        return uia.ret != nullptr;
+    uia.dll = LoadLibraryExW(L"uiautomationcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!uia.dll)
+        return false;
+    *(FARPROC *)&uia.host = GetProcAddress(uia.dll, "UiaHostProviderFromHwnd");
+    *(FARPROC *)&uia.event = GetProcAddress(uia.dll, "UiaRaiseAutomationEvent");
+    *(FARPROC *)&uia.prop = GetProcAddress(uia.dll, "UiaRaiseAutomationPropertyChangedEvent");
+    *(FARPROC *)&uia.structure = GetProcAddress(uia.dll, "UiaRaiseStructureChangedEvent");
+    *(FARPROC *)&uia.listening = GetProcAddress(uia.dll, "UiaClientsAreListening");
+    *(FARPROC *)&uia.disconnect = GetProcAddress(uia.dll, "UiaDisconnectProvider");
+    if (uia.host && uia.event && uia.prop && uia.structure && uia.listening && uia.disconnect)
+        *(FARPROC *)&uia.ret = GetProcAddress(uia.dll, "UiaReturnRawElementProvider");
+    return uia.ret != nullptr;
+}
+
+/* Screen readers read a copy of the controls taken after each paint: their
+   questions can arrive in the middle of one (while the window waits on the
+   engine), when the list is only half drawn. */
+void uia_snapshot()
+{
+    memcpy(s.uia_hits, s.hits, sizeof(Hit) * (SIZE_T)s.nhits);
+    s.uia_n = s.nhits;
+}
+
+const Hit *uia_find(int id)
+{
+    for (int i = 0; i < s.uia_n; i++)
+        if (s.uia_hits[i].id == id)
+            return &s.uia_hits[i];
+    return nullptr;
+}
+
+int uia_at(float x, float y)
+{
+    for (int i = s.uia_n - 1; i >= 0; i--) /* last drawn is on top */
+        if (inside(s.uia_hits[i].r, x, y))
+            return s.uia_hits[i].id;
+    return 0;
+}
+
+const Hit *hit_find(int id)
+{
+    for (int i = 0; i < s.nhits; i++)
+        if (s.hits[i].id == id)
+            return &s.hits[i];
+    return nullptr;
+}
+
+void *uia_alloc(SIZE_T n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+
+/* A slider's range, in the units it shows: speed 0.25–2.00, brightness
+   20–100 %, a page setting its own. */
+bool slider_range(int id, double *v, double *lo, double *hi, double *step, double *big)
+{
+    if (id == ID_SPEED) {
+        *v = cfg.speed / 100.0, *lo = 0.25, *hi = 2, *step = 0.05, *big = 0.25;
+    } else if (id == ID_BRIGHT) {
+        *v = cfg.brightness, *lo = 20, *hi = 100, *step = 5, *big = 20;
+    } else if (is_prop_slider(id)) {
+        Prop &p = s.props->p[id - ID_PROP];
+        *v = prop_num(p.lit), *lo = p.min, *hi = p.max, *step = p.step, *big = p.step * 10;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/* A screen reader setting a slider: as dragging it does. */
+void slider_set(int id, double v)
+{
+    double cur, lo, hi, step, big;
+    if (!slider_range(id, &cur, &lo, &hi, &step, &big))
+        return;
+    v = v < lo ? lo : v > hi ? hi : v;
+    if (id == ID_SPEED) {
+        cfg.speed = (UINT)(v * 100 + 0.5);
+        apply(false);
+    } else if (id == ID_BRIGHT) {
+        cfg.brightness = (UINT)(v + 0.5);
+        apply(false);
+    } else {
+        Prop &p = s.props->p[id - ID_PROP];
+        prop_num_lit(v, p.step, p.lit);
+        prop_commit(id - ID_PROP);
+    }
+    invalidate();
+}
+
+VARIANT var_bool(bool b)
+{
+    VARIANT v;
+    v.vt = VT_BOOL;
+    v.boolVal = b ? VARIANT_TRUE : VARIANT_FALSE;
+    return v;
+}
+
+VARIANT var_int(int i)
+{
+    VARIANT v;
+    v.vt = VT_I4;
+    v.lVal = i;
+    return v;
+}
+
+VARIANT var_str(const WCHAR *t)
+{
+    VARIANT v;
+    v.vt = VT_BSTR;
+    v.bstrVal = SysAllocString(t);
+    return v;
+}
+
+struct UiaRoot;
+IRawElementProviderSimple *uia_elem(int id);
+float dip(int px);
+
+/* One control. */
+struct UiaElem : IRawElementProviderSimple, IRawElementProviderFragment, IInvokeProvider, IToggleProvider,
+                 ISelectionItemProvider, IRangeValueProvider, IValueProvider {
+    LONG refs;
+    int id;
+
+    const Hit *h() { return IsWindow(s.hwnd) ? uia_find(id) : nullptr; }
+
+    /* IUnknown, shared by every interface */
+    STDMETHODIMP QueryInterface(REFIID r, void **o) override
+    {
+        *o = nullptr;
+        if (r == __uuidof(IUnknown) || r == __uuidof(IRawElementProviderSimple))
+            *o = static_cast<IRawElementProviderSimple *>(this);
+        else if (r == __uuidof(IRawElementProviderFragment))
+            *o = static_cast<IRawElementProviderFragment *>(this);
+        else if (r == __uuidof(IInvokeProvider))
+            *o = static_cast<IInvokeProvider *>(this);
+        else if (r == __uuidof(IToggleProvider))
+            *o = static_cast<IToggleProvider *>(this);
+        else if (r == __uuidof(ISelectionItemProvider))
+            *o = static_cast<ISelectionItemProvider *>(this);
+        else if (r == __uuidof(IRangeValueProvider))
+            *o = static_cast<IRangeValueProvider *>(this);
+        else if (r == __uuidof(IValueProvider))
+            *o = static_cast<IValueProvider *>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG n = InterlockedDecrement(&refs);
+        if (!n)
+            HeapFree(GetProcessHeap(), 0, this);
+        return (ULONG)n;
+    }
+
+    /* IRawElementProviderSimple */
+    STDMETHODIMP get_ProviderOptions(ProviderOptions *o) override
+    {
+        *o = ProviderOptions_ServerSideProvider;
+        return S_OK;
+    }
+    STDMETHODIMP GetPatternProvider(PATTERNID p, IUnknown **o) override
+    {
+        *o = nullptr;
+        const Hit *x = h();
+        if (!x)
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        Role r = x->role;
+        if (p == UIA_InvokePatternId && (r == RB_BUTTON || r == RB_ITEM))
+            *o = static_cast<IInvokeProvider *>(this);
+        else if (p == UIA_TogglePatternId && r == RB_TOGGLE)
+            *o = static_cast<IToggleProvider *>(this);
+        else if (p == UIA_SelectionItemPatternId && (r == RB_RADIO || r == RB_TAB || r == RB_ITEM))
+            *o = static_cast<ISelectionItemProvider *>(this);
+        else if ((p == UIA_RangeValuePatternId || p == UIA_ValuePatternId) && r == RB_SLIDER) {
+            if (p == UIA_RangeValuePatternId)
+                *o = static_cast<IRangeValueProvider *>(this);
+            else
+                *o = static_cast<IValueProvider *>(this);
+        }
+        if (*o)
+            AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP GetPropertyValue(PROPERTYID p, VARIANT *v) override
+    {
+        v->vt = VT_EMPTY;
+        const Hit *x = h();
+        if (!x)
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        static const int type[] = {UIA_ButtonControlTypeId, UIA_ButtonControlTypeId,  UIA_RadioButtonControlTypeId,
+                                   UIA_TabItemControlTypeId, UIA_SliderControlTypeId, UIA_ListItemControlTypeId};
+        switch (p) {
+        case UIA_NamePropertyId: *v = var_str(x->name); break;
+        case UIA_ControlTypePropertyId: *v = var_int(type[x->role]); break;
+        case UIA_AutomationIdPropertyId: {
+            WCHAR t[16];
+            wsprintfW(t, L"%d", id);
+            *v = var_str(t);
+            break;
+        }
+        case UIA_IsKeyboardFocusablePropertyId:
+        case UIA_IsEnabledPropertyId: *v = var_bool(true); break;
+        case UIA_HasKeyboardFocusPropertyId: *v = var_bool(s.focus == id && GetFocus() == s.hwnd); break;
+        case UIA_PositionInSetPropertyId:
+        case UIA_SizeOfSetPropertyId: { /* "2 of 6" in a row of choices or the grid */
+            int g = group_of(id), at = 0, n = 0;
+            if (!row_of(id) && g != ID_CARD)
+                break;
+            for (int i = 0; i < s.uia_n; i++)
+                if (group_of(s.uia_hits[i].id) == g) {
+                    n++;
+                    if (s.uia_hits[i].id == id)
+                        at = n;
+                }
+            *v = var_int(p == UIA_PositionInSetPropertyId ? at : n);
+            break;
+        }
+        }
+        return S_OK;
+    }
+    STDMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple **o) override
+    {
+        *o = nullptr;
+        return S_OK;
+    }
+
+    /* IRawElementProviderFragment */
+    STDMETHODIMP Navigate(NavigateDirection d, IRawElementProviderFragment **o) override;
+    STDMETHODIMP GetRuntimeId(SAFEARRAY **o) override
+    {
+        int ids[2] = {UiaAppendRuntimeId, id};
+        *o = SafeArrayCreateVector(VT_I4, 0, 2);
+        if (!*o)
+            return E_OUTOFMEMORY;
+        for (LONG i = 0; i < 2; i++)
+            SafeArrayPutElement(*o, &i, &ids[i]);
+        return S_OK;
+    }
+    STDMETHODIMP get_BoundingRectangle(UiaRect *r) override
+    {
+        r->left = r->top = r->width = r->height = 0;
+        const Hit *x = h();
+        if (!x)
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        double k = GetDpiForWindow(s.hwnd) / 96.0;
+        POINT o = {0, 0};
+        ClientToScreen(s.hwnd, &o);
+        r->left = o.x + x->r.left * k;
+        r->top = o.y + x->r.top * k;
+        r->width = (x->r.right - x->r.left) * k;
+        r->height = (x->r.bottom - x->r.top) * k;
+        return S_OK;
+    }
+    STDMETHODIMP GetEmbeddedFragmentRoots(SAFEARRAY **o) override
+    {
+        *o = nullptr;
+        return S_OK;
+    }
+    STDMETHODIMP SetFocus() override
+    {
+        if (!h())
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        focus_set(id);
+        return S_OK;
+    }
+    STDMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot **o) override;
+
+    /* Patterns. A press goes through the window's messages, so a screen
+       reader isn't kept waiting while it opens a menu or a file picker. */
+    HRESULT post()
+    {
+        if (!h())
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        PostMessageW(s.hwnd, WM_APP_UIA_PRESS, (WPARAM)id, 0);
+        return S_OK;
+    }
+    STDMETHODIMP Invoke() override { return post(); }
+    STDMETHODIMP Toggle() override { return post(); }
+    STDMETHODIMP get_ToggleState(ToggleState *t) override
+    {
+        const Hit *x = h();
+        *t = x && x->on ? ToggleState_On : ToggleState_Off;
+        return x ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    STDMETHODIMP Select() override
+    {
+        const Hit *x = h();
+        return x && x->on ? S_OK : post();
+    }
+    STDMETHODIMP AddToSelection() override { return Select(); }
+    STDMETHODIMP RemoveFromSelection() override { return UIA_E_INVALIDOPERATION; }
+    STDMETHODIMP get_IsSelected(BOOL *b) override
+    {
+        const Hit *x = h();
+        *b = x && x->on;
+        return x ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+    }
+    STDMETHODIMP get_SelectionContainer(IRawElementProviderSimple **o) override
+    {
+        *o = nullptr;
+        return S_OK;
+    }
+    HRESULT range(int which, double *out)
+    {
+        double r[5];
+        *out = 0;
+        if (!h() || !slider_range(id, &r[0], &r[1], &r[2], &r[3], &r[4]))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        *out = r[which];
+        return S_OK;
+    }
+    STDMETHODIMP SetValue(double v) override
+    {
+        if (!h())
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        slider_set(id, v);
+        return S_OK;
+    }
+    STDMETHODIMP get_Value(double *v) override { return range(0, v); }
+    STDMETHODIMP get_Minimum(double *v) override { return range(1, v); }
+    STDMETHODIMP get_Maximum(double *v) override { return range(2, v); }
+    STDMETHODIMP get_SmallChange(double *v) override { return range(3, v); }
+    STDMETHODIMP get_LargeChange(double *v) override { return range(4, v); }
+    STDMETHODIMP get_IsReadOnly(BOOL *b) override
+    {
+        *b = FALSE;
+        return S_OK;
+    }
+    /* IValueProvider: the value as shown ("1.25×", "80%"); set through RangeValue */
+    STDMETHODIMP SetValue(LPCWSTR) override { return UIA_E_INVALIDOPERATION; }
+    STDMETHODIMP get_Value(BSTR *b) override
+    {
+        const Hit *x = h();
+        *b = x ? SysAllocString(x->value) : nullptr;
+        return x ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;
+    }
+};
+
+/* The window itself: Windows describes it (its title, its place); this adds
+   the controls inside. */
+struct UiaRoot : IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot {
+    LONG refs;
+
+    STDMETHODIMP QueryInterface(REFIID r, void **o) override
+    {
+        *o = nullptr;
+        if (r == __uuidof(IUnknown) || r == __uuidof(IRawElementProviderSimple))
+            *o = static_cast<IRawElementProviderSimple *>(this);
+        else if (r == __uuidof(IRawElementProviderFragment))
+            *o = static_cast<IRawElementProviderFragment *>(this);
+        else if (r == __uuidof(IRawElementProviderFragmentRoot))
+            *o = static_cast<IRawElementProviderFragmentRoot *>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG n = InterlockedDecrement(&refs);
+        if (!n)
+            HeapFree(GetProcessHeap(), 0, this);
+        return (ULONG)n;
+    }
+
+    STDMETHODIMP get_ProviderOptions(ProviderOptions *o) override
+    {
+        *o = ProviderOptions_ServerSideProvider;
+        return S_OK;
+    }
+    STDMETHODIMP GetPatternProvider(PATTERNID, IUnknown **o) override
+    {
+        *o = nullptr;
+        return S_OK;
+    }
+    STDMETHODIMP GetPropertyValue(PROPERTYID, VARIANT *v) override
+    {
+        v->vt = VT_EMPTY;
+        return S_OK;
+    }
+    STDMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple **o) override
+    {
+        *o = nullptr;
+        return IsWindow(s.hwnd) ? uia.host(s.hwnd, o) : UIA_E_ELEMENTNOTAVAILABLE;
+    }
+
+    STDMETHODIMP Navigate(NavigateDirection d, IRawElementProviderFragment **o) override
+    {
+        *o = nullptr;
+        if (!IsWindow(s.hwnd))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        if (s.uia_n && (d == NavigateDirection_FirstChild || d == NavigateDirection_LastChild))
+            *o = static_cast<UiaElem *>(uia_elem(s.uia_hits[d == NavigateDirection_FirstChild ? 0 : s.uia_n - 1].id));
+        return S_OK; /* its parent and siblings are Windows' to tell */
+    }
+    STDMETHODIMP GetRuntimeId(SAFEARRAY **o) override
+    {
+        *o = nullptr;
+        return S_OK;
+    }
+    STDMETHODIMP get_BoundingRectangle(UiaRect *r) override
+    {
+        r->left = r->top = r->width = r->height = 0;
+        return S_OK;
+    }
+    STDMETHODIMP GetEmbeddedFragmentRoots(SAFEARRAY **o) override
+    {
+        *o = nullptr;
+        return S_OK;
+    }
+    STDMETHODIMP SetFocus() override { return S_OK; }
+    STDMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot **o) override
+    {
+        *o = this;
+        AddRef();
+        return S_OK;
+    }
+
+    STDMETHODIMP ElementProviderFromPoint(double x, double y, IRawElementProviderFragment **o) override
+    {
+        *o = nullptr;
+        if (!IsWindow(s.hwnd))
+            return UIA_E_ELEMENTNOTAVAILABLE;
+        POINT p = {(LONG)x, (LONG)y};
+        ScreenToClient(s.hwnd, &p);
+        int id = uia_at(dip(p.x), dip(p.y));
+        if (id)
+            *o = static_cast<UiaElem *>(uia_elem(id));
+        return S_OK;
+    }
+    STDMETHODIMP GetFocus(IRawElementProviderFragment **o) override
+    {
+        *o = nullptr;
+        if (s.focus && IsWindow(s.hwnd) && uia_find(s.focus))
+            *o = static_cast<UiaElem *>(uia_elem(s.focus));
+        return S_OK;
+    }
+};
+
+IRawElementProviderSimple *uia_elem(int id)
+{
+    void *m = uia_alloc(sizeof(UiaElem));
+    if (!m)
+        return nullptr;
+    UiaElem *e = new (m, Place()) UiaElem;
+    e->refs = 1;
+    e->id = id;
+    return static_cast<IRawElementProviderSimple *>(e);
+}
+
+STDMETHODIMP UiaElem::Navigate(NavigateDirection d, IRawElementProviderFragment **o)
+{
+    *o = nullptr;
+    const Hit *x = h();
+    if (!x)
+        return UIA_E_ELEMENTNOTAVAILABLE;
+    if (d == NavigateDirection_Parent)
+        return !s.uia_root ? UIA_E_ELEMENTNOTAVAILABLE
+                           : s.uia_root->QueryInterface(__uuidof(IRawElementProviderFragment), (void **)o);
+    int i = (int)(x - s.uia_hits);
+    if (d == NavigateDirection_NextSibling && i + 1 < s.uia_n)
+        *o = static_cast<UiaElem *>(uia_elem(s.uia_hits[i + 1].id));
+    else if (d == NavigateDirection_PreviousSibling && i > 0)
+        *o = static_cast<UiaElem *>(uia_elem(s.uia_hits[i - 1].id));
+    return S_OK;
+}
+
+STDMETHODIMP UiaElem::get_FragmentRoot(IRawElementProviderFragmentRoot **o)
+{
+    *o = nullptr;
+    return s.uia_root ? s.uia_root->QueryInterface(__uuidof(IRawElementProviderFragmentRoot), (void **)o)
+                      : UIA_E_ELEMENTNOTAVAILABLE;
+}
+
+/* WM_GETOBJECT: the one answer Microsoft asks for, both for UI Automation
+   and for older (MSAA) screen readers, which Windows then bridges. */
+LRESULT uia_get_object(HWND h, WPARAM w, LPARAM l)
+{
+    LONG which = (LONG)l;
+    if ((which != UiaRootObjectId && which != OBJID_CLIENT) || !uia_load())
+        return DefWindowProcW(h, WM_GETOBJECT, w, l);
+    if (!s.uia_root) {
+        void *m = uia_alloc(sizeof(UiaRoot));
+        if (!m)
+            return DefWindowProcW(h, WM_GETOBJECT, w, l);
+        UiaRoot *r = new (m, Place()) UiaRoot;
+        r->refs = 1;
+        s.uia_root = static_cast<IRawElementProviderSimple *>(r);
+        uia_snapshot();
+    }
+    return uia.ret(h, w, l, s.uia_root);
+}
+
+/* After each paint, tell a listening screen reader what changed: the focus
+   moved, the control with focus changed (a switch turned, a slider moved, a
+   choice made), or the controls themselves changed (a panel opened). */
+void uia_after_paint()
+{
+    if (!s.uia_root)
+        return;
+    uia_snapshot();
+    if (!uia.listening())
+        return;
+    UINT ids = 2166136261u;
+    for (int i = 0; i < s.uia_n; i++)
+        ids = (ids ^ (UINT)s.uia_hits[i].id) * 16777619u;
+    if (ids != s.uia_ids) {
+        s.uia_ids = ids;
+        uia.structure(s.uia_root, StructureChangeType_ChildrenInvalidated, nullptr, 0);
+    }
+    const Hit *f = s.focus && GetFocus() == s.hwnd ? uia_find(s.focus) : nullptr;
+    UINT state = 0;
+    if (f) {
+        state = 2166136261u ^ (UINT)f->on;
+        for (const WCHAR *t = f->name; *t; t++)
+            state = (state ^ *t) * 16777619u;
+        for (const WCHAR *t = f->value; *t; t++)
+            state = (state ^ *t) * 16777619u;
+    }
+    int fid = f ? s.focus : 0;
+    if (fid != s.uia_focus) {
+        s.uia_focus = fid;
+        s.uia_state = state;
+        if (f) {
+            IRawElementProviderSimple *e = uia_elem(fid);
+            if (e) {
+                uia.event(e, UIA_AutomationFocusChangedEventId);
+                e->Release();
+            }
+        }
+        return;
+    }
+    if (f && state != s.uia_state) {
+        s.uia_state = state;
+        IRawElementProviderSimple *e = uia_elem(fid);
+        if (!e)
+            return;
+        VARIANT none;
+        none.vt = VT_EMPTY;
+        if (f->role == RB_TOGGLE)
+            uia.prop(e, UIA_ToggleToggleStatePropertyId, none, var_int(f->on ? ToggleState_On : ToggleState_Off));
+        else if (f->role == RB_SLIDER) {
+            double v, lo, hi, st, big;
+            if (slider_range(fid, &v, &lo, &hi, &st, &big)) {
+                VARIANT d;
+                d.vt = VT_R8;
+                d.dblVal = v;
+                uia.prop(e, UIA_RangeValueValuePropertyId, none, d);
+            }
+            VARIANT t = var_str(f->value);
+            uia.prop(e, UIA_ValueValuePropertyId, none, t);
+            VariantClear(&t);
+        } else if (f->on && (f->role == RB_RADIO || f->role == RB_TAB || f->role == RB_ITEM))
+            uia.event(e, UIA_SelectionItem_ElementSelectedEventId);
+        else {
+            VARIANT t = var_str(f->name);
+            uia.prop(e, UIA_NamePropertyId, none, t);
+            VariantClear(&t);
+        }
+        e->Release();
+    }
+}
+
+/* The window is closing: screen readers let go of the controls. */
+void uia_close()
+{
+    if (!s.uia_root)
+        return;
+    uia.ret(s.hwnd, 0, 0, nullptr);
+    uia.disconnect(s.uia_root);
+    s.uia_root->Release();
+    s.uia_root = nullptr;
 }
 
 /* ---- window ------------------------------------------------------------ */
@@ -3239,6 +3957,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_APP_ENDEDIT:
         end_edit();
         return 0;
+    case WM_GETOBJECT:
+        return uia_get_object(h, w, l);
+    case WM_APP_UIA_PRESS:
+        if (hit_find((int)w))
+            press((int)w);
+        return 0;
     case WM_CTLCOLOREDIT:
         if ((HWND)l == s.edit && s.edit_brush) {
             SetTextColor((HDC)w, gdi_color(s.th.text));
@@ -3284,6 +4008,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         gallery_installed((int)w, l != 0);
         return 0;
     case WM_DESTROY:
+        uia_close();
         PostQuitMessage(0);
         return 0;
     }

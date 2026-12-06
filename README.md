@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/manndevani/LiveWallpaper/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/manndevani/LiveWallpaper?label=download&style=for-the-badge"></a>
-  <img alt="Size" src="https://img.shields.io/badge/size-270%20KB-2a78d6?style=for-the-badge">
+  <img alt="Size" src="https://img.shields.io/badge/size-280%20KB-2a78d6?style=for-the-badge">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=for-the-badge">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-2a78d6?style=for-the-badge">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2a78d6?style=for-the-badge"></a>
@@ -21,7 +21,7 @@
 
 | The numbers | What they mean |
 |---|---|
-| 🪶 **~270 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added the rest.) |
+| 🪶 **~280 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added the rest.) |
 | 🧠 **~3 MB** | Memory while an animated wallpaper is playing. |
 | 💤 **0% GPU** | When a window covers the desktop, it stops completely and uses no graphics power. |
 | ⚡ **~0.1% CPU** | Barely touches your processor. The graphics card does the work. |
@@ -78,6 +78,8 @@ Click a wallpaper to apply it. With more than one monitor, pick a screen at the 
 **Change wallpaper** moves on to the next wallpaper by itself: every 5 minutes up to once a day, or each time you sign in. Open it, turn on *Change automatically*, then click the wallpapers you want in the list (they get a check mark). Pick *In order* or *Shuffle*. It waits while the wallpaper is paused, so the change happens when you can see it. **Next wallpaper** in the tray menu moves on right away.
 
 **Keyboard:** Settings works without a mouse too. *Tab* and *Shift+Tab* move between parts of the window, and a ring shows where you are. Arrow keys move between wallpapers or choices and change sliders (*Page Up/Down* and *Home/End* for big steps), *Enter* or *Space* applies, *Delete* removes one of your own wallpapers, *Ctrl+Tab* switches between Desktop and Lock screen, and *Esc* goes back or closes the window.
+
+**Screen readers:** Narrator and other screen readers can read every control in Settings, with its name, what kind of control it is and its state (on or off, the value of a slider, which choice is picked), and can use it. They hear about each change as it happens.
 
 When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 
