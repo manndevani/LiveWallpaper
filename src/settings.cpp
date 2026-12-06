@@ -108,6 +108,7 @@ const int COMMUNITY = 5; /* the filter that shows the gallery */
 struct Hit {
     D2D1_RECT_F r;
     int id;
+    bool sel; /* the chosen one of its group (keyboard focus lands here first) */
 };
 
 struct Thumb {
@@ -136,6 +137,13 @@ struct State {
     Theme th;
     Hit hits[200];
     int nhits, hover, pressed, drag;
+    /* Keyboard: the control with focus (a hit id) and whether its ring shows
+       (only once the keyboard is used; a click hides it). The grid's tiles in
+       order, also the ones scrolled out of view, so arrows can reach them. */
+    int focus, key_slider;
+    bool focus_visible;
+    int tile_id[96], tile_n, tile_cur;
+    float tile_ch;
     int filter;
     float scroll, scroll_max;
     D2D1_RECT_F grid;
@@ -495,8 +503,16 @@ void hit(D2D1_RECT_F r, int id)
     if (s.nhits < (int)(sizeof s.hits / sizeof s.hits[0])) {
         s.hits[s.nhits].r = r;
         s.hits[s.nhits].id = id;
+        s.hits[s.nhits].sel = false;
         s.nhits++;
     }
+}
+
+/* The hit just added is the chosen one of its group. */
+void mark_sel()
+{
+    if (s.nhits)
+        s.hits[s.nhits - 1].sel = true;
 }
 
 int hit_at(float x, float y)
@@ -583,6 +599,8 @@ void segmented(float x, float y, float w, const WCHAR *const *labels, int n, int
             fill(c, s.th.hover, 4);
         text(labels[i], c, s.f_mono, i == sel ? s.th.on_accent : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
         hit(c, base + i);
+        if (i == sel)
+            mark_sel();
     }
 }
 
@@ -734,6 +752,8 @@ void draw_filters()
         }
         text(kFilters[i], r, s.f_small, sel ? s.th.text : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
         hit(r, ID_FILTER + i);
+        if (sel)
+            mark_sel();
         x += w + 4;
     }
     /* With two or more screens: which one a card click is for. */
@@ -915,6 +935,12 @@ void draw_community()
     }
 
     UINT tiles = (UINT)s.gcount + 1; /* + "share your own" */
+    s.tile_n = 0;
+    s.tile_cur = -1;
+    for (int k = 0; k < s.gcount; k++)
+        s.tile_id[s.tile_n++] = ID_GCARD + k;
+    s.tile_id[s.tile_n++] = ID_GSHARE;
+    s.tile_ch = ch;
     UINT rows = (tiles + COLS - 1) / COLS;
     const float hint_h = 40; /* the line under the cards */
     float content = PADG + rows * ch + (rows - 1) * GAP + GAP + hint_h + PADG;
@@ -1049,6 +1075,15 @@ void draw_grid()
         if (passes_filter(i))
             order[n++] = i;
     UINT tiles = n + 1;
+    s.tile_n = 0;
+    s.tile_cur = -1;
+    for (UINT k = 0; k < n && k + 1 < sizeof s.tile_id / sizeof s.tile_id[0]; k++) {
+        if ((int)order[k] == cur)
+            s.tile_cur = (int)k;
+        s.tile_id[s.tile_n++] = ID_CARD + (int)order[k];
+    }
+    s.tile_id[s.tile_n++] = ID_ADD;
+    s.tile_ch = ch;
     UINT rows = (tiles + COLS - 1) / COLS;
     float content = PADG + rows * ch + (rows - 1) * GAP + PADG;
     s.scroll_max = content - (s.grid.bottom - s.grid.top);
@@ -1509,6 +1544,9 @@ void end_edit()
     invalidate();
 }
 
+extern WNDPROC g_edit_proc;
+LRESULT CALLBACK edit_proc(HWND h, UINT m, WPARAM w, LPARAM l);
+
 void start_edit(int i)
 {
     end_edit();
@@ -1534,6 +1572,7 @@ void start_edit(int i)
                              GetModuleHandleW(nullptr), nullptr);
     if (!s.edit)
         return;
+    g_edit_proc = (WNDPROC)SetWindowLongPtrW(s.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
     SendMessageW(s.edit, WM_SETFONT, (WPARAM)s.edit_font, TRUE);
     SendMessageW(s.edit, EM_SETSEL, 0, -1);
     s.edit_row = i;
@@ -2155,10 +2194,18 @@ void paint()
     s.rt->BeginDraw();
     s.rt->Clear(s.th.bg);
     s.nhits = 0;
+    s.tile_n = 0;
     draw_filters();
     draw_grid();
     draw_inspector();
     draw_footer();
+    if (s.focus_visible && s.focus) /* the keyboard focus ring, on top of everything */
+        for (int i = 0; i < s.nhits; i++)
+            if (s.hits[i].id == s.focus) {
+                D2D1_RECT_F r = s.hits[i].r;
+                outline(R(r.left - 2, r.top - 2, r.right + 2, r.bottom + 2), s.th.text, 6, 2);
+                break;
+            }
     if (s.rt->EndDraw() == D2DERR_RECREATE_TARGET)
         drop_target();
 }
@@ -2780,6 +2827,242 @@ void activate(int id)
     }
 }
 
+/* ---- keyboard ---------------------------------------------------------- */
+/* Focus is a hit id, so the Tab order is the drawing order and Enter does
+   what a click does (Windows' and W3C's conventions): Tab and Shift+Tab move
+   between groups, the arrow keys move inside one (the grid of wallpapers, a
+   row of choices, a slider), Space or Enter presses, Escape goes back. */
+
+/* Controls that form one Tab stop: the id of the group. */
+int group_of(int id)
+{
+    if ((id >= ID_CARD && id < ID_REMOVE) || id == ID_ADD || (id >= ID_GCARD && id < ID_GCARD + GALLERY_MAX) ||
+        id == ID_GSHARE)
+        return ID_CARD;
+    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
+                                   {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2}};
+    for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
+        if (id >= range[i][0] && id < range[i][0] + range[i][1])
+            return range[i][0];
+    return id;
+}
+
+bool is_slider(int id) { return id == ID_SPEED || id == ID_BRIGHT || is_prop_slider(id); }
+
+int tile_index(int id)
+{
+    for (int k = 0; k < s.tile_n; k++)
+        if (s.tile_id[k] == id)
+            return k;
+    return -1;
+}
+
+/* Scrolls the grid so tile k is whole. */
+void tile_show(int k)
+{
+    float view = s.grid.bottom - s.grid.top;
+    float top = PADG + (k / COLS) * (s.tile_ch + GAP), bottom = top + s.tile_ch;
+    if (top - s.scroll < PADG)
+        s.scroll = top - PADG;
+    else if (bottom - s.scroll > view - PADG)
+        s.scroll = bottom - view + PADG;
+    s.scroll = clampf(s.scroll, 0, s.scroll_max);
+}
+
+void focus_set(int id)
+{
+    s.focus = id;
+    s.focus_visible = true;
+    int k = tile_index(id);
+    if (k >= 0)
+        tile_show(k);
+    invalidate();
+}
+
+/* Into a group: its chosen member (the wallpaper showing, the selected
+   choice), else its first. */
+void focus_group(int g)
+{
+    if (g == ID_CARD && s.tile_n) {
+        focus_set(s.tile_id[s.tile_cur >= 0 ? s.tile_cur : 0]);
+        return;
+    }
+    int first = 0;
+    for (int i = 0; i < s.nhits; i++)
+        if (group_of(s.hits[i].id) == g) {
+            if (s.hits[i].sel) {
+                focus_set(s.hits[i].id);
+                return;
+            }
+            if (!first)
+                first = s.hits[i].id;
+        }
+    if (first)
+        focus_set(first);
+}
+
+void tab_move(int dir)
+{
+    int groups[200], ng = 0, cur = -1;
+    for (int i = 0; i < s.nhits; i++) {
+        int g = group_of(s.hits[i].id), k = 0;
+        while (k < ng && groups[k] != g)
+            k++;
+        if (k == ng)
+            groups[ng++] = g;
+    }
+    if (!ng)
+        return;
+    if (s.focus)
+        for (int k = 0; k < ng; k++)
+            if (groups[k] == group_of(s.focus))
+                cur = k;
+    if (cur < 0) /* nothing yet, or it went away: from the start (or the end) */
+        cur = dir > 0 ? ng - 1 : 0;
+    focus_group(groups[(cur + dir + ng) % ng]);
+}
+
+/* Arrow keys in a slider: a step; Page Up/Down: a big step; Home/End: the ends. */
+void slider_key(int id, UINT vk)
+{
+    int dir = vk == VK_LEFT || vk == VK_DOWN || vk == VK_NEXT || vk == VK_HOME ? -1 : 1;
+    bool big = vk == VK_PRIOR || vk == VK_NEXT, end = vk == VK_HOME || vk == VK_END;
+    if (is_prop_slider(id)) {
+        Prop &p = s.props->p[id - ID_PROP];
+        double v = prop_num(p.lit) + dir * p.step * (big ? 10 : 1);
+        if (end)
+            v = dir < 0 ? p.min : p.max;
+        prop_num_lit(v < p.min ? p.min : v > p.max ? p.max : v, p.step, p.lit);
+    } else if (id == ID_SPEED) {
+        int v = (int)cfg.speed + dir * (big ? 25 : 5);
+        cfg.speed = end ? (dir < 0 ? 25 : 200) : (UINT)(v < 25 ? 25 : v > 200 ? 200 : v);
+    } else {
+        int v = (int)cfg.brightness + dir * (big ? 20 : 5);
+        cfg.brightness = end ? (dir < 0 ? 20 : 100) : (UINT)(v < 20 ? 20 : v > 100 ? 100 : v);
+    }
+    s.key_slider = id; /* saved when the key is let go: one reload, not one per repeat */
+    invalidate();
+}
+
+/* Opening a panel moves focus into it; Back returns it to the row that opened it. */
+void press(int id)
+{
+    static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_CUSTOM, ID_CBACK}};
+    activate(id);
+    for (UINT i = 0; i < sizeof pair / sizeof pair[0]; i++) {
+        if (id == pair[i][0])
+            focus_set(pair[i][1]);
+        else if (id == pair[i][1])
+            focus_set(pair[i][0]);
+    }
+}
+
+bool on_key(UINT vk)
+{
+    bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+    if (vk == VK_TAB && ctrl) { /* Ctrl+Tab: the Desktop / Lock screen switch */
+        activate(ID_TAB + (s.tab ? 0 : 1));
+        focus_group(ID_TAB);
+        return true;
+    }
+    if (vk == VK_TAB) {
+        tab_move(shift ? -1 : 1);
+        return true;
+    }
+    if (vk == VK_ESCAPE) {
+        if (s.tab == 0 && s.apps)
+            press(ID_ABACK);
+        else if (s.tab == 0 && s.rot)
+            press(ID_RBACK);
+        else if (s.tab == 0 && s.custom)
+            press(ID_CBACK);
+        else
+            DestroyWindow(s.hwnd);
+        return true;
+    }
+    if (!s.focus)
+        return false;
+    int id = s.focus, g = group_of(id);
+    bool arrow = vk >= VK_PRIOR && vk <= VK_DOWN; /* Page Up/Down, End, Home, the four arrows */
+    if (arrow || vk == VK_SPACE || vk == VK_RETURN || vk == VK_DELETE) { /* from here on, show where focus is */
+        s.focus_visible = true;
+        invalidate();
+    }
+    if (arrow && is_slider(id)) {
+        slider_key(id, vk);
+        return true;
+    }
+    if (arrow && g == ID_CARD && s.tile_n) {
+        int k = tile_index(id), n = s.tile_n;
+        if (k < 0)
+            k = 0;
+        else if (vk == VK_LEFT) k--;
+        else if (vk == VK_RIGHT) k++;
+        else if (vk == VK_UP) k -= COLS;
+        else if (vk == VK_DOWN) k += COLS;
+        else if (vk == VK_PRIOR) k -= COLS * 2;
+        else if (vk == VK_NEXT) k += COLS * 2;
+        else if (vk == VK_HOME) k = 0;
+        else if (vk == VK_END) k = n - 1;
+        focus_set(s.tile_id[k < 0 ? 0 : k >= n ? n - 1 : k]);
+        return true;
+    }
+    if (arrow && g != id) { /* a row of choices: the arrows choose, as in a radio group */
+        int members[16], m = 0, at = 0;
+        for (int i = 0; i < s.nhits && m < 16; i++)
+            if (group_of(s.hits[i].id) == g) {
+                if (s.hits[i].id == id)
+                    at = m;
+                members[m++] = s.hits[i].id;
+            }
+        int to = vk == VK_HOME ? 0 : vk == VK_END ? m - 1 : vk == VK_LEFT || vk == VK_UP ? at - 1 : at + 1;
+        if (m && to >= 0 && to < m && to != at) {
+            activate(members[to]);
+            focus_set(members[to]);
+        }
+        return true;
+    }
+    if (vk == VK_SPACE || vk == VK_RETURN) {
+        if (!is_slider(id))
+            press(id);
+        return true;
+    }
+    if (vk == VK_DELETE && id >= ID_CARD && id < ID_CARD + (int)item_count() && !s.rot && s.tab == 0) {
+        UINT i = (UINT)(id - ID_CARD);
+        if (i >= g_builtin_count) { /* a wallpaper the user added: as its ✕ does */
+            int k = tile_index(id);
+            activate(ID_REMOVE + (int)(i - g_builtin_count));
+            paint(); /* the grid's new order */
+            if (s.tile_n)
+                focus_set(s.tile_id[k < s.tile_n ? k : s.tile_n - 1]);
+        }
+        return true;
+    }
+    return false;
+}
+
+/* The text box of a page setting: Enter keeps what was typed, Escape drops it,
+   Tab keeps it and moves on. */
+WNDPROC g_edit_proc;
+LRESULT CALLBACK edit_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_CHAR && (w == '\r' || w == 27 || w == '\t'))
+        return 0; /* no beep */
+    if (m == WM_KEYDOWN && (w == VK_RETURN || w == VK_ESCAPE || w == VK_TAB)) {
+        int row = s.edit_row;
+        if (w == VK_ESCAPE)
+            s.edit_cancel = true;
+        SetFocus(s.hwnd); /* EN_KILLFOCUS ends the edit */
+        s.focus = ID_PROP + row;
+        if (w == VK_TAB)
+            tab_move(GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
+        else
+            focus_set(s.focus);
+        return 0;
+    }
+    return CallWindowProcW(g_edit_proc, h, m, w, l);
+}
+
 /* ---- window ------------------------------------------------------------ */
 
 float dip(int px) { return px * 96.0f / (float)GetDpiForWindow(s.hwnd); }
@@ -2879,6 +3162,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (s.edit)
             SetFocus(h); /* keeps what was typed (end_edit) */
         s.pressed = hit_at(x, y);
+        if (s.pressed) /* Tab carries on from what was clicked; the ring stays hidden */
+            s.focus = s.pressed;
+        if (s.focus_visible) {
+            s.focus_visible = false;
+            invalidate();
+        }
         SetCapture(h);
         if (s.pressed == ID_SPEED || s.pressed == ID_BRIGHT || is_prop_slider(s.pressed)) {
             s.drag = s.pressed;
@@ -2930,8 +3219,18 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_KEYDOWN:
         note_input();
-        if (w == VK_ESCAPE)
-            DestroyWindow(h);
+        if (!s.drag && on_key((UINT)w))
+            return 0;
+        break;
+    case WM_KEYUP:
+        if (s.key_slider && w != VK_SHIFT && w != VK_CONTROL) { /* save the slider moved with the keys */
+            int d = s.key_slider;
+            s.key_slider = 0;
+            if (d >= ID_PROP)
+                prop_commit(d - ID_PROP);
+            else
+                apply(false);
+        }
         return 0;
     case WM_COMMAND:
         if (s.edit && (HWND)l == s.edit && HIWORD(w) == EN_KILLFOCUS)

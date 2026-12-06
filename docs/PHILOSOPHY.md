@@ -50,7 +50,7 @@ Cooper also lists what makes software "polite". The ones that matter most here:
 4. **Consistency with Windows:** dark/light theme, accent colour, Windows' own file dialogs and menus.
 5. **Prevent errors:** files that can't be shown are refused when added, with the reason, not when they fail later.
 6. **Recognition over recall:** thumbnails, not file names; lists of open apps, not typing an exe name.
-7. **Shortcuts for experienced users:** Ctrl+Alt+L, the tray menu, the command line. Missing: keyboard use of Settings.
+7. **Shortcuts for experienced users:** Ctrl+Alt+L, the tray menu, the command line, and keyboard use of Settings (Tab, arrows, Enter, Esc, Ctrl+Tab).
 8. **Show only what matters:** rarely used options live one level down (Pause for apps, Change wallpaper, a web page's Customize panel). This is *progressive disclosure*: it works only if the hidden options have good defaults.
 9. **Errors in plain words, with a way forward:** say what went wrong and what to do.
 10. **Help where it's needed:** a short sentence at the top of each panel, the README for the rest.
@@ -114,7 +114,7 @@ ISO/IEC 25010 lists what "quality" means for software. Using its headings as a c
 | Does the job (functional suitability) | Shaders, videos, GIFs, pictures, web pages, imports, a wallpaper per screen, lock screen, rotation. |
 | Speed and lightness (performance efficiency) | The core promise; measured and recorded. |
 | Plays well with others (compatibility) | Lives inside Explorer's desktop; restores Windows' settings; pauses for games and chosen apps. |
-| Easy to use (usability) | Good for mouse users. **Not yet for keyboard or screen-reader users** (section 7). |
+| Easy to use (usability) | Good for mouse and keyboard users. **Not yet for screen-reader users** (section 7). |
 | Keeps working (reliability) | Recovers from Explorer restarts, GPU loss and failed files. **No crash report** if the engine itself crashes; only the log. |
 | Safe (security) | Never runs a wallpaper's programs; videos and web pages are sandboxed; signed gallery. Not code-signed yet (refused for now). |
 | Easy to change (maintainability) | Small C files, one config file, docs kept current. |
@@ -135,7 +135,7 @@ ISO/IEC 25010 lists what "quality" means for software. Using its headings as a c
 
 Checked against the code, not guessed:
 
-- **Keyboard:** Settings handles only Escape. There is no Tab focus, so nothing can be reached or changed without a mouse.
+- ~~**Keyboard:** Settings handles only Escape. There is no Tab focus, so nothing can be reached or changed without a mouse.~~ Done 2026-12-06: Tab focus, arrow keys, a focus ring (see STATUS.md).
 - **Screen readers:** there is no UI Automation provider (no `WM_GETOBJECT` handling), so Narrator can't see any control in Settings.
 - **High contrast and larger text:** Settings doesn't read the high-contrast setting or Windows' text size.
 - **Undo:** the ✕ on a wallpaper removes it from the library at once, with no undo.

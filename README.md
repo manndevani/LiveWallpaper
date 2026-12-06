@@ -77,6 +77,8 @@ Click a wallpaper to apply it. With more than one monitor, pick a screen at the 
 
 **Change wallpaper** moves on to the next wallpaper by itself: every 5 minutes up to once a day, or each time you sign in. Open it, turn on *Change automatically*, then click the wallpapers you want in the list (they get a check mark). Pick *In order* or *Shuffle*. It waits while the wallpaper is paused, so the change happens when you can see it. **Next wallpaper** in the tray menu moves on right away.
 
+**Keyboard:** Settings works without a mouse too. *Tab* and *Shift+Tab* move between parts of the window, and a ring shows where you are. Arrow keys move between wallpapers or choices and change sliders (*Page Up/Down* and *Home/End* for big steps), *Enter* or *Space* applies, *Delete* removes one of your own wallpapers, *Ctrl+Tab* switches between Desktop and Lock screen, and *Esc* goes back or closes the window.
+
 When a new version of livewall is out, Windows shows you a notification once, and Settings shows a **Get version …** link. To turn this off, switch off *Tell me about new versions*.
 
 ## Community wallpapers
