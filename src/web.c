@@ -14,6 +14,7 @@
  * pop-ups are refused. */
 #include "common.h"
 #include "desktop.h"
+#include "props.h"
 #include "web.h"
 #include <objbase.h> /* "interface", which WebView2.h uses */
 #include "../third_party/webview2/WebView2.h"
@@ -46,12 +47,13 @@ static struct {
     ICoreWebView2Controller *ctl;
     ICoreWebView2 *wv;
     WCHAR file[MAX_PATH], dir[MAX_PATH];
-    UINT bright, wm_pause, wm_bright;
+    UINT bright, wm_pause, wm_bright, wm_props;
     RECT area;     /* screen coordinates */
     BOOL has_area; /* FALSE: the whole desktop */
     BOOL one;      /* it shows one screen (a -screen engine's page) */
     BOOL online;   /* the page may use the internet ([web] internet) */
     BOOL paused, loaded;
+    BOOL props;    /* the page has its own settings (page_properties) */
     UINT fps;      /* frame cap for the page's requestAnimationFrame; 0 = none */
     int exit_code;
 } w;
@@ -392,115 +394,145 @@ static void frame_cap(void)
     ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
 
-/* A small file (under 256 KB) as UTF-16 on the heap, without a BOM; NULL if
-   it isn't there. */
-static WCHAR *read_utf8(const WCHAR *path, int *n)
+/* Appends s to o; returns the new end. */
+static WCHAR *cat(WCHAR *o, const WCHAR *s)
 {
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    DWORD size, got = 0;
-    char *text;
-    WCHAR *out = NULL;
-    int skip;
-    if (f == INVALID_HANDLE_VALUE)
-        return NULL;
-    size = GetFileSize(f, NULL);
-    text = size && size < 256 * 1024 ? (char *)mem_alloc(size) : NULL;
-    if (text && ReadFile(f, text, size, &got, NULL) && got == size) {
-        skip = size >= 3 && (BYTE)text[0] == 0xEF && (BYTE)text[1] == 0xBB && (BYTE)text[2] == 0xBF ? 3 : 0;
-        *n = MultiByteToWideChar(CP_UTF8, 0, text + skip, (int)size - skip, NULL, 0);
-        out = *n > 0 ? (WCHAR *)mem_alloc((*n + 1) * sizeof(WCHAR)) : NULL;
-        if (out)
-            MultiByteToWideChar(CP_UTF8, 0, text + skip, (int)size - skip, out, *n);
-    }
-    mem_free(text);
-    CloseHandle(f);
-    return out;
+    while (*s)
+        *o++ = *s++;
+    *o = 0;
+    return o;
 }
 
-/* The settings an imported page comes with. Wallpaper Engine keeps them in
-   project.json under general.properties and gives them to the page's
+/* Appends n characters of text as the inside of a JavaScript string. */
+static WCHAR *cat_esc(WCHAR *o, const WCHAR *text, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        WCHAR c = text[i];
+        if (c == '\\' || c == '"') {
+            *o++ = '\\';
+            *o++ = c;
+        } else if (c < 0x20 || c == 0x2028 || c == 0x2029) {
+            o += wsprintfW(o, L"\\u%04x", c);
+        } else {
+            *o++ = c;
+        }
+    }
+    *o = 0;
+    return o;
+}
+
+/* The settings an imported page comes with (props.h). Wallpaper Engine keeps
+   them in project.json under general.properties and gives them to the page's
    window.wallpaperPropertyListener.applyUserProperties, with the frame cap
    through applyGeneralProperties({fps}); Lively keeps them in
    LivelyProperties.json and calls the page's livelyPropertyListener(name,
-   value) once for each. Both apps do this after the page has loaded, with
-   the default values; so do we. The file sits beside the page or one folder
-   up. Its text goes into the script as a string for JSON.parse, so nothing
-   in it runs. Wallpaper Engine's sound and random-file calls do nothing
-   here, so pages that call them keep working. */
+   value) once for each. Both apps do this after the page has loaded; so do
+   we, with the values the user picked in Settings in place of the defaults.
+   The script keeps window.__livewall_props(json) for later changes
+   (send_props): it tells the page only what changed, as those apps do. The
+   file's text and the user's values go in as strings for JSON.parse, so
+   nothing in them runs. Wallpaper Engine's sound and random-file calls do
+   nothing here, so pages that call them keep working. */
 static void page_properties(void)
 {
-    static const WCHAR *const names[] = {L"project.json", L"LivelyProperties.json"};
+    static const WCHAR common[] =
+        L"function want(O,k){if(O&&Object.prototype.hasOwnProperty.call(O,k)){try{return JSON.parse(O[k]);}"
+        L"catch(e){}}return D[k];}"
+        L"function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}"
+        L"function oops(e){setTimeout(function(){throw e;});}";
     static const WCHAR we_head[] =
         L"(function(){window.wallpaperRegisterAudioListener=function(){};"
-        L"window.wallpaperRequestRandomFileForProperty=function(){};var P;try{P=JSON.parse(\"";
-    static const WCHAR we_tail[] =
+        L"window.wallpaperRequestRandomFileForProperty=function(){};var P,D={},on=false;try{P=JSON.parse(\"";
+    static const WCHAR we_mid[] =
         L"\");P=(P.general&&P.general.properties)||{};}catch(e){return;}"
-        L"window.addEventListener('load',function(){setTimeout(function(){var l=window.wallpaperPropertyListener;"
-        L"if(!l)return;try{if(l.applyGeneralProperties)l.applyGeneralProperties({fps:%u});}"
-        L"catch(e){setTimeout(function(){throw e;});}"
-        L"try{if(l.applyUserProperties)l.applyUserProperties(P);}catch(e){setTimeout(function(){throw e;});}},0);});"
-        L"})();";
-    static const WCHAR lively_head[] = L"(function(){var P;try{P=JSON.parse(\"";
-    static const WCHAR lively_tail[] =
+        L"for(var k in P)if(P[k]&&typeof P[k]==='object')D[k]=P[k].value;";
+    static const WCHAR we_set[] =
+        L"function set(O,tell){var c={},n=0;for(var k in P){if(!P[k]||typeof P[k]!=='object')continue;"
+        L"var v=want(O,k);if(!same(v,P[k].value)){P[k].value=v;c[k]=P[k];n++;}}"
+        L"var l=window.wallpaperPropertyListener;"
+        L"if(tell&&n&&l&&l.applyUserProperties)try{l.applyUserProperties(c);}catch(e){oops(e);}}"
+        L"try{set(JSON.parse(\"";
+    static const WCHAR we_tail[] =
+        L"\"),false);}catch(e){}"
+        L"Object.defineProperty(window,'__livewall_props',{value:function(s){try{set(JSON.parse(s),on);}catch(e){}}});"
+        L"window.addEventListener('load',function(){setTimeout(function(){on=true;var l=window.wallpaperPropertyListener;"
+        L"if(!l)return;try{if(l.applyGeneralProperties)l.applyGeneralProperties({fps:%u});}catch(e){oops(e);}"
+        L"try{if(l.applyUserProperties)l.applyUserProperties(P);}catch(e){oops(e);}},0);});})();";
+    static const WCHAR lively_head[] = L"(function(){var P,D={},on=false;try{P=JSON.parse(\"";
+    static const WCHAR lively_mid[] =
         L"\");}catch(e){return;}"
-        L"window.addEventListener('load',function(){setTimeout(function(){"
-        L"if(typeof window.livelyPropertyListener!=='function')return;"
-        L"for(var k in P){var p=P[k];if(!p||p.type==='button'||p.type==='label')continue;var v=p.value;"
-        L"if(p.type==='folderDropdown')v=v?(p.folder?p.folder+'/':'')+v:null;"
-        L"try{window.livelyPropertyListener(k,v);}catch(e){setTimeout(function(){throw e;});}}},0);});})();";
-    static WCHAR path[MAX_PATH], tail[1024];
-    WCHAR *text = NULL, *js, *o;
-    int n = 0, up, k = 0, i;
+        L"function skip(p){return !p||typeof p!=='object'||p.type==='button'||p.type==='label';}"
+        L"for(var k in P)if(!skip(P[k]))D[k]=P[k].value;"
+        L"function tell(k){var p=P[k],v=p.value;if(p.type==='folderDropdown')v=v?(p.folder?p.folder+'/':'')+v:null;"
+        L"if(typeof window.livelyPropertyListener==='function')try{window.livelyPropertyListener(k,v);}"
+        L"catch(e){oops(e);}}";
+    static const WCHAR lively_set[] =
+        L"function set(O,t){for(var k in P){if(skip(P[k]))continue;var v=want(O,k);"
+        L"if(!same(v,P[k].value)){P[k].value=v;if(t)tell(k);}}}"
+        L"try{set(JSON.parse(\"";
+    static const WCHAR lively_tail[] =
+        L"\"),false);}catch(e){}"
+        L"Object.defineProperty(window,'__livewall_props',{value:function(s){try{set(JSON.parse(s),on);}catch(e){}}});"
+        L"window.addEventListener('load',function(){setTimeout(function(){on=true;"
+        L"for(var k in P)if(!skip(P[k]))tell(k);},0);});})();";
+    static WCHAR file[MAX_PATH], tail[1024];
+    WCHAR *text, *user, *js, *o;
+    int n = 0, u;
+    BOOL lively;
     UINT hz;
 
-    for (up = 0; up < 2 && !text; up++) {
-        str_copy(path, w.dir, MAX_PATH); /* ends with '\' */
-        if (up) {
-            for (i = str_len(path) - 1; i > 0 && path[i - 1] != '\\'; i--)
-                ;
-            if (i <= 0)
-                break;
-            path[i] = 0;
-        }
-        i = str_len(path);
-        for (k = 0; k < 2 && !text; k++) {
-            path[i] = 0;
-            str_cat(path, names[k], MAX_PATH);
-            text = read_utf8(path, &n);
-        }
-    }
+    if (!props_file(w.file, file, &lively))
+        return;
+    text = props_read(file, &n);
     if (!text)
         return;
-    k--; /* the loop counted one past the file it found */
-    hz = screen_hz();
-    if (k == 0)
-        wsprintfW(tail, we_tail, w.fps && w.fps < hz ? w.fps : hz);
-    else
-        str_copy(tail, lively_tail, 1024);
-    js = (WCHAR *)mem_alloc(((SIZE_T)n * 6 + 2048) * sizeof(WCHAR));
-    if (js) {
-        str_copy(js, k == 0 ? we_head : lively_head, 256);
-        o = js + str_len(js);
-        for (i = 0; i < n; i++) { /* a JavaScript string with the file's text */
-            WCHAR c = text[i];
-            if (c == '\\' || c == '"') {
-                *o++ = '\\';
-                *o++ = c;
-            } else if (c < 0x20 || c == 0x2028 || c == 0x2029) {
-                o += wsprintfW(o, L"\\u%04x", c);
-            } else {
-                *o++ = c;
-            }
-        }
-        *o = 0;
-        str_cat(js, tail, n * 6 + 2048);
+    user = (WCHAR *)mem_alloc(65536 * sizeof(WCHAR));
+    js = (WCHAR *)mem_alloc(((SIZE_T)n * 6 + 65536 * 6 + 4096) * sizeof(WCHAR));
+    if (user && js) {
+        u = props_user_json(w.file, user, 65536);
+        hz = screen_hz();
+        if (lively)
+            str_copy(tail, lively_tail, 1024);
+        else
+            wsprintfW(tail, we_tail, w.fps && w.fps < hz ? w.fps : hz);
+        o = cat(js, lively ? lively_head : we_head);
+        o = cat_esc(o, text, n);
+        o = cat(o, lively ? lively_mid : we_mid);
+        o = cat(o, common);
+        o = cat(o, lively ? lively_set : we_set);
+        o = cat_esc(o, user, u);
+        cat(o, tail);
         ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
-        log_line(L"web: the page's own settings: %s", path);
-        mem_free(js);
+        w.props = TRUE;
+        log_line(L"web: the page's own settings: %s", file);
     }
+    mem_free(js);
+    mem_free(user);
     mem_free(text);
 }
 
+/* The user changed a value in Settings: hand the page all of them again; its
+   script tells the page what changed. */
+static void send_props(void)
+{
+    static const WCHAR head[] = L"window.__livewall_props&&window.__livewall_props(\"";
+    WCHAR *user, *js, *o;
+    int u;
+    if (!w.wv || !w.props)
+        return;
+    user = (WCHAR *)mem_alloc(65536 * sizeof(WCHAR));
+    js = (WCHAR *)mem_alloc((65536 * 6 + 128) * sizeof(WCHAR));
+    if (user && js) {
+        u = props_user_json(w.file, user, 65536);
+        o = cat(js, head);
+        o = cat_esc(o, user, u);
+        cat(o, L"\")");
+        ICoreWebView2_ExecuteScript(w.wv, js, NULL);
+    }
+    mem_free(js);
+    mem_free(user);
+}
 static void configure(void)
 {
     static WCHAR url[MAX_PATH * 3 + 32], rel[MAX_PATH * 3];
@@ -626,6 +658,10 @@ static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m && m == w.wm_pause) {
         set_paused(wp != 0);
+        return 0;
+    }
+    if (m && m == w.wm_props) {
+        send_props();
         return 0;
     }
     if (m && m == w.wm_bright) {
@@ -779,6 +815,7 @@ int web_run(const WCHAR *args)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     w.wm_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
     w.wm_bright = RegisterWindowMessageW(MSG_WEB_BRIGHT);
+    w.wm_props = RegisterWindowMessageW(MSG_WEB_PROPS);
     memset(&wc, 0, sizeof wc);
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpfnWndProc = web_proc;

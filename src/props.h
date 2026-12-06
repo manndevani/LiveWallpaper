@@ -1,0 +1,71 @@
+/* props.h - the settings a web page wallpaper comes with, and the values the
+ * user picked for them in Settings (the Customise panel).
+ *
+ * The page's own settings: Wallpaper Engine's project.json ("general" >
+ * "properties") or Lively's LivelyProperties.json, beside the page or one
+ * folder up. The user's values live in config.ini, one section per page:
+ *     [page.1a2b3c4d]            FNV-1a of the page's path, lower case
+ *     path=C:\...\index.html
+ *     p.speed=v7                 "v" + the value as JSON (the profile API
+ *     p.schemecolor=v"1 0 0"     would drop quotes around a whole value)
+ * Settings writes them and posts livewall.reload; the engine tells the web
+ * helper (MSG_WEB_PROPS), which hands the changes to the page. */
+#pragma once
+#include "common.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PROP_MAX 40
+#define PROP_OPT_MAX 16
+#define PROP_LIT 200 /* a value as JSON */
+
+typedef enum { PROP_SLIDER, PROP_BOOL, PROP_COLOR, PROP_CHOICE, PROP_TEXT, PROP_FILE, PROP_LABEL } PropType;
+
+typedef struct {
+    WCHAR label[40];
+    WCHAR lit[32]; /* the value it stands for, as JSON */
+} PropOption;
+
+typedef struct {
+    WCHAR key[64];
+    WCHAR label[64];
+    PropType type;
+    WCHAR def[PROP_LIT]; /* the page's default, as JSON */
+    WCHAR lit[PROP_LIT]; /* the user's value, or the default */
+    double min, max, step;
+    int nopt;
+    PropOption opt[PROP_OPT_MAX];
+    WCHAR folder[64], filter[64]; /* PROP_FILE (Lively's folderDropdown) */
+} Prop;
+
+typedef struct {
+    BOOL lively; /* FALSE: Wallpaper Engine */
+    int count;
+    Prop p[PROP_MAX];
+} Props;
+
+/* The page's settings file, if it has one. */
+BOOL props_file(const WCHAR *page, WCHAR *file, BOOL *lively);
+/* A small text file (under 256 KB, UTF-8) as UTF-16 on the heap; NULL if missing. */
+WCHAR *props_read(const WCHAR *file, int *n);
+/* The settings Settings can show, with the user's values. FALSE if none. */
+BOOL props_load(const WCHAR *page, Props *out);
+/* Keep the user's value (JSON), or forget it (NULL) so the default is used. */
+void props_set(const WCHAR *page, const WCHAR *key, const WCHAR *lit);
+void props_reset(const WCHAR *page);
+/* The user's values as a JSON object of JSON texts, {"speed":"7"}. Returns its length. */
+int props_user_json(const WCHAR *page, WCHAR *out, int cap);
+
+/* A JSON string's text (FALSE if lit isn't a string). */
+BOOL prop_text(const WCHAR *lit, WCHAR *out, int cap);
+/* Text as a JSON string. FALSE if it doesn't fit. */
+BOOL prop_quote(const WCHAR *text, WCHAR *out, int cap);
+double prop_num(const WCHAR *s);
+/* v as JSON, rounded to step (at most 4 decimals). */
+void prop_num_lit(double v, double step, WCHAR *out);
+
+#ifdef __cplusplus
+}
+#endif

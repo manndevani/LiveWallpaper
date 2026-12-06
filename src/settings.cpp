@@ -19,11 +19,13 @@
 #include "memuse.h"
 #include "web.h"
 #include "update.h"
+#include "props.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <commdlg.h> /* ChooseColorW, loaded only when used */
 #ifdef LW_TEST_DROP
 #include <shlobj.h> /* DROPFILES */
 #endif
@@ -66,6 +68,8 @@ enum {
     ID_LOCK_WAIT = 120, /* + index */
     ID_GSHARE = 130, ID_GRETRY,
     ID_SCREENS = 140,
+    ID_CUSTOM = 150, ID_CBACK, ID_CRESET, /* the page's own settings (props.h) */
+    ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
 
@@ -88,6 +92,7 @@ const int COMMUNITY = 5; /* the filter that shows the gallery */
 #define WM_APP_GINDEX (WM_APP + 4)   /* wParam: count or -1, lParam: GalleryItem array (copy it) */
 #define WM_APP_GPREVIEW (WM_APP + 5) /* wParam: index, lParam: ok */
 #define WM_APP_GINSTALL (WM_APP + 6) /* wParam: index, lParam: ok */
+#define WM_APP_ENDEDIT (WM_APP + 7)  /* the text box of a page setting lost focus */
 
 struct Hit {
     D2D1_RECT_F r;
@@ -123,7 +128,7 @@ struct State {
     int filter;
     float scroll, scroll_max;
     D2D1_RECT_F grid;
-    D2D1_RECT_F slider[2]; /* track rects for drag math */
+    D2D1_RECT_F slider[2 + PROP_MAX]; /* track rects for drag math: speed, brightness, page settings */
     EngineInfo engine;
     MemUse mem;          /* what the running wallpaper costs (memuse.h) */
     bool autostart;
@@ -157,6 +162,20 @@ struct State {
         bool failed;     /* the last install of this one failed */
     } gview[GALLERY_MAX];
     int ginstalling;     /* index being downloaded, -1 if none */
+
+    /* The Customise panel: a web page's own settings (props.h). */
+    bool custom;         /* the panel is open */
+    Props *props;        /* loaded for props_for, on the heap (it is large) */
+    WCHAR props_for[MAX_PATH];
+    bool props_has;      /* that page has settings to show */
+    bool props_stale;    /* read them again (the window came back to the front) */
+    int pfirst;          /* first row shown */
+    bool pmore;          /* rows below the last one shown */
+    HWND edit;           /* text box for a text setting, while typing */
+    int edit_row;
+    bool edit_cancel;
+    HFONT edit_font;
+    HBRUSH edit_brush;
 } s;
 
 /* Like the engine: most of what Direct2D and the driver hold is needed only
@@ -1184,6 +1203,349 @@ void draw_lock(float x, float y, float w)
     para(warn, R(x, y, x + w, H - FOOT - 8), s.th.accent);
 }
 
+/* ---- the Customise panel: a web page's own settings (props.h) ------------ */
+
+bool props_ready(const WCHAR *page)
+{
+    if (!str_ieq(s.props_for, page) || (s.props_stale && !s.edit)) {
+        s.props_stale = false;
+        if (!s.props)
+            s.props = (Props *)mem_alloc(sizeof(Props));
+        s.props_has = s.props && props_load(page, s.props);
+        str_copy(s.props_for, page, MAX_PATH);
+        s.pfirst = 0;
+    }
+    return s.props_has;
+}
+
+float prop_height(const Prop &p) { return p.type == PROP_SLIDER ? 44.0f : p.type == PROP_LABEL ? 26.0f : 32.0f; }
+
+/* A color setting as 0xRRGGBB: Wallpaper Engine writes "r g b" (0 to 1
+   each), Lively "#RRGGBB". */
+UINT prop_rgb(const Prop &p)
+{
+    WCHAR t[64];
+    UINT v = 0;
+    prop_text(p.lit, t, 64);
+    if (t[0] == '#') {
+        for (int i = 1; i < 7 && t[i]; i++) {
+            WCHAR c = t[i];
+            v = v * 16 + (c >= '0' && c <= '9'   ? c - '0'
+                          : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                          : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                 : 0);
+        }
+        return v & 0xFFFFFF;
+    }
+    const WCHAR *q = t;
+    for (int i = 0; i < 3; i++) {
+        while (*q == ' ')
+            q++;
+        float c = clampf((float)prop_num(q), 0, 1);
+        while (*q && *q != ' ')
+            q++;
+        v = v << 8 | (UINT)(c * 255 + 0.5f);
+    }
+    return v;
+}
+
+void set_prop_rgb(Prop &p, UINT v)
+{
+    WCHAR t[64], c[3][16];
+    if (s.props->lively) {
+        wsprintfW(t, L"#%02X%02X%02X", v >> 16 & 255, v >> 8 & 255, v & 255);
+    } else {
+        for (int i = 0; i < 3; i++)
+            prop_num_lit(((v >> (16 - 8 * i)) & 255) / 255.0, 0.0001, c[i]);
+        wsprintfW(t, L"%s %s %s", c[0], c[1], c[2]);
+    }
+    prop_quote(t, p.lit, PROP_LIT);
+}
+
+/* Two values the same once read as text (a choice may be 1 or "1"). */
+bool same_value(const WCHAR *a, const WCHAR *b)
+{
+    WCHAR x[PROP_LIT], y[PROP_LIT];
+    prop_text(a, x, PROP_LIT);
+    prop_text(b, y, PROP_LIT);
+    return !lstrcmpW(x, y);
+}
+
+const WCHAR *choice_label(const Prop &p)
+{
+    static WCHAR t[PROP_LIT];
+    for (int i = 0; i < p.nopt; i++)
+        if (same_value(p.opt[i].lit, p.lit))
+            return p.opt[i].label[0] ? p.opt[i].label : p.opt[i].lit;
+    prop_text(p.lit, t, PROP_LIT);
+    return t;
+}
+
+void draw_prop(int i, float x, float y, float w)
+{
+    Prop &p = s.props->p[i];
+    int id = ID_PROP + i;
+    WCHAR v[PROP_LIT];
+    if (p.type == PROP_LABEL) {
+        text(p.label, R(x, y + 6, x + w, y + 24), s.f_mono, s.th.faint);
+        return;
+    }
+    if (p.type == PROP_SLIDER) {
+        double n = prop_num(p.lit);
+        prop_num_lit(n, p.step, v);
+        slider(x, y, w, p.label, v, (float)((n - p.min) / (p.max - p.min)), id, 2 + i);
+        return;
+    }
+    if (p.type == PROP_BOOL) {
+        toggle(x, y + 3, w, p.label, !lstrcmpW(p.lit, L"true"), id);
+        return;
+    }
+    D2D1_RECT_F box = R(x + w - 112, y + 3, x + w, y + 29);
+    text(p.label, R(x, y + 3, box.left - 8, y + 29), s.f_small, s.th.text);
+    fill(box, s.hover == id ? s.th.hover : s.th.card, 4);
+    outline(box, s.th.line, 4);
+    D2D1_RECT_F in = R(box.left + 8, box.top, box.right - 6, box.bottom);
+    if (p.type == PROP_COLOR) {
+        UINT c = prop_rgb(p);
+        D2D1_RECT_F sw = R(in.left, box.top + 5, in.left + 16, box.bottom - 5);
+        fill(sw, rgb(c), 3);
+        outline(sw, s.th.line, 3);
+        wsprintfW(v, L"#%06X", c);
+        text(v, R(sw.right + 8, box.top, in.right, box.bottom), s.f_mono, s.th.text);
+    } else {
+        bool menu = p.type == PROP_CHOICE || p.type == PROP_FILE;
+        if (p.type == PROP_CHOICE)
+            str_copy(v, choice_label(p), PROP_LIT);
+        else
+            prop_text(p.lit, v, PROP_LIT);
+        text(v, R(in.left, box.top, in.right - (menu ? 16 : 0), box.bottom), s.f_small, s.th.text);
+        if (menu)
+            text(L"\xE70D", R(in.right - 12, box.top, in.right, box.bottom), s.f_icon_s, s.th.sub);
+    }
+    hit(box, id);
+}
+
+void draw_custom(float x, float y, float w)
+{
+    bool changed = false;
+    for (int i = 0; i < s.props->count; i++)
+        if (lstrcmpW(s.props->p[i].lit, s.props->p[i].def))
+            changed = true;
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_CBACK, false);
+    button(R(x + w - 84, y, x + w, y + 28), L"\xE72C", L"Reset", ID_CRESET, false, changed);
+    y += 38;
+    text(wall_name(s.props_for), R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 26;
+    text(L"the page's own settings", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+    y += 24;
+    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+    y += 8;
+    float bottom = H - FOOT - 22;
+    if (s.pfirst >= s.props->count)
+        s.pfirst = 0;
+    int i = s.pfirst;
+    for (; i < s.props->count && y + prop_height(s.props->p[i]) <= bottom; i++) {
+        draw_prop(i, x, y, w);
+        y += prop_height(s.props->p[i]);
+    }
+    s.pmore = i < s.props->count;
+    if (s.pmore || s.pfirst > 0)
+        text(s.pmore ? L"scroll for more \x2193" : L"\x2191 more above", R(x, bottom, x + w, H - FOOT - 4), s.f_mono,
+             s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
+}
+
+/* Keeps the value (or forgets it, if it is the page's default) and has the
+   engine hand it to the page, which changes without starting again. */
+void prop_commit(int i)
+{
+    Prop &p = s.props->p[i];
+    props_set(s.props_for, p.key, lstrcmpW(p.lit, p.def) ? p.lit : nullptr);
+    if (engine_window())
+        engine_reload();
+    invalidate();
+}
+
+/* Shows menu m under the control with this id; returns the picked command. */
+UINT popup_at(int id, HMENU m)
+{
+    D2D1_RECT_F r = {};
+    for (int i = 0; i < s.nhits; i++)
+        if (s.hits[i].id == id)
+            r = s.hits[i].r;
+    UINT dpi = GetDpiForWindow(s.hwnd);
+    POINT p = {(LONG)(r.left * dpi / 96), (LONG)(r.bottom * dpi / 96 + 2)};
+    ClientToScreen(s.hwnd, &p);
+    UINT cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_NONOTIFY, p.x, p.y, 0, s.hwnd,
+                              nullptr);
+    DestroyMenu(m);
+    return cmd;
+}
+
+void pick_choice(int i)
+{
+    Prop &p = s.props->p[i];
+    HMENU m = CreatePopupMenu();
+    for (int k = 0; k < p.nopt; k++)
+        AppendMenuW(m, MF_STRING | (same_value(p.opt[k].lit, p.lit) ? MF_CHECKED : 0), 1 + k,
+                    p.opt[k].label[0] ? p.opt[k].label : p.opt[k].lit);
+    UINT c = popup_at(ID_PROP + i, m);
+    if (c) {
+        str_copy(p.lit, p.opt[c - 1].lit, PROP_LIT);
+        prop_commit(i);
+    }
+}
+
+/* Lively's folderDropdown: a file from a folder beside the page. */
+void pick_file(int i)
+{
+    static WCHAR dir[MAX_PATH], pat[MAX_PATH], names[40][64];
+    Prop &p = s.props->p[i];
+    WCHAR cur[PROP_LIT];
+    int n = 0;
+    str_copy(dir, s.props_for, (int)(path_file(s.props_for) - s.props_for) + 1);
+    if (p.folder[0]) {
+        str_cat(dir, p.folder, MAX_PATH);
+        str_cat(dir, L"\\", MAX_PATH);
+    }
+    for (const WCHAR *f = p.filter[0] ? p.filter : L"*.*"; *f && n < 40;) {
+        WCHAR one[64];
+        int k = 0;
+        while (*f && *f != '|' && *f != ';' && k < 63)
+            one[k++] = *f++;
+        one[k] = 0;
+        if (*f)
+            f++;
+        str_copy(pat, dir, MAX_PATH);
+        str_cat(pat, one, MAX_PATH);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pat, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        do
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && str_len(fd.cFileName) < 64 && n < 40)
+                str_copy(names[n++], fd.cFileName, 64);
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    prop_text(p.lit, cur, PROP_LIT);
+    HMENU m = CreatePopupMenu();
+    for (int k = 0; k < n; k++)
+        AppendMenuW(m, MF_STRING | (!lstrcmpiW(names[k], cur) ? MF_CHECKED : 0), 1 + k, names[k]);
+    if (!n)
+        AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L"No files in its folder");
+    UINT c = popup_at(ID_PROP + i, m);
+    if (c && prop_quote(names[c - 1], p.lit, PROP_LIT))
+        prop_commit(i);
+}
+
+/* Windows' own color dialog, loaded only when asked for. */
+void pick_color(int i)
+{
+    typedef BOOL(WINAPI * ChooseColorFn)(LPCHOOSECOLORW);
+    static COLORREF custom[16];
+    Prop &p = s.props->p[i];
+    HMODULE dll = LoadLibraryExW(L"comdlg32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    ChooseColorFn fn = dll ? (ChooseColorFn)(void *)GetProcAddress(dll, "ChooseColorW") : nullptr;
+    if (!fn)
+        return;
+    UINT v = prop_rgb(p);
+    CHOOSECOLORW cc;
+    memset(&cc, 0, sizeof cc);
+    cc.lStructSize = sizeof cc;
+    cc.hwndOwner = s.hwnd;
+    cc.rgbResult = RGB(v >> 16 & 255, v >> 8 & 255, v & 255);
+    cc.lpCustColors = custom;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (fn(&cc)) {
+        set_prop_rgb(p, (UINT)GetRValue(cc.rgbResult) << 16 | (UINT)GetGValue(cc.rgbResult) << 8 |
+                            GetBValue(cc.rgbResult));
+        prop_commit(i);
+    }
+    FreeLibrary(dll);
+}
+
+COLORREF gdi_color(D2D1_COLOR_F c)
+{
+    return RGB((BYTE)(c.r * 255 + 0.5f), (BYTE)(c.g * 255 + 0.5f), (BYTE)(c.b * 255 + 0.5f));
+}
+
+/* A text setting is typed into a Windows text box over its row; Enter or a
+   click elsewhere keeps it, Esc doesn't. */
+void end_edit()
+{
+    if (!s.edit)
+        return;
+    HWND e = s.edit;
+    s.edit = nullptr;
+    if (!s.edit_cancel && s.props && s.edit_row < s.props->count) {
+        WCHAR t[PROP_LIT], q[PROP_LIT];
+        GetWindowTextW(e, t, PROP_LIT);
+        if (prop_quote(t, q, PROP_LIT)) {
+            str_copy(s.props->p[s.edit_row].lit, q, PROP_LIT);
+            prop_commit(s.edit_row);
+        }
+    }
+    DestroyWindow(e);
+    invalidate();
+}
+
+void start_edit(int i)
+{
+    end_edit();
+    D2D1_RECT_F r = {};
+    for (int k = 0; k < s.nhits; k++)
+        if (s.hits[k].id == ID_PROP + i)
+            r = s.hits[k].r;
+    int dpi = (int)GetDpiForWindow(s.hwnd);
+    WCHAR t[PROP_LIT];
+    prop_text(s.props->p[i].lit, t, PROP_LIT);
+    if (s.edit_font)
+        DeleteObject(s.edit_font);
+    s.edit_font = CreateFontW(-MulDiv(12, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    if (s.edit_brush)
+        DeleteObject(s.edit_brush);
+    s.edit_brush = CreateSolidBrush(gdi_color(s.th.card));
+    SetWindowLongPtrW(s.hwnd, GWL_STYLE, GetWindowLongPtrW(s.hwnd, GWL_STYLE) | WS_CLIPCHILDREN);
+    int h = MulDiv(16, dpi, 96);
+    s.edit = CreateWindowExW(0, L"EDIT", t, WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, MulDiv((int)r.left + 8, dpi, 96),
+                             MulDiv((int)((r.top + r.bottom) / 2), dpi, 96) - h / 2,
+                             MulDiv((int)(r.right - r.left) - 14, dpi, 96), h, s.hwnd, nullptr,
+                             GetModuleHandleW(nullptr), nullptr);
+    if (!s.edit)
+        return;
+    SendMessageW(s.edit, WM_SETFONT, (WPARAM)s.edit_font, TRUE);
+    SendMessageW(s.edit, EM_SETSEL, 0, -1);
+    s.edit_row = i;
+    s.edit_cancel = false;
+    SetFocus(s.edit);
+}
+
+void activate_prop(int i)
+{
+    if (!s.props || i >= s.props->count)
+        return;
+    Prop &p = s.props->p[i];
+    if (p.type == PROP_BOOL) {
+        str_copy(p.lit, lstrcmpW(p.lit, L"true") ? L"true" : L"false", PROP_LIT);
+        prop_commit(i);
+    } else if (p.type == PROP_CHOICE) {
+        pick_choice(i);
+    } else if (p.type == PROP_COLOR) {
+        pick_color(i);
+    } else if (p.type == PROP_TEXT) {
+        start_edit(i);
+    } else if (p.type == PROP_FILE) {
+        pick_file(i);
+    }
+}
+
+bool is_prop_slider(int id)
+{
+    int i = id - ID_PROP;
+    return s.props && i >= 0 && i < s.props->count && s.props->p[i].type == PROP_SLIDER;
+}
+
 void draw_inspector()
 {
     float x0 = LEFT_W, x = LEFT_W + 16, w = SIDE - 32;
@@ -1194,6 +1556,13 @@ void draw_inspector()
     if (s.tab == 1) {
         draw_lock(x, 14 + TABS, w);
         return;
+    }
+    if (s.custom) {
+        if (kind_of(desk_wall()) == KIND_WEB && props_ready(desk_wall())) {
+            draw_custom(x, 14 + TABS, w);
+            return;
+        }
+        s.custom = false;
     }
 
     int cur = current_index();
@@ -1284,6 +1653,15 @@ void draw_inspector()
         segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
     } else {
         text(L"web page", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+        if (props_ready(desk_wall())) { /* it came with settings of its own */
+            const WCHAR *label = L"Customize \x203A";
+            float lw = text_width(label, s.f_small);
+            D2D1_RECT_F r = R(x + w - lw - 12, y - 3, x + w, y + 19);
+            if (s.hover == ID_CUSTOM)
+                fill(r, s.th.hover, 4);
+            text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.accent);
+            hit(r, ID_CUSTOM);
+        }
         y += 22;
         toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
     }
@@ -1808,6 +2186,15 @@ void grace_put_back()
 
 void set_slider(int id, float px)
 {
+    if (is_prop_slider(id)) { /* a page's own setting, in its own steps */
+        Prop &p = s.props->p[id - ID_PROP];
+        D2D1_RECT_F t = s.slider[2 + id - ID_PROP];
+        double v = p.min + clampf((px - t.left) / (t.right - t.left), 0, 1) * (p.max - p.min);
+        v = p.min + (double)(__int64)((v - p.min) / p.step + 0.5) * p.step;
+        prop_num_lit(v > p.max ? p.max : v, p.step, p.lit);
+        invalidate();
+        return;
+    }
     D2D1_RECT_F t = s.slider[id == ID_SPEED ? 0 : 1];
     float v = clampf((px - t.left) / (t.right - t.left), 0, 1);
     if (id == ID_SPEED)
@@ -1868,6 +2255,7 @@ void activate(int id)
         str_copy(cfg.lock, item_id((UINT)(id - ID_CARD)), MAX_PATH);
         lock_changed();
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
+        s.custom = false;
         set_desk_wall(item_id((UINT)(id - ID_CARD)));
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
@@ -1968,6 +2356,21 @@ void activate(int id)
     } else if (id == ID_UPDATES) {
         cfg.update_check = !cfg.update_check;
         apply(false);
+    } else if (id == ID_CUSTOM) {
+        s.custom = true;
+        s.pfirst = 0;
+        invalidate();
+    } else if (id == ID_CBACK) {
+        s.custom = false;
+        invalidate();
+    } else if (id == ID_CRESET) {
+        props_reset(s.props_for);
+        s.props_for[0] = 0; /* read the defaults again */
+        if (engine_window())
+            engine_reload();
+        invalidate();
+    } else if (id >= ID_PROP && id < ID_PROP + PROP_MAX) {
+        activate_prop(id - ID_PROP);
     } else if (id == ID_WEB_NET) {
         cfg.web_internet = !cfg.web_internet;
         apply(false); /* the engine starts the page again */
@@ -2027,6 +2430,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (!update_available(s.update))
                 s.update[0] = 0;
             s.err_for[0] = 0; /* the shader file may have been edited meanwhile */
+            s.props_stale = true; /* and the page's settings */
             invalidate();
         } else if (LOWORD(w) == WA_INACTIVE && !s.thumb_posted) {
             trim_memory(); /* in the background: give it back right away */
@@ -2061,9 +2465,11 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_LBUTTONDOWN: {
         note_input();
         float x = dip(GET_X_LPARAM(l)), y = dip(GET_Y_LPARAM(l));
+        if (s.edit)
+            SetFocus(h); /* keeps what was typed (end_edit) */
         s.pressed = hit_at(x, y);
         SetCapture(h);
-        if (s.pressed == ID_SPEED || s.pressed == ID_BRIGHT) {
+        if (s.pressed == ID_SPEED || s.pressed == ID_BRIGHT || is_prop_slider(s.pressed)) {
             s.drag = s.pressed;
             set_slider(s.drag, x);
         }
@@ -2073,8 +2479,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         float x = dip(GET_X_LPARAM(l)), y = dip(GET_Y_LPARAM(l));
         ReleaseCapture();
         if (s.drag) {
+            int d = s.drag;
             s.drag = 0;
-            apply(false); /* one reload per drag, not per pixel */
+            if (d >= ID_PROP)
+                prop_commit(d - ID_PROP);
+            else
+                apply(false); /* one reload per drag, not per pixel */
         } else {
             int id = hit_at(x, y);
             if (id && id == s.pressed)
@@ -2087,7 +2497,21 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         note_input();
         POINT p = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(h, &p);
-        if (inside(s.grid, dip(p.x), dip(p.y))) {
+        if (s.custom && dip(p.x) >= LEFT_W && dip(p.y) < H - FOOT) { /* the Customise panel's rows */
+            if (s.edit)
+                SetFocus(h);
+            int d = GET_WHEEL_DELTA_WPARAM(w), n = (d < 0 ? -d : d) / 120;
+            for (n = n ? n : 1; n > 0; n--) { /* a row per notch; pmore is known after drawing */
+                if (d > 0 && s.pfirst > 0)
+                    s.pfirst--;
+                else if (d < 0 && s.pmore)
+                    s.pfirst++;
+                else
+                    break;
+                paint();
+            }
+            invalidate();
+        } else if (inside(s.grid, dip(p.x), dip(p.y))) {
             s.scroll = clampf(s.scroll - GET_WHEEL_DELTA_WPARAM(w) / 120.0f * 60.0f, 0, s.scroll_max);
             invalidate();
         }
@@ -2098,6 +2522,20 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (w == VK_ESCAPE)
             DestroyWindow(h);
         return 0;
+    case WM_COMMAND:
+        if (s.edit && (HWND)l == s.edit && HIWORD(w) == EN_KILLFOCUS)
+            PostMessageW(h, WM_APP_ENDEDIT, 0, 0);
+        return 0;
+    case WM_APP_ENDEDIT:
+        end_edit();
+        return 0;
+    case WM_CTLCOLOREDIT:
+        if ((HWND)l == s.edit && s.edit_brush) {
+            SetTextColor((HDC)w, gdi_color(s.th.text));
+            SetBkColor((HDC)w, gdi_color(s.th.card));
+            return (LRESULT)s.edit_brush;
+        }
+        break;
     case WM_APP_ADD:
         add_files();
         return 0;
@@ -2252,12 +2690,23 @@ extern "C" void settings_run(int page)
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (s.edit && msg.hwnd == s.edit && msg.message == WM_KEYDOWN &&
+            (msg.wParam == VK_RETURN || msg.wParam == VK_ESCAPE)) {
+            s.edit_cancel = msg.wParam == VK_ESCAPE;
+            SetFocus(s.hwnd); /* end_edit keeps it, or not */
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
     drop_target();
     preview_end();
+    mem_free(s.props);
+    if (s.edit_font)
+        DeleteObject(s.edit_font);
+    if (s.edit_brush)
+        DeleteObject(s.edit_brush);
     RELEASE(s.f_title);
     RELEASE(s.f_body);
     RELEASE(s.f_small);

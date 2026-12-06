@@ -59,7 +59,7 @@ static struct {
     BOOL web_paused, web_told; /* told: the helper got the current pause state */
     UINT web_restarts;
     DWORD web_restart_tick;
-    UINT wm_web_pause, wm_web_bright;
+    UINT wm_web_pause, wm_web_bright, wm_web_props;
     UINT wm_update; /* from -update: a new version is out (update.h) */
 
     BOOL parked;            /* the source freed its decoder during a long pause */
@@ -1075,6 +1075,8 @@ static void reload(void)
         HWND h = web_window();
         if (bright != cfg.brightness && h)
             PostMessageW(h, e.wm_web_bright, cfg.brightness, 0);
+        if (h) /* the page's own settings may have changed (props.h); it checks */
+            PostMessageW(h, e.wm_web_props, 0, 0);
     } else if (e.web) {
         load_source(FALSE); /* another page, area, internet setting or frame cap: the helper starts again */
     } else if (e.still && str_ieq(prev, cfg.current)) {
@@ -1364,6 +1366,7 @@ static void run(BOOL quiet)
     e.wm_pause = RegisterWindowMessageW(MSG_PAUSE);
     e.wm_web_pause = RegisterWindowMessageW(MSG_WEB_PAUSE);
     e.wm_web_bright = RegisterWindowMessageW(MSG_WEB_BRIGHT);
+    e.wm_web_props = RegisterWindowMessageW(MSG_WEB_PROPS);
     e.wm_update = RegisterWindowMessageW(MSG_UPDATE);
     e.msg = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, e.screen[0] ? e.screen : APP, WS_POPUP, 0, 0, 0, 0,
                             NULL, NULL, inst, NULL);

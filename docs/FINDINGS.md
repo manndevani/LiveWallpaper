@@ -332,6 +332,10 @@ Checked with a test page that tries every way out and saves what it saw in its o
 - **Lively** keeps them in `LivelyProperties.json` beside the page and calls the page's `livelyPropertyListener(name, value)` once per entry when the page has loaded: slider a number, color `#RRGGBB`, checkbox true/false, dropdown the item's index, `folderDropdown` a path relative to the page (the wiki doesn't say which slash; `/` works in a URL), textbox a string. Buttons and labels have no value to give. (Lively wiki, Web Guide IV.)
 - Passing the file's text into the page as a JavaScript string for `JSON.parse` keeps the settings from running as code: a value written to break out of the string arrived as plain text.
 
+- **`GetPrivateProfileString` drops the quotes around a whole value**, so a JSON string like `"1 0 0"` would come back as `1 0 0`. Values are stored with a `v` in front.
+- **Windows' color dialog (`ChooseColorW`) deactivates the window that opened it**, so its `WM_ACTIVATE` runs again when the dialog closes, before the code after the call. Anything `WM_ACTIVATE` resets is gone by then. Found by a test that saved a color under an empty page path.
+- Clicking into a Settings window from a script: `PostMessage` of `WM_LBUTTONDOWN`/`UP` at DIPs × DPI/96 works, and so do `TrackPopupMenu` menus (`WM_KEYDOWN` posted to the `#32768` window) and the color dialog (`WM_SETTEXT` on its Red/Green/Blue boxes, 706–708, then `IDOK`).
+
 ## Version check (2026-11-23)
 
 - `GET https://api.github.com/repos/manndevani/LiveWallpaper/releases/latest` with `Accept: application/vnd.github+json` answers with the newest non-draft, non-prerelease release; GitHub requires a User-Agent (WinHTTP sends "livewall"). Without signing in, GitHub allows 60 requests an hour per IP address; livewall makes at most one a day. Only `tag_name` is read (`v0.4.0` here); a tag that isn't a plain `X.Y.Z` is ignored.

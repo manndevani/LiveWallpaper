@@ -15,6 +15,7 @@ extern "C" {
                                         FindWindowEx(HWND_MESSAGE, ...) and posts to it */
 #define MSG_WEB_PAUSE L"livewall.web.pause"   /* wParam 1 pause, 0 run */
 #define MSG_WEB_BRIGHT L"livewall.web.bright" /* wParam brightness, percent */
+#define MSG_WEB_PROPS L"livewall.web.props"   /* the user changed the page's own settings (props.h) */
 
 /* Exit codes of the helper. */
 #define WEB_EXIT_OK 0

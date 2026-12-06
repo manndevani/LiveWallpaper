@@ -51,7 +51,7 @@ Five animated wallpapers come built in, and they repeat smoothly with no visible
 
 ### Wallpapers from Wallpaper Engine and Lively
 
-Already have wallpapers from **Wallpaper Engine** (Steam) or **Lively Wallpaper**? Drag the wallpaper's folder, or Lively's `.zip`, onto the Settings window. You can even drop Steam's whole Workshop folder (*Add wallpaper* has a shortcut to it) to bring in all of them at once. livewall takes the video, GIF, picture or web page inside and adds it to your library. Web page wallpapers get the settings they came with (colors, speed and so on), as their maker set them. Wallpaper Engine's *scene* and *application* wallpapers need that app's own engine, so livewall skips them and tells you so.
+Already have wallpapers from **Wallpaper Engine** (Steam) or **Lively Wallpaper**? Drag the wallpaper's folder, or Lively's `.zip`, onto the Settings window. You can even drop Steam's whole Workshop folder (*Add wallpaper* has a shortcut to it) to bring in all of them at once. livewall takes the video, GIF, picture or web page inside and adds it to your library. Web page wallpapers keep the settings they came with (colors, speed and so on), and you can change them with *Customize* in Settings. Wallpaper Engine's *scene* and *application* wallpapers need that app's own engine, so livewall skips them and tells you so.
 
 ### What each kind of wallpaper costs
 
