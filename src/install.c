@@ -153,8 +153,29 @@ static BOOL launch(const WCHAR *exe, const WCHAR *args)
     return TRUE;
 }
 
+/* A Settings window left open runs the old version's code, and opening
+   Settings again would only bring that window forward. Close it (as its
+   own close button would) and say whether there was one. */
+static BOOL settings_close(void)
+{
+    HWND h = FindWindowW(SETTINGS_CLASS, NULL);
+    DWORD pid = 0;
+    HANDLE p;
+    if (!h)
+        return FALSE;
+    GetWindowThreadProcessId(h, &pid);
+    p = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    PostMessageW(h, WM_CLOSE, 0, 0);
+    if (p) {
+        WaitForSingleObject(p, 3000); /* if it doesn't end, the rename below still works */
+        CloseHandle(p);
+    }
+    return TRUE;
+}
+
 BOOL install_handover(const WCHAR *args)
 {
+    BOOL reopen = FALSE, ok;
     static WCHAR me[MAX_PATH], dir[MAX_PATH], exe[MAX_PATH], old[MAX_PATH];
     WIN32_FILE_ATTRIBUTE_DATA fa;
 
@@ -172,8 +193,9 @@ BOOL install_handover(const WCHAR *args)
     if (!same_file(me, exe)) {
         /* A new or different version. An engine running from the old one
            stops first (it keeps the sign-in picture: this is an update).
-           A running exe can't be overwritten but can be renamed, so a
-           settings window left open doesn't stand in the way. */
+           A running exe can't be overwritten but can be renamed. An open
+           Settings window closes, and opens again from the new copy. */
+        reopen = settings_close();
         engine_stop(FALSE);
         SHCreateDirectoryExW(NULL, dir, NULL);
         DeleteFileW(old);
@@ -191,7 +213,10 @@ BOOL install_handover(const WCHAR *args)
     make_shortcut(exe, dir);
     CoUninitialize();
     register_app(exe, dir, fa.nFileSizeLow);
-    return launch(exe, args);
+    ok = launch(exe, args);
+    if (ok && reopen)
+        launch(exe, L"-settings");
+    return ok;
 }
 
 /* ---- -uninstall --------------------------------------------------------- */

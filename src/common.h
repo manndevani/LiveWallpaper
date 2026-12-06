@@ -12,6 +12,10 @@
 #define ENGINE_CLASS APP L"_engine_test"
 #define ENGINE_MUTEX L"Local\\livewall.engine_test"
 #define SETTINGS_CLASS APP L"_settings_test"
+#elif defined(LW_TEST_INSTALL) /* an install test updates its own copy, not the user's */
+#define ENGINE_CLASS APP L"_engine_itest"
+#define ENGINE_MUTEX L"Local\\livewall.engine_itest"
+#define SETTINGS_CLASS APP L"_settings_itest"
 #else
 #define ENGINE_CLASS APP L"_engine"     /* hidden window of the wallpaper engine */
 #define ENGINE_MUTEX L"Local\\livewall.engine" /* one engine per sign-in */
