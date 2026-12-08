@@ -1,5 +1,6 @@
 // livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Steps 1-5: picture and text layers, their
-// shaders and effects, bloom and camera shake, particles (particles.js), sounds (sounds.js) and scripts (scripts.js).
+// shaders and effects, bloom and camera shake, particles (particles.js), 3D models (models.js), sounds
+// (sounds.js) and scripts (scripts.js).
 // Written from the public shader docs and the scene files themselves; nothing here comes from Wallpaper
 // Engine's code. Its shaders are read from the scene and from the user's own install at run time.
 //
@@ -305,6 +306,10 @@ vec4 wl_pow(vec4 a, vec4 b) { return pow(a, b); }
 vec2 wl_pow(vec2 a, float b) { return pow(a, vec2(b)); }
 vec3 wl_pow(vec3 a, float b) { return pow(a, vec3(b)); }
 vec4 wl_pow(vec4 a, float b) { return pow(a, vec4(b)); }
+float wl_pow(float a, int wl_n) { return pow(a, float(wl_n)); }
+vec2 wl_pow(vec2 a, int wl_n) { return pow(a, vec2(wl_n)); }
+vec3 wl_pow(vec3 a, int wl_n) { return pow(a, vec3(wl_n)); }
+vec4 wl_pow(vec4 a, int wl_n) { return pow(a, vec4(wl_n)); }
 #define pow wl_pow
 `;
 const PRELUDE_NAMES = new Set([...PRELUDE.matchAll(/#define (\w+)/g)].map(m => m[1]));
@@ -380,9 +385,11 @@ function compileFixing(type, src) {
       const cut = /cannot convert from '[^']*?(\d)-component vector[^']*' to '[^']*?(?:(\d)-component vector|float)/.exec(msg);
       if (cut && (+cut[2] || 1) < +cut[1]) { lines[i] = truncate(lines[i], +cut[2] || 1); continue; }   // float x = someVec4;
       if (/cannot convert from '[^']*float' to '[^']*int'/.test(msg)) { lines[i] = toInt(lines[i]); continue; }   // int x = someFloat;
-      lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ? part :
-        part.replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0')
-            .replace(/(\bint\s+)?\b([A-Za-z_]\w*)\b(\s*(?:\+\+|--|\[|=(?!=)))?/g,      // whole-number variables
+      const decimals = t => t.replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0');
+      lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ?
+        part.replace(/\bint\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, (m, inner) => 'int(' + decimals(inner) + ')') :   // [int(x * 16)]
+        decimals(part)
+            .replace(/(\bint\s+)?(?<!\.)\b([A-Za-z_]\w*)\b(\s*(?:\+\+|--|\[|=(?!=)))?/g,   // whole-number variables, not .members
               (m, decl, id, after) => decl || after || !intNames.has(id) ? m : 'float(' + id + ')')).join('');
     }
     src = lines.join('\n');
@@ -562,6 +569,7 @@ gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
 const quad = new Float32Array(20);
 function setQuad(x0, y0, x1, y1, u0, v0, u1, v1) {     // corners and texture coordinates
   quad.set([x0, y0, 0, u0, v0, x1, y0, 0, u1, v0, x0, y1, 0, u0, v1, x1, y1, 0, u1, v1]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);                    // models and particles bind buffers of their own
   gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STREAM_DRAW);
 }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -593,7 +601,7 @@ function engineValue(name, ctx) {
     case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
     case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
     case 'g_ParallaxPosition': return [0.5, 0.5];
-    case 'g_EyePosition': return [0, 0, 1];
+    case 'g_EyePosition': return ctx.eye || [0, 0, 1];
     case 'g_ViewUp': case 'g_OrientationUp': return [0, 1, 0];
     case 'g_ViewRight': case 'g_OrientationRight': return [1, 0, 0];
     case 'g_OrientationForward': return [0, 0, -1];
@@ -712,7 +720,7 @@ async function load() {
   if (!scene) throw new Error('no scene.json');
   scene.general = scene.general || {};
   const g = scene.general;
-  if (!g.orthogonalprojection) missing('3D camera (perspective)');
+  if (!g.orthogonalprojection) await loadCameraPath(scene.camera);
   if (bool(g.cameraparallax, false)) missing('scene: cameraparallax');
   if (bool(g.hdr, false) && bool(g.bloom, false)) missing('scene: HDR bloom (standard bloom is drawn)');
   copyMat = makeCopyMaterial();
@@ -800,7 +808,7 @@ function createNode(o) {
 function world(n) {
   if (n.wf === frameNo) return n.w;
   const p = n.parent && !n.parent.dead ? world(n.parent) : { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], visible: true };
-  if (!n.tilted && (Math.abs(n.angles[0]) > 1e-4 || Math.abs(n.angles[1]) > 1e-4)) { n.tilted = true; missing('3D rotation of a layer'); }
+  if (!n.tilted && !n.o.model && (Math.abs(n.angles[0]) > 1e-4 || Math.abs(n.angles[1]) > 1e-4)) { n.tilted = true; missing('3D rotation of a layer'); }
   n.w = { m: mul3(p.m, trs(n.origin[0], n.origin[1], n.angles[2], n.scale[0], n.scale[1])), visible: p.visible && n.own };
   n.wf = frameNo;
   return n.w;
@@ -817,8 +825,13 @@ async function loadNode(n) {
   }
   if (o.text != null) { if (shown || mayShow(n)) await loadText(n); return; }
   if (o.sound) { n.sound = await loadSound(n); return; }
-  if (o.light) { missing('light'); return; }
-  if (o.model) { missing('3D model'); return; }
+  if (o.light) return;                     // lights are read while drawing (models.js sceneLights)
+  if (o.model) {
+    if (!shown && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
+    const model = await loadModel(n);
+    if (model) n.L = { node: n, model };
+    return;
+  }
   if (!o.image) return;                     // a group: only moves its children
   const keep = wanted.has(o.id);
   if (!shown && !keep && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
@@ -843,7 +856,9 @@ async function loadNode(n) {
   });
   if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); return; }
   const effects = await loadEffects(n);
-  if (passthrough && !effects.length) return;
+  // A passthrough layer without effects only copies what is under it; a full-screen one may have a
+  // shader of its own (Neon Sunset's sky), so it is drawn.
+  if (passthrough && !fullscreen && !effects.length) return;
   const tex0 = base.loaded[0];
   let size = vec(o.size, null);
   if (!size) size = model.width ? [model.width, model.height] : tex0 && tex0.sheet ? [tex0.sheet.w, tex0.sheet.h] : tex0 ? [tex0.w, tex0.h] : [1, 1];
@@ -943,6 +958,15 @@ function resize() {
   freeTarget(screen.rt); freeTarget(screen.copy);
   screen.w = cw; screen.h = ch;
   screen.rt = makeTarget(cw, ch); screen.copy = makeTarget(cw, ch);
+  if (scene && scene.objects.some(o => o.model)) {          // 3D models need a depth buffer
+    const db = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, db);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, cw, ch);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, db);
+    if (screen.depth) gl.deleteRenderbuffer(screen.depth);
+    screen.depth = db;
+  }
 }
 
 // Everything is drawn upside down into our own targets, so that row 0 is the top in all of them
@@ -1038,9 +1062,9 @@ function drawLayer(L, proj) {
   const mvp = mat4mul(proj, model);
   if (!effects.length && !L.keep) {                       // the plain case: straight onto the scene
     const uv = frameUV(L.base.loaded[0]);
-    setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
+    if (L.fullscreen) setQuad(-1, -1, 1, 1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
     const tex = texturesFor(L.base, L, null);
-    draw(L.base, screen.rt, { mvp, model, vp: proj, tex, color4, over: layerValues(n) });
+    draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: layerValues(n) });
     screen.copied = false;
     return;
   }
@@ -1164,10 +1188,16 @@ function render() {
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);
   gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
   gl.clearColor(cc[0], cc[1], cc[2], 1);
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.clearDepth(1);
+  gl.clear(gl.COLOR_BUFFER_BIT | (screen.depth ? gl.DEPTH_BUFFER_BIT : 0));
   screen.copied = false;
   const proj = sceneProjection();
-  for (const n of nodes) if (n.L && !n.dead) drawLayer(n.L, proj);
+  const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
+  for (const n of nodes) {
+    if (!n.L || n.dead) continue;
+    if (n.L.model) { if (world(n).visible) { drawModel(n.L, cam); screen.copied = false; } continue; }
+    drawLayer(n.L, proj);
+  }
   const out = drawBloom();
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);

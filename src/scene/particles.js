@@ -478,7 +478,7 @@ const OPS = {
 // ---- drawing -----------------------------------------------------------------------------------
 
 const ATTRIBS = ['a_Position', 'a_TexCoord', 'a_TexCoordVec4', 'a_Color', 'a_TexCoordVec4C1', 'a_TexCoordC2',
-  'a_PositionVec4', 'a_TexCoordVec4C2', 'a_TexCoordVec4C3', 'a_TexCoordC4'];
+  'a_PositionVec4', 'a_TexCoordVec4C2', 'a_TexCoordVec4C3', 'a_TexCoordC4', 'a_Normal', 'a_Tangent4'];   // the last two: models.js
 const SPRITE_FLOATS = 17, ROPE_FLOATS = 26;
 let pgl = null;                                         // the particle vertex arrays, made on first use
 function particleGL() {
@@ -613,7 +613,6 @@ function drawParticles(L, proj, pointerScene) {
         gl.bindVertexArray(rope ? P.rope : P.sprite);
         gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, 0);
         gl.bindVertexArray(null);
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);           // the player's own quad buffer, as it expects
       },
     });
   }

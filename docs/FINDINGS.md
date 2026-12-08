@@ -506,3 +506,64 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
 **Settings changed while a scene runs.**
 - Scenes keep their settings in `project.json` in the same form as web pages, so livewall's Customize panel and `wallpaperPropertyListener.applyUserProperties` apply to scenes too.
 - **Script settings:** a script's settings (`scriptproperties`) can be tied to scene settings with `{user, value}`, like any other value. Stellar's dock switches are tied this way.
+
+## Wallpaper Engine 3D models, cameras and lights (2026-12-09)
+
+Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Core, DNA Fragment, Fantastic Car, Neon Sunset, Retro, Techno) and checked by drawing them. No open-source project reads 3D model files. catsout's wallpaper-scene-renderer reads only the 2D "puppet" kind; linux-wallpaperengine (GPL; read, not copied) reads none.
+
+**The model file (`.mdl`), as these scenes have it.**
+- **Header:**
+  - `MDLV` and four digits, then a zero byte. Seen: 0004 (Audiophile), 0013, 0014 and 0023 (Techno).
+  - Three 32-bit numbers: which parts each vertex has (flags), the number of skins (material sets, usually 1) and the number of meshes. Audiophile's `grid.mdl` has two skins, and its scene object picks the second with `"skin": 1`.
+- **Each mesh:**
+  - one material path per skin, each ending in a zero byte;
+  - a 32-bit 0;
+  - the vertex data's size in bytes, then the vertices;
+  - the index data's size in bytes, then 16-bit indices, three to a triangle.
+- **A vertex** holds, in this order, the parts its flags name:
+  - 1: position (3 floats);
+  - 2: normal (3);
+  - 4: tangent (4, the last giving the side);
+  - 8: one texture position (2), or 0x20: two (4), the second for the light map.
+- **Sizes seen:** flags 0xB = 32 bytes, 0xF = 48, 0x9 = 20, 0x27 = 56.
+- **Meshes:** a file may hold several, each with its own material. Arsenal's `pistols.mdl` has six.
+- **Version 0023** adds three things to each mesh:
+  - after the 32-bit 0, its bounding box (six floats: lowest x, y, z, then highest);
+  - then its vertex parts again (the same flags as the header);
+  - after the indices, six bytes (zero in every file seen).
+  - Checked on all six meshes of Techno's three 0023 files: each file then ends exactly. Versions 0015–0022 were not seen.
+- **The end:** files end with one more zero byte (0014 and 0023). Puppets (2D models with bones) have more sections; they are not covered here.
+
+**Shader inputs.**
+- The vertex parts reach shaders as `a_Position`, `a_Normal`, `a_Tangent4` and `a_TexCoord`. Light-mapped shaders read both texture positions as `a_TexCoordVec4`.
+- **Per frame:**
+  - `g_ModelMatrix`, `g_ViewProjectionMatrix` and `g_EyePosition`;
+  - `g_LightsPosition[4]`, and `g_LightsColorRadius[4]` (colour × intensity, then radius);
+  - `g_LightAmbientColor` and `g_LightSkylightColor`, from the scene's `ambientcolor` and `skylightcolor`.
+- **Lighting:** `generic`'s lighting (`common_fragment.h`) fades a light to nothing at its radius. The shaders written for the scenes themselves mostly do their own thing.
+- **Lights:** objects with `"light": "point"`, a colour, an intensity, a radius and an origin. The docs allow four at most.
+- **Full-screen models:** some models are full-screen backgrounds whose vertex shader ignores the camera (DNA Fragment's and Retro's `bg`). They read `g_TexelSize` as one screen pixel.
+
+**Which side is the front, and depth.**
+- **Front:** clockwise triangles face the camera, as in Direct3D. Checked on Arsenal: the other way round shows only the insides.
+- **Material passes may set:**
+  - `cullmode`: `normal` or `nocull`;
+  - `depthtest` and `depthwrite`: `enabled` or `disabled`;
+  - `blending`.
+- **Depth and blending (inferred, not read from the program):** see-through surfaces (`translucent`, `additive`) must not write depth even when their material says `enabled`. Neon Sunset's sun is a see-through square, and its preview shows the mountains behind it.
+
+**The 3D camera.**
+- **Where it is set:**
+  - `scene.json` `camera` holds `eye`, `center` and `up`.
+  - A scene with no `orthogonalprojection` is 3D.
+  - None of the test scenes sets `fov`, `nearz` or `farz`. Both open-source projects use 50° as the default fov. catsout uses near 0.01 and far 10000; we use the same.
+- **The fov (50° assumed) is not settled:**
+  - Arsenal and Neon Sunset look close to their previews.
+  - DNA Fragment's helix sits about 21° off the camera's line of sight. Its preview shows it centred and smaller.
+  - The preview may come from a different view, so Wallpaper Engine itself is the reference to check against.
+- **Camera paths** (`camera.paths`, a file like `scripts/camera_00.json`):
+  - The file holds a list of shots. Each shot has a `duration` and keyframes (`eye`, `center`, `up` at a `timestamp`).
+  - Arsenal's last keyframe falls at the end of each shot.
+  - Demon Core's keyframes end at 40 in shots of 300–450.
+  - **Inferred:** the shots play in turn and then loop, and keyframes that end early are stretched over the shot.
+  - **Not known:** whether Wallpaper Engine eases between keyframes or blends from one shot into the next.

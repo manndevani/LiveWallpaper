@@ -245,7 +245,7 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 
 - From the safety review (details in [SAFETY.md](SAFETY.md)): share wallpapers through an issue form instead of a pull request; accept `.glsl` on Windows; show names without `.hlsl`; measure Linux memory on a real graphics card.
 
-- Wallpaper Engine scenes: a player in the web page helper, step by step, with a point to stop. See [SCENES.md](SCENES.md). Steps 1 (pictures), 2 (effects), 3 (particles), 4 (scripts and text layers, 2026-12-09) and part of 5 (sound layers, live settings, standard bloom, camera shake, 2026-12-09) have a first version as a test page (`src/scene/`, 2026-12-08), not yet in livewall.exe; checked by eye against previews only.
+- Wallpaper Engine scenes: a player in the web page helper, step by step, with a point to stop. See [SCENES.md](SCENES.md). Steps 1 (pictures), 2 (effects), 3 (particles), 4 (scripts and text layers, 2026-12-09) and part of 5 (sound layers, live settings, standard bloom, camera shake, 3D models with cameras and point lights, 2026-12-09) have a first version as a test page (`src/scene/`, 2026-12-08), not yet in livewall.exe; checked by eye against previews only.
 - Other platforms: Android and macOS next. They will reuse `shaders/glsl/`.
 - Lock screen on the other platforms, always through the system's own lock (never a home-made password screen):
   - Linux: done through swaylock-plugin or the desktop's own locker (see the Linux section above);

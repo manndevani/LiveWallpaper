@@ -36,7 +36,7 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 2. **Effects.** First version done (2026-12-08), see "Step 2 results". The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** First version done (2026-12-08), see "Step 3 results". Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
 4. **Scripts.** First version done (2026-12-09), see "Step 4 results". SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
-5. **The rest.** First version done in part (2026-12-09), see "Step 5 results": sound layers, settings changed while running, standard bloom and camera shake. Still open: HDR bloom, parallax, audio-reactive scripts and 3D models. The plan as written: sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
+5. **The rest.** First version done in part (2026-12-09), see "Step 5 results": sound layers, settings changed while running, standard bloom and camera shake. 3D models followed (2026-12-09), see "3D model results". Still open: HDR bloom, parallax and audio-reactive scripts. The plan as written: sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
 6. **In livewall.** Import takes scenes (a scene is no longer refused when the player can show it, and refused with a clear reason when it can't), pause and brightness work as for web pages, `-snapshot` and `-check` take scenes, the README says what works.
 
 Not planned: the app dock's buttons that start programs (livewall never starts programs from a wallpaper), and scenes made for Wallpaper Engine's mobile app only.
@@ -219,7 +219,7 @@ Not done yet (logged in `sceneReport.missing`):
 - **Playback control:** layer animations, video textures, and particle control from scripts.
 - **Other gaps:**
   - The mouse hit test uses the layer's rectangle, not its transparent parts.
-  - Scenes whose file is not named `scene.json` (audiophile, techno, fantasticcar) are not found yet.
+  - Scenes whose file is not named `scene.json` (audiophile, techno, fantasticcar): found since; they drew nothing because they are made of 3D models (see "3D model results").
 
 Open question: whether Wallpaper Engine sends clicks only to the layer under the mouse (as the docs read) or more widely. In Dino Run, only a click on the dinosaur makes it jump.
 
@@ -259,9 +259,53 @@ Not done yet:
 - **Camera parallax:** no test scene uses it, so there is nothing to check against.
 - **Shake in 3D scenes.**
 - **Audio-reactive scripts:** no test scene uses them; audio buffers stay silent.
-- **3D models:** the largest piece left, used by arsenal, neon_sunset and dna_fragment.
+- **3D models:** done next, see "3D model results".
 
 To check against Wallpaper Engine: Shimmering's standard bloom looks much stronger than its soft preview. Its author probably tuned it with HDR on. The fair comparison is Wallpaper Engine set below Ultra.
+
+## 3D model results (2026-12-09)
+
+What was added (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights" has the facts):
+- **Model files** (`src/scene/models.js`, about 220 lines):
+  - The `.mdl` layout was read from the test scenes' own files.
+  - Each mesh gets its own vertex buffer and material. A file may hold several meshes.
+- **The 3D camera:**
+  - It takes `eye`, `center` and `up` from the scene file, with 50° fov, near 0.01 and far 10000 when the scene sets none.
+  - Camera paths play shot after shot.
+- **Drawing models:**
+  - A depth buffer, used only when a scene has models.
+  - Back faces culled as the material says (clockwise is the front, as in Direct3D).
+  - Depth test and write as the material says; see-through surfaces don't write depth.
+  - Full 3D rotation and scale, parents first.
+- **Lights:** up to four point lights, plus the scene's ambient and sky light colours.
+- **Values tied to settings** reach model materials (Neon Sunset's mountain height).
+- **Models in flat scenes** (Retro) draw with the flat camera, in order, without depth.
+- **Fixes found on the way:**
+  - A full-screen layer whose material has its own shader is drawn even when it only copies what is under it (Neon Sunset's sky).
+  - `pow` with a whole-number power compiles (Direct3D allows it).
+  - Whole numbers inside an `int(...)` in an array index become decimals when the compiler rejects the line (Audiophile's `[int(x * 16)]`).
+  - The shader fixer no longer touches a name after a `.` (Beach's `swayMask.b`).
+  - The flat quad always writes into its own buffer. Before, the bloom pass wrote over the last model loaded.
+
+How it was checked, in the browser pane, against each scene's preview:
+- **Arsenal:**
+  - The pistols, knife and bullet on the wooden floor have their light map, normal map and both lights.
+  - The orientation matches the preview.
+  - The other winding was also tried: it shows only the insides.
+- **Neon Sunset:** the sun with its bars, the sky behind it, and the moving neon grid with its mountains.
+- **DNA Fragment:** the turning helix, the glowing curves and the background.
+- **Demon Core:** the spiked core inside its fiery sphere, with the camera moving along its path.
+- **Fantastic Car:** the red car with its stripes, glass, seats and wheels, on a grey floor.
+- **Techno** (version 0023 model files): the glowing hexagon floor, the light rays and the orbits.
+- **Audiophile** (older model files, one with two skins): the floor and clouds. Its bars rise with music, which the player doesn't hear yet, so they stay flat.
+
+Not done yet:
+- **Light kinds other than point:** none in the test set. Any other kind is reported as missing.
+- **Shake and parallax in 3D scenes.**
+- **Skinned and animated models (puppets):** none in the test set.
+- **Mirror reflections** (`"reflected": true`, Audiophile's bars on the floor): reported as missing.
+- **Field of view:** DNA Fragment shows its helix off to one side and larger than in its preview. Either the preview was taken from another view, or the default field of view differs. Compare with Wallpaper Engine on this PC.
+- **`generic4` and the other 3D shaders that don't compile yet** (step 2 results): no test scene uses them.
 
 ## Accuracy: how close to Wallpaper Engine
 
@@ -292,4 +336,4 @@ After step 2, count how many scenes in the test set pass (see Accuracy). If it i
 - Can the web helper read one big `scene.pkg` in parts (the scene we looked at has a 111 MB song inside), or should import unpack it to `%APPDATA%\livewall\imported` first?
 - Which DXT and LZ4 cases need decoding in JavaScript, and which the browser takes as they are?
 - Where Steam keeps Wallpaper Engine when it isn't in the main Steam library (`libraryfolders.vdf`), and how a user points livewall at an install that Steam doesn't know about (the test PC has one).
-- How `.mdl` 3D models are laid out. Only the files can tell us; no public document describes them.
+- The 3D camera's field of view when a scene sets none (50° assumed), and how camera paths ease between keyframes. Wallpaper Engine itself is the reference.
