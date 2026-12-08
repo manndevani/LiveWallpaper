@@ -383,3 +383,13 @@ One real scene package (a 4K space scene with a clock and an app dock), read wit
 - Shaders come as source: GLSL with Wallpaper Engine's own `#include`s, macros and JSON notes on each uniform. The `shaders/blobsSM40/*.dxs` beside the package are Direct3D bytecode, useless outside Direct3D.
 - Some files the scene refers to are **not in the package**: they come with Wallpaper Engine itself. They are the basic picture and particle shaders (`genericimage2/4`, `genericparticle`), the shared shader headers (`common*.h`), particle textures (`particle/halo*`, `particle/drop`), `util/white` and two layer models. The effects themselves, built-in ones like tint, opacity, shake and water flow included, **are in the package** with their shader source (corrected 2026-12-08: an earlier count here said 8 built-in effects were missing; reading the whole package showed their `effect.json`, material and `.frag`/`.vert` inside). Effects made by Workshop authors (`effects/workshop/<id>/`) are in the package too. See SCENES.md, "Test set", for the same count over 17 scenes.
 - The app dock starts programs and uses textures the user picks: something livewall doesn't do.
+
+## Wallpaper Engine textures, byte by byte (2026-12-08)
+
+No public document describes `.tex`, so this is read from the 440 textures in a Wallpaper Engine 2.8.42 install, cross-checked against the `.tex-json` files beside some of them. livewall's reader (`src/scene/player.js`) reads all 440 with the right byte counts.
+
+- Little-endian. `TEXV0005\0`, `TEXI0001\0`, then int32s: format, flags, texture width, texture height, picture width, picture height, one unknown. The picture can sit in the top-left of a bigger texture (3840×2160 in 4096×4096).
+- Formats seen: 0 RGBA8 (also used for files marked `rgb888`), 4 DXT5, 8 RG88, 9 R8. None of DXT1 or DXT3 in this install.
+- Flags: 0x40 marks colour lookup tables (`materials/lut`). They carry one more int32 after the texture height and one more per mipmap.
+- Then `TEXB000n\0` and the number of pictures (more than one: an animated texture). From version 3, an int32 that is -1 for raw pixels or a FreeImage file type (13 PNG, 2 JPEG) when each mipmap is a whole picture file. From version 4, an int32 that marks a video (none in this install).
+- Per picture: the number of mipmaps; per mipmap: width, height, then (from version 2) "packed" and the unpacked size, then the byte count and the bytes. Packed means an LZ4 block.

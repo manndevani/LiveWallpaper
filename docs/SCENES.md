@@ -32,7 +32,7 @@ The player itself (JavaScript) is kept in livewall.exe as a resource and handed 
 Each step ends with screenshots of real scenes beside Wallpaper Engine's own `preview.gif`, and memory and CPU measured the same way as for web pages. A scene's picture is taken with WebView2's `CapturePreview` (PrintWindow can't see WebView2).
 
 0. **A test set.** Done in part (2026-12-08), see "Test set" below: 17 real scenes instead of 30, because the test PC has no Steam Workshop folder. More real scenes are needed before step 2's stop check means much.
-1. **Pictures in place.** Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
+1. **Pictures in place.** First version done (2026-12-08), see "Step 1 results". Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
 2. **Effects.** The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
 4. **Scripts.** SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
@@ -85,6 +85,37 @@ What this changes in the plan:
 - The step order holds for 2D scenes: pictures, then effects, then particles, then scripts.
 - Reading the `assets` folder is needed from step 1, not step 2: the plain picture shader itself (`genericimage2`) comes from there.
 - 3D (step 5) needs `.mdl` read from the files alone. Until a bigger Workshop sample shows how many scenes use it, it stays last.
+
+## Step 1 results (2026-12-08)
+
+The player is `src/scene/player.html` and `player.js` (about 330 lines). It is not yet built into livewall.exe or the web helper. It runs as a plain page: `player.html?scene=<folder>/&assets=<assets folder>/`, and `window.sceneReport` lists what it drew and every feature it skipped. Tested in the WebView2-based browser pane, served from 127.0.0.1 by a test-only script.
+
+What it does:
+- reads `scene.pkg` and loose scene folders, and falls back to the `assets` folder for files the scene doesn't carry;
+- reads every `.tex` file in the install (all 440: RGBA, DXT5, RG88, R8, LZ4-packed, PNG/JPEG inside, colour lookup tables) and uploads all 229 in `assets\materials` with no WebGL errors, DXT through the browser's S3TC support;
+- places picture and solid-colour layers with position, size, rotation, scale, colour, opacity, parents and alignment, on the scene's 2D camera, filling the screen;
+- follows `visible` and other values bound to the scene's own settings (`{"user": ...}`), including "show when setting X is Y";
+- draws layers in order with the material's blending (translucent, additive, none).
+
+Layers whose material uses a shader other than a plain picture (`flowimage`, `swayimage`, `flag`, `retro` and the like) are skipped and logged, not drawn wrongly: they need step 2.
+
+| Scene | Layers drawn | Looks right for step 1? | Waiting on |
+|---|---|---|---|
+| Stellar Silence | 11 of 64 | yes: background, planet, astronaut and dock in place | blend modes, effects, particles, text, scripts, bloom |
+| razer_bedroom | 17 of 18 | yes: matches the preview's layout | tint and scroll effects, blend modes 11 and 12, bloom |
+| dino_run | 6 of 36 | yes: the default background set in place (the others are shown by its scripts) | scroll effect, scripts, text, sound |
+| razer_vortex | 3 of 3 | placed right, colour wrong (purple, not green) | tint effect |
+| beach | 1 of 3 | the still layer only | its own sway and flow shaders |
+| deep_space | 1 of 2 | the still layer only | its own flow shader |
+| eagleflag | 0 of 1 | nothing to draw yet | its own flag shader |
+| retro | 0 of 3 | nothing to draw yet | own shader, 3D model |
+| shimmering_particles | 0 of 5 | nothing to draw yet | particles |
+| 8 scenes with a 3D camera | 0 | not attempted | 3D models and lights (step 5) |
+
+Learned on the way:
+- **`preview.gif` doesn't always show the default.** Stellar Silence's preview shows its black hole; its default "Type" setting is Earth, which is what livewall draws. More reason to compare with Wallpaper Engine itself.
+- **Older scenes give the layer size in the model file** (`"width"`, `"height"`), not on the layer.
+- Not yet compared with Wallpaper Engine running on this PC, only by eye with the previews. No memory figures yet: they mean something only inside the web helper (step 6).
 
 ## Accuracy: how close to Wallpaper Engine
 
