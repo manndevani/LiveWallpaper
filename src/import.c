@@ -1,6 +1,6 @@
 /* import.c - see import.h.
  *
- * Wallpaper Engine: <folder>\project.json, e.g.
+ * Wallpaper Engine: <folder or .zip>\project.json, e.g.
  *     { "type": "video", "file": "clip.mp4", "title": "...", "general": {...} }
  *   Types are "video", "scene", "web" and "application" (any case). Video
  *   and web are taken (web pages are shown by the web helper, web.h); a
@@ -9,9 +9,10 @@
  *     { "Title": "...", "Type": 7, "FileName": "clip.mp4", "IsAbsolutePath": false }
  *   Type is Lively's WallpaperType: 0 app, 1 web, 2 webaudio, 3 url,
  *   4 bizhawk, 5 unity, 6 godot, 7 video, 8 gif, 9 unityaudio,
- *   10 videostream, 11 picture. A .zip is read with Windows' own tar.exe,
- *   which takes out LivelyInfo.json and then the one file it names (all
- *   of it for a web page, which needs the files beside it). */
+ *   10 videostream, 11 picture.
+ * Either can come as a .zip (as Lively exports, or as sites hand out
+ * Wallpaper Engine wallpapers), with the package at the top or in one
+ * folder; see from_zip. */
 #include "common.h"
 #include "config.h"
 #include "import.h"
@@ -408,13 +409,75 @@ static BOOL run_tar(const WCHAR *args)
     return code == 0;
 }
 
-static ImportResult from_lively_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
+/* A name from a description, as a member of the zip: under prefix
+   ("Folder/" or ""), with '/' as zips write it. */
+static void zip_member(WCHAR *out, const WCHAR *prefix, const WCHAR *file)
 {
-    static WCHAR dir[MAX_PATH], file[MAX_PATH], member[MAX_PATH], args[3 * MAX_PATH], path[MAX_PATH];
+    int i, n;
+    str_copy(out, prefix, MAX_PATH);
+    n = str_len(out);
+    for (i = 0; file[i] && n < MAX_PATH - 1; i++)
+        out[n++] = file[i] == '\\' ? '/' : file[i];
+    out[n] = 0;
+}
+
+/* Where the package's description landed: right in dir, or in one folder
+   of it (a zip made from the package's folder). pkg gets that folder and
+   prefix its name inside the zip ("Folder/" or ""). lively: which kind. */
+static BOOL zip_package(const WCHAR *dir, WCHAR *pkg, WCHAR *prefix, BOOL *lively)
+{
+    static WCHAR probe[MAX_PATH], sub[MAX_PATH];
+    static const WCHAR *const desc[] = {L"LivelyInfo.json", L"project.json"}; /* Lively first, as before */
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int d;
+    for (d = 0; d < 2; d++) {
+        join(probe, dir, desc[d]);
+        if (exists(probe)) {
+            str_copy(pkg, dir, MAX_PATH);
+            prefix[0] = 0;
+            *lively = d == 0;
+            return TRUE;
+        }
+    }
+    join(probe, dir, L"*");
+    h = FindFirstFileW(probe, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
+            continue;
+        join(sub, dir, fd.cFileName);
+        for (d = 0; d < 2; d++) {
+            join(probe, sub, desc[d]);
+            if (exists(probe)) {
+                FindClose(h);
+                str_copy(pkg, sub, MAX_PATH);
+                str_copy(prefix, fd.cFileName, MAX_PATH - 1);
+                str_cat(prefix, L"/", MAX_PATH);
+                *lively = d == 0;
+                return TRUE;
+            }
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return FALSE;
+}
+
+/* A Lively or Wallpaper Engine package in a .zip. Windows' own tar.exe
+   takes out only the description first, so a package livewall can't show
+   (a Wallpaper Engine scene can be hundreds of MB) is never unpacked; then
+   the one file it names, or all of it for a web page, which needs the
+   files beside it. */
+static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
+{
+    static WCHAR dir[MAX_PATH], pkg[MAX_PATH], prefix[MAX_PATH], file[MAX_PATH], member[MAX_PATH],
+        args[3 * MAX_PATH], path[MAX_PATH], type[32];
     const WCHAR *name = path_file(zip);
-    UINT type, i;
-    BOOL absolute;
-    int n;
+    UINT ltype = 0;
+    BOOL absolute, lively, web;
+    char *text;
+    int n, len;
 
     /* %APPDATA%\livewall\imported\<zip name without .zip> */
     app_dir(dir);
@@ -426,29 +489,57 @@ static ImportResult from_lively_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, in
     dir[n + (path_ext(name) - name)] = 0;
     CreateDirectoryW(dir, NULL);
 
-    wsprintfW(args, L"-xf \"%s\" -C \"%s\" LivelyInfo.json", zip, dir);
-    if (!run_tar(args) || !lively_info(dir, &type, file, &absolute)) {
+    /* The descriptions only, at the top or in a folder (tar's * matches
+       a folder name too). A name that isn't in the zip is not an error. */
+    wsprintfW(args, L"-xf \"%s\" -C \"%s\" LivelyInfo.json project.json \"*/LivelyInfo.json\" \"*/project.json\"", zip,
+              dir);
+    run_tar(args);
+    if (!zip_package(dir, pkg, prefix, &lively)) {
         RemoveDirectoryW(dir); /* only if empty */
-        return IMPORT_NONE;    /* not a Lively package: an ordinary .zip */
+        return IMPORT_NONE;    /* not a package: an ordinary .zip */
     }
-    if (!lively_usable(type))
-        return lively_check(type, L"", FALSE, out, why, max);
-    if (absolute || !safe_relative(file)) {
-        say(why, max, L"the file its LivelyInfo.json names isn't inside the package");
-        return IMPORT_BROKEN;
+
+    if (lively) {
+        if (!lively_info(pkg, &ltype, file, &absolute)) {
+            say(why, max, L"its LivelyInfo.json can't be read");
+            return IMPORT_BROKEN;
+        }
+        if (!lively_usable(ltype))
+            return lively_check(ltype, L"", FALSE, out, why, max);
+        if (absolute || !safe_relative(file)) {
+            say(why, max, L"the file its LivelyInfo.json names isn't inside the package");
+            return IMPORT_BROKEN;
+        }
+        web = ltype == 1 || ltype == 2;
+    } else {
+        type[0] = file[0] = 0;
+        join(path, pkg, L"project.json");
+        if (read_small(path, &text, &len)) {
+            j_get(text, len, "type", type, 32);
+            j_get(text, len, "file", file, MAX_PATH);
+            mem_free(text);
+        }
+        if (!ieq_ascii(type, "video") && !ieq_ascii(type, "web"))
+            return from_wallpaper_engine(pkg, out, why, max); /* says why it can't be shown */
+        if (!safe_relative(file)) {
+            say(why, max, L"the file its project.json names isn't inside the package");
+            return IMPORT_BROKEN;
+        }
+        web = ieq_ascii(type, "web");
     }
-    for (i = 0; file[i] && i < MAX_PATH - 1; i++) /* names inside a zip use '/' */
-        member[i] = file[i] == '\\' ? '/' : file[i];
-    member[i] = 0;
-    join(path, dir, file);
+
+    join(path, pkg, file);
     if (!exists(path)) {
-        if (type == 1 || type == 2) /* a page needs the files beside it: take out everything */
+        zip_member(member, prefix, file);
+        if (web) /* a page needs the files beside it: take out everything */
             wsprintfW(args, L"-xf \"%s\" -C \"%s\"", zip, dir);
         else
             wsprintfW(args, L"-xf \"%s\" -C \"%s\" \"%s\"", zip, dir, member);
         run_tar(args);
     }
-    return lively_check(type, path, TRUE, out, why, max);
+    if (lively)
+        return lively_check(ltype, path, TRUE, out, why, max);
+    return from_wallpaper_engine(pkg, out, why, max);
 }
 
 /* ---- public ------------------------------------------------------------- */
@@ -465,7 +556,7 @@ ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whyma
         str_copy(dir, path, MAX_PATH);
         dir[name - path] = 0;
     } else if (str_ieq(path_ext(path), L".zip")) {
-        return from_lively_zip(path, out, why, whymax);
+        return from_zip(path, out, why, whymax);
     } else {
         return IMPORT_NONE;
     }

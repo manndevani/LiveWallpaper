@@ -1,5 +1,5 @@
-/* import.h - wallpapers made for other apps: Wallpaper Engine (a folder with
- * project.json) and Lively Wallpaper (a folder or .zip with LivelyInfo.json).
+/* import.h - wallpapers made for other apps: Wallpaper Engine (project.json)
+ * and Lively Wallpaper (LivelyInfo.json), as a folder or a .zip of one.
  * Only the kinds livewall can show are taken: their video, GIF, picture or
  * web page file is added to the library as an ordinary file. Used by the
  * settings window only; the engine never sees these packages. */
@@ -17,8 +17,8 @@ typedef enum {
     IMPORT_BROKEN,      /* a package, but its description or file is missing; why says so */
 } ImportResult;
 
-/* path: a package folder, its project.json / LivelyInfo.json, or a Lively
-   .zip (which is unpacked to %APPDATA%\livewall\imported). out: MAX_PATH. */
+/* path: a package folder, its project.json / LivelyInfo.json, or a .zip of
+   either (unpacked to %APPDATA%\livewall\imported). out: MAX_PATH. */
 ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whymax);
 
 /* The title of the package a library file came from ("title" in
