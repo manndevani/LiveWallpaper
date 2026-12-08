@@ -36,7 +36,7 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 2. **Effects.** First version done (2026-12-08), see "Step 2 results". The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** First version done (2026-12-08), see "Step 3 results". Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
 4. **Scripts.** First version done (2026-12-09), see "Step 4 results". SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
-5. **The rest.** Sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
+5. **The rest.** First version done in part (2026-12-09), see "Step 5 results": sound layers, settings changed while running, standard bloom and camera shake. Still open: HDR bloom, parallax, audio-reactive scripts and 3D models. The plan as written: sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
 6. **In livewall.** Import takes scenes (a scene is no longer refused when the player can show it, and refused with a clear reason when it can't), pause and brightness work as for web pages, `-snapshot` and `-check` take scenes, the README says what works.
 
 Not planned: the app dock's buttons that start programs (livewall never starts programs from a wallpaper), and scenes made for Wallpaper Engine's mobile app only.
@@ -222,6 +222,46 @@ Not done yet (logged in `sceneReport.missing`):
   - Scenes whose file is not named `scene.json` (audiophile, techno, fantasticcar) are not found yet.
 
 Open question: whether Wallpaper Engine sends clicks only to the layer under the mouse (as the docs read) or more widely. In Dino Run, only a click on the dinosaur makes it jump.
+
+## Step 5 results (2026-12-09)
+
+What was added (FINDINGS.md "Wallpaper Engine bloom, camera shake and sound layers" has the facts behind each):
+- **Sound layers** (`src/scene/sounds.js`, about 100 lines):
+  - **Modes:** loop, random (with a random wait of mintime..maxtime between sounds) and single.
+  - **Other fields:** the volume, which may be tied to a setting, and "start silent".
+  - **Scripts:** `play`, `pause`, `stop` and `isPlaying` from scripts.
+  - **Browser rule:** browsers allow sound only after the first click or key press, so a sound that was refused starts then.
+  - **Silent pages:** `?sound=0` keeps a page silent, and `?still` is always silent.
+- **Settings changed while a scene runs:**
+  - The player answers `window.wallpaperPropertyListener.applyUserProperties`, which livewall already uses for web pages.
+  - Every value tied to a setting is worked out again: material values, layer values, effect switches, script settings, sound volume and bloom values.
+  - Scripts' `applyUserProperties` gets only the settings that changed.
+  - Layers and effects hidden by a setting are loaded, so they can be shown.
+  - The *Customize* panel itself needs livewall to accept scenes, which is step 6.
+- **Standard bloom:**
+  - Wallpaper Engine's own four bloom materials, in their order, read from the user's `assets`, with the scene's values each frame. A script can drive them; Shimmering's glow script does.
+  - HDR scenes get standard bloom, as Wallpaper Engine shows below its Ultra setting.
+- **Camera shake** for flat scenes, with the formula read from the program.
+- **The mouse position** is now updated on press and release too. A click without a move used to land where the mouse last moved.
+
+How it was checked, in the browser pane:
+- **Dino Run:** a real click plays the jump sound once.
+- **Stellar:**
+  - Turning three dock switches off in its settings hides three dock icons.
+  - The camera circles by up to about 78 of the scene's 2160 units.
+  - No errors from its 60 scripts.
+- **Razer Vortex**, with bloom turned on by hand: the bright logo brightens (blue 186 → 255) and dark parts stay the same.
+- **Shimmering Particles:** its glow setting moves bloom strength from 1 to 2 through its script.
+- **All 14 scene test folders:** load with no script or shader errors.
+
+Not done yet:
+- **HDR bloom:** Ultra only; the blend values are decoded but not the rest.
+- **Camera parallax:** no test scene uses it, so there is nothing to check against.
+- **Shake in 3D scenes.**
+- **Audio-reactive scripts:** no test scene uses them; audio buffers stay silent.
+- **3D models:** the largest piece left, used by arsenal, neon_sunset and dna_fragment.
+
+To check against Wallpaper Engine: Shimmering's standard bloom looks much stronger than its soft preview. Its author probably tuned it with HDR on. The fair comparison is Wallpaper Engine set below Ultra.
 
 ## Accuracy: how close to Wallpaper Engine
 

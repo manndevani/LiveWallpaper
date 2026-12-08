@@ -461,3 +461,48 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
   - when periodic emission is used;
   - a sprite trail's `minlength`;
   - the formulas themselves, such as what turbulence's `timescale` and `scale` multiply.
+
+## Wallpaper Engine bloom, camera shake and sound layers (2026-12-09)
+
+**Bloom: the standard chain.**
+- **Order:** set by the four materials in `assets/materials/util`, each naming the target it reads. Checked against how linux-wallpaperengine (GPL; read, not copied) chains them.
+  1. `downsample_quarter_bloom` turns the full frame into a quarter-size target. It averages four samples and keeps only what is brighter than `bloomthreshold`, times `bloomstrength` and `bloomtint`.
+  2. `downsample_eighth_blur_v` writes an eighth-size target, blurring across.
+  3. `blur_h_bloom` blurs down into another eighth-size target.
+  4. `combine` adds that onto the frame.
+- **Sample spacing:** every pass is given one full-frame pixel as `g_TexelSize`. The blur shaders multiply it by 8, which is one pixel of the eighth-size target.
+- **The tint is used as stored.** Wallpaper Engine starts it at 1 1 1. A scene file's value replaces that, and the bloom pass receives it unchanged. Read from `wallpaper64.exe`: the settings table loads `bloomtint`, and the code that fills the bloom material passes the three numbers as they are. So Stellar's stored "0 0 0" really turns its standard bloom off.
+
+**Bloom: HDR scenes.**
+- The docs say HDR bloom is drawn only at the Ultra post-processing setting; below that, the standard chain runs.
+- The HDR passes (`hdr_downsample*`, `combine_hdr_upsample`) get a "blend" value worked out from the HDR threshold *t* and feather *f*: (*t*, *t* − *t·f*, 2·*t·f*, a constant ÷ (*t·f* + a small constant)). This is a soft knee. The strength is divided by a value worked out from the iteration count.
+- Not decoded further; HDR bloom is not done.
+
+**Camera shake (flat scenes).**
+- **Formula,** read from `wallpaper64.exe`:
+  - *t* = `camerashakespeed`² × scene seconds.
+  - The direction is (cos *t*, sin 1.333*t*).
+  - If `camerashakeroughness`³ is above 0.001 and not 1, the direction's length is raised to that power.
+  - The result is multiplied by `camerashakeamplitude` × 0.1 × the scene's height (`orthogonalprojection.height`).
+- **What moves:** the camera, and so the whole scene, by that many scene units.
+- **3D scenes:** they use a third part, sin *t*, and no height factor. Not done.
+- **Unsure:** which of the program's two maths calls is sine and which is cosine is inferred from their order in the program. Swapping them would only change where the circle starts.
+- **Open-source projects:** none draws shake. linux-wallpaperengine only reads the values.
+
+**Camera parallax.**
+- No test scene turns it on, so it is not done.
+- What is known:
+  - **Docs:** a layer depth of 0 turns parallax off; only layers without a parent have a depth; a negative influence reverses the direction.
+  - **Open-source projects:** two of them disagree on the formula.
+
+**Sound layers.**
+- **Fields:** `sound` (a list of files), `playbackmode`, `mintime`/`maxtime`, `startsilent` and `volume` (may be tied to a setting).
+- **What is known about them:**
+  - **Random mode** (from a Steam forum, not official): after each sound, wait a random time between `mintime` and `maxtime`.
+  - **startsilent** (docs): without it, a sound plays when the wallpaper loads.
+  - **Single mode** plays once and can be restarted by a script. This matches Dino Run's jump and coin sounds.
+- **Not used:** no open-source project uses `mintime`/`maxtime` or `startsilent`.
+
+**Settings changed while a scene runs.**
+- Scenes keep their settings in `project.json` in the same form as web pages, so livewall's Customize panel and `wallpaperPropertyListener.applyUserProperties` apply to scenes too.
+- **Script settings:** a script's settings (`scriptproperties`) can be tied to scene settings with `{user, value}`, like any other value. Stellar's dock switches are tied this way.

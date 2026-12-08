@@ -304,9 +304,11 @@ function layerApi(n) {
       return e ? effectApi(e) : null;
     },
     getAnimation: () => null, getTextureAnimation: () => null, getVideoTexture: () => null,
-    // Sounds are step 5, and particle playback control isn't done yet: these keep the scripts running.
-    play() { if (n.o.sound) noteOnce('script: sound'); n.playing = true; },
-    pause() { n.playing = false; }, stop() { n.playing = false; }, isPlaying: () => !!n.playing,
+    // Sound layers (sounds.js). Particle playback control isn't done yet: emitParticles does nothing.
+    play() { if (n.sound) soundPlay(n.sound); },
+    pause() { if (n.sound) soundPause(n.sound); },
+    stop() { if (n.sound) soundStop(n.sound); },
+    isPlaying: () => !!(n.sound && n.sound.playing),
     emitParticles() {},
   });
   n.api = api;
@@ -547,3 +549,13 @@ addEventListener('pointermove', () => {
   sendCursor(over, 'cursorMove');
   if (scripts.press && scripts.press !== over) sendCursor(scripts.press, 'cursorMove');
 });
+
+// The user changed some of the scene's settings: scripts get only those.
+function settingsChanged(changed) {
+  if (!scripts.started) return;
+  const some = userProperties(changed);
+  for (const b of scripts.bindings) {
+    if (b.mod) applySaved(b.mod.scriptProperties, b.saved);    // script settings tied to scene settings
+    call(b, 'applyUserProperties', some);
+  }
+}

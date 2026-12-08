@@ -1,5 +1,5 @@
-// livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Steps 1-4: picture and text layers, their
-// shaders and effects, particles (particles.js) and scripts (scripts.js).
+// livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Steps 1-5: picture and text layers, their
+// shaders and effects, bloom and camera shake, particles (particles.js), sounds (sounds.js) and scripts (scripts.js).
 // Written from the public shader docs and the scene files themselves; nothing here comes from Wallpaper
 // Engine's code. Its shaders are read from the scene and from the user's own install at run time.
 //
@@ -168,6 +168,11 @@ function vec(x, def) {
   while (def && a.length < def.length) a.push(def[a.length]);
   return a;
 }
+// A value the user (through the scene's settings) or a script can change while the scene runs.
+function changeable(x) { return !!x && typeof x === 'object' && (x.user != null || x.script != null); }
+// A hidden layer is loaded anyway if it, or a parent, could be shown later.
+function mayShow(n) { for (let p = n; p; p = p.parent) if (changeable(p.o.visible)) return true; return loadHidden; }
+
 function bool(x, def) { x = val(x); return x == null ? def : !!x; }
 function num(x, def) { x = val(x); return x == null ? def : +x; }
 
@@ -531,15 +536,19 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   Object.assign(all, typeof engineCombos === 'function' ? engineCombos(loaded) : engineCombos);
   const prog = program(sh, all);
   if (!prog) return null;
-  const fixed = new Map(), keys = new Map();          // keys: the material's name for a value -> uniform
+  const fixed = new Map(), keys = new Map(), linked = [];   // keys: the material's name for a value -> uniform
   for (const u of prog.uniforms) {
     const a = sh.uniforms[u.name] || {};
     if (a.material) keys.set(a.material, u.name);
     let v = a.material != null && constants[a.material] != null ? constants[a.material] : constants[u.name];
     if (v == null) v = a.default;
+    if (changeable(v)) linked.push([u.name, v]);
+    v = val(v);
     if (v != null && typeof v !== 'string' || (typeof v === 'string' && /^[-\d. e]+$/.test(v))) fixed.set(u.name, vec(v, null));
   }
-  return { name: shaderName, prog, fixed, keys, units, loaded, blending, combos: all };
+  const mat = { name: shaderName, prog, fixed, keys, units, loaded, blending, combos: all, linked };
+  if (linked.length) linkedMaterials.push(mat);
+  return mat;
 }
 
 // ---- drawing ------------------------------------------------------------------
@@ -568,7 +577,9 @@ function mat4mul(a, b) {
 const affine4 = m => new Float32Array([m[0], m[1], 0, 0, m[3], m[4], 0, 0, 0, 0, 1, 0, m[6], m[7], 0, 1]);
 
 let time = 0, pointer = [0.5, 0.5];
-addEventListener('pointermove', e => { pointer = [e.clientX / innerWidth, e.clientY / innerHeight]; });
+// Captured, so the position is current before scripts handle the same press, release or move.
+for (const type of ['pointermove', 'pointerdown', 'pointerup'])
+  addEventListener(type, e => { pointer = [e.clientX / innerWidth, e.clientY / innerHeight]; }, true);
 
 // Values Wallpaper Engine gives every shader, as far as the shaders' names say.
 function engineValue(name, ctx) {
@@ -664,7 +675,7 @@ function trs(x, y, rot, sx, sy) {
 // Older scenes tie a shader value to a scene setting by name: "usershadervalues": {"<setting>": "<value>"}.
 function userShaderValues(pass) {
   const out = {};
-  for (const [p, k] of Object.entries(pass.usershadervalues || {})) if (props[p] && 'value' in props[p]) out[k] = props[p].value;
+  for (const [p, k] of Object.entries(pass.usershadervalues || {})) if (props[p] && 'value' in props[p]) out[k] = { user: p, value: props[p].value };
   return out;
 }
 
@@ -702,8 +713,10 @@ async function load() {
   scene.general = scene.general || {};
   const g = scene.general;
   if (!g.orthogonalprojection) missing('3D camera (perspective)');
-  for (const k of ['bloom', 'cameraparallax', 'camerashake', 'hdr']) if (bool(g[k], false)) missing('scene: ' + k);
+  if (bool(g.cameraparallax, false)) missing('scene: cameraparallax');
+  if (bool(g.hdr, false) && bool(g.bloom, false)) missing('scene: HDR bloom (standard bloom is drawn)');
   copyMat = makeCopyMaterial();
+  if (bool(g.bloom, false) || changeable(g.bloom)) await loadBloom(g);
 
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
   for (const o of scene.objects) for (const e of o.effects || []) for (const p of e.passes || [])
@@ -726,6 +739,44 @@ async function load() {
 }
 
 const wanted = new Set();
+
+// ---- the scene's settings, changed while it runs ------------------------------------------------
+// livewall hands a wallpaper the user's values the way Wallpaper Engine does for web pages:
+// window.wallpaperPropertyListener.applyUserProperties({ key: { value }, ... }). Every value tied to a
+// setting is worked out again; values a script drives are left to the script.
+
+const linkedMaterials = [];
+const NODE_VALUES = {
+  origin: x => vec(x, [0, 0, 0]).slice(0, 3), scale: x => vec(x, [1, 1, 1]).slice(0, 3),
+  angles: x => vec(x, [0, 0, 0]).slice(0, 3), alpha: x => num(x, 1), color: x => vec(x, [1, 1, 1]).slice(0, 3),
+  brightness: x => num(x, 1), own: x => bool(x, true), text: x => String(val(x)),
+};
+const NODE_KEYS = { own: 'visible' };          // our name -> the scene file's name, where they differ
+function applySettings(changes) {
+  const changed = new Set();
+  for (const [k, c] of Object.entries(changes || {})) {
+    const v = c && typeof c === 'object' && 'value' in c ? c.value : c;
+    if (!props[k]) props[k] = {};
+    if (props[k].value !== v) { props[k].value = v; changed.add(k); }
+  }
+  if (!changed.size) return;
+  const uses = x => changeable(x) && x.script == null &&
+    (typeof x.user === 'string' ? changed.has(x.user) : x.user && changed.has(x.user.name));
+  for (const mat of linkedMaterials)
+    for (const [u, raw] of mat.linked) if (uses(raw)) { const v = vec(raw, null); if (v) mat.fixed.set(u, v); }
+  for (const n of nodes) {
+    for (const [key, read] of Object.entries(NODE_VALUES)) {
+      const raw = n.o[NODE_KEYS[key] || key];
+      if (uses(raw) && (key !== 'text' || n.text != null)) n[key] = read(raw);
+    }
+    for (const fx of (n.L && n.L.effects) || []) {
+      const raw = (n.o.effects || [])[fx.index];
+      if (raw && uses(raw.visible)) fx.visible = bool(raw.visible, true);
+    }
+  }
+  if (typeof settingsChanged === 'function') settingsChanged(changed);
+}
+window.wallpaperPropertyListener = { applyUserProperties: applySettings };
 function makeNode(o) {
   const n = {
     id: o.id != null ? o.id : nextId++, name: o.name || '', o, parent: null, L: null, dead: false, t0: time,
@@ -758,19 +809,19 @@ function world(n) {
 async function loadNode(n) {
   const o = n.o, shown = world(n).visible;
   if (o.particle) {
-    if (!shown && !loadHidden) { report.skipped.push(o.name + ': hidden'); return; }
+    if (!shown && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
     const sys = await loadParticles(o);
     if (!sys) { report.skipped.push(o.name + ': particles ' + o.particle); return; }
     n.L = { node: n, particle: sys, t0: n.t0 };
     return;
   }
-  if (o.text != null) { if (shown || loadHidden) await loadText(n); return; }
-  if (o.sound) { missing('sound'); return; }
+  if (o.text != null) { if (shown || mayShow(n)) await loadText(n); return; }
+  if (o.sound) { n.sound = await loadSound(n); return; }
   if (o.light) { missing('light'); return; }
   if (o.model) { missing('3D model'); return; }
   if (!o.image) return;                     // a group: only moves its children
   const keep = wanted.has(o.id);
-  if (!shown && !keep && !loadHidden) { report.skipped.push(o.name + ': hidden'); return; }
+  if (!shown && !keep && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
   const model = await getJson(o.image);
   if (!model) return;
   if (model.puppet) missing('puppet animation');
@@ -802,7 +853,7 @@ async function loadEffects(n) {
   const effects = [];
   for (const [i, e] of (n.o.effects || []).entries()) {
     const visible = bool(e.visible, true);
-    if (!visible && !loadHidden) continue;
+    if (!visible && !loadHidden && !changeable(e.visible)) continue;
     const fx = await loadEffect(e, n.name);
     if (fx) effects.push(Object.assign(fx, { index: i, visible, name: e.name || '' }));
   }
@@ -896,18 +947,32 @@ function resize() {
 
 // Everything is drawn upside down into our own targets, so that row 0 is the top in all of them
 // (as in the textures), and turned the right way up when shown.
+// Camera shake, as Wallpaper Engine moves a flat scene's camera (FINDINGS.md "Camera shake"): with
+// t = speed² × seconds, the direction (cos t, sin 1.333t), its length raised to roughness³ (unless that
+// is about 0 or 1), times amplitude × 0.1 × the scene's height, in scene units.
+function cameraShake(op) {
+  const g = scene.general;
+  if (!bool(g.camerashake, false)) return [0, 0];
+  const speed = num(g.camerashakespeed, 0), t = speed * speed * time;
+  let x = Math.cos(t), y = Math.sin(1.333 * t);
+  const e = Math.pow(num(g.camerashakeroughness, 0), 3);
+  if (e > 0.001 && e !== 1) { const len = Math.hypot(x, y), k = len ? Math.pow(len, e) / len : 0; x *= k; y *= k; }
+  const a = num(g.camerashakeamplitude, 0) * 0.1 * op.height;
+  return [x * a, y * a];
+}
+
 function sceneProjection() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
   const s = Math.max(screen.w / op.width, screen.h / op.height);
-  const sx = 2 * s / screen.w, sy = 2 * s / screen.h;
-  return new Float32Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, 0, 0, -op.width / 2 * sx, op.height / 2 * sy, 0, 1]);
+  const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op);
+  return new Float32Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, 0, 0, (-op.width / 2 - cx) * sx, (op.height / 2 + cy) * sy, 0, 1]);
 }
 
-// The mouse in scene units (y up), from the same fit as sceneProjection.
+// The mouse in scene units (y up), from the same fit and camera as sceneProjection.
 function pointerScene() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
-  const s = Math.max(screen.w / op.width, screen.h / op.height);
-  return [(pointer[0] * screen.w - screen.w / 2) / s + op.width / 2, op.height / 2 - (pointer[1] * screen.h - screen.h / 2) / s];
+  const s = Math.max(screen.w / op.width, screen.h / op.height), [cx, cy] = cameraShake(op);
+  return [(pointer[0] * screen.w - screen.w / 2) / s + op.width / 2 + cx, op.height / 2 - (pointer[1] * screen.h - screen.h / 2) / s + cy];
 }
 
 function frameCopy() {
@@ -1061,6 +1126,39 @@ function drawLayer(L, proj) {
 }
 
 const start = performance.now();
+// ---- bloom: the scene's bright parts, blurred and added back ----------------------------------
+// Wallpaper Engine's own materials in assets/materials/util, in this order (see FINDINGS.md): the
+// frame at a quarter of its size keeping only what is brighter than the threshold, then an eighth
+// blurred across, then blurred down, then added onto the frame. Every pass is given one full-frame
+// pixel as its step, which the blur shaders widen to eighth-size steps.
+// "hdr" scenes get the same standard bloom: Wallpaper Engine draws its HDR bloom only at its highest
+// quality setting.
+const bloom = { passes: null };
+async function loadBloom(g) {
+  const constants = {};                     // the scene's values are given each frame (drawBloom)
+  const names = ['downsample_quarter_bloom', 'downsample_eighth_blur_v', 'blur_h_bloom', 'combine'];
+  const mats = await Promise.all(names.map(async n => {
+    const m = await getJson('materials/util/' + n + '.json'), p = m && m.passes && m.passes[0];
+    return p ? material(p.shader, { combos: p.combos || {}, constants, blending: 'normal' }) : null;
+  }));
+  if (mats.some(m => !m)) { missing('bloom shaders not found'); return; }
+  bloom.passes = mats;
+}
+function drawBloom() {
+  if (!bloom.passes || !bool(scene.general.bloom, false)) return screen.rt;
+  const [quarter, eighthBlur, blur, combine] = bloom.passes, W = screen.w, H = screen.h, g = scene.general;
+  const step = { g_TexelSize: [1 / W, 1 / H] };
+  for (const [key, u] of quarter.keys) if (g[key] != null) step[u] = vec(g[key], null);   // settings and scripts change these
+  const q = takeTemp(W / 4, H / 4), e = takeTemp(W / 8, H / 8), b = takeTemp(W / 8, H / 8), full = takeTemp(W, H);
+  setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+  draw(quarter, q, { mvp: IDENTITY, tex: [screen.rt], over: step });
+  draw(eighthBlur, e, { mvp: IDENTITY, tex: [q], over: step });
+  draw(blur, b, { mvp: IDENTITY, tex: [e], over: step });
+  draw(combine, full, { mvp: IDENTITY, tex: [screen.rt, b], over: step });
+  giveTemp(q); giveTemp(e); giveTemp(b); giveTemp(full);   // back to the pool: nothing else draws before it is shown
+  return full;
+}
+
 function render() {
   resize();
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);
@@ -1070,7 +1168,8 @@ function render() {
   screen.copied = false;
   const proj = sceneProjection();
   for (const n of nodes) if (n.L && !n.dead) drawLayer(n.L, proj);
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, screen.rt.fb);
+  const out = drawBloom();
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
   gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, screen.h, screen.w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   report.frames++;
@@ -1080,6 +1179,7 @@ function frame() {
   time = t;
   frameNo++;
   runScripts(dt);
+  updateSounds();
   frameNo++;                                 // scripts may have moved layers
   render();
   if (!paused) requestAnimationFrame(frame);
