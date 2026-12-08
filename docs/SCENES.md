@@ -1,6 +1,6 @@
 # Plan: playing Wallpaper Engine scenes
 
-Status (2026-12-08): step 0 done in part; steps 1 and 2 have a first version in `src/scene/` (a test page, not yet in livewall.exe).
+Status (2026-12-08): step 0 done in part; steps 1, 2 and 3 have a first version in `src/scene/` (a test page, not yet in livewall.exe).
 
 ## Why
 
@@ -34,7 +34,7 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 0. **A test set.** Done in part (2026-12-08), see "Test set" below: 17 real scenes instead of 30, because the test PC has no Steam Workshop folder. More real scenes are needed before step 2's stop check means much.
 1. **Pictures in place.** First version done (2026-12-08), see "Step 1 results". Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
 2. **Effects.** First version done (2026-12-08), see "Step 2 results". The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
-3. **Particles.** Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
+3. **Particles.** First version done (2026-12-08), see "Step 3 results". Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
 4. **Scripts.** SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
 5. **The rest.** Sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
 6. **In livewall.** Import takes scenes (a scene is no longer refused when the player can show it, and refused with a clear reason when it can't), pause and brightness work as for web pages, `-snapshot` and `-check` take scenes, the README says what works.
@@ -142,6 +142,34 @@ Learned on the way:
 - **Older scenes tie a shader value to a scene setting with `"usershadervalues": {"<setting>": "<value name>"}`** on the material pass, and may write `uniform lowp vec3`.
 - **A layer can read another layer's finished picture** (`_rt_imageLayerComposite_<id>_a`), even a hidden one. Stellar Silence builds its Earth that way.
 - Still only by eye against previews. The side-by-side with Wallpaper Engine running, and memory figures, are open.
+
+## Step 3 results (2026-12-08)
+
+Particles are in `src/scene/particles.js` (about 600 lines), loaded before `player.js`. They are simulated on the CPU and drawn with the scene's own particle shaders through the shaders' path for graphics cards without geometry shaders. WebGL has none: the corners of each particle, or of each trail segment, are worked out in the vertex shader from per-corner data.
+
+What it does:
+- **Emitters:** sphere and box, with rate, a first burst, duration, delay, "directions", sign, starting speed, control points and on/off periods.
+- **Starting values:** lifetime, size, colour, opacity, velocity, rotation, spin, gusts, position offset, HSV colour and colour list.
+- **Operators:** movement (gravity, drag), spin, fade, size/colour/opacity change, the three oscillators, turbulence, vortex, attraction to a control point (the mouse too), speed cap and operator blending.
+- **Renderers:** sprite, sprite trail, rope and rope trail. Sprite sheets are read from the texture (frames in sequence or a random frame).
+- **Children:** static, follow, birth and death child systems.
+- **Per-layer overrides:** count, rate, size, speed, lifetime, opacity, colour and control points.
+- **Repeatable frames:** the same seed gives the same particles every run, and the system's "start time" is simulated before the first frame.
+
+How it was checked, by eye:
+- **Single features:** the 48 particle element previews in `assets\scenes\particleelementpreviews` all draw. Vortex drew nothing at first (fixed).
+- **Stellar Silence:** blinking and glinting stars, and shooting stars with trails, with the per-layer overrides (rate ×1.2, opacity ×0.5).
+- **Shimmering Particles:** soft bokeh in the scene's own colours, from its own particle shader and two colour settings.
+- **The shine effect preview:** now has its snow, so its light rays show.
+- **Cost:** simulating Stellar's ~640 particles takes about 0.1 ms per frame in the browser pane. Memory not measured.
+
+Not done yet (each is logged in `sceneReport.missing` when a scene uses it):
+- **Operators:** boids, collisions, the "maintain distance" operators, "reduce movement near control point", remap value and remap initial value, values inherited from events, and `vortex_v2`.
+- **Starting values:** "map sequence" placement around or between control points.
+- **Emitters:** the layer image emitter.
+- **Drawing:** lit particles (`LIGHTING`, which needs lights), and scaled child systems.
+
+**The defaults are guesses.** The docs don't give them, and the files leave out any value that equals the default (Stellar's shooting star has no emission rate and no box size in its file). They sit in one table, `GUESSED_DEFAULTS` in `particles.js`, and must be checked against Wallpaper Engine running before particle accuracy can be claimed. The same goes for the exact maths of the oscillators, turbulence and gusts. The docs say what each one does but not the formula.
 
 ## Accuracy: how close to Wallpaper Engine
 

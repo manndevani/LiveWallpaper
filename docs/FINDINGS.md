@@ -403,3 +403,13 @@ Found by running every shader in a Wallpaper Engine 2.8.42 install through livew
 - CRLF line endings in shader files: normalise them first, or line-based fixes miss.
 - Engine values a shader can ask for include `g_Time`, `g_TextureNResolution` (texture width, height, then picture width, height), `g_TexelSize`, `g_Screen`, `g_PointerPosition` and `g_TextureReductionScale`; combos `TEXnFORMAT` and `BLENDMODE` come from the texture and the layer.
 - Effect passes: see SCENES.md, "Step 2 results", for the two kinds of quad. `previous` in a pass means the effect's input; an effect's own buffers (`fbos`) have a `scale` that divides the picture size, or `fit` for the longest side.
+
+## Wallpaper Engine particles: textures and shaders (2026-12-08)
+
+Read from a Wallpaper Engine 2.8.42 install (302 particle files, 52 sprite-sheet textures) and checked by drawing them in livewall's scene player (`src/scene/particles.js`).
+
+- **Sprite sheets** sit at the end of the `.tex` file, after the pictures: `TEXS0003\0`, frame count, frame width, frame height, then 32 bytes per frame (int32 image, float frame time, float x, y, then two float vectors for the frame's width and height axes). `TEXS0002` is the same without the frame width and height. The `.tex-json` beside them agrees (`spritesheetsequences`).
+- **The particle shaders work without geometry shaders.** `genericparticle` and `genericropeparticle` have a second path (`GS_ENABLED` 0) that takes four corners per particle or per trail segment and builds the quad in the vertex shader. That is the path WebGL can use. Sprite corners carry centre, (u, v, rotation z, size), (rotation x, y), colour, and with `THICKFORMAT` (velocity, life 0..1). Rope corners carry start point and size, end point, spline handles, end size, end colour, corner (u, v) and start colour.
+- **Rope renderers keep `genericparticle` in their material.** The player has to switch to `genericropeparticle` itself when the renderer is `rope` or `ropetrail`.
+- **The shaders read engine values** `g_RenderVar0` (trail lengths, or trail segment counts) and `g_RenderVar1` (sprite sheet: frame width and height as a share of the texture, frame count, frame height/width).
+- **Files leave out values that equal the default,** and the docs don't give the defaults. A shooting-star system in a real scene has no emission rate and no box size at all. Defaults can only come from watching Wallpaper Engine.

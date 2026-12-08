@@ -79,6 +79,22 @@ function readTex(buf) {
     }
     t.images.push(mips);
   }
+  // A sprite sheet: "TEXS0002" or "TEXS0003", the frame count, (v3: frame width and height), then per
+  // frame: image, frame time, x, y and two axis vectors (32 bytes).
+  if (r.p + 13 <= r.u8.length && r.u8[r.p] === 0x54 && r.u8[r.p + 3] === 0x53) {
+    const sv = +r.cstr().slice(4), n = r.i32();
+    let fw = 0, fh = 0;
+    if (sv >= 3) { fw = r.i32(); fh = r.i32(); }
+    const f = [];
+    for (let i = 0; i < n && r.p + 32 <= r.u8.length; i++) {
+      r.i32(); const time = r.v.getFloat32(r.p, true); r.p += 4;
+      const x = r.v.getFloat32(r.p, true), y = r.v.getFloat32(r.p + 4, true);
+      const w = r.v.getFloat32(r.p + 8, true), h = r.v.getFloat32(r.p + 20, true);
+      r.p += 24;
+      f.push({ time, x, y, w, h });
+    }
+    if (f.length) t.sheet = { frames: f.length, w: fw || f[0].w, h: fh || f[0].h };
+  }
   return t;
 }
 
@@ -206,7 +222,7 @@ async function loadTexture(name, clamp) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST : levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
-  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels };
+  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null };
 }
 
 // ---- render targets ----------------------------------------------------------
@@ -440,8 +456,7 @@ function program(sh, combos) {
   const parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, src]) => {
     const s = compileFixing(type, src); gl.attachShader(p, s); s.src = s.fixedSrc; return s;
   });
-  gl.bindAttribLocation(p, 0, 'a_Position');
-  gl.bindAttribLocation(p, 1, 'a_TexCoord');
+  ATTRIBS.forEach((name, i) => gl.bindAttribLocation(p, i, name));
   gl.linkProgram(p);
   let result = null;
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
@@ -506,7 +521,7 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   }
   const loaded = await Promise.all(units.map(t => t && !t.startsWith('_rt_') && t !== 'previous' ? texture(t, false) : null));
   loaded.forEach((t, i) => { if (t) all['TEX' + i + 'FORMAT'] = t.fmt; });
-  Object.assign(all, engineCombos);
+  Object.assign(all, typeof engineCombos === 'function' ? engineCombos(loaded) : engineCombos);
   const prog = program(sh, all);
   if (!prog) return null;
   const fixed = new Map();
@@ -606,7 +621,7 @@ function draw(mat, target, ctx) {
   if (b === 'additive') { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE); }
   else if (b === 'translucent') { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
   else gl.disable(gl.BLEND);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  if (ctx.drawCall) ctx.drawCall(); else gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
 // Our own small shader for putting a finished layer on the scene.
@@ -634,6 +649,13 @@ function mul3(a, b) {
 function trs(x, y, rot, sx, sy) {
   const c = Math.cos(rot), s = Math.sin(rot);
   return [c * sx, s * sx, 0, -s * sy, c * sy, 0, x, y, 1];
+}
+
+// Older scenes tie a shader value to a scene setting by name: "usershadervalues": {"<setting>": "<value>"}.
+function userShaderValues(pass) {
+  const out = {};
+  for (const [p, k] of Object.entries(pass.usershadervalues || {})) if (props[p] && 'value' in props[p]) out[k] = props[p].value;
+  return out;
 }
 
 async function loadEffect(e, layerName) {
@@ -695,7 +717,14 @@ async function load() {
   for (const o of scene.objects) {
     report.layers++;
     const w = place(o);
-    if (o.particle) { missing('particles'); continue; }
+    if (o.particle) {
+      if (!w.visible) { report.skipped.push(o.name + ': hidden'); continue; }
+      const sys = await loadParticles(o);
+      if (!sys) { report.skipped.push(o.name + ': particles ' + o.particle); continue; }
+      layers.push({ id: o.id, name: o.name, visible: true, particle: sys, m: affine4(w.m) });
+      report.drawn++;
+      continue;
+    }
     if (o.text) { missing('text'); continue; }
     if (o.sound) { missing('sound'); continue; }
     if (o.light) { missing('light'); continue; }
@@ -718,11 +747,8 @@ async function load() {
     const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
     const blendMode = num(o.colorBlendMode, 0);
     if (blendMode) combos.BLENDMODE = blendMode;
-    // Older scenes tie a shader value to a user setting by name ("usershadervalues").
-    const userValues = {};
-    for (const [p, k] of Object.entries(pass.usershadervalues || {})) if (props[p] && 'value' in props[p]) userValues[k] = props[p].value;
     const base = await material(pass.shader, {
-      combos, constants: { ...(pass.constantshadervalues || {}), ...userValues, ...(inst.constantshadervalues || {}) },
+      combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
       textures, blending: pass.blending || 'translucent',
     });
     if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); continue; }
@@ -771,6 +797,13 @@ function sceneProjection() {
   return new Float32Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, 0, 0, -op.width / 2 * sx, op.height / 2 * sy, 0, 1]);
 }
 
+// The mouse in scene units (y up), from the same fit as sceneProjection.
+function pointerScene() {
+  const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
+  const s = Math.max(screen.w / op.width, screen.h / op.height);
+  return [(pointer[0] * screen.w - screen.w / 2) / s + op.width / 2, op.height / 2 - (pointer[1] * screen.h - screen.h / 2) / s];
+}
+
 function frameCopy() {
   if (!screen.copied) {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, screen.rt.fb);
@@ -806,6 +839,7 @@ function layerValues(L) {
 }
 
 function drawLayer(L, proj) {
+  if (L.particle) { drawParticles(L, proj, pointerScene()); screen.copied = false; return; }
   const [w, h] = L.size;
   const x0 = -w / 2 + L.ax * w, x1 = w / 2 + L.ax * w, y0 = h / 2 + L.ay * h, y1 = -h / 2 + L.ay * h;
   const mvp = mat4mul(proj, L.m);
