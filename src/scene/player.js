@@ -1,12 +1,13 @@
-// livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Step 1: picture layers in place.
-// Written from the scene files themselves; nothing here comes from Wallpaper Engine's code.
+// livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Steps 1-2: picture layers, their shaders and effects.
+// Written from the public shader docs and the scene files themselves; nothing here comes from Wallpaper
+// Engine's code. Its shaders are read from the scene and from the user's own install at run time.
 //
 // Page address: player.html?scene=<folder url>/&assets=<Wallpaper Engine assets url>/
 // The scene folder holds project.json and either scene.pkg or the loose files.
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
-const report = { ready: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], ms: 0 };
+const report = { ready: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], frames: 0, ms: 0 };
 window.sceneReport = report;
 function missing(what) { report.missing[what] = (report.missing[what] || 0) + 1; }
 
@@ -81,6 +82,7 @@ function readTex(buf) {
   return t;
 }
 
+
 // ---- files: the package first, then loose files, then Wallpaper Engine's assets folder ------
 
 const q = new URLSearchParams(location.search);
@@ -90,17 +92,41 @@ let pkg = null;
 async function fetchBytes(url) {
   try { const r = await fetch(url); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch { return null; }
 }
-async function getFile(path) {
+const fileCache = new Map();
+function getFile(path) {
   path = path.replace(/\\/g, '/');
-  if (pkg && pkg.has(path)) return pkg.get(path);
-  let b = await fetchBytes(sceneUrl + encodeURI(path));
-  if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + encodeURI(path)); if (b) report.fromAssets.push(path); }
-  return b;
+  if (!fileCache.has(path)) fileCache.set(path, (async () => {
+    if (pkg && pkg.has(path)) return pkg.get(path);
+    let b = await fetchBytes(sceneUrl + encodeURI(path));
+    if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + encodeURI(path)); if (b) report.fromAssets.push(path); }
+    return b;
+  })());
+  return fileCache.get(path);
+}
+async function getText(path) {
+  const b = await getFile(path);
+  return b ? new TextDecoder().decode(b).replace(/^﻿/, '').replace(/\r\n?/g, '\n') : null;
+}
+// Some of Wallpaper Engine's JSON files have // comments and trailing commas.
+function parseLoose(text) {
+  try { return JSON.parse(text); } catch { /* fall through */ }
+  let out = '';
+  for (let i = 0; i < text.length;) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1); i = j + 1;
+    } else if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; }
+    else if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? text.length : e + 2; }
+    else { out += c; i++; }
+  }
+  return JSON.parse(out.replace(/,(\s*[\]}])/g, '$1'));
 }
 async function getJson(path) {
-  const b = await getFile(path);
-  if (!b) { missing('file not found: ' + path); return null; }
-  return JSON.parse(new TextDecoder().decode(b).replace(/^﻿/, ''));
+  const t = await getText(path);
+  if (t == null) { missing('file not found: ' + path); return null; }
+  return parseLoose(t);
 }
 
 // ---- values: plain, bound to a user setting, or driven by a script ---------------------------
@@ -121,7 +147,7 @@ function val(x) {
 function vec(x, def) {
   x = val(x);
   if (x == null) return def;
-  if (typeof x === 'number') return [x, x, x];
+  if (typeof x === 'number' || typeof x === 'boolean') return [+x, +x, +x];
   const a = String(x).trim().split(/\s+/).map(Number);
   while (def && a.length < def.length) a.push(def[a.length]);
   return a;
@@ -132,67 +158,33 @@ function num(x, def) { x = val(x); return x == null ? def : +x; }
 // ---- WebGL 2 -----------------------------------------------------------------
 
 const canvas = document.getElementById('scene');
-const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, premultipliedAlpha: false });
 const s3tc = gl.getExtension('WEBGL_compressed_texture_s3tc');
+const floatTargets = gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('OES_texture_float_linear');
 
-const VS = `#version 300 es
-in vec2 a;
-uniform mat3 u_m;
-uniform vec2 u_uv;
-out vec2 v_uv;
-void main() {
-  v_uv = vec2(a.x + 0.5, 0.5 - a.y) * u_uv;
-  gl_Position = vec4((u_m * vec3(a, 1.0)).xy, 0.0, 1.0);
-}`;
-const FS = `#version 300 es
-precision highp float;
-in vec2 v_uv;
-uniform sampler2D u_tex;
-uniform vec4 u_color;
-uniform int u_fmt;
-out vec4 o;
-void main() {
-  vec4 c = texture(u_tex, v_uv);
-  if (u_fmt == 9) c = vec4(c.rrr, 1.0);
-  else if (u_fmt == 8) c = vec4(c.rrr, c.g);
-  o = c * u_color;
-}`;
-
-function compile(type, src) {
-  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-  return s;
-}
-const prog = gl.createProgram();
-gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
-gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
-gl.linkProgram(prog);
-const U = {}; for (const n of ['u_m', 'u_uv', 'u_tex', 'u_color', 'u_fmt']) U[n] = gl.getUniformLocation(prog, n);
-gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-.5, -.5, .5, -.5, -.5, .5, .5, .5]), gl.STATIC_DRAW);
-gl.enableVertexAttribArray(0);
-gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+// ---- textures ----------------------------------------------------------------
 
 const textures = new Map();
-async function texture(name, clamp) {
+function texture(name, clamp) {
   const key = name + (clamp ? '|c' : '');
-  if (!textures.has(key)) textures.set(key, loadTexture(name, clamp));
+  if (!textures.has(key)) textures.set(key, loadTexture(name, clamp).catch(e => { missing('texture failed: ' + name + ' (' + e.message + ')'); return null; }));
   return textures.get(key);
 }
 async function loadTexture(name, clamp) {
-  if (name.startsWith('_rt_')) { missing('render target ' + name); return null; }
   const b = await getFile('materials/' + name + '.tex');
   if (!b) { missing('texture not found: ' + name); return null; }
   const t = readTex(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   if (t.video) { missing('video texture'); return null; }
   if (t.images.length > 1) missing('animated texture (first frame shown)');
+  if (t.flags & 0x40) { missing('colour lookup table texture'); return null; }
   const mips = t.images[0], tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  let w = mips[0].w, h = mips[0].h, fmt = t.format;
+  let w = mips[0].w, h = mips[0].h, fmt = t.format, levels = mips.length;
   if (t.file !== -1) {                                   // a whole PNG/JPEG
     const bmp = await createImageBitmap(new Blob([mips[0].data]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    w = bmp.width; h = bmp.height; fmt = 0;
+    w = bmp.width; h = bmp.height; fmt = 0; levels = 2;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
     gl.generateMipmap(gl.TEXTURE_2D);
     bmp.close();
@@ -207,33 +199,465 @@ async function loadTexture(name, clamp) {
     mips.forEach((m, i) => gl.texImage2D(gl.TEXTURE_2D, i, f[0], m.w, m.h, 0, f[1], gl.UNSIGNED_BYTE, m.data));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips.length - 1);
   }
-  const wrap = clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+  const wrap = clamp || (t.flags & 2) ? gl.CLAMP_TO_EDGE : gl.REPEAT;
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips.length > 1 || t.file !== -1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  // The picture may sit in the top-left of a bigger texture.
-  return { tex, fmt, u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH };
+  const nearest = t.flags & 1;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST : levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
+  // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
+  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels };
 }
 
-// ---- 2D transforms as 3x3 matrices (column-major, like GLSL) --------------------------
+// ---- render targets ----------------------------------------------------------
 
-const mul = (a, b) => {
+const FORMATS = {
+  rgba8888: () => [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
+  rgba_backbuffer: () => [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
+  r8: () => [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
+  rg88: () => [gl.RG8, gl.RG, gl.UNSIGNED_BYTE],
+  r16f: () => floatTargets ? [gl.R16F, gl.RED, gl.HALF_FLOAT] : null,
+  rg1616f: () => floatTargets ? [gl.RG16F, gl.RG, gl.HALF_FLOAT] : null,
+  rgba16161616f: () => floatTargets ? [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT] : null,
+};
+function makeTarget(w, h, format) {
+  const f = (FORMATS[format] || FORMATS.rgba8888)() || FORMATS.rgba8888();
+  w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, f[0], w, h, 0, f[1], f[2], null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fb, w, h, res: [w, h, w, h], u: 1, v: 1, fmt: 0, mips: 1, target: true };
+}
+function freeTarget(t) { if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); } }
+
+// Short-lived targets for effect passes, kept between frames by size.
+const pool = new Map();
+function takeTemp(w, h, format = 'rgba8888') {
+  const key = Math.round(w) + 'x' + Math.round(h) + format, list = pool.get(key);
+  return list && list.length ? list.pop() : Object.assign(makeTarget(w, h, format), { key });
+}
+function giveTemp(t) { if (t && t.key) { if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); } }
+
+// ---- Wallpaper Engine shaders in WebGL 2 ------------------------------------------
+// The shaders are GLSL with a few portable names from the docs (texSample2D, CAST3, frac, saturate,
+// mul, ...), "attribute"/"varying", gl_FragColor, #include and [COMBO] lines. This turns one into
+// GLSL ES 3.00 by putting our own definitions of those names in front.
+
+const PRELUDE = `
+#define GLSL 1
+#define texSample2D texture
+#define texSample2DLod textureLod
+#define texSample3D texture
+#define CAST2(x) vec2(x)
+#define CAST3(x) vec3(x)
+#define CAST4(x) vec4(x)
+#define CAST3X3(x) mat3(x)
+#define CASTI(x) int(x)
+#define CASTU(x) uint(x)
+#define CASTF(x) float(x)
+#define frac fract
+#define saturate(x) clamp(x, 0.0, 1.0)
+#define atan2 atan
+#define ddx dFdx
+#define ddy dFdy
+#define lerp mix
+#define fmod mod
+#define log10(x) (log2(x) * 0.30102999566)
+#define mul(a, b) ((b) * (a))
+#define HINT_LOOP
+#define DECLARE_SAMPLER2D_PARAMETER(n) sampler2D n
+#define MAKE_SAMPLER2D_ARGUMENT(n) n
+#define MapTexCoordToFrameBuffer(uv) (uv)
+#define texture2D texture
+#define sampler2DBackBuffer sampler2D
+float wl_pow(float a, float b) { return pow(a, b); }
+vec2 wl_pow(vec2 a, vec2 b) { return pow(a, b); }
+vec3 wl_pow(vec3 a, vec3 b) { return pow(a, b); }
+vec4 wl_pow(vec4 a, vec4 b) { return pow(a, b); }
+vec2 wl_pow(vec2 a, float b) { return pow(a, vec2(b)); }
+vec3 wl_pow(vec3 a, float b) { return pow(a, vec3(b)); }
+vec4 wl_pow(vec4 a, float b) { return pow(a, vec4(b)); }
+#define pow wl_pow
+`;
+const PRELUDE_NAMES = new Set([...PRELUDE.matchAll(/#define (\w+)/g)].map(m => m[1]));
+
+async function withIncludes(src, seen = new Set()) {
+  const parts = src.split(/^[ \t]*#include[ \t]+"([^"]+)"[^\n]*$/m);
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    const name = parts[i];
+    if (!seen.has(name)) {
+      seen.add(name);
+      const inc = await getText('shaders/' + name);
+      if (inc == null) missing('shader include not found: ' + name);
+      else out += await withIncludes(inc, seen);
+    }
+    out += parts[i + 1];
+  }
+  return out;
+}
+
+// What a shader declares: [COMBO] defaults and the JSON after each uniform.
+function shaderInfo(src) {
+  const combos = {}, uniforms = {};
+  for (const m of src.matchAll(/\/\/\s*\[COMBO\]\s*(\{.*\})/g)) {
+    try { const c = parseLoose(m[1]); if (c.combo) combos[c.combo.toUpperCase()] = c.default || 0; } catch { /* ignore */ }
+  }
+  for (const m of src.matchAll(/^[ \t]*uniform\s+(?:(?:lowp|mediump|highp)\s+)?\w+\s+(\w+)[^;\n]*;[ \t]*(?:\/\/[ \t]*(\{.*\}))?/gm)) {
+    let a = {};
+    if (m[2]) try { a = parseLoose(m[2]); } catch { /* ignore */ }
+    uniforms[m[1]] = a;
+  }
+  return { combos, uniforms };
+}
+
+const shaderSources = new Map();
+function loadShader(name) {
+  if (!shaderSources.has(name)) shaderSources.set(name, (async () => {
+    const vs = await getText('shaders/' + name + '.vert'), fs = await getText('shaders/' + name + '.frag');
+    if (vs == null || fs == null) { missing('shader not found: ' + name); return null; }
+    const v = await withIncludes(vs), f = await withIncludes(fs);
+    const iv = shaderInfo(v), iff = shaderInfo(f);
+    return { name, vs: v, fs: f, combos: { ...iv.combos, ...iff.combos }, uniforms: { ...iv.uniforms, ...iff.uniforms } };
+  })());
+  return shaderSources.get(name);
+}
+
+// GLSL ES errors on an unknown name in #if; Wallpaper Engine treats it as 0.
+function fixIfs(src, known) {
+  return src.replace(/^([ \t]*#[ \t]*(?:if|elif)\b)(.*)$/gm, (all, head, expr) =>
+    head + expr.replace(/(\bdefined\s*\(\s*\w+\s*\)|\bdefined\s+\w+)|\b([A-Za-z_]\w*)\b/g,
+      (m, d, id) => d ? d : (known.has(id) ? id : '0')));
+}
+
+// Wallpaper Engine's compiler takes "2 * x" with x a float; GLSL ES doesn't. On the lines the
+// compiler rejects, whole numbers (outside [] indexes) become decimals, and it tries again.
+function compileFixing(type, src) {
+  let s = null, last = '';
+  for (let tries = 0; tries < 6; tries++) {
+    if (s) gl.deleteShader(s);
+    s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    s.fixedSrc = src;
+    if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
+    const log = gl.getShaderInfoLog(s) || '';
+    const errs = [...log.matchAll(/ERROR: \d+:(\d+):([^\n]*)/g)].map(m => [+m[1] - 1, m[2]]);
+    const key = errs.map(e => e.join()).join('|');
+    if (!errs.length || key === last) return s;
+    last = key;
+    const lines = src.split('\n');
+    const intNames = new Set([...src.matchAll(/\bint\s+(\w+)/g)].map(m => m[1]));
+    for (const [i, msg] of errs) {
+      if (lines[i] == null || /^\s*#/.test(lines[i])) continue;
+      if (/boolean expression expected/.test(msg)) { lines[i] = boolIfs(lines[i]); continue; }   // if (x) with a number x
+      const cut = /cannot convert from '[^']*?(\d)-component vector[^']*' to '[^']*?(?:(\d)-component vector|float)/.exec(msg);
+      if (cut && (+cut[2] || 1) < +cut[1]) { lines[i] = truncate(lines[i], +cut[2] || 1); continue; }   // float x = someVec4;
+      lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ? part :
+        part.replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0')
+            .replace(/(\bint\s+)?\b([A-Za-z_]\w*)\b(\s*(?:\+\+|--|\[|=(?!=)))?/g,      // whole-number variables
+              (m, decl, id, after) => decl || after || !intNames.has(id) ? m : 'float(' + id + ')')).join('');
+    }
+    src = lines.join('\n');
+  }
+  return s;
+}
+
+// Direct3D keeps the first parts of a longer vector given to a shorter one.
+function truncate(line, n) {
+  const m = /^(.*?[^=!<>+\-*/])=(?!=)(.*?);(.*)$/.exec(line);
+  return m ? m[1] + '= (' + m[2] + ').' + 'xyzw'.slice(0, n) + ';' + m[3] : line;
+}
+
+function boolIfs(line) {
+  let out = '', i = 0;
+  for (let m; (m = /\bif\s*\(/g.exec(line.slice(i))) !== null;) {
+    const open = i + m.index + m[0].length;
+    let depth = 1, j = open;
+    while (j < line.length && depth) { if (line[j] === '(') depth++; else if (line[j] === ')') depth--; j++; }
+    if (depth) break;
+    out += line.slice(i, open) + 'bool(' + line.slice(open, j - 1) + ')';
+    i = j - 1;
+  }
+  out += line.slice(i);
+  return out.replace(/(=\s*|\(\s*)([A-Za-z_][\w.]*)(\s*\?)/g, '$1bool($2)$3');   // x ? a : b
+}
+
+// Names that GLSL ES 3.00 keeps for itself but these shaders use for variables.
+const RESERVED = /\b(sample|input|output|filter|active|common|half|fixed|texture|union|cast|partition|this|resource|smooth|flat|centroid|layout|precise|noperspective|patch|subroutine|buffer|shared|coherent|readonly|writeonly|superp|namespace|using|class|template|goto|inline|noinline|volatile|public|static|extern|external|interface|long|short|double|unsigned|sizeof)\b/g;
+function prepare(src, known) {
+  return hoistUniforms(fixIfs(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1'), known));
+}
+// Included files may use a uniform the shader declares after the #include; Wallpaper Engine takes
+// that. Uniforms declared outside any #if go to the top.
+function hoistUniforms(src) {
+  const top = [], rest = [];
+  let depth = 0;
+  for (const line of src.split('\n')) {
+    if (/^\s*#\s*if/.test(line)) depth++;
+    else if (/^\s*#\s*endif/.test(line)) depth--;
+    if (depth === 0 && /^\s*uniform\s+[^;]*;/.test(line)) { top.push(line); rest.push(''); } else rest.push(line);
+  }
+  return top.join('\n') + '\n' + rest.join('\n');
+}
+
+const programs = new Map();
+function program(sh, combos) {
+  const key = sh.name + JSON.stringify(Object.entries(combos).sort());
+  if (programs.has(key)) return programs.get(key);
+  const defs = Object.entries(combos).map(([k, v]) => `#define ${k} ${v | 0}\n`).join('');
+  const known = new Set([...PRELUDE_NAMES, ...Object.keys(combos)]);
+  for (const m of (sh.vs + sh.fs).matchAll(/#[ \t]*define[ \t]+(\w+)/g)) known.add(m[1]);
+  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\n' + defs + PRELUDE;
+  let vsBody = prepare(sh.vs, known);
+  const types = src => new Map([...src.matchAll(/\buniform\s+(\w+)\s+(\w+)/g)].map(m => [m[2], m[1]]));
+  const tf = types(sh.fs);                    // same name, different type in the two halves: allowed by Direct3D
+  for (const [n, t] of types(vsBody)) if (tf.has(n) && tf.get(n) !== t) vsBody = vsBody.replace(new RegExp('\\b' + n + '\\b', 'g'), n + '_wlv');
+  let fsBody = prepare(sh.fs, known);
+  // A value passed from one half to the other, declared with different sizes: Direct3D matches the
+  // parts it can. Here both get the larger size and the smaller side reads only its parts.
+  const size = t => t === 'float' ? 1 : +(/^vec(\d)$/.exec(t) || [0, 0])[1];
+  const vary = src => new Map([...src.matchAll(/\bvarying\s+(\w+)\s+(\w+)\s*;/g)].map(m => [m[2], m[1]]));
+  const vf = vary(fsBody);
+  for (const [n, t] of vary(vsBody)) {
+    const u = vf.get(n), a = size(t), b = size(u);
+    if (!u || a === b || !a || !b) continue;
+    const big = a > b ? t : u, swz = 'xyzw'.slice(0, Math.min(a, b));
+    const widen = src => src.replace(new RegExp('\\bvarying\\s+\\w+\\s+' + n + '\\s*;'), `varying ${big} WLDECL;`)
+      .replace(new RegExp('\\b' + n + '\\b', 'g'), `${n}.${swz}`).replace('WLDECL', n);
+    if (a < b) vsBody = widen(vsBody); else fsBody = widen(fsBody);
+  }
+  const vv = vary(vsBody);                    // read by one half, never written by the other
+  for (const [n, t] of vf) if (!vv.has(n) && !new RegExp('#define ' + n + '\\b').test(vsBody)) vsBody += `\nvarying ${t} ${n};\n`;
+  const vs = head + '#define attribute in\n#define varying out\n' + vsBody;
+  const fs = head + '#define varying in\nout vec4 wl_FragColor;\n' + fsBody.replace(/\bgl_FragColor\b/g, 'wl_FragColor');
+  const p = gl.createProgram();
+  const parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, src]) => {
+    const s = compileFixing(type, src); gl.attachShader(p, s); s.src = s.fixedSrc; return s;
+  });
+  gl.bindAttribLocation(p, 0, 'a_Position');
+  gl.bindAttribLocation(p, 1, 'a_TexCoord');
+  gl.linkProgram(p);
+  let result = null;
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    const log = parts.map(s => {
+      const l = gl.getShaderInfoLog(s) || '', m = /ERROR: \d+:(\d+):/.exec(l);
+      return l + (m && s.src ? '> ' + s.src.split('\n')[+m[1] - 1].trim() + '\n' : '');
+    }).join('') + gl.getProgramInfoLog(p);
+    missing('shader failed: ' + sh.name);
+    report.shaderErrors.push(sh.name + ' ' + JSON.stringify(combos) + '\n' + log.slice(0, 600));
+  } else {
+    const uniforms = [];
+    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) {
+      const u = gl.getActiveUniform(p, i), name = u.name.replace(/\[0\]$/, '').replace(/_wlv$/, '');
+      uniforms.push({ name, type: u.type, size: u.size, loc: gl.getUniformLocation(p, u.name), unit: -1 });
+    }
+    let unit = 0;
+    for (const u of uniforms) {
+      const m = /^g_Texture(\d+)$/.exec(u.name);
+      if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_3D) u.unit = m ? +m[1] : 8 + unit++;
+    }
+    result = { p, uniforms };
+  }
+  parts.forEach(s => gl.deleteShader(s));
+  programs.set(key, result);
+  return result;
+}
+
+function setUniform(u, v) {
+  if (v == null) return;
+  if (typeof v === 'number' || typeof v === 'boolean') v = [+v];
+  switch (u.type) {
+    case gl.FLOAT: gl.uniform1fv(u.loc, pad(v, u.size)); break;
+    case gl.FLOAT_VEC2: gl.uniform2fv(u.loc, pad(v, 2 * u.size)); break;
+    case gl.FLOAT_VEC3: gl.uniform3fv(u.loc, pad(v, 3 * u.size)); break;
+    case gl.FLOAT_VEC4: gl.uniform4fv(u.loc, pad(v, 4 * u.size)); break;
+    case gl.INT: case gl.BOOL: gl.uniform1iv(u.loc, pad(v, u.size).map(Math.round)); break;
+    case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.loc, false, pad(v, 9)); break;
+    case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.loc, false, pad(v, 16)); break;
+  }
+}
+function pad(v, n) {
+  if (v.length === n) return v;
+  const o = new Float32Array(n); o.set(v.slice(0, n)); return o;
+}
+
+// A material ready to draw: program, fixed uniform values, textures by unit, blending.
+async function material(shaderName, { combos = {}, constants = {}, textures = [], blending = 'translucent', engineCombos = {} }) {
+  const sh = await loadShader(shaderName);
+  if (!sh) return null;
+  const units = [];
+  for (const [name, a] of Object.entries(sh.uniforms)) {      // textures the shader asks for by default
+    const m = /^g_Texture(\d+)$/.exec(name);
+    if (m && typeof a.default === 'string') units[+m[1]] = a.default;
+  }
+  textures.forEach((t, i) => { if (t) units[i] = t; });
+  const all = { ...sh.combos };
+  for (const [k, v] of Object.entries(combos)) all[k.toUpperCase()] = num(v, 0);
+  for (const [name, a] of Object.entries(sh.uniforms)) {      // a texture that is there switches its combo on
+    const m = /^g_Texture(\d+)$/.exec(name);
+    if (m && a.combo && units[+m[1]]) all[a.combo.toUpperCase()] = 1;
+  }
+  const loaded = await Promise.all(units.map(t => t && !t.startsWith('_rt_') && t !== 'previous' ? texture(t, false) : null));
+  loaded.forEach((t, i) => { if (t) all['TEX' + i + 'FORMAT'] = t.fmt; });
+  Object.assign(all, engineCombos);
+  const prog = program(sh, all);
+  if (!prog) return null;
+  const fixed = new Map();
+  for (const u of prog.uniforms) {
+    const a = sh.uniforms[u.name] || {};
+    let v = a.material != null && constants[a.material] != null ? constants[a.material] : constants[u.name];
+    if (v == null) v = a.default;
+    if (v != null && typeof v !== 'string' || (typeof v === 'string' && /^[-\d. e]+$/.test(v))) fixed.set(u.name, vec(v, null));
+  }
+  return { name: shaderName, prog, fixed, units, loaded, blending, combos: all };
+}
+
+// ---- drawing ------------------------------------------------------------------
+
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.enableVertexAttribArray(0);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+const quad = new Float32Array(20);
+function setQuad(x0, y0, x1, y1, u0, v0, u1, v1) {     // corners and texture coordinates
+  quad.set([x0, y0, 0, u0, v0, x1, y0, 0, u1, v0, x0, y1, 0, u0, v1, x1, y1, 0, u1, v1]);
+  gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STREAM_DRAW);
+}
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+function mat4mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+const affine4 = m => new Float32Array([m[0], m[1], 0, 0, m[3], m[4], 0, 0, 0, 0, 1, 0, m[6], m[7], 0, 1]);
+
+let time = 0, pointer = [0.5, 0.5];
+addEventListener('pointermove', e => { pointer = [e.clientX / innerWidth, e.clientY / innerHeight]; });
+
+// Values Wallpaper Engine gives every shader, as far as the shaders' names say.
+function engineValue(name, ctx) {
+  switch (name) {
+    case 'g_Time': return [time];
+    case 'g_TextureReductionScale': return [1];
+    case 'g_ModelViewProjectionMatrix': return ctx.mvp;
+    case 'g_ModelMatrix': case 'g_LayerModelMatrix': case 'g_ModelViewMatrix': return ctx.model || IDENTITY;
+    case 'g_ViewProjectionMatrix': return ctx.vp || IDENTITY;
+    case 'g_EffectModelViewProjectionMatrix': case 'g_EffectModelMatrix': return IDENTITY;
+    case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
+    case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
+    case 'g_ParallaxPosition': return [0.5, 0.5];
+    case 'g_EyePosition': return [0, 0, 1];
+    case 'g_ViewUp': case 'g_OrientationUp': return [0, 1, 0];
+    case 'g_ViewRight': case 'g_OrientationRight': return [1, 0, 0];
+    case 'g_OrientationForward': return [0, 0, -1];
+    case 'g_Texture0Rotation': return [1, 0, 0, 1];
+    case 'g_Texture0Translation': return [0, 0];
+    case 'g_TexelSize': { const r = ctx.tex[0] ? ctx.tex[0].res : [1, 1]; return [1 / r[0], 1 / r[1]]; }
+    case 'g_TexelSizeHalf': { const r = ctx.tex[0] ? ctx.tex[0].res : [1, 1]; return [0.5 / r[0], 0.5 / r[1]]; }
+    case 'g_Color4': return ctx.color4 || [1, 1, 1, 1];
+    case 'g_Color': return ctx.color4 ? ctx.color4.slice(0, 3) : [1, 1, 1];
+    case 'g_Alpha': return [ctx.color4 ? ctx.color4[3] : 1];
+    case 'g_LightAmbientColor': return vec(scene.general.ambientcolor, [0.3, 0.3, 0.3]);
+    case 'g_LightSkylightColor': return vec(scene.general.skylightcolor, [0.3, 0.3, 0.3]);
+    case 'g_Texture3MipMapInfo': return [ctx.tex[3] ? ctx.tex[3].mips : 1];
+  }
+  const m = /^g_Texture(\d+)(Resolution|Texel)$/.exec(name);
+  if (m) {
+    const t = ctx.tex[+m[1]];
+    if (!t) return null;
+    return m[2] === 'Resolution' ? t.res : [1 / t.res[0], 1 / t.res[1], t.res[0], t.res[1]];
+  }
+  return undefined;
+}
+
+const BLANK = { tex: null, res: [1, 1, 1, 1], mips: 1 };
+let blankTex = null;
+function draw(mat, target, ctx) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+  gl.viewport(0, 0, target.w, target.h);
+  gl.useProgram(mat.prog.p);
+  for (const u of mat.prog.uniforms) {
+    if (u.unit >= 0) {
+      const t = ctx.tex[u.unit] || BLANK;
+      gl.activeTexture(gl.TEXTURE0 + u.unit);
+      gl.bindTexture(u.type === gl.SAMPLER_3D ? gl.TEXTURE_3D : gl.TEXTURE_2D, u.type === gl.SAMPLER_3D ? null : (t.tex || blankTex));
+      gl.uniform1i(u.loc, u.unit);
+      continue;
+    }
+    let v = engineValue(u.name, ctx);
+    if (v === undefined) v = mat.fixed.get(u.name);
+    if (ctx.over && ctx.over[u.name] != null) v = ctx.over[u.name];
+    setUniform(u, v);
+  }
+  const b = ctx.blend || mat.blending;
+  if (b === 'additive') { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE); }
+  else if (b === 'translucent') { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+  else gl.disable(gl.BLEND);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+// Our own small shader for putting a finished layer on the scene.
+let copyMat = null;
+function makeCopyMaterial() {
+  const sh = {
+    name: 'livewall-copy', combos: {}, uniforms: {},
+    vs: 'attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nuniform mat4 g_ModelViewProjectionMatrix;\nvarying vec2 v_TexCoord;\nvoid main() { v_TexCoord = a_TexCoord; gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix); }\n',
+    fs: 'uniform sampler2D g_Texture0;\nvarying vec2 v_TexCoord;\nvoid main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }\n',
+  };
+  return { name: sh.name, prog: program(sh, {}), fixed: new Map(), units: [], loaded: [], blending: 'translucent' };
+}
+
+// ---- the scene ---------------------------------------------------------------
+
+let scene = null, layers = [];
+const screen = { w: 1, h: 1, rt: null, copy: null, copied: false };
+
+function mul3(a, b) {
   const o = new Array(9);
   for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++)
     o[c * 3 + r] = a[r] * b[c * 3] + a[3 + r] * b[c * 3 + 1] + a[6 + r] * b[c * 3 + 2];
   return o;
-};
-const trs = (x, y, rot, sx, sy) => {
+}
+function trs(x, y, rot, sx, sy) {
   const c = Math.cos(rot), s = Math.sin(rot);
   return [c * sx, s * sx, 0, -s * sy, c * sy, 0, x, y, 1];
-};
+}
 
-// ---- the scene ---------------------------------------------------------------
-
-let scene = null, draws = [];
-// Shaders that only draw the picture as it is; anything else is drawn plainly for now (step 2).
-const PLAIN = new Set(['genericimage', 'genericimage2', 'genericimage3', 'genericimage4', 'flat', 'passthrough']);
+async function loadEffect(e, layerName) {
+  const def = await getJson(e.file);
+  if (!def) return null;
+  const passes = [];
+  for (let i = 0; i < (def.passes || []).length; i++) {
+    const p = def.passes[i];
+    if (p.command) { passes.push({ command: p.command, source: p.source, target: p.target }); continue; }
+    const m = await getJson(p.material);
+    const mp = m && m.passes && m.passes[0];
+    if (!mp) return null;
+    const sp = (e.passes || [])[i] || {};
+    const mat = await material(mp.shader, {
+      combos: { ...(mp.combos || {}), ...(sp.combos || {}) },
+      constants: { ...(mp.constantshadervalues || {}), ...(sp.constantshadervalues || {}) },
+      textures: (sp.textures || []).map((t, k) => t || (mp.textures || [])[k]).concat((mp.textures || []).slice((sp.textures || []).length)),
+      blending: mp.blending || 'normal',
+    });
+    if (!mat) { missing('effect failed: ' + e.file); report.skipped.push(layerName + ': effect ' + e.file); return null; }
+    passes.push({ mat, target: p.target, bind: p.bind || [] });
+  }
+  return { file: e.file, passes, fbos: def.fbos || [] };
+}
 
 async function load() {
   const t0 = performance.now();
@@ -243,9 +667,11 @@ async function load() {
   if (pb) pkg = readPkg(pb.buffer);
   scene = await getJson((project && project.file) || 'scene.json');
   if (!scene) throw new Error('no scene.json');
-  const g = scene.general || {};
+  scene.general = scene.general || {};
+  const g = scene.general;
   if (!g.orthogonalprojection) missing('3D camera (perspective)');
   for (const k of ['bloom', 'cameraparallax', 'camerashake', 'hdr']) if (bool(g[k], false)) missing('scene: ' + k);
+  copyMat = makeCopyMaterial();
 
   const byId = new Map();
   for (const o of scene.objects) byId.set(o.id, o);
@@ -256,10 +682,15 @@ async function load() {
     const parent = p ? place(p) : { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], visible: true };
     const origin = vec(o.origin, [0, 0, 0]), scale = vec(o.scale, [1, 1, 1]), angles = vec(o.angles, [0, 0, 0]);
     if (Math.abs(angles[0]) > 1e-4 || Math.abs(angles[1]) > 1e-4) missing('3D rotation of a layer');
-    const r = { m: mul(parent.m, trs(origin[0], origin[1], angles[2], scale[0], scale[1])), visible: parent.visible && bool(o.visible, true) };
+    const r = { m: mul3(parent.m, trs(origin[0], origin[1], angles[2], scale[0], scale[1])), visible: parent.visible && bool(o.visible, true) };
     world.set(o.id, r);
     return r;
   }
+
+  // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
+  const wanted = new Set();
+  for (const o of scene.objects) for (const e of o.effects || []) for (const p of e.passes || [])
+    for (const t of [].concat(p.textures || [])) { const m = /^_rt_imageLayerComposite_(\d+)_/.exec(t || ''); if (m) wanted.add(+m[1]); }
 
   for (const o of scene.objects) {
     report.layers++;
@@ -270,70 +701,225 @@ async function load() {
     if (o.light) { missing('light'); continue; }
     if (o.model) { missing('3D model'); continue; }
     if (!o.image) continue;                 // a group: only moves its children
-    for (const e of o.effects || []) if (bool(e.visible, true)) missing('effect: ' + String(e.file).split('/').slice(1, -1).join('/'));
-    if (num(o.colorBlendMode, 0)) missing('layer blend mode ' + num(o.colorBlendMode, 0));
-    if (!w.visible) { report.skipped.push(o.name + ': hidden'); continue; }
+    const keep = wanted.has(o.id);
+    if (!w.visible && !keep) { report.skipped.push(o.name + ': hidden'); continue; }
     const model = await getJson(o.image);
     if (!model) continue;
     if (model.puppet) missing('puppet animation');
-    if (model.passthrough || model.fullscreen) { missing('whole-screen layer (' + o.image + ')'); continue; }
     const mat = await getJson(model.material);
     const pass = mat && mat.passes && mat.passes[0];
     if (!pass) continue;
     if (mat.passes.length > 1) missing('material with several passes');
-    if (!PLAIN.has(pass.shader)) { missing('shader: ' + pass.shader); report.skipped.push(o.name + ': own shader'); continue; }
-    let tname = (o.instance && o.instance.textures && o.instance.textures[0]) || (pass.textures && pass.textures[0]);
-    if (!tname) tname = 'util/white';
-    const tex = await texture(tname, bool(o.clampuvs, false));
-    if (!tex) continue;
+    // A passthrough layer starts from what is already on the screen under it (or all of it).
+    const passthrough = !!(model.passthrough || model.fullscreen), fullscreen = !!model.fullscreen;
+    const inst = o.instance || {};
+    const textures = (inst.textures || pass.textures || []).slice();
+    if (!textures[0] && !passthrough) textures[0] = 'util/white';
+    const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
+    const blendMode = num(o.colorBlendMode, 0);
+    if (blendMode) combos.BLENDMODE = blendMode;
+    // Older scenes tie a shader value to a user setting by name ("usershadervalues").
+    const userValues = {};
+    for (const [p, k] of Object.entries(pass.usershadervalues || {})) if (props[p] && 'value' in props[p]) userValues[k] = props[p].value;
+    const base = await material(pass.shader, {
+      combos, constants: { ...(pass.constantshadervalues || {}), ...userValues, ...(inst.constantshadervalues || {}) },
+      textures, blending: pass.blending || 'translucent',
+    });
+    if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); continue; }
+    const effects = [];
+    for (const e of o.effects || []) {
+      if (!bool(e.visible, true)) continue;
+      const fx = await loadEffect(e, o.name);
+      if (fx) effects.push(fx);
+    }
+    if (passthrough && !effects.length) continue;
+    const tex0 = base.loaded[0];
     let size = vec(o.size, null);
-    if (!size) size = model.width ? [model.width, model.height] : [tex.w, tex.h];
+    if (!size) size = model.width ? [model.width, model.height] : tex0 ? [tex0.w, tex0.h] : [1, 1];
     const align = val(o.alignment) || 'center';
     let ax = 0, ay = 0;                     // where the origin sits on the layer
     if (/left/.test(align)) ax = 0.5; else if (/right/.test(align)) ax = -0.5;
     if (/top/.test(align)) ay = -0.5; else if (/bottom/.test(align)) ay = 0.5;
     const color = vec(o.color, [1, 1, 1]);
-    draws.push({
-      m: mul(w.m, [size[0], 0, 0, 0, size[1], 0, ax * size[0], ay * size[1], 1]),
-      tex, color: [color[0], color[1], color[2], num(o.alpha, 1)],
-      blend: pass.blending || 'translucent',
+    layers.push({
+      id: o.id, name: o.name, visible: w.visible, keep, base, effects, passthrough, fullscreen,
+      solid: !!model.solidlayer, size, ax, ay, m: affine4(w.m),
+      color4: [color[0], color[1], color[2], num(o.alpha, 1)], brightness: num(o.brightness, 1),
+      fbos: new Map(), composite: null,
     });
-    report.drawn++;
+    if (w.visible) report.drawn++;
   }
   report.ms = Math.round(performance.now() - t0);
 }
 
-function draw() {
+function resize() {
   const dpr = window.devicePixelRatio || 1;
   const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr);
-  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-  gl.viewport(0, 0, cw, ch);
-  const g = (scene && scene.general) || {};
-  const cc = vec(g.clearcolor, [0, 0, 0]);
-  gl.clearColor(cc[0], cc[1], cc[2], 1);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  if (!scene) return;
-  const op = val(g.orthogonalprojection) || { width: cw, height: ch };
-  // Scene units (0..width, 0..height, y up) to the screen, filling it and cutting the overflow.
-  const s = Math.max(cw / op.width, ch / op.height);
-  const sx = 2 * s / cw, sy = 2 * s / ch;
-  const proj = [sx, 0, 0, 0, sy, 0, -op.width * s / cw, -op.height * s / ch, 1];
-  gl.useProgram(prog);
-  gl.uniform1i(U.u_tex, 0);
-  for (const d of draws) {
-    if (d.blend === 'additive') { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); }
-    else if (d.blend === 'normal' || d.blend === 'disabled') gl.disable(gl.BLEND);
-    else { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
-    gl.uniformMatrix3fv(U.u_m, false, mul(proj, d.m));
-    gl.uniform2f(U.u_uv, d.tex.u, d.tex.v);
-    gl.uniform4fv(U.u_color, d.color);
-    gl.uniform1i(U.u_fmt, d.tex.fmt);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, d.tex.tex);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  }
+  if (screen.rt && screen.w === cw && screen.h === ch) return;
+  canvas.width = cw; canvas.height = ch;
+  freeTarget(screen.rt); freeTarget(screen.copy);
+  screen.w = cw; screen.h = ch;
+  screen.rt = makeTarget(cw, ch); screen.copy = makeTarget(cw, ch);
 }
 
-load().then(() => { draw(); report.ready = true; },
-            e => { report.error = String(e && e.stack || e); report.ready = true; draw(); });
-addEventListener('resize', draw);
+// Everything is drawn upside down into our own targets, so that row 0 is the top in all of them
+// (as in the textures), and turned the right way up when shown.
+function sceneProjection() {
+  const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
+  const s = Math.max(screen.w / op.width, screen.h / op.height);
+  const sx = 2 * s / screen.w, sy = 2 * s / screen.h;
+  return new Float32Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, 0, 0, -op.width / 2 * sx, op.height / 2 * sy, 0, 1]);
+}
+
+function frameCopy() {
+  if (!screen.copied) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, screen.rt.fb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, screen.copy.fb);
+    gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, 0, screen.w, screen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    screen.copied = true;
+  }
+  return screen.copy;
+}
+const composites = new Map();               // layer id -> its finished picture, for other layers to read
+function named(name, layer, prev, input) {
+  if (name === 'previous' || name === 'prev') return input || prev;
+  if (name === '_rt_FullFrameBuffer' || name === '_rt_MipMappedFrameBuffer') return frameCopy();
+  const m = /^_rt_imageLayerComposite_(\d+)_/.exec(name);
+  if (m) return composites.get(+m[1]) || null;
+  // Buffers an effect keeps between frames are named "<buffer>_<layer id>_<effect id>" in the scene.
+  const t = layer && (layer.fbos.get(name) || layer.fbos.get(name.replace(/_(?:\d+|fullscreen)_\d+$/, '')));
+  if (!t && name.startsWith('_rt_') && !reportedTargets.has(name)) { reportedTargets.add(name); missing('render target ' + name); }
+  return t || null;
+}
+const reportedTargets = new Set();
+
+function texturesFor(mat, layer, prev, bind, input) {
+  const tex = mat.loaded.slice();
+  mat.units.forEach((n, i) => { if (n && (n.startsWith('_rt_') || n === 'previous')) tex[i] = named(n, layer, prev, input); });
+  if (prev && (!mat.units[0] || mat.units[0] === 'previous' || !mat.units[0].startsWith('_rt_'))) tex[0] = prev;
+  for (const b of bind || []) tex[b.index] = named(b.name, layer, prev, input);
+  return tex;
+}
+
+function layerValues(L) {
+  return { g_Brightness: L.brightness !== 1 ? [L.brightness] : null, g_UserAlpha: L.color4[3] !== 1 ? [L.color4[3]] : null };
+}
+
+function drawLayer(L, proj) {
+  const [w, h] = L.size;
+  const x0 = -w / 2 + L.ax * w, x1 = w / 2 + L.ax * w, y0 = h / 2 + L.ay * h, y1 = -h / 2 + L.ay * h;
+  const mvp = mat4mul(proj, L.m);
+  if (!L.effects.length && !L.keep) {                     // the plain case: straight onto the scene
+    const t0 = L.base.loaded[0];
+    setQuad(x0, y0, x1, y1, 0, 0, t0 ? t0.u : 1, t0 ? t0.v : 1);
+    const tex = texturesFor(L.base, L, null);
+    draw(L.base, screen.rt, { mvp, model: L.m, vp: proj, tex, color4: L.color4, over: layerValues(L) });
+    screen.copied = false;
+    return;
+  }
+  // With effects: the effects work on the layer's own picture in a target of its own; the layer's
+  // material (colour, opacity, blend mode) then puts the result on the scene.
+  const t0 = L.base.loaded[0];
+  let bw, bh;
+  if (L.fullscreen) { bw = screen.w; bh = screen.h; }
+  else if (L.passthrough || L.solid || !t0) { bw = Math.abs(w); bh = Math.abs(h); }
+  else { bw = t0.w; bh = t0.h; }
+  const k = Math.min(1, 4096 / Math.max(bw, bh));
+  bw = Math.max(1, Math.round(bw * k)); bh = Math.max(1, Math.round(bh * k));
+  let prev = takeTemp(bw, bh);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  if (L.fullscreen) {
+    setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+    draw(L.base, prev, { mvp: IDENTITY, tex: texturesFor(L.base, L, null), blend: 'normal' });
+  } else if (L.passthrough) {
+    setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
+    draw(L.base, prev, { mvp, model: L.m, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
+  } else if (t0) {
+    setQuad(-1, -1, 1, 1, 0, 0, t0.u, t0.v);
+    draw(copyMat, prev, { mvp: IDENTITY, tex: [t0], blend: 'normal' });
+  }
+  const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, -2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  for (const fx of L.effects) {
+    for (const f of fx.fbos) {
+      if (L.fbos.has(f.name)) continue;
+      let fw = bw / (f.scale || 1), fh = bh / (f.scale || 1);
+      if (f.fit) { const s = f.fit / Math.max(bw, bh); fw = bw * s; fh = bh * s; }
+      L.fbos.set(f.name, makeTarget(fw, fh, f.format));
+    }
+    const input = prev;
+    for (const p of fx.passes) {
+      if (p.command === 'copy' || p.command === 'swap') {
+        const s = L.fbos.get(p.source), t = L.fbos.get(p.target);
+        if (!s || !t) continue;
+        if (p.command === 'swap') { L.fbos.set(p.source, t); L.fbos.set(p.target, s); continue; }
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fb);
+        gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        continue;
+      }
+      const target = p.target ? L.fbos.get(p.target) : takeTemp(bw, bh);
+      if (!target) continue;
+      // A shader that uses the matrix gets a quad in pixels (skew and perspective move its corners by
+      // the picture size); one that writes a_Position straight out needs the quad in -1..1.
+      const px = p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
+      if (px) setQuad(-bw / 2, bh / 2, bw / 2, -bh / 2, 0, 0, 1, 1); else setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+      draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model: L.m, vp: proj, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
+      if (!p.target) { if (prev !== input) giveTemp(prev); prev = target; }
+    }
+    if (prev !== input) giveTemp(input);
+  }
+  if (L.keep) {
+    if (!L.composite || L.composite.w !== bw || L.composite.h !== bh) { freeTarget(L.composite); L.composite = makeTarget(bw, bh); }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prev.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, L.composite.fb);
+    gl.blitFramebuffer(0, 0, bw, bh, 0, 0, bw, bh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    composites.set(L.id, L.composite);
+  }
+  if (L.visible) {
+    if (L.fullscreen) {
+      setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+      draw(copyMat, screen.rt, { mvp: IDENTITY, tex: [prev], blend: L.base.blending });
+    } else if (L.passthrough) {
+      setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
+      draw(copyMat, screen.rt, { mvp, tex: [prev], blend: L.base.blending });
+    } else {
+      setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
+      draw(L.base, screen.rt, { mvp, model: L.m, vp: proj, tex: texturesFor(L.base, L, prev), color4: L.color4, over: layerValues(L) });
+    }
+    screen.copied = false;
+  }
+  giveTemp(prev);
+}
+
+const start = performance.now();
+function render() {
+  resize();
+  const cc = vec(scene.general.clearcolor, [0, 0, 0]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
+  gl.clearColor(cc[0], cc[1], cc[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  screen.copied = false;
+  const proj = sceneProjection();
+  for (const L of layers) drawLayer(L, proj);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, screen.rt.fb);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, screen.h, screen.w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  report.frames++;
+}
+function frame() {
+  time = (performance.now() - start) / 1000;
+  render();
+  if (!paused) requestAnimationFrame(frame);
+}
+let paused = q.has('still');                 // ?still=<seconds>: draw one frame at that time, for comparing
+window.sceneAt = t => { time = t; render(); };
+
+function init() {
+  blankTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, blankTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+}
+init();
+load().then(() => {
+  report.ready = true;
+  if (paused) window.sceneAt(+q.get('still') || 0); else requestAnimationFrame(frame);
+}, e => { report.error = String(e && e.stack || e); report.ready = true; });

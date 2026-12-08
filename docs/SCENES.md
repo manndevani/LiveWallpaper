@@ -1,6 +1,6 @@
 # Plan: playing Wallpaper Engine scenes
 
-Status: plan, with step 0 done in part (2026-12-08). No player code is written yet.
+Status (2026-12-08): step 0 done in part; steps 1 and 2 have a first version in `src/scene/` (a test page, not yet in livewall.exe).
 
 ## Why
 
@@ -33,7 +33,7 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 
 0. **A test set.** Done in part (2026-12-08), see "Test set" below: 17 real scenes instead of 30, because the test PC has no Steam Workshop folder. More real scenes are needed before step 2's stop check means much.
 1. **Pictures in place.** First version done (2026-12-08), see "Step 1 results". Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
-2. **Effects.** The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
+2. **Effects.** First version done (2026-12-08), see "Step 2 results". The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
 4. **Scripts.** SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
 5. **The rest.** Sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
@@ -116,6 +116,32 @@ Learned on the way:
 - **`preview.gif` doesn't always show the default.** Stellar Silence's preview shows its black hole; its default "Type" setting is Earth, which is what livewall draws. More reason to compare with Wallpaper Engine itself.
 - **Older scenes give the layer size in the model file** (`"width"`, `"height"`), not on the layer.
 - Not yet compared with Wallpaper Engine running on this PC, only by eye with the previews. No memory figures yet: they mean something only inside the web helper (step 6).
+
+## Step 2 results (2026-12-08)
+
+`player.js` is now about 925 lines. It turns Wallpaper Engine's shaders into WebGL 2 shaders as the scene loads and runs layer materials and effects with their passes and render targets. How the translation works, and the facts it rests on, are in FINDINGS.md, "Wallpaper Engine shaders in WebGL 2".
+
+How it was checked:
+- **Shaders:** 45 of the 59 shader pairs in the install's `assets\shaders` compile and link with their default settings. The 14 that don't are 3D (`generic4`, `foliage4`, `fur4`, `chroma4`, shadow casters, `volumetricsfront`), editor-only (`editorpaintbrush`, `puppettexturechannels`, `blur_k3`) or HLSL-only.
+- **Effects:** the preview scene of each of the 44 built-in effects in `assets\effects`, drawn at 2 s and looked at by eye. 43 run without shader errors. `shimmer` still fails (a function is given a `vec4` where it takes a `vec2`). `shine` draws black: its preview lights up snow, which is a particle layer (step 3). The rest do what their names say: blur, tint, twirl, skew, perspective, god rays, fire, water ripple, edge detection and so on.
+- **Scenes** (frames saved at full size, not compared with Wallpaper Engine itself yet):
+
+| Scene | Now | Still missing |
+|---|---|---|
+| Stellar Silence | 12 layers with their effects, no shader errors; the Earth is made from layers drawn into each other | particles, text, scripts, sound, bloom, camera shake, two shadow/light buffers |
+| beach | all 3 layers, palms sway and the water flows | |
+| deep_space | both layers, the galaxy flows; matches the preview | |
+| dino_run | 7 layers, god rays on the sun | scripts (they pick the other layer sets), text, sound |
+| razer_bedroom | all picture layers with tint, scroll and blend modes | scripts, bloom, sound reaction |
+| razer_vortex | 3 layers; the logo colour cycles as in the preview | scripts |
+| eagleflag | drawn with its flag shader; the movement isn't checked yet | |
+| retro | the stripes, in the user's accent colour | the background, which is a 3D model |
+
+Learned on the way:
+- **Effect passes get their quad in two ways.** A shader that uses `g_ModelViewProjectionMatrix` gets a quad in pixels, the size of the layer's picture (skew, perspective and foliage sway move its corners by a share of the picture size). A shader that writes `a_Position` straight out (71 of them) gets a quad from -1 to 1. Giving every pass the -1..1 quad made skew and perspective draw nothing.
+- **Older scenes tie a shader value to a scene setting with `"usershadervalues": {"<setting>": "<value name>"}`** on the material pass, and may write `uniform lowp vec3`.
+- **A layer can read another layer's finished picture** (`_rt_imageLayerComposite_<id>_a`), even a hidden one. Stellar Silence builds its Earth that way.
+- Still only by eye against previews. The side-by-side with Wallpaper Engine running, and memory figures, are open.
 
 ## Accuracy: how close to Wallpaper Engine
 

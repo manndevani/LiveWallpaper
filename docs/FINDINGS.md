@@ -393,3 +393,13 @@ No public document describes `.tex`, so this is read from the 440 textures in a 
 - Flags: 0x40 marks colour lookup tables (`materials/lut`). They carry one more int32 after the texture height and one more per mipmap.
 - Then `TEXB000n\0` and the number of pictures (more than one: an animated texture). From version 3, an int32 that is -1 for raw pixels or a FreeImage file type (13 PNG, 2 JPEG) when each mipmap is a whole picture file. From version 4, an int32 that marks a video (none in this install).
 - Per picture: the number of mipmaps; per mipmap: width, height, then (from version 2) "packed" and the unpacked size, then the byte count and the bytes. Packed means an LZ4 block.
+
+## Wallpaper Engine shaders in WebGL 2 (2026-12-08)
+
+Found by running every shader in a Wallpaper Engine 2.8.42 install through livewall's scene player (`src/scene/player.js`) in WebView2's WebGL 2. 45 of 59 shader pairs and 43 of 44 effect previews now run; see SCENES.md, "Step 2 results".
+
+- The shaders are GLSL in the old style (`attribute`, `varying`, `gl_FragColor`), with `#include`, `// [COMBO] {json}` lines and a JSON note after each uniform (`material` name, `default`, `combo`). The macros the docs list (`texSample2D`, `CAST2`, `frac`, `saturate`, `mul`, `atan2`, `ddx` and the rest) are **not** defined in the install's headers; the player defines its own from the docs. `mul(a, b)` must be `b * a`.
+- Things Direct3D accepts and WebGL 2 refuses, each found in a real shader: whole numbers in decimal maths (`x * 2`), an integer used as a test (`if (n)`, `n ? a : b`), a `vec4` put into a `vec2`, `pow(vec3, float)`, `#require` lines, names that GLSL ES reserves (`sample`), a uniform used in an included file before the shader declares it, the same uniform with different types in the two halves, and a varying with different sizes in the two halves (or read by the fragment half only). The player fixes the first four only on the lines the compiler names, and the rest before compiling.
+- CRLF line endings in shader files: normalise them first, or line-based fixes miss.
+- Engine values a shader can ask for include `g_Time`, `g_TextureNResolution` (texture width, height, then picture width, height), `g_TexelSize`, `g_Screen`, `g_PointerPosition` and `g_TextureReductionScale`; combos `TEXnFORMAT` and `BLENDMODE` come from the texture and the layer.
+- Effect passes: see SCENES.md, "Step 2 results", for the two kinds of quad. `previous` in a pass means the effect's input; an effect's own buffers (`fbos`) have a `scale` that divides the picture size, or `fit` for the longest side.
