@@ -587,7 +587,7 @@ function invert2d(m) {                                  // the inverse of a flat
 function drawParticles(L, proj, pointerScene) {
   const sys = L.particle, inv = invert2d(L.m);
   const pl = [inv[0] * pointerScene[0] + inv[4] * pointerScene[1] + inv[12], inv[1] * pointerScene[0] + inv[5] * pointerScene[1] + inv[13], 0];
-  sys.advance(time, pl);
+  sys.advance(time - (L.t0 || 0), pl);
   const P = particleGL(), mvp = mat4mul(proj, L.m);
   for (const b of sys.batches.values()) {
     const def = b.def, rope = def.rope;

@@ -35,7 +35,7 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 1. **Pictures in place.** First version done (2026-12-08), see "Step 1 results". Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
 2. **Effects.** First version done (2026-12-08), see "Step 2 results". The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** First version done (2026-12-08), see "Step 3 results". Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
-4. **Scripts.** SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
+4. **Scripts.** First version done (2026-12-09), see "Step 4 results". SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
 5. **The rest.** Sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
 6. **In livewall.** Import takes scenes (a scene is no longer refused when the player can show it, and refused with a clear reason when it can't), pause and brightness work as for web pages, `-snapshot` and `-check` take scenes, the README says what works.
 
@@ -176,6 +176,52 @@ Not done yet (each is logged in `sceneReport.missing` when a scene uses it):
 - turbulence and attraction are stronger.
 
 Stellar and Shimmering Particles look as before, because their files set most values themselves. Still open: how Wallpaper Engine uses some of these values (hue steps, periodic emission), and the exact maths of the oscillators, turbulence and gusts. The docs say what each part does but not the formula. Small test scenes measured in Wallpaper Engine are the next way to settle that.
+
+## Step 4 results (2026-12-09)
+
+Scripts are in `src/scene/scripts.js` (about 600 lines), loaded between `particles.js` and `player.js`. It was written from the public SceneScript docs and their type definitions.
+
+How scripts run:
+- A script is a small module bound to one value. `import`/`export` are turned into a plain function made with `new Function`, which gets the API as its arguments. The page's sandbox is the only one; scripts run offline, like web page wallpapers.
+- **Values a script can drive:** a layer's origin, scale, angles, visible, alpha, color, brightness and text; an effect's visibility; an effect's shader values; and scene settings.
+- **Call order:** `init` runs once after loading, then `applyUserProperties` with all of the scene's settings. `update` runs every frame in scene order. Layers removed by a script go after all updates.
+- **Errors:** a function that throws is turned off and listed in `sceneReport.scriptErrors`.
+
+What scripts can use:
+- **`engine`:** time and timers, `animate`, `registerAsset`, canvas and screen size. `openUserShortcut` does nothing and returns false; livewall never starts programs.
+- **`thisScene`:** find, create, remove and reorder layers. A created layer loads in the background and shows once ready; a created particle system starts at its own time.
+- **`thisLayer`:** values, parent and children, effects and their materials.
+- **Other objects:** `input` (mouse position and button), `shared`, and `localStorage` (kept per scene, screen or global, in the page's storage).
+- **Helpers:** `Vec2`/`Vec3`/`Vec4`, whose methods return new vectors; `WEMath`, `WEColor` and `createScriptProperties`, with the values saved in the scene.
+- **Mouse events:** `cursorDown/Up/Click/Move/Enter/Leave` go to the top visible layer under the mouse whose script listens.
+
+What changed in the player:
+- Every scene object is now a live node: its transform and visibility are worked out each frame, not once at load.
+- Scenes with scripts also load hidden layers and hidden effects, since a script may show them.
+- Two additions:
+  - **Text layers:** the text is drawn with the scene's font (from the package or `assets/fonts`) into a one-channel texture, at point size × 300 / 72 pixels, and coloured by the scene's own `font` shader.
+  - **Sprite sheets on picture layers:** a layer is one frame in size and shows the frame for the current time.
+- A shader fix found here: an `int` set from a float, which Direct3D allows, gets `int(...)`. This fixed Stellar's dock mask.
+
+How it was checked, in the browser pane:
+- **Dino Run:**
+  - The game runs, and a click on the dinosaur makes it jump: the walk sprite hides and the jump sprite rises and falls.
+  - Coins are made and removed, and the score and the saved high score count up in the scene's seven-segment font.
+  - No script errors.
+- **Stellar Silence:** 60 scripts and no errors. The day, date and clock show in the scene's fonts and match the PC's clock. The dock mask now compiles.
+- **Razer Bedroom:** the neon sign's colour cycles from its `WEColor.hsv2rgb` script.
+- **Razer Vortex and Shimmering Particles:** they run with no errors.
+- **The other test scenes** load as before.
+
+Not done yet (logged in `sceneReport.missing`):
+- **Sounds:** a script's `play()` is accepted but makes no sound, and audio buffers stay silent (step 5).
+- **Text:** outlines, drop shadows, an opaque background and signed-distance-field fonts.
+- **Playback control:** layer animations, video textures, and particle control from scripts.
+- **Other gaps:**
+  - The mouse hit test uses the layer's rectangle, not its transparent parts.
+  - Scenes whose file is not named `scene.json` (audiophile, techno, fantasticcar) are not found yet.
+
+Open question: whether Wallpaper Engine sends clicks only to the layer under the mouse (as the docs read) or more widely. In Dino Run, only a click on the dinosaur makes it jump.
 
 ## Accuracy: how close to Wallpaper Engine
 

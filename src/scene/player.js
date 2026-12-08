@@ -1,4 +1,5 @@
-// livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Steps 1-2: picture layers, their shaders and effects.
+// livewall's player for Wallpaper Engine scenes (docs/SCENES.md). Steps 1-4: picture and text layers, their
+// shaders and effects, particles (particles.js) and scripts (scripts.js).
 // Written from the public shader docs and the scene files themselves; nothing here comes from Wallpaper
 // Engine's code. Its shaders are read from the scene and from the user's own install at run time.
 //
@@ -7,7 +8,7 @@
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
-const report = { ready: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], frames: 0, ms: 0 };
+const report = { ready: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0 };
 window.sceneReport = report;
 function missing(what) { report.missing[what] = (report.missing[what] || 0) + 1; }
 
@@ -87,13 +88,13 @@ function readTex(buf) {
     if (sv >= 3) { fw = r.i32(); fh = r.i32(); }
     const f = [];
     for (let i = 0; i < n && r.p + 32 <= r.u8.length; i++) {
-      r.i32(); const time = r.v.getFloat32(r.p, true); r.p += 4;
+      const image = r.i32(), time = r.v.getFloat32(r.p, true); r.p += 4;
       const x = r.v.getFloat32(r.p, true), y = r.v.getFloat32(r.p + 4, true);
       const w = r.v.getFloat32(r.p + 8, true), h = r.v.getFloat32(r.p + 20, true);
       r.p += 24;
-      f.push({ time, x, y, w, h });
+      f.push({ image, time, x, y, w, h });
     }
-    if (f.length) t.sheet = { frames: f.length, w: fw || f[0].w, h: fh || f[0].h };
+    if (f.length) t.sheet = { frames: f.length, w: fw || f[0].w, h: fh || f[0].h, list: f };
   }
   return t;
 }
@@ -150,7 +151,6 @@ async function getJson(path) {
 let props = {};
 function val(x) {
   if (x && typeof x === 'object' && 'value' in x) {
-    if (x.script) missing('script on a value');
     if (typeof x.user === 'string' && props[x.user] && 'value' in props[x.user]) return props[x.user].value;
     if (x.user && typeof x.user === 'object') {          // shown when a setting equals a value
       const p = props[x.user.name];
@@ -374,6 +374,7 @@ function compileFixing(type, src) {
       if (/boolean expression expected/.test(msg)) { lines[i] = boolIfs(lines[i]); continue; }   // if (x) with a number x
       const cut = /cannot convert from '[^']*?(\d)-component vector[^']*' to '[^']*?(?:(\d)-component vector|float)/.exec(msg);
       if (cut && (+cut[2] || 1) < +cut[1]) { lines[i] = truncate(lines[i], +cut[2] || 1); continue; }   // float x = someVec4;
+      if (/cannot convert from '[^']*float' to '[^']*int'/.test(msg)) { lines[i] = toInt(lines[i]); continue; }   // int x = someFloat;
       lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ? part :
         part.replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0')
             .replace(/(\bint\s+)?\b([A-Za-z_]\w*)\b(\s*(?:\+\+|--|\[|=(?!=)))?/g,      // whole-number variables
@@ -388,6 +389,12 @@ function compileFixing(type, src) {
 function truncate(line, n) {
   const m = /^(.*?[^=!<>+\-*/])=(?!=)(.*?);(.*)$/.exec(line);
   return m ? m[1] + '= (' + m[2] + ').' + 'xyzw'.slice(0, n) + ';' + m[3] : line;
+}
+
+// Direct3D turns a float stored in an int into a whole number (dropping the fraction), as int() does.
+function toInt(line) {
+  const m = /^(.*?[^=!<>+\-*/])=(?!=)(.*?);(.*)$/.exec(line);
+  return m ? m[1] + '= int(' + m[2] + ');' + m[3] : line;
 }
 
 function boolIfs(line) {
@@ -524,14 +531,15 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   Object.assign(all, typeof engineCombos === 'function' ? engineCombos(loaded) : engineCombos);
   const prog = program(sh, all);
   if (!prog) return null;
-  const fixed = new Map();
+  const fixed = new Map(), keys = new Map();          // keys: the material's name for a value -> uniform
   for (const u of prog.uniforms) {
     const a = sh.uniforms[u.name] || {};
+    if (a.material) keys.set(a.material, u.name);
     let v = a.material != null && constants[a.material] != null ? constants[a.material] : constants[u.name];
     if (v == null) v = a.default;
     if (v != null && typeof v !== 'string' || (typeof v === 'string' && /^[-\d. e]+$/.test(v))) fixed.set(u.name, vec(v, null));
   }
-  return { name: shaderName, prog, fixed, units, loaded, blending, combos: all };
+  return { name: shaderName, prog, fixed, keys, units, loaded, blending, combos: all };
 }
 
 // ---- drawing ------------------------------------------------------------------
@@ -637,7 +645,9 @@ function makeCopyMaterial() {
 
 // ---- the scene ---------------------------------------------------------------
 
-let scene = null, layers = [];
+// Every object of the scene is a node, in drawing order, with its own values (scripts change them).
+// A node that draws something has a layer record in node.L.
+let scene = null, nodes = [], frameNo = 0, nextId = 1, loadHidden = false;
 const screen = { w: 1, h: 1, rt: null, copy: null, copied: false };
 
 function mul3(a, b) {
@@ -695,87 +705,183 @@ async function load() {
   for (const k of ['bloom', 'cameraparallax', 'camerashake', 'hdr']) if (bool(g[k], false)) missing('scene: ' + k);
   copyMat = makeCopyMaterial();
 
-  const byId = new Map();
-  for (const o of scene.objects) byId.set(o.id, o);
-  const world = new Map();
-  function place(o) {                       // the layer's transform and visibility, parents first
-    if (world.has(o.id)) return world.get(o.id);
-    const p = o.parent != null && byId.get(o.parent);
-    const parent = p ? place(p) : { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], visible: true };
-    const origin = vec(o.origin, [0, 0, 0]), scale = vec(o.scale, [1, 1, 1]), angles = vec(o.angles, [0, 0, 0]);
-    if (Math.abs(angles[0]) > 1e-4 || Math.abs(angles[1]) > 1e-4) missing('3D rotation of a layer');
-    const r = { m: mul3(parent.m, trs(origin[0], origin[1], angles[2], scale[0], scale[1])), visible: parent.visible && bool(o.visible, true) };
-    world.set(o.id, r);
-    return r;
-  }
-
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
-  const wanted = new Set();
   for (const o of scene.objects) for (const e of o.effects || []) for (const p of e.passes || [])
     for (const t of [].concat(p.textures || [])) { const m = /^_rt_imageLayerComposite_(\d+)_/.exec(t || ''); if (m) wanted.add(+m[1]); }
+  // With scripts, hidden layers and effects are loaded too: a script may show them.
+  loadHidden = scene.objects.some(o => JSON.stringify(o).includes('"script"'));
 
-  for (const o of scene.objects) {
-    report.layers++;
-    const w = place(o);
-    if (o.particle) {
-      if (!w.visible) { report.skipped.push(o.name + ': hidden'); continue; }
-      const sys = await loadParticles(o);
-      if (!sys) { report.skipped.push(o.name + ': particles ' + o.particle); continue; }
-      layers.push({ id: o.id, name: o.name, visible: true, particle: sys, m: affine4(w.m) });
-      report.drawn++;
-      continue;
-    }
-    if (o.text) { missing('text'); continue; }
-    if (o.sound) { missing('sound'); continue; }
-    if (o.light) { missing('light'); continue; }
-    if (o.model) { missing('3D model'); continue; }
-    if (!o.image) continue;                 // a group: only moves its children
-    const keep = wanted.has(o.id);
-    if (!w.visible && !keep) { report.skipped.push(o.name + ': hidden'); continue; }
-    const model = await getJson(o.image);
-    if (!model) continue;
-    if (model.puppet) missing('puppet animation');
-    const mat = await getJson(model.material);
-    const pass = mat && mat.passes && mat.passes[0];
-    if (!pass) continue;
-    if (mat.passes.length > 1) missing('material with several passes');
-    // A passthrough layer starts from what is already on the screen under it (or all of it).
-    const passthrough = !!(model.passthrough || model.fullscreen), fullscreen = !!model.fullscreen;
-    const inst = o.instance || {};
-    const textures = (inst.textures || pass.textures || []).slice();
-    if (!textures[0] && !passthrough) textures[0] = 'util/white';
-    const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
-    const blendMode = num(o.colorBlendMode, 0);
-    if (blendMode) combos.BLENDMODE = blendMode;
-    const base = await material(pass.shader, {
-      combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
-      textures, blending: pass.blending || 'translucent',
-    });
-    if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); continue; }
-    const effects = [];
-    for (const e of o.effects || []) {
-      if (!bool(e.visible, true)) continue;
-      const fx = await loadEffect(e, o.name);
-      if (fx) effects.push(fx);
-    }
-    if (passthrough && !effects.length) continue;
-    const tex0 = base.loaded[0];
-    let size = vec(o.size, null);
-    if (!size) size = model.width ? [model.width, model.height] : tex0 ? [tex0.w, tex0.h] : [1, 1];
-    const align = val(o.alignment) || 'center';
-    let ax = 0, ay = 0;                     // where the origin sits on the layer
-    if (/left/.test(align)) ax = 0.5; else if (/right/.test(align)) ax = -0.5;
-    if (/top/.test(align)) ay = -0.5; else if (/bottom/.test(align)) ay = 0.5;
-    const color = vec(o.color, [1, 1, 1]);
-    layers.push({
-      id: o.id, name: o.name, visible: w.visible, keep, base, effects, passthrough, fullscreen,
-      solid: !!model.solidlayer, size, ax, ay, m: affine4(w.m),
-      color4: [color[0], color[1], color[2], num(o.alpha, 1)], brightness: num(o.brightness, 1),
-      fbos: new Map(), composite: null,
-    });
-    if (w.visible) report.drawn++;
+  nodes = scene.objects.map(makeNode);
+  for (const n of nodes) {
+    n.parent = n.o.parent != null ? nodes.find(p => p.id === n.o.parent) || null : null;
+    nextId = Math.max(nextId, (+n.id || 0) + 1);
   }
+  for (const n of nodes) {
+    report.layers++;
+    await loadNode(n);
+    if (n.L && world(n).visible) report.drawn++;
+  }
+  if (typeof startScripts === 'function') startScripts();
   report.ms = Math.round(performance.now() - t0);
+}
+
+const wanted = new Set();
+function makeNode(o) {
+  const n = {
+    id: o.id != null ? o.id : nextId++, name: o.name || '', o, parent: null, L: null, dead: false, t0: time,
+    origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
+    own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
+    text: o.text != null ? String(val(o.text)) : null, solid: !!o.solid, alignment: val(o.alignment) || 'center',
+    wf: -1, w: null,
+  };
+  return n;
+}
+// A layer made by a script while the scene runs: it appears once its files are loaded.
+function createNode(o) {
+  const n = makeNode(o);
+  if (o.parent != null) n.parent = nodes.find(p => p.id === o.parent) || null;
+  nodes.push(n);
+  loadNode(n).catch(e => { missing('layer made by a script failed'); console.error(e); });
+  return n;
+}
+
+// The node's place on the screen and whether it shows, parents first; worked out once a frame.
+function world(n) {
+  if (n.wf === frameNo) return n.w;
+  const p = n.parent && !n.parent.dead ? world(n.parent) : { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], visible: true };
+  if (!n.tilted && (Math.abs(n.angles[0]) > 1e-4 || Math.abs(n.angles[1]) > 1e-4)) { n.tilted = true; missing('3D rotation of a layer'); }
+  n.w = { m: mul3(p.m, trs(n.origin[0], n.origin[1], n.angles[2], n.scale[0], n.scale[1])), visible: p.visible && n.own };
+  n.wf = frameNo;
+  return n.w;
+}
+
+async function loadNode(n) {
+  const o = n.o, shown = world(n).visible;
+  if (o.particle) {
+    if (!shown && !loadHidden) { report.skipped.push(o.name + ': hidden'); return; }
+    const sys = await loadParticles(o);
+    if (!sys) { report.skipped.push(o.name + ': particles ' + o.particle); return; }
+    n.L = { node: n, particle: sys, t0: n.t0 };
+    return;
+  }
+  if (o.text != null) { if (shown || loadHidden) await loadText(n); return; }
+  if (o.sound) { missing('sound'); return; }
+  if (o.light) { missing('light'); return; }
+  if (o.model) { missing('3D model'); return; }
+  if (!o.image) return;                     // a group: only moves its children
+  const keep = wanted.has(o.id);
+  if (!shown && !keep && !loadHidden) { report.skipped.push(o.name + ': hidden'); return; }
+  const model = await getJson(o.image);
+  if (!model) return;
+  if (model.puppet) missing('puppet animation');
+  const mat = await getJson(model.material);
+  const pass = mat && mat.passes && mat.passes[0];
+  if (!pass) return;
+  if (mat.passes.length > 1) missing('material with several passes');
+  // A passthrough layer starts from what is already on the screen under it (or all of it).
+  const passthrough = !!(model.passthrough || model.fullscreen), fullscreen = !!model.fullscreen;
+  const inst = o.instance || {};
+  const textures = (inst.textures || pass.textures || []).slice();
+  if (!textures[0] && !passthrough) textures[0] = 'util/white';
+  const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
+  const blendMode = num(o.colorBlendMode, 0);
+  if (blendMode) combos.BLENDMODE = blendMode;
+  const base = await material(pass.shader, {
+    combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
+    textures, blending: pass.blending || 'translucent',
+  });
+  if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); return; }
+  const effects = await loadEffects(n);
+  if (passthrough && !effects.length) return;
+  const tex0 = base.loaded[0];
+  let size = vec(o.size, null);
+  if (!size) size = model.width ? [model.width, model.height] : tex0 && tex0.sheet ? [tex0.sheet.w, tex0.sheet.h] : tex0 ? [tex0.w, tex0.h] : [1, 1];
+  n.L = { node: n, keep, base, effects, passthrough, fullscreen, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null };
+}
+async function loadEffects(n) {
+  const effects = [];
+  for (const [i, e] of (n.o.effects || []).entries()) {
+    const visible = bool(e.visible, true);
+    if (!visible && !loadHidden) continue;
+    const fx = await loadEffect(e, n.name);
+    if (fx) effects.push(Object.assign(fx, { index: i, visible, name: e.name || '' }));
+  }
+  return effects;
+}
+function anchor(align) {                    // where the origin sits on the layer
+  let ax = 0, ay = 0;
+  if (/left/.test(align)) ax = 0.5; else if (/right/.test(align)) ax = -0.5;
+  if (/top/.test(align)) ay = -0.5; else if (/bottom/.test(align)) ay = 0.5;
+  return { ax, ay };
+}
+
+// ---- text layers: the text is drawn into a one-channel texture with the layer's font, then
+// coloured by Wallpaper Engine's own font shader (its plain path, without signed distance fields).
+
+const fonts = new Map();
+function loadFont(path) {
+  if (!path) return Promise.resolve('sans-serif');
+  if (!fonts.has(path)) fonts.set(path, (async () => {
+    const b = await getFile(path);
+    if (!b) { missing('font not found: ' + path); return 'sans-serif'; }
+    try {
+      const family = 'lwfont' + fonts.size;
+      const face = new FontFace(family, b);
+      await face.load();
+      document.fonts.add(face);
+      return family;
+    } catch { missing('font failed: ' + path); return 'sans-serif'; }
+  })());
+  return fonts.get(path);
+}
+async function loadText(n) {
+  const o = n.o;
+  for (const k of ['msdf', 'outline', 'dropshadow', 'opaquebackground']) if (bool(o[k], false)) missing('text: ' + k);
+  const family = await loadFont(val(o.font));
+  const t = { tex: gl.createTexture(), fmt: 9, res: [1, 1, 1, 1], u: 1, v: 1, w: 1, h: 1, mips: 1, sheet: null };
+  textures.set('_text_' + n.id, Promise.resolve(t));
+  const base = await material('font', { textures: ['_text_' + n.id], blending: 'translucent' });
+  if (!base) { report.skipped.push(n.name + ': font shader'); return; }
+  const effects = await loadEffects(n);
+  n.L = { node: n, textLayer: true, family, tex: t, drawn: null, keep: wanted.has(o.id), base, effects, passthrough: false, fullscreen: false,
+    solid: false, size: [1, 1], ...anchor(val(o.anchor) || 'center'), fbos: new Map(), composite: null };
+  drawText(n);
+}
+// Point sizes are at 300 dots per inch: the size in pixels is points * 300 / 72.
+const textCanvas = document.createElement('canvas');
+function drawText(n) {
+  const L = n.L, o = n.o;
+  if (L.drawn === n.text) return;
+  L.drawn = n.text;
+  const px = num(o.pointsize, 32) * 300 / 72, pad = vec(o.padding, [0, 0]);
+  const c = textCanvas.getContext('2d', { willReadFrequently: true });
+  const font = px + 'px "' + L.family + '"';
+  c.font = font;
+  const lines = String(n.text).split('\n'), m = c.measureText('Hg');
+  const asc = m.fontBoundingBoxAscent || px * 0.8, lineH = asc + (m.fontBoundingBoxDescent || px * 0.25);
+  const widths = lines.map(l => c.measureText(l).width);
+  const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
+  textCanvas.width = W; textCanvas.height = H;
+  c.font = font;
+  c.clearRect(0, 0, W, H);
+  c.fillStyle = '#fff';
+  c.textBaseline = 'alphabetic';
+  const ha = val(o.horizontalalign) || 'center';
+  c.textAlign = ha === 'left' ? 'left' : ha === 'right' ? 'right' : 'center';
+  const x = ha === 'left' ? pad[0] : ha === 'right' ? W - pad[0] : W / 2;
+  lines.forEach((l, i) => c.fillText(l, x, pad[1] + i * lineH + asc));
+  const rgba = c.getImageData(0, 0, W, H).data, a = new Uint8Array(W * H);
+  for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3];
+  const t = L.tex;
+  gl.bindTexture(gl.TEXTURE_2D, t.tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, a);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  t.res = [W, H, W, H]; t.w = W; t.h = H;
+  L.size = [W, H];
 }
 
 function resize() {
@@ -834,20 +940,42 @@ function texturesFor(mat, layer, prev, bind, input) {
   return tex;
 }
 
-function layerValues(L) {
-  return { g_Brightness: L.brightness !== 1 ? [L.brightness] : null, g_UserAlpha: L.color4[3] !== 1 ? [L.color4[3]] : null };
+// The part of the texture to show: all of the picture, or the current frame of a sprite sheet.
+function frameUV(t) {
+  if (!t) return [0, 0, 1, 1];
+  const s = t.sheet;
+  if (!s || !s.list) return [0, 0, t.u, t.v];
+  const total = s.list.reduce((a, f) => a + f.time, 0);
+  let k = total > 0 ? time % total : 0, f = s.list[0];
+  for (const g of s.list) { if (k < g.time) { f = g; break; } k -= g.time; }
+  return [f.x / t.res[0], f.y / t.res[1], (f.x + f.w) / t.res[0], (f.y + f.h) / t.res[1]];
+}
+
+function layerValues(n) {
+  return { g_Brightness: n.brightness !== 1 ? [n.brightness] : null, g_UserAlpha: n.alpha !== 1 ? [n.alpha] : null };
 }
 
 function drawLayer(L, proj) {
-  if (L.particle) { drawParticles(L, proj, pointerScene()); screen.copied = false; return; }
+  const n = L.node, w0 = world(n), visible = w0.visible, model = affine4(w0.m);
+  if (L.particle) {
+    if (!visible) return;
+    L.m = model;
+    drawParticles(L, proj, pointerScene());
+    screen.copied = false;
+    return;
+  }
+  if (!visible && !L.keep) return;
+  if (L.textLayer) drawText(n);
+  const color4 = [n.color[0], n.color[1], n.color[2], n.alpha];
+  const effects = L.effects.filter(f => f.visible);
   const [w, h] = L.size;
   const x0 = -w / 2 + L.ax * w, x1 = w / 2 + L.ax * w, y0 = h / 2 + L.ay * h, y1 = -h / 2 + L.ay * h;
-  const mvp = mat4mul(proj, L.m);
-  if (!L.effects.length && !L.keep) {                     // the plain case: straight onto the scene
-    const t0 = L.base.loaded[0];
-    setQuad(x0, y0, x1, y1, 0, 0, t0 ? t0.u : 1, t0 ? t0.v : 1);
+  const mvp = mat4mul(proj, model);
+  if (!effects.length && !L.keep) {                       // the plain case: straight onto the scene
+    const uv = frameUV(L.base.loaded[0]);
+    setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
     const tex = texturesFor(L.base, L, null);
-    draw(L.base, screen.rt, { mvp, model: L.m, vp: proj, tex, color4: L.color4, over: layerValues(L) });
+    draw(L.base, screen.rt, { mvp, model, vp: proj, tex, color4, over: layerValues(n) });
     screen.copied = false;
     return;
   }
@@ -857,6 +985,7 @@ function drawLayer(L, proj) {
   let bw, bh;
   if (L.fullscreen) { bw = screen.w; bh = screen.h; }
   else if (L.passthrough || L.solid || !t0) { bw = Math.abs(w); bh = Math.abs(h); }
+  else if (t0.sheet) { bw = t0.sheet.w; bh = t0.sheet.h; }
   else { bw = t0.w; bh = t0.h; }
   const k = Math.min(1, 4096 / Math.max(bw, bh));
   bw = Math.max(1, Math.round(bw * k)); bh = Math.max(1, Math.round(bh * k));
@@ -868,13 +997,17 @@ function drawLayer(L, proj) {
     draw(L.base, prev, { mvp: IDENTITY, tex: texturesFor(L.base, L, null), blend: 'normal' });
   } else if (L.passthrough) {
     setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
-    draw(L.base, prev, { mvp, model: L.m, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
+    draw(L.base, prev, { mvp, model, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
+  } else if (L.textLayer) {                               // the text, coloured, is what the effects work on
+    setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+    draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: 'normal' });
   } else if (t0) {
-    setQuad(-1, -1, 1, 1, 0, 0, t0.u, t0.v);
+    const uv = frameUV(t0);
+    setQuad(-1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3]);
     draw(copyMat, prev, { mvp: IDENTITY, tex: [t0], blend: 'normal' });
   }
   const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, -2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  for (const fx of L.effects) {
+  for (const fx of effects) {
     for (const f of fx.fbos) {
       if (L.fbos.has(f.name)) continue;
       let fw = bw / (f.scale || 1), fh = bh / (f.scale || 1);
@@ -897,7 +1030,7 @@ function drawLayer(L, proj) {
       // the picture size); one that writes a_Position straight out needs the quad in -1..1.
       const px = p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
       if (px) setQuad(-bw / 2, bh / 2, bw / 2, -bh / 2, 0, 0, 1, 1); else setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
-      draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model: L.m, vp: proj, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
+      draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model, vp: proj, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
       if (!p.target) { if (prev !== input) giveTemp(prev); prev = target; }
     }
     if (prev !== input) giveTemp(input);
@@ -906,18 +1039,21 @@ function drawLayer(L, proj) {
     if (!L.composite || L.composite.w !== bw || L.composite.h !== bh) { freeTarget(L.composite); L.composite = makeTarget(bw, bh); }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prev.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, L.composite.fb);
     gl.blitFramebuffer(0, 0, bw, bh, 0, 0, bw, bh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    composites.set(L.id, L.composite);
+    composites.set(n.id, L.composite);
   }
-  if (L.visible) {
+  if (visible) {
     if (L.fullscreen) {
       setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp: IDENTITY, tex: [prev], blend: L.base.blending });
     } else if (L.passthrough) {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: L.base.blending });
+    } else if (L.textLayer) {
+      setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
+      draw(copyMat, screen.rt, { mvp, tex: [prev], blend: 'translucent' });
     } else {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
-      draw(L.base, screen.rt, { mvp, model: L.m, vp: proj, tex: texturesFor(L.base, L, prev), color4: L.color4, over: layerValues(L) });
+      draw(L.base, screen.rt, { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4, over: layerValues(n) });
     }
     screen.copied = false;
   }
@@ -933,19 +1069,23 @@ function render() {
   gl.clear(gl.COLOR_BUFFER_BIT);
   screen.copied = false;
   const proj = sceneProjection();
-  for (const L of layers) drawLayer(L, proj);
+  for (const n of nodes) if (n.L && !n.dead) drawLayer(n.L, proj);
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, screen.rt.fb);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
   gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, screen.h, screen.w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   report.frames++;
 }
 function frame() {
-  time = (performance.now() - start) / 1000;
+  const t = (performance.now() - start) / 1000, dt = Math.min(0.25, Math.max(0, t - time));
+  time = t;
+  frameNo++;
+  runScripts(dt);
+  frameNo++;                                 // scripts may have moved layers
   render();
   if (!paused) requestAnimationFrame(frame);
 }
 let paused = q.has('still');                 // ?still=<seconds>: draw one frame at that time, for comparing
-window.sceneAt = t => { time = t; render(); };
+window.sceneAt = t => { time = t; frameNo++; runScripts(0); frameNo++; render(); };
 
 function init() {
   blankTex = gl.createTexture();
