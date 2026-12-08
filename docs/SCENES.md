@@ -1,6 +1,6 @@
 # Plan: playing Wallpaper Engine scenes
 
-Status: plan only (2026-12-08). Nothing here is built yet.
+Status: plan, with step 0 done in part (2026-12-08). No player code is written yet.
 
 ## Why
 
@@ -13,7 +13,7 @@ It is a long job. The plan is built so that each step ends in something that can
 - **Our own code, from public facts.** We write the player from Wallpaper Engine's public documentation ([shaders](https://docs.wallpaperengine.io/en/scene/shader/overview.html), [shader syntax](https://docs.wallpaperengine.io/en/scene/shader/syntax.html), [SceneScript](https://docs.wallpaperengine.io/en/scene/scenescript/reference.html)), from the scene files themselves, and from watching what a scene looks like.
 - **We don't decompile Wallpaper Engine,** and we don't copy its built-in shaders or effects into livewall or this repo. Its license terms haven't been checked; nothing in this plan needs them.
 - **No code from linux-wallpaperengine or its ports** (GPL-3.0; livewall is MIT). Reading their docs for facts is fine.
-- **Built-in effects come from the user's own copy of Wallpaper Engine.** Many scenes use effects that ship with Wallpaper Engine, not with the scene (29 of 185 files in the scene we looked at, see FINDINGS.md). livewall finds the user's Steam install and reads its `assets` folder at run time, the way linux-wallpaperengine does. Nothing is copied. Without it, livewall offers only scenes that don't need it, plus the few simplest pieces we write ourselves (drawing a picture, tint, opacity).
+- **Built-in pieces come from the user's own copy of Wallpaper Engine.** Most scenes lean on files that ship with Wallpaper Engine, not with the scene: 13 of the 17 in the test set (see "Test set" below). Effects mostly ship inside the scene; what comes from Wallpaper Engine is the basic picture and particle shaders (`genericimage2`, `genericparticle` and the like), the `common*.h` files every shader includes, and a few textures (`util/noise`, `particle/halo`). livewall finds the user's install and reads its `assets` folder at run time, the way linux-wallpaperengine does. Nothing is copied. Without it, livewall offers only scenes that don't need it, plus the few simplest pieces we write ourselves (drawing a picture, tint, opacity).
 - **Test scenes stay out of the repo.** They are other people's work.
 
 ## Where it runs: the web page helper first
@@ -31,7 +31,7 @@ The player itself (JavaScript) is kept in livewall.exe as a resource and handed 
 
 Each step ends with screenshots of real scenes beside Wallpaper Engine's own `preview.gif`, and memory and CPU measured the same way as for web pages. A scene's picture is taken with WebView2's `CapturePreview` (PrintWindow can't see WebView2).
 
-0. **A test set.** Needs Wallpaper Engine installed on the test PC, as the reference for accuracy. 30 or so real scenes of different kinds (a still picture with effects, particles, text and clock, audio, 3D models, scripts), from the user's own Steam Workshop folder, used only on this PC. Extend the reader from FINDINGS.md to count what features each uses and how many need the `assets` folder. The order of the steps below is checked against that count.
+0. **A test set.** Done in part (2026-12-08), see "Test set" below: 17 real scenes instead of 30, because the test PC has no Steam Workshop folder. More real scenes are needed before step 2's stop check means much.
 1. **Pictures in place.** Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
 2. **Effects.** The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
@@ -40,6 +40,51 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 6. **In livewall.** Import takes scenes (a scene is no longer refused when the player can show it, and refused with a clear reason when it can't), pause and brightness work as for web pages, `-snapshot` and `-check` take scenes, the README says what works.
 
 Not planned: the app dock's buttons that start programs (livewall never starts programs from a wallpaper), and scenes made for Wallpaper Engine's mobile app only.
+
+## Test set (step 0, 2026-12-08)
+
+The reference is a Wallpaper Engine 2.8.42 install on the test PC, without Steam, so there is no Workshop folder. The test set is what that install ships plus one downloaded scene:
+
+- **16 real scenes** in `projects\defaultprojects` (made by Wallpaper Engine's authors as showcases);
+- **1 Workshop scene**, "Stellar Silence" (the zip looked at in FINDINGS.md);
+- **for single features, not counted as scenes:** 48 small particle scenes in `assets\scenes\particleelementpreviews` and a preview scene for each of 46 built-in effects in `assets\effects\*`. They are good for checking one particle part or one effect at a time.
+
+The install also has 2 web page and 1 program wallpaper (not scenes) and 13 folders of particle presets (pieces for the editor, not wallpapers).
+
+What each scene uses, counted by a reader that only reads the files (layers by kind; fx = effects on layers; scr = scripts; props = the scene's own settings; assets = needs files from Wallpaper Engine's `assets` folder):
+
+| Scene | Layers | Pictures | Particles | 3D | Text | Sound | fx | scr | props | Bloom | Audio | assets |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| arsenal | 3 | | | 1 (+2 lights) | | | | | 1 | yes | | yes |
+| audiophile | 4 | | | 4 | | | | | 1 | | yes | |
+| beach | 3 | 3 | | | | | | | 1 | | | yes |
+| deep_space | 2 | 2 | | | | | | | 1 | | | yes |
+| demon_core | 4 | | 1 | 2 (+1 light) | | | | | 2 | yes | yes | yes |
+| dino_run | 36 | 32 | | | 2 | 2 | 22 | 3 | 6 | | | yes |
+| dna_fragment | 6 | | 1 | 5 | | | | | 2 | yes | | yes |
+| eagleflag | 1 | 1 | | | | | | | 3 | | | yes |
+| fantasticcar | 4 | | | 4 | | | | | 4 | yes | | |
+| neon_sunset | 5 | 2 | 1 | 2 | | | 1 | | 11 | yes | yes | yes |
+| razer_bedroom | 18 | 18 | | | | | 15 | 6 | 2 | yes | yes | yes |
+| razer_vortex | 3 | 3 | | | | | 3 | 3 | 5 | | | yes |
+| retro | 3 | 2 | | 1 | | | | | 2 | | | |
+| ricepod | 8 | | 1 | 6 | | | | | 1 | yes | | yes |
+| shimmering_particles | 5 | 1 | 4 | | | | | 1 | 6 | yes | | yes |
+| techno | 4 | | | 4 | | | | | 2 | | yes | |
+| Stellar Silence (Workshop) | 64 | 45 | 5 | | 3 | 2 | 91 | 60 | 137 | yes | yes | yes |
+
+Across the 17:
+- **Pictures with effects** are the core: 10 scenes have picture layers. The effects used: tint (3 scenes), scroll (2), and once each pulse, godrays, filmgrain, opacity, shake, foliage sway, water flow, water ripple, blend, precise blur, fisheye, spin, transform, bloom, plus 4 made by Workshop authors. Their shaders came inside the scene every time.
+- **Particles** in 6 scenes, using a small common core: random size, speed, lifetime and colour at birth; movement and fade-out; sprites. Rarer: trails (2), turbulence, child systems, oscillation.
+- **3D models** in 9 of the 16 showcase scenes, none in the Workshop one. They are `.mdl` files, Wallpaper Engine's own model format, which no public document describes. The showcases lean on 3D to show it off, so this probably overstates how common 3D is on the Workshop; a bigger Workshop sample is needed to know.
+- **Scripts** in 5 scenes. Most used: `applyUserProperties` (4), `Vec3` (3), then `thisLayer`, `thisScene`, `engine`, `input`, `cursor`, `getLayer`, `localStorage` (2 each). Stellar Silence alone has 60.
+- **Audio**: 6 scenes react to sound. **Bloom**: 9. Mouse parallax and camera shake: none.
+- **Needs the `assets` folder**: 13 of 17, for `genericimage`/`genericimage2`/`genericimage4`, `genericparticle`, `generic`, `flag`, the `common*.h` includes and a few textures.
+
+What this changes in the plan:
+- The step order holds for 2D scenes: pictures, then effects, then particles, then scripts.
+- Reading the `assets` folder is needed from step 1, not step 2: the plain picture shader itself (`genericimage2`) comes from there.
+- 3D (step 5) needs `.mdl` read from the files alone. Until a bigger Workshop sample shows how many scenes use it, it stays last.
 
 ## Accuracy: how close to Wallpaper Engine
 
@@ -69,4 +114,5 @@ After step 2, count how many scenes in the test set pass (see Accuracy). If it i
 
 - Can the web helper read one big `scene.pkg` in parts (the scene we looked at has a 111 MB song inside), or should import unpack it to `%APPDATA%\livewall\imported` first?
 - Which DXT and LZ4 cases need decoding in JavaScript, and which the browser takes as they are?
-- Where Steam keeps Wallpaper Engine when it isn't in the main Steam library (`libraryfolders.vdf`).
+- Where Steam keeps Wallpaper Engine when it isn't in the main Steam library (`libraryfolders.vdf`), and how a user points livewall at an install that Steam doesn't know about (the test PC has one).
+- How `.mdl` 3D models are laid out. Only the files can tell us; no public document describes them.
