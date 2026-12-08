@@ -31,7 +31,7 @@ The player itself (JavaScript) is kept in livewall.exe as a resource and handed 
 
 Each step ends with screenshots of real scenes beside Wallpaper Engine's own `preview.gif`, and memory and CPU measured the same way as for web pages. A scene's picture is taken with WebView2's `CapturePreview` (PrintWindow can't see WebView2).
 
-0. **A test set.** 30 or so real scenes of different kinds (a still picture with effects, particles, text and clock, audio, 3D models, scripts), from the user's own Steam Workshop folder, used only on this PC. Extend the reader from FINDINGS.md to count what features each uses and how many need the `assets` folder. The order of the steps below is checked against that count.
+0. **A test set.** Needs Wallpaper Engine installed on the test PC, as the reference for accuracy. 30 or so real scenes of different kinds (a still picture with effects, particles, text and clock, audio, 3D models, scripts), from the user's own Steam Workshop folder, used only on this PC. Extend the reader from FINDINGS.md to count what features each uses and how many need the `assets` folder. The order of the steps below is checked against that count.
 1. **Pictures in place.** Read `scene.pkg`, the textures (a whole PNG/JPEG inside, or raw R8, RG88, RGBA, DXT1/3/5, possibly LZ4-packed), `scene.json`, models and materials. Draw every picture layer with its position, size, rotation, colour, opacity, blend mode and order, with the scene's camera. Check: the still parts match the preview.
 2. **Effects.** The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
@@ -41,9 +41,29 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 
 Not planned: the app dock's buttons that start programs (livewall never starts programs from a wallpaper), and scenes made for Wallpaper Engine's mobile app only.
 
+## Accuracy: how close to Wallpaper Engine
+
+"Looks right" is measured, not guessed.
+
+**The reference is Wallpaper Engine itself, on the same PC.** Each test scene is shown by Wallpaper Engine and by livewall at the same screen size, and both are captured. The `preview.gif` in a package is too small and too short to compare against. Moving scenes are compared paused at the same moment where both apps allow it, otherwise frame by frame by eye and as a short video side by side.
+
+**Scored three ways:**
+- the still parts (layout, colours, blend modes, effects with no time in them), by a picture comparison score (SSIM) over the whole frame and per layer region, with a bar to pass set from the first results;
+- moving parts (effects over time, particles, scripts), by eye against a video of Wallpaper Engine, with a short note per scene: same, close, wrong;
+- what is missing: every feature the player skips is logged, so a scene that "looks right" with something quietly missing is caught.
+
+**Where it can be exact, and where it can't:**
+- Effects loaded from the user's own `assets` folder run Wallpaper Engine's own shader source, the same code its mobile app runs on OpenGL ES, so they can match closely. The few we write ourselves are checked against the same effect from the `assets` folder.
+- WebGL in WebView2 runs on Direct3D 11 underneath (through ANGLE), the same as Wallpaper Engine on Windows, but small differences in rounding, texture filtering and mipmaps can show at the edges.
+- Particles use random numbers: they can match in look and motion but never dot for dot.
+- Text is drawn by the browser, not by Wallpaper Engine's text renderer, so letters may differ slightly in weight and spacing.
+- Scripts depend on the API matching. Each SceneScript function we add is checked against the docs and against a scene that uses it.
+
+The results go into a table in this file (scene, features, score, verdict), kept up to date at each step. The point to stop below uses it.
+
 ## When to stop
 
-After step 2, count how many scenes in the test set look right. If it is under half, or the player uses much more than a web page wallpaper does, stop and keep scenes refused as today. Write down why in FINDINGS.md either way.
+After step 2, count how many scenes in the test set pass (see Accuracy). If it is under half, or the player uses much more than a web page wallpaper does, stop and keep scenes refused as today. Write down why in FINDINGS.md either way.
 
 ## Open questions
 
