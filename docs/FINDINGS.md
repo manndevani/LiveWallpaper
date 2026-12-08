@@ -412,4 +412,52 @@ Read from a Wallpaper Engine 2.8.42 install (302 particle files, 52 sprite-sheet
 - **The particle shaders work without geometry shaders.** `genericparticle` and `genericropeparticle` have a second path (`GS_ENABLED` 0) that takes four corners per particle or per trail segment and builds the quad in the vertex shader. That is the path WebGL can use. Sprite corners carry centre, (u, v, rotation z, size), (rotation x, y), colour, and with `THICKFORMAT` (velocity, life 0..1). Rope corners carry start point and size, end point, spline handles, end size, end colour, corner (u, v) and start colour.
 - **Rope renderers keep `genericparticle` in their material.** The player has to switch to `genericropeparticle` itself when the renderer is `rope` or `ropetrail`.
 - **The shaders read engine values** `g_RenderVar0` (trail lengths, or trail segment counts) and `g_RenderVar1` (sprite sheet: frame width and height as a share of the texture, frame count, frame height/width).
-- **Files leave out values that equal the default,** and the docs don't give the defaults. A shooting-star system in a real scene has no emission rate and no box size at all. Defaults can only come from watching Wallpaper Engine.
+- **Files leave out values that equal the default,** and the docs don't give the defaults. A shooting-star system in a real scene has no emission rate and no box size at all. The defaults had to come from Wallpaper Engine itself; see the next section.
+
+## Wallpaper Engine particle defaults (2026-12-08)
+
+Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual Studio's `dumpbin /disasm`. Only the numbers were taken, no code. Each particle part has one function that fills in every setting a file left out. It runs right after the part's name is recognised. It looks up each setting by name and, if it is missing, writes a fixed value. So the values can be read straight from the instructions next to each name.
+
+- **Two sets of defaults.** Most of these functions get a yes/no argument and pick one of two values:
+  - one set is in pixels with z = 0 (a sphere emitter's `distancemax` 256, `directions` "1 1 0", random velocity "-32 -32 0".."32 32 0");
+  - the other is near 1 and includes z ("1 1 1", "-1 -1 -1").
+
+  The pixel set is the one for 2D scenes. That is what livewall plays, so it uses that set.
+- **Emitters:**
+  - all: `rate` 10, `origin` "0 0 0", `directions` "1 1 0", `sign` "0 0 0", `speedmin`/`speedmax` 0; `duration`, `delay`, `instantaneous` and `controlpoint` 0;
+  - sphere: `distancemin` 0, `distancemax` 256, `cone` 0;
+  - box: `distancemin` "0 0 0", `distancemax` "256 256 0";
+  - every emitter also gets periodic emission values: on for 2..3 s, off for 1..2 s. What switches periodic emission on was not looked into.
+- **Starting values:**
+  - lifetime 0..1 s; size 5..50; alpha 0.05..1;
+  - colour "0 0 0".."255 255 255";
+  - velocity "-32 -32 0".."32 32 0"; rotation "0 0 0".."0 0 2π"; spin "0 0 -5".."0 0 5";
+  - every `exponent` 1;
+  - HSV colour: hue 0..1, `huesteps` 6, saturation and value 0.5..1;
+  - gusts (turbulent velocity): speed 100..250, phase 0..0.1, `timescale` 1, `scale` 1, `offset` 0, `forward` "0 1 0", `right` "0 0 1";
+  - position offset: `distance` 100, `scale` 0.001, `timescale` 1, `octaves` 6;
+  - control point velocity: 0.1..0.2.
+- **Operators:**
+  - movement: `gravity` "0 0 0", `drag` 0. The same for spin;
+  - alpha fade: `fadeintime` 0.5, `fadeouttime` 0.5;
+  - size change and alpha change share one function: 1 to 0, from time 0 to 1;
+  - colour change: "1 1 1" to "0 0 0";
+  - oscillate alpha: frequency 1..10, scale 0..1;
+  - oscillate size: frequency 1..10, scale 0.8..1.2;
+  - oscillate position: frequency 1..5, scale 0..10, mask "1 1 0";
+  - all oscillator phases: 0..2π;
+  - turbulence: `timescale` 20, `scale` 0.01, speed 500..1000, mask "1 1 0", phase 0..0;
+  - vortex: `offset` "0 0 0", `axis` "0 0 1", distance 500..650, speed 2500 inside and 0 outside;
+  - control point attract: `offset` "0 0 0" (the file key is `offset`), `scale` 512, `threshold` 512, `deletethreshold` 15;
+  - cap velocity: `maxspeed` 100;
+  - boids, collisions and "reduce movement near control point" have defaults there too. livewall doesn't run those parts yet.
+- **Renderers:**
+  - sprite trail: `length` 0.05, `maxlength` 10;
+  - rope: `subdivision` 4;
+  - rope trail: `length` 1, `segments` 4, `subdivision` 1, `uvscale` 1.
+- **Child systems:** `type` "static", `maxcount` 10, `probability` 1, `scale` "1 1 1".
+- **Not settled here.** These are the values the program stores, not how it uses them. Still open:
+  - what `huesteps` 6 does when a file doesn't ask for it;
+  - when periodic emission is used;
+  - a sprite trail's `minlength`;
+  - the formulas themselves, such as what turbulence's `timescale` and `scale` multiply.

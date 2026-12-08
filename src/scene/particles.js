@@ -8,42 +8,48 @@
 //
 // What each part does comes from Wallpaper Engine's public docs (docs.wallpaperengine.io, scene >
 // particles: emitter, initializer, operator, renderer, control point, children). The JSON names come
-// from the files. The docs give almost no defaults, and the files leave out values that equal the
-// default, so the defaults below are guesses until compared with Wallpaper Engine itself.
+// from the files. The files leave out values that equal the default; the defaults below are the ones
+// Wallpaper Engine fills in for a 2D scene (docs/FINDINGS.md, "Wallpaper Engine particle defaults").
+// It keeps a second set for 3D scenes (sizes near 1 instead of in pixels); 3D isn't played yet.
 
 const TAU = Math.PI * 2;
-const GUESSED_DEFAULTS = {
-  sphererandom: { rate: 5, distancemin: 0, distancemax: 256, directions: '1 1 1', origin: '0 0 0', sign: '0 0 0', speedmin: 0, speedmax: 0, instantaneous: 0, duration: 0, delay: 0, controlpoint: 0 },
-  boxrandom: { rate: 5, distancemin: '0 0 0', distancemax: '256 256 256', directions: '1 1 1', origin: '0 0 0', sign: '0 0 0', speedmin: 0, speedmax: 0, instantaneous: 0, duration: 0, delay: 0, controlpoint: 0 },
-  lifetimerandom: { min: 1, max: 1, exponent: 1 },
-  sizerandom: { min: 20, max: 20, exponent: 1 },
-  colorrandom: { min: '255 255 255', max: '255 255 255', exponent: 1 },
-  alpharandom: { min: 1, max: 1, exponent: 1 },
+const EMITTER = { rate: 10, origin: '0 0 0', directions: '1 1 0', sign: '0 0 0', speedmin: 0, speedmax: 0, instantaneous: 0,
+  duration: 0, delay: 0, controlpoint: 0 };
+// Wallpaper Engine also fills in periodic emission (on 2..3 s, off 1..2 s) for every emitter; what turns
+// it on isn't known yet, so the step below uses those numbers only when the file names one of the keys.
+const DEFAULTS = {
+  sphererandom: { ...EMITTER, distancemin: 0, distancemax: 256 },
+  boxrandom: { ...EMITTER, distancemin: '0 0 0', distancemax: '256 256 0' },
+  lifetimerandom: { min: 0, max: 1, exponent: 1 },
+  sizerandom: { min: 5, max: 50, exponent: 1 },
+  colorrandom: { min: '0 0 0', max: '255 255 255', exponent: 1 },
+  alpharandom: { min: 0.05, max: 1, exponent: 1 },
   velocityrandom: { min: '-32 -32 0', max: '32 32 0', exponent: 1 },
-  rotationrandom: { min: '0 0 0', max: '0 0 6.28318' },
+  rotationrandom: { min: '0 0 0', max: '0 0 6.28318530717959', exponent: 1 },
   angularvelocityrandom: { min: '0 0 -5', max: '0 0 5', exponent: 1 },
-  turbulentvelocityrandom: { scale: 1, speedmin: 100, speedmax: 250, offset: 0, phasemin: 0, phasemax: 0.1, timescale: 1, forward: '0 1 0', right: '0 0 1' },
-  positionoffsetrandom: { distance: 10 },
-  hsvcolorrandom: { huemin: 0, huemax: 1, huesteps: 0, saturationmin: 1, saturationmax: 1, valuemin: 1, valuemax: 1 },
+  turbulentvelocityrandom: { speedmin: 100, speedmax: 250, phasemin: 0, phasemax: 0.1, timescale: 1, scale: 1, offset: 0, forward: '0 1 0', right: '0 0 1' },
+  positionoffsetrandom: { directions: '1 1 0', sign: '0 0 0', scale: 0.001, distance: 100, timescale: 1, octaves: 6 },
+  // Wallpaper Engine also fills in huesteps 6; what it does with it isn't known yet, so it isn't set here.
+  hsvcolorrandom: { huemin: 0, huemax: 1, saturationmin: 0.5, saturationmax: 1, valuemin: 0.5, valuemax: 1 },
   movement: { gravity: '0 0 0', drag: 0 },
   angularmovement: { force: '0 0 0', drag: 0 },
   alphafade: { fadeintime: 0.5, fadeouttime: 0.5 },
   sizechange: { startvalue: 1, endvalue: 0, starttime: 0, endtime: 1 },
-  colorchange: { startvalue: '1 1 1', endvalue: '1 1 1', starttime: 0, endtime: 1 },
   alphachange: { startvalue: 1, endvalue: 0, starttime: 0, endtime: 1 },
-  oscillatealpha: { frequencymin: 0, frequencymax: 10, scalemin: 0, scalemax: 1, phasemin: 0, phasemax: TAU },
-  oscillatesize: { frequencymin: 0, frequencymax: 10, scalemin: 0.8, scalemax: 1.2, phasemin: 0, phasemax: TAU },
-  oscillateposition: { frequencymin: 0, frequencymax: 5, scalemin: 0, scalemax: 10, phasemin: 0, phasemax: TAU, mask: '1 1 0' },
-  turbulence: { scale: 0.005, timescale: 1, speedmin: 500, speedmax: 1000, mask: '1 1 0', phasemin: 0, phasemax: 0.1 },
-  vortex: { axis: '0 0 1', distanceinner: 500, distanceouter: 650, speedinner: 2500, speedouter: 0, controlpoint: 0 },
-  controlpointattract: { scale: 100, threshold: 128, controlpoint: 0, origin: '0 0 0' },
+  colorchange: { startvalue: '1 1 1', endvalue: '0 0 0', starttime: 0, endtime: 1 },
+  oscillatealpha: { frequencymin: 1, frequencymax: 10, scalemin: 0, scalemax: 1, phasemin: 0, phasemax: TAU },
+  oscillatesize: { frequencymin: 1, frequencymax: 10, scalemin: 0.8, scalemax: 1.2, phasemin: 0, phasemax: TAU },
+  oscillateposition: { mask: '1 1 0', frequencymin: 1, frequencymax: 5, scalemin: 0, scalemax: 10, phasemin: 0, phasemax: TAU },
+  turbulence: { timescale: 20, mask: '1 1 0', scale: 0.01, speedmin: 500, speedmax: 1000, phasemin: 0, phasemax: 0 },
+  vortex: { offset: '0 0 0', axis: '0 0 1', distanceinner: 500, distanceouter: 650, speedinner: 2500, speedouter: 0, controlpoint: 0 },
+  controlpointattract: { offset: '0 0 0', scale: 512, threshold: 512, deletethreshold: 15, controlpoint: 0 },
   capvelocity: { maxspeed: 100 },
   sprite: {},
   spritetrail: { length: 0.05, maxlength: 10, minlength: 0 },
-  rope: { subdivision: 0, uvscale: 1 },
-  ropetrail: { length: 0.5, segments: 8, subdivision: 0, uvscale: 1 },
+  rope: { subdivision: 4, uvscale: 1 },
+  ropetrail: { length: 1, segments: 4, subdivision: 1, uvscale: 1 },
 };
-const comp = c => ({ ...(GUESSED_DEFAULTS[c.name] || {}), ...c });
+const comp = c => ({ ...(DEFAULTS[c.name] || {}), ...c });
 
 // ---- numbers -----------------------------------------------------------------------------------
 
@@ -234,8 +240,8 @@ class ParticleSystem {
         s.phase -= dt;
         if (s.phase <= 0) {
           s.on = !s.on;
-          s.phase = s.on ? ranged(num(e.minperiodicduration, 1), num(e.maxperiodicduration, 1), this.rand())
-                         : ranged(num(e.minperiodicdelay, 1), num(e.maxperiodicdelay, 1), this.rand());
+          s.phase = s.on ? ranged(num(e.minperiodicduration, 2), num(e.maxperiodicduration, 3), this.rand())
+                         : ranged(num(e.minperiodicdelay, 1), num(e.maxperiodicdelay, 2), this.rand());
           if (s.on) { s.burst = false; s.emitted = 0; }
         }
         if (!s.on) { live = true; continue; }
@@ -243,7 +249,7 @@ class ParticleSystem {
       const cap = num(e.maxtoemitperperiod, 0);
       const spawn = () => { if (!cap || s.emitted < cap) { s.emitted++; this.spawn(inst, e); } };
       if (!s.burst) { s.burst = true; for (let i = Math.round(num(e.instantaneous, 0) * (inst.root ? io.count : 1)); i > 0; i--) spawn(); }
-      const r = num(e.rate, 5) * rate;
+      const r = num(e.rate, 10) * rate;
       if (r > 0) {
         s.acc += r * dt;
         for (; s.acc >= 1; s.acc--) spawn();
@@ -262,11 +268,11 @@ class ParticleSystem {
       size0: 20, size: 20, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, histT: 0, born: null,
     };
     // Where: a random point around the emitter (sphere or box), scaled per axis by "directions".
-    const at = inst.at(), dir = vecOf(e.directions, [1, 1, 1]), sign = vecOf(e.sign, [0, 0, 0]);
+    const at = inst.at(), dir = vecOf(e.directions, [1, 1, 0]), sign = vecOf(e.sign, [0, 0, 0]);
     const cp = this.controlPoint(def, num(e.controlpoint, 0)), origin = vecOf(e.origin, [0, 0, 0]);
     let off;
     if (e.name === 'boxrandom') {
-      const lo = vecOf(e.distancemin, [0, 0, 0]), hi = vecOf(e.distancemax, [256, 256, 256]);
+      const lo = vecOf(e.distancemin, [0, 0, 0]), hi = vecOf(e.distancemax, [256, 256, 0]);
       off = [0, 1, 2].map(i => lerp(lo[i], hi[i], R()) * (R() < 0.5 ? -1 : 1) * dir[i]);
     } else {
       let d = [R() * 2 - 1, R() * 2 - 1, R() * 2 - 1];
@@ -323,7 +329,7 @@ class ParticleSystem {
   }
   // A trail keeps the particle's last positions, one every length / segments seconds.
   record(p, r, dt) {
-    const segs = Math.max(1, Math.round(num(r.segments, 8))), every = num(r.length, 0.5) / segs;
+    const segs = Math.max(1, Math.round(num(r.segments, 4))), every = num(r.length, 1) / segs;
     if (!p.hist) { p.hist = [p.pos.slice()]; p.histT = 0; }
     p.histT += dt;
     if (p.histT >= every) {
@@ -336,18 +342,18 @@ class ParticleSystem {
 
 // Initializers: set a particle up when it is born.
 const INIT = {
-  lifetimerandom: (c, p, R) => { p.life = Math.max(0.01, ranged(num(c.min, 1), num(c.max, 1), R(), num(c.exponent, 1))); },
-  sizerandom: (c, p, R) => { p.size0 = ranged(num(c.min, 20), num(c.max, 20), R(), num(c.exponent, 1)); },
-  alpharandom: (c, p, R) => { p.a0 = ranged(num(c.min, 1), num(c.max, 1), R(), num(c.exponent, 1)); },
+  lifetimerandom: (c, p, R) => { p.life = Math.max(0.01, ranged(num(c.min, 0), num(c.max, 1), R(), num(c.exponent, 1))); },
+  sizerandom: (c, p, R) => { p.size0 = ranged(num(c.min, 5), num(c.max, 50), R(), num(c.exponent, 1)); },
+  alpharandom: (c, p, R) => { p.a0 = ranged(num(c.min, 0.05), num(c.max, 1), R(), num(c.exponent, 1)); },
   colorrandom: (c, p, R) => {
-    const lo = vecOf(c.min, [255, 255, 255]), hi = vecOf(c.max, [255, 255, 255]), r = R(), e = num(c.exponent, 1);
+    const lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]), r = R(), e = num(c.exponent, 1);
     for (let i = 0; i < 3; i++) p.col0[i] = ranged(lo[i], hi[i], r, e) / 255;
   },
   hsvcolorrandom: (c, p, R) => {
     let h = ranged(num(c.huemin, 0), num(c.huemax, 1), R());
     const steps = num(c.huesteps, 0);
     if (steps > 1) h = Math.floor(h * steps) / steps;
-    const s = ranged(num(c.saturationmin, 1), num(c.saturationmax, 1), R()), v = ranged(num(c.valuemin, 1), num(c.valuemax, 1), R());
+    const s = ranged(num(c.saturationmin, 0.5), num(c.saturationmax, 1), R()), v = ranged(num(c.valuemin, 0.5), num(c.valuemax, 1), R());
     const k = n => (n + h * 6) % 6;
     p.col0 = [5, 3, 1].map(n => v - v * s * Math.max(0, Math.min(k(n), 4 - k(n), 1)));
   },
@@ -379,7 +385,7 @@ const INIT = {
     p.vel[2] += fwd[2] * speed;
   },
   positionoffsetrandom: (c, p, R) => {
-    const d = num(c.distance, 10), a = R() * TAU, r = Math.sqrt(R()) * d;
+    const d = num(c.distance, 100), a = R() * TAU, r = Math.sqrt(R()) * d;
     p.pos[0] += Math.cos(a) * r; p.pos[1] += Math.sin(a) * r;
   },
   inheritcontrolpointvelocity: () => {},                // control points don't move yet
@@ -412,19 +418,19 @@ const OPS = {
   sizechange: (c, p, dt, f) => { p.size *= lerp(num(c.startvalue, 1), num(c.endvalue, 0), ramp(f, num(c.starttime, 0), num(c.endtime, 1))); },
   alphachange: (c, p, dt, f) => { p.a *= lerp(num(c.startvalue, 1), num(c.endvalue, 0), ramp(f, num(c.starttime, 0), num(c.endtime, 1))); },
   colorchange: (c, p, dt, f) => {
-    const s = vecOf(c.startvalue, [1, 1, 1]), e = vecOf(c.endvalue, [1, 1, 1]), t = ramp(f, num(c.starttime, 0), num(c.endtime, 1));
+    const s = vecOf(c.startvalue, [1, 1, 1]), e = vecOf(c.endvalue, [0, 0, 0]), t = ramp(f, num(c.starttime, 0), num(c.endtime, 1));
     for (let i = 0; i < 3; i++) p.col[i] *= lerp(s[i], e[i], t);
   },
   // Oscillators swing between their low and high scale at a per-particle frequency and phase.
   oscillatealpha: (c, p, dt, f, k) => {
     const w = blendWeight(c, f);
-    const fr = lerp(num(c.frequencymin, 0), num(c.frequencymax, 10), pr(p, k, 0)), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, 1));
+    const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 10), pr(p, k, 0)), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, 1));
     const s = lerp(num(c.scalemin, 0), num(c.scalemax, 1), 0.5 + 0.5 * Math.sin(p.age * fr + ph));
     p.a *= lerp(1, s, w);
   },
   oscillatesize: (c, p, dt, f, k) => {
     const w = blendWeight(c, f);
-    const fr = lerp(num(c.frequencymin, 0), num(c.frequencymax, 10), pr(p, k, 0)), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, 1));
+    const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 10), pr(p, k, 0)), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, 1));
     const s = lerp(num(c.scalemin, 0.8), num(c.scalemax, 1.2), 0.5 + 0.5 * Math.sin(p.age * fr + ph));
     p.size *= lerp(1, s, w);
   },
@@ -432,16 +438,16 @@ const OPS = {
     const w = blendWeight(c, f), mask = vecOf(c.mask, [1, 1, 0]);
     for (let i = 0; i < 3; i++) {
       if (!mask[i]) continue;
-      const fr = lerp(num(c.frequencymin, 0), num(c.frequencymax, 5), pr(p, k, i * 3));
+      const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 5), pr(p, k, i * 3));
       const ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, i * 3 + 1));
       const s = lerp(num(c.scalemin, 0), num(c.scalemax, 10), pr(p, k, i * 3 + 2));
       p.pos[i] += mask[i] * s * w * (Math.sin(p.age * fr + ph) - Math.sin((p.age - dt) * fr + ph));
     }
   },
   turbulence: (c, p, dt, f, k, sys) => {
-    const w = blendWeight(c, f), mask = vecOf(c.mask, [1, 1, 0]), sc = num(c.scale, 0.005);
+    const w = blendWeight(c, f), mask = vecOf(c.mask, [1, 1, 0]), sc = num(c.scale, 0.01);
     const speed = lerp(num(c.speedmin, 500), num(c.speedmax, 1000), pr(p, k, 0));
-    const tt = (sys.t + lerp(num(c.phasemin, 0), num(c.phasemax, 0.1), pr(p, k, 1))) * num(c.timescale, 1) * sc;
+    const tt = (sys.t + lerp(num(c.phasemin, 0), num(c.phasemax, 0), pr(p, k, 1))) * num(c.timescale, 20) * sc;
     const x = p.pos[0] * sc, y = p.pos[1] * sc, z = p.pos[2] * sc + tt;
     const v = [noise(x, y, z), noise(x + 31.4, y + 17.2, z), noise(x + 7.7, y + 51.3, z)];
     for (let i = 0; i < 3; i++) p.vel[i] += (v[i] * 2 - 1) * speed * mask[i] * w * dt;
@@ -457,10 +463,10 @@ const OPS = {
     for (let i = 0; i < 3; i++) p.vel[i] += t[i] / tl * (speed - along) * w;
   },
   controlpointattract: (c, p, dt, f, k, sys, def) => {
-    const cp = sys.controlPoint(def, num(c.controlpoint, 0)), o = vecOf(c.origin, [0, 0, 0]);
+    const cp = sys.controlPoint(def, num(c.controlpoint, 0)), o = vecOf(c.offset != null ? c.offset : c.origin, [0, 0, 0]);
     const d = [cp[0] + o[0] - p.pos[0], cp[1] + o[1] - p.pos[1], cp[2] + o[2] - p.pos[2]], dist = Math.hypot(d[0], d[1], d[2]);
-    if (dist > num(c.threshold, 128) || dist < 1e-3) return;
-    const s = num(c.scale, 100) * dt * blendWeight(c, f);
+    if (dist > num(c.threshold, 512) || dist < 1e-3) return;
+    const s = num(c.scale, 512) * dt * blendWeight(c, f);
     for (let i = 0; i < 3; i++) p.vel[i] += d[i] / dist * s;
   },
   capvelocity: (c, p, dt, f) => {
@@ -592,7 +598,7 @@ function drawParticles(L, proj, pointerScene) {
     let rv0 = [0, 0, 0, 0], rv1 = [0, 0, 0, 0];
     if (r.name === 'spritetrail') rv0 = [num(r.length, 0.05), num(r.maxlength, 10), num(r.minlength, 0), 0];
     if (r.name === 'ropetrail') {
-      const segs = Math.max(1, Math.round(num(r.segments, 8)));
+      const segs = Math.max(1, Math.round(num(r.segments, 4)));
       rv0 = [segs, 0, 1, segs];
     }
     if (r.name === 'rope') rv0 = [n + 1, 0, 1, n + 1];

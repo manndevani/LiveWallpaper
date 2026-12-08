@@ -169,7 +169,13 @@ Not done yet (each is logged in `sceneReport.missing` when a scene uses it):
 - **Emitters:** the layer image emitter.
 - **Drawing:** lit particles (`LIGHTING`, which needs lights), and scaled child systems.
 
-**The defaults are guesses.** The docs don't give them, and the files leave out any value that equals the default (Stellar's shooting star has no emission rate and no box size in its file). They sit in one table, `GUESSED_DEFAULTS` in `particles.js`, and must be checked against Wallpaper Engine running before particle accuracy can be claimed. The same goes for the exact maths of the oscillators, turbulence and gusts. The docs say what each one does but not the formula.
+**The defaults now come from Wallpaper Engine itself** (2026-12-08). The docs don't give them, and the files leave out any value that equals the default (Stellar's shooting star has no emission rate and no box size in its file). They were read from the program, as FINDINGS.md "Wallpaper Engine particle defaults" describes, and sit in one table, `DEFAULTS` in `particles.js`. The biggest changes from the first guesses:
+- emitters make 10 particles a second, not 5;
+- starting lifetime is 0..1 s, and size is 5..50;
+- colour change ends at black;
+- turbulence and attraction are stronger.
+
+Stellar and Shimmering Particles look as before, because their files set most values themselves. Still open: how Wallpaper Engine uses some of these values (hue steps, periodic emission), and the exact maths of the oscillators, turbulence and gusts. The docs say what each part does but not the formula. Small test scenes measured in Wallpaper Engine are the next way to settle that.
 
 ## Accuracy: how close to Wallpaper Engine
 
