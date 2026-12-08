@@ -372,3 +372,14 @@ Checked with a test page that tries every way out and saves what it saw in its o
 - This PC reports Windows build **26300** through `RtlGetVersion`, which the report uses.
 - `/Zi /DEBUG /PDBALTPATH:%_PDB%` (`%%_PDB%%` in a .bat) leaves the exe at the same size (301,056 bytes) and puts only `livewall.pdb` in it, not the build folder. dbghelp's `SymLoadModuleExW` with the exe and the pdb in the search path turns `livewall.exe+0x3B3C` into `test_fault+0x2C`, `crash.c:83`.
 - The exe grew from 290,816 to 301,056 bytes with crash reports; CI's limit is 300 KB (307,200 bytes).
+
+## A Wallpaper Engine scene, looked inside (2026-12-08)
+
+One real scene package (a 4K space scene with a clock and an app dock), read with a small reader of the public `scene.pkg` format, to see what playing scenes would take. Nothing in it was run.
+
+- `scene.pkg` is a plain archive (`PKGV0023`, then a table of name, offset and size): 165 files, 152 MB. Of that, 111 MB is one MP3 (background music) and 40 MB is 24 textures; the rest is JSON (scene, models, materials, effects, particles) and 24 shader pairs.
+- `scene.json`: 64 layers. 19 pictures with effects, 5 particle systems, 3 text layers (clock, day, date), 2 sounds, 24 app dock buttons, and group layers. 33 layers carry scripts (SceneScript, JavaScript); every clock and dock layer does. Scene-wide settings include bloom, HDR, camera parallax, shake and wind.
+- Textures (`TEXV0005`, then `TEXB0003` or `TEXB0004`): the big pictures hold a whole image file (a PNG inside `Background.tex`, checked; a 3840×2160 picture is 3.3 MB, far less than raw pixels), plus a few masks in R8, RG88 or DXT5.
+- Shaders come as source: GLSL with Wallpaper Engine's own `#include`s, macros and JSON notes on each uniform. The `shaders/blobsSM40/*.dxs` beside the package are Direct3D bytecode, useless outside Direct3D.
+- 29 of the 185 files the scene refers to are **not in the package**: they come with Wallpaper Engine itself. They are the basic picture and particle shaders (`genericimage2/4`, `genericparticle`), the shared shader headers (`common*.h`), 8 built-in effects (tint, opacity, shake, water flow, water ripple, foliage sway and their helpers), particle textures and two layer models. A player would need its own versions of all of these, written from how they look, since Wallpaper Engine's own can't be copied. Effects made by Workshop authors (``effects/workshop/<id>/``) are in the package with their shader source.
+- The app dock starts programs and uses textures the user picks: something livewall doesn't do.
