@@ -530,7 +530,8 @@ class ParticleSystem {
     for (const c of def.initializers) { const f = INIT[c.name]; if (f) f(c, p, R, this, def, x); }
     if (io) {
       p.life *= io.lifetime; p.size0 *= io.size; p.a0 *= io.alpha;
-      for (let i = 0; i < 3; i++) { p.vel[i] *= io.speed; p.col0[i] *= io.color[i] * io.brightness; }
+      const bright = hdrOn() ? io.brightness : 1;     // WE uses the brightness override only in HDR scenes
+      for (let i = 0; i < 3; i++) { p.vel[i] *= io.speed; p.col0[i] *= io.color[i] * bright; }
     }
     if (tint !== true && tint) for (let i = 0; i < 3; i++) p.col0[i] *= tint[i];
     p.size = p.size0; p.a = p.a0; p.col = p.col0.slice();

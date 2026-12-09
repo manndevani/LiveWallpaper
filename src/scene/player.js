@@ -943,8 +943,8 @@ async function loadNode(n) {
     if (deps.length) sys.layerImage = i => {
       const d = deps.find(d => num(d.index, 0) === i), src = d && nodes.find(m => m.id === +d.id);
       if (!src || !src.L || !src.L.size) return null;
-      const [w, h] = src.L.size;
-      return { target: composites.get(src.id) || null, size: [w, h], offset: [src.L.ax * w, src.L.ay * h], m: world(src).m4 };
+      const [w, h] = src.L.size, [iw, ih] = src.L.inner || src.L.size;
+      return { target: composites.get(src.id) || null, size: [w, h], offset: [src.L.ax * iw, src.L.ay * ih], m: world(src).m4 };
     };
     return;
   }
@@ -1006,8 +1006,84 @@ function anchor(align) {                    // where the origin sits on the laye
   return { ax, ay };
 }
 
-// ---- text layers: the text is drawn into a one-channel texture with the layer's font, then
-// coloured by Wallpaper Engine's own font shader (its plain path, without signed distance fields).
+// ---- text layers: the text is drawn with the layer's font into a texture, then coloured by Wallpaper
+// Engine's own font shader. Plain text is a one-channel coverage texture. Outline, blur and drop shadow
+// (and "msdf" alone) use the shader's distance-field path: WE builds a glyph atlas at 32 pixels per em
+// with a 12-pixel margin and a 24-pixel distance range (FINDINGS.md, "Text: outline, blur, drop shadow
+// and background"). The player builds a distance field of the whole text 4 times finer than that atlas
+// and reports the atlas-sized resolution to the shader, so every distance comes out in WE's units.
+const TEXT_ATLAS = { em: 32, margin: 12, range: 24, fine: 4, maxSide: 4096 };
+// The text options, with WE's defaults (its text object's constructor) and its rules for them.
+function textStyle(o) {
+  const on = k => bool(o[k], false);
+  const st = { msdf: on('msdf'), outline: on('outline'), blur: on('blur'), shadow: on('dropshadow'), opaque: on('opaquebackground') };
+  st.sdf = st.msdf || st.outline || st.blur || st.shadow;
+  st.o = st.outline ? Math.max(num(o.outlinethickness, 4), 1) : 0;
+  st.b = st.blur ? Math.max(num(o.blursize, 6), 0.01) : 0;
+  st.s = st.shadow ? Math.max(num(o.dropshadowsize, 6), 0.01) : 0;
+  st.off = st.shadow ? vec(o.dropshadowoffset, [4, 4]).slice(0, 2) : [0, 0];
+  st.outlineColor = vec(o.outlinecolor, [0, 0, 0]).slice(0, 3);
+  st.shadowColor = vec(o.dropshadowcolor, [0, 0, 0]).slice(0, 3);
+  st.opacity = num(o.dropshadowopacity, 1);
+  st.background = vec(o.backgroundcolor, [0, 0, 0]).slice(0, 3);
+  st.brightness = num(o.backgroundbrightness, 1);
+  // Padding counts only with the background (and is at most 512 a side).
+  const pad = vec(o.padding, [32, 32]);
+  st.pad = st.opaque ? [Math.min(pad[0], 512), Math.min(pad[1] != null ? pad[1] : pad[0], 512)] : [0, 0];
+  st.combos = st.sdf ? {
+    MSDF: 1, OUTLINE_ENABLED: st.o >= 1 ? 1 : 0, BLUR_ENABLED: st.b > 0 ? 1 : 0,
+    DROP_SHADOW_ENABLED: st.s > 0 || st.off[0] * st.off[0] + st.off[1] * st.off[1] > 1.1920929e-7 ? 1 : 0,
+  } : {};
+  return st;
+}
+// The font shader's g_RenderVar0..3. The sizes are in layer pixels; f turns them into atlas pixels
+// (32 / pixels per em, the same as WE's 7.68 / point size), with WE's limits.
+function textVars(st, px) {
+  const f = TEXT_ATLAS.em / px, blur = Math.min(f * st.b, 6);
+  let outline = Math.min(5.1, f * st.o);
+  if (outline + blur > 5.1) outline = Math.max(5.1 - blur, 0);
+  return {
+    g_RenderVar0: [TEXT_ATLAS.range, outline, blur, Math.min(f * st.s, 6)],
+    g_RenderVar1: [...st.outlineColor, Math.min(f * st.off[0], 6)],
+    g_RenderVar2: [...st.shadowColor, Math.min(f * st.off[1], 6)],
+    g_RenderVar3: [st.opacity, 0, 0, 0],
+  };
+}
+// Squared distance to the nearest zero along one line (Felzenszwalb and Huttenlocher's method).
+function edtLine(g, start, step, n, f, d, v, z) {
+  for (let i = 0; i < n; i++) f[i] = g[start + i * step];
+  let k = 0;
+  v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < n; q++) {
+    let sq;
+    do { const r = v[k]; sq = (f[q] + q * q - f[r] - r * r) / (2 * q - 2 * r); } while (sq <= z[k] && --k > -1);
+    k++; v[k] = q; z[k] = sq; z[k + 1] = Infinity;
+  }
+  for (let q = 0, j = 0; q < n; q++) {
+    while (z[j + 1] < q) j++;
+    const r = v[j];
+    d[q] = f[r] + (q - r) * (q - r);
+  }
+  for (let i = 0; i < n; i++) g[start + i * step] = d[i];
+}
+function edt(g, w, h) {
+  const n = Math.max(w, h), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) edtLine(g, x, w, h, f, d, v, z);
+  for (let y = 0; y < h; y++) edtLine(g, y * w, 1, w, f, d, v, z);
+}
+// Signed distance (positive inside) from a coverage picture, in its pixels: edge pixels start at their
+// coverage's distance from half, so the edge sits between pixels as it was drawn.
+function signedDistance(alpha, w, h) {
+  const out = new Float64Array(w * h), inn = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const a = alpha[i] / 255;
+    out[i] = a >= 1 ? 0 : a <= 0 ? 1e20 : Math.max(0, 0.5 - a) ** 2;
+    inn[i] = a <= 0 ? 0 : a >= 1 ? 1e20 : Math.max(0, a - 0.5) ** 2;
+  }
+  edt(out, w, h); edt(inn, w, h);
+  for (let i = 0; i < w * h; i++) out[i] = Math.sqrt(inn[i]) - Math.sqrt(out[i]);
+  return out;
+}
 
 const fonts = new Map();
 function loadFont(path) {
@@ -1027,14 +1103,16 @@ function loadFont(path) {
 }
 async function loadText(n) {
   const o = n.o;
-  for (const k of ['msdf', 'outline', 'dropshadow', 'opaquebackground']) if (bool(o[k], false)) missing('text: ' + k);
+  const style = textStyle(o);
   const family = await loadFont(val(o.font));
   const t = { tex: gl.createTexture(), fmt: 9, res: [1, 1, 1, 1], u: 1, v: 1, w: 1, h: 1, mips: 1, sheet: null };
   textures.set('_text_' + n.id, Promise.resolve(t));
-  const base = await material('font', { textures: ['_text_' + n.id], blending: 'translucent' });
+  const base = await material('font', { textures: ['_text_' + n.id], blending: 'translucent', combos: style.combos });
   if (!base) { report.skipped.push(n.name + ': font shader'); return; }
+  // The background: WE's "fontbackground" material, a flat colour.
+  const background = style.opaque ? await material('flat', { blending: 'translucent' }) : null;
   const effects = await loadEffects(n);
-  n.L = { node: n, textLayer: true, family, tex: t, drawn: null, keep: wanted.has(o.id), base, effects, passthrough: false, fullscreen: false,
+  n.L = { node: n, textLayer: true, family, style, background, vars: {}, tex: t, drawn: null, keep: wanted.has(o.id), base, effects, passthrough: false, fullscreen: false,
     solid: false, size: [1, 1], ...anchor(val(o.anchor) || 'center'), fbos: new Map(), composite: null };
   drawText(n);
 }
@@ -1044,7 +1122,7 @@ function drawText(n) {
   const L = n.L, o = n.o;
   if (L.drawn === n.text) return;
   L.drawn = n.text;
-  const px = num(o.pointsize, 32) * 300 / 72, pad = vec(o.padding, [0, 0]);
+  const px = num(o.pointsize, 32) * 300 / 72, st = L.style, pad = st.pad;
   const c = textCanvas.getContext('2d', { willReadFrequently: true });
   const font = px + 'px "' + L.family + '"';
   c.font = font;
@@ -1052,27 +1130,42 @@ function drawText(n) {
   const asc = m.fontBoundingBoxAscent || px * 0.8, lineH = asc + (m.fontBoundingBoxDescent || px * 0.25);
   const widths = lines.map(l => c.measureText(l).width);
   const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
-  textCanvas.width = W; textCanvas.height = H;
+  // Distance-field text: the texture adds WE's margin round the box and is k texels per layer pixel.
+  const M = st.sdf ? TEXT_ATLAS.margin * px / TEXT_ATLAS.em : 0, TW = W + 2 * M, TH = H + 2 * M;
+  const k = st.sdf ? Math.min(TEXT_ATLAS.fine * TEXT_ATLAS.em / px, TEXT_ATLAS.maxSide / Math.max(TW, TH)) : 1;
+  const cw = st.sdf ? Math.max(1, Math.ceil(TW * k)) : W, ch = st.sdf ? Math.max(1, Math.ceil(TH * k)) : H;
+  textCanvas.width = cw; textCanvas.height = ch;
   c.font = font;
-  c.clearRect(0, 0, W, H);
+  c.clearRect(0, 0, cw, ch);
+  if (st.sdf) c.setTransform(k, 0, 0, k, M * k, M * k);
   c.fillStyle = '#fff';
   c.textBaseline = 'alphabetic';
   const ha = val(o.horizontalalign) || 'center';
   c.textAlign = ha === 'left' ? 'left' : ha === 'right' ? 'right' : 'center';
   const x = ha === 'left' ? pad[0] : ha === 'right' ? W - pad[0] : W / 2;
   lines.forEach((l, i) => c.fillText(l, x, pad[1] + i * lineH + asc));
-  const rgba = c.getImageData(0, 0, W, H).data, a = new Uint8Array(W * H);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const rgba = c.getImageData(0, 0, cw, ch).data, a = new Uint8Array(cw * ch);
   for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3];
   const t = L.tex;
   gl.bindTexture(gl.TEXTURE_2D, t.tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, a);
+  if (st.sdf) {                              // the field in atlas pixels: 0.5 + distance / range, in all three channels
+    const d = signedDistance(a, cw, ch), toAtlas = TEXT_ATLAS.em / px / k, field = new Uint8Array(cw * ch * 4);
+    for (let i = 0; i < cw * ch; i++) {
+      const v = Math.round(Math.max(0, Math.min(1, 0.5 + d[i] * toAtlas / TEXT_ATLAS.range)) * 255);
+      field[i * 4] = field[i * 4 + 1] = field[i * 4 + 2] = v; field[i * 4 + 3] = 255;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cw, ch, 0, gl.RGBA, gl.UNSIGNED_BYTE, field);
+  } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, a);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  t.res = [W, H, W, H]; t.w = W; t.h = H;
-  L.size = [W, H];
+  const rw = st.sdf ? TW * TEXT_ATLAS.em / px : W, rh = st.sdf ? TH * TEXT_ATLAS.em / px : H;
+  t.res = [rw, rh, rw, rh]; t.w = TW; t.h = TH;
+  L.size = [TW, TH]; L.inner = [W, H];           // the anchor and the background use the box without margin
+  L.vars = st.sdf ? textVars(st, px) : {};
 }
 
 function resize() {
@@ -1201,14 +1294,21 @@ function drawLayer(L, proj) {
   const over = screen.hdr ? n.brightness : 1;
   const color4 = [n.color[0] * over, n.color[1] * over, n.color[2] * over, n.alpha];
   const effects = L.effects.filter(f => f.visible);
-  const [w, h] = L.size;
-  const x0 = -w / 2 + L.ax * w, x1 = w / 2 + L.ax * w, y0 = h / 2 + L.ay * h, y1 = -h / 2 + L.ay * h;
+  const [w, h] = L.size, [iw, ih] = L.inner || L.size;
+  const x0 = -w / 2 + L.ax * iw, x1 = w / 2 + L.ax * iw, y0 = h / 2 + L.ay * ih, y1 = -h / 2 + L.ay * ih;
   const mvp = mat4mul(proj, model);
+  // A text layer's background: its colour (times its brightness in HDR scenes, as WE does) at the
+  // layer's opacity.
+  const bg = L.background && [...L.style.background.map(c => c * (screen.hdr ? L.style.brightness : 1)), n.alpha];
   if (!effects.length && !L.keep) {                       // the plain case: straight onto the scene
+    if (bg) {
+      setQuad(-iw / 2 + L.ax * iw, ih / 2 + L.ay * ih, iw / 2 + L.ax * iw, -ih / 2 + L.ay * ih, 0, 0, 1, 1);
+      draw(L.background, screen.rt, { mvp, model, vp: proj, tex: [], color4: bg });
+    }
     const uv = frameUV(L.base.loaded[0]);
     if (L.fullscreen) setQuad(-1, -1, 1, 1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
     const tex = texturesFor(L.base, L, null);
-    draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: layerValues(n) });
+    draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: L.textLayer ? { ...layerValues(n), ...L.vars } : layerValues(n) });
     screen.copied = false;
     return;
   }
@@ -1217,7 +1317,7 @@ function drawLayer(L, proj) {
   const t0 = L.base.loaded[0];
   let bw, bh;
   if (L.fullscreen) { bw = screen.w; bh = screen.h; }
-  else if (L.passthrough || L.solid || !t0) { bw = Math.abs(w); bh = Math.abs(h); }
+  else if (L.passthrough || L.solid || L.textLayer || !t0) { bw = Math.abs(w); bh = Math.abs(h); }
   else if (t0.sheet) { bw = t0.sheet.w; bh = t0.sheet.h; }
   else { bw = t0.w; bh = t0.h; }
   const k = Math.min(1, 4096 / Math.max(bw, bh));
@@ -1232,8 +1332,9 @@ function drawLayer(L, proj) {
     setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp, model, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
   } else if (L.textLayer) {                               // the text, coloured, is what the effects work on
+    if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
     setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
-    draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: 'normal' });
+    draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: bg ? 'translucent' : 'normal', over: L.vars });
   } else if (t0) {
     const uv = frameUV(t0);
     setQuad(-1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3]);

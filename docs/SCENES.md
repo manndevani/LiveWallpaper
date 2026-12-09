@@ -373,8 +373,9 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Particles: operators boids, collisions, maintain distance, reduce movement near a control point, remap value / initial value, inherited values, vortex_v2; "map sequence" placement; the layer image emitter (2026-12-09). Model collision waits for skeletons (step 9).
 - [x] Particles: lit particles; scaled child systems (2026-12-09). Lit particles needed the light values passed to their draws, and the "4" lighting needed `lpoint` lights, not `point` (FINDINGS.md).
 - [x] Particle maths checked against the program: oscillators, turbulence (textbook 3D simplex noise), gusts (1D simplex), hue steps, periodic emission (emitter flag 4), emitter timing, audio response on emitters, gusts, turbulence and vortices, the first vortex, control point attract, fades, the dt2 time step (2026-12-09; FINDINGS.md). Audio response is untested: nothing in the test set uses it.
-- [ ] Text: outlines, drop shadows, background, SDF/MSDF fonts.
-- [ ] Layer animations, video textures, particle control from scripts.
+- [x] Text: outlines, drop shadows, blur, background, distance-field fonts (2026-12-09; FINDINGS.md, "Text: outline, blur, drop shadow and background"). livewall uses a single-channel field, 4 times finer than WE's atlas.
+- [x] Particles: the instance colour override's HSV step is traced (FINDINGS.md). It runs only when a script changes a system's colour, so it is part of script particle control below.
+- [ ] Layer animations, video textures, particle control from scripts (including the colour step in HSV, FINDINGS.md "Particle instance colour at run time").
 - [ ] Mouse: hit test by transparency; parallax in 2D and 3D; camera shake in 3D.
 - [ ] 3D: spot, tube and directional lights, shadows, light order past 4 lights, layer lighting (`g_LightsColorPremultiplied`), keyframe zoom, puppets, fur shells (`gl_InstanceID` with `INSTANCECOUNT`). Eagle Flag's movement checked.
 - [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below).

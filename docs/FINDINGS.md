@@ -794,3 +794,31 @@ Read from WE's program:
 - **Lit particles** (`genericparticle` with `LIGHTING` 1): the shader turns each sprite's normal toward the eye (or uses its normal map), then adds `PerformLighting_V1` to ambient × colour.
   - The player compiled this already, but never passed the light values to particle draws. It does now.
   - The collision-model preview (the only asset with lit particles) shows its orange halos lit by its one `lpoint` light over a black ambient; before, they drew black.
+
+### Text: outline, blur, drop shadow and background (2026-12-09)
+
+Read from WE's program (the text object's property table, its constructor, the style builder and the font material setup). The font shader itself is `assets/shaders/font.frag`.
+- **Options and defaults:** `msdf`, `outline`, `blur` and `dropshadow` are bits 1, 2, 4 and 8 of one flag word. `opaquebackground` is bit 2 of another word; that word also holds `limitwidth` (4), `limitrows` (8) and two more. Defaults:
+  - `outlinethickness` 4, `outlinecolor` black;
+  - `blursize` 6;
+  - `dropshadowsize` 6, `dropshadowopacity` 1, `dropshadowcolor` black, `dropshadowoffset` (4, 4);
+  - `backgroundcolor` black, `backgroundbrightness` 1, `padding` 32 a side, `maxwidth` 500, `maxrows` 1.
+- **The style:** outline = max(thickness, 1) when on; blur = max(blursize, 0.01) when on; shadow = max(size, 0.01) when on; the offset counts only with the shadow.
+- **Combos:** any of the four flags draws the text from a distance field (`MSDF` 1).
+  - `OUTLINE_ENABLED` when the outline is at least 1;
+  - `BLUR_ENABLED` when blur > 0;
+  - `DROP_SHADOW_ENABLED` when the shadow size > 0 or the offset is not zero.
+- **The glyph atlas:** glyphs are drawn at 32 pixels per em, with 24 pixels added to each cell (12 a side). The distance range is 24 pixels, as `MSDF_RANGE`.
+- **Render values:** sizes are multiplied by 32 / point size × 0.24 (= 7.68 / point size). Since text is drawn at point size × 300 / 72 pixels per em, and 0.24 × 300 / 72 = 1, this means the thickness, blur, shadow size and offset in the file are in layer pixels, turned into atlas pixels. Then:
+  - `g_RenderVar0` = (24, outline ≤ 5.1, blur ≤ 6, shadow ≤ 6). If outline + blur > 5.1, the outline becomes max(5.1 − blur, 0).
+  - `g_RenderVar1` = (outline colour, offset x ≤ 6); `g_RenderVar2` = (shadow colour, offset y ≤ 6). The offset has only an upper limit.
+  - `g_RenderVar3.x` = shadow opacity.
+- **Background:** a flat-colour quad (`materials/fonts/fontbackground.json`, shader `flat`) in `backgroundcolor` at the layer's opacity. With effects, the layer's target is cleared to that colour instead. `backgroundbrightness` multiplies the colour only in HDR scenes. Padding (at most 512 a side) is added to the text's size only with the background.
+- **Scene flag 0x2000 is HDR** (the flag that adds the `HDR` combo). The same test makes particle `instanceoverride.brightness` count only in HDR scenes; livewall applied it always and now follows WE.
+  - The colour override has a further path (flag 0x200000, then a step through HSV) that was not traced; it is listed as open in SCENES.md.
+- **What livewall does:** instead of WE's per-glyph MSDF atlas, it builds one distance field of the whole text from the drawn coverage (an exact Euclidean distance transform). The field is 4 times finer than WE's atlas, and it reports the atlas-sized resolution to the shader, so all of WE's distances come out the same. A single-channel field rounds very sharp corners a little where WE's three-channel field keeps them.
+  - Test (a generated scene with WE's NotoSans): outline, drop shadow, blur, background and `msdf` alone all draw.
+- **Particle instance colour at run time (2026-12-09):** WE applies an instance's overrides through a small per-system list of steps (14 kinds) that rescale the initializers' values (counts, sizes, lifetimes, speeds, colours).
+  - The colour step re-tints the `colorrandom` and `hsvcolorrandom` colours in HSV: hue + (new hue − the system's base hue), wrapped; saturation and value shifted the same way and kept in 0..1.
+  - This runs only when the system has a colour set while the scene runs that differs from the instance colour by more than 0.0035 in a channel (for example, from a script). Static scenes never take it, so livewall's plain multiply by the instance colour matches them.
+  - The system's base colour is `colorn` in the particle file (and `hascolor`); neither appears in any of WE's own particle files.
