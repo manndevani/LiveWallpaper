@@ -675,3 +675,42 @@ Read from `wallpaper64.exe` 2.8.42 and checked by compiling every shader in the 
 - **Texture slots a shader never reads** are left empty. Stellar's material names `_rt_shadowAtlas` in a slot its compiled shader doesn't use, so the player had reported missing shadows that were never drawn. Fixing that also cut Stellar's frame copies from 19 to 9.
 - **`g_NormalModelMatrix`** (a `mat3`, read only by the "4" shaders) was never set, so normals were zero and lit models drew black. The player now gives it the inverse transpose of the model matrix's 3×3 part, the usual normal matrix. How Wallpaper Engine builds it was not traced: its uniform switch sends that id to the default case. Test (a generated copy of Arsenal with `generic4` materials): frame mean 16.7 with the two point lights, and 0.7 with their intensity at 0, from the sky light alone.
 - **Regression caught by the scene test:** the overloads for a shader's own functions had also caught built-ins (`clamp(x, 0, y)` in `hdr_downsample_bloom`), which skipped the older whole-number fix and broke HDR bloom in Razer Bedroom and Shimmering. Overloads are now made only for functions the shader defines.
+
+## Particle parts decoded from Wallpaper Engine's program (2026-12-09)
+
+Read from `wallpaper64.exe` 2.8.42 (each operator's step code and the code that fills in its defaults), then checked against the program's own preview scenes in `assets\scenes\particleelementpreviews`. Our code in `particles.js` is written from these notes, not copied.
+
+**Movement.** Each step: speed += gravity × dt, position += speed × dt, then speed × (1 − min(drag × dt2, 0.9999999)). `dt2` is a second, scaled step that some parts use; its scale is not decoded yet, so the player uses dt.
+
+**Boids.** For each particle, with stride = ⌊count ÷ 200⌋ + 1, it looks at every stride-th other particle, starting at (frame + index) mod stride, so each frame sees a different set.
+- Separation: a neighbour closer than the separation threshold adds (offset) × (threshold ÷ distance − 1).
+- Alignment and cohesion: neighbours closer than the neighbour threshold give their average speed and place.
+- Change in speed = separation average × separation factor + (average speed − own speed) × alignment factor + (average place − own place) × cohesion factor, all × stride × dt2.
+- Flag 1 (on by default): if the new speed is above both the old speed and the max speed, it is cut to the max speed.
+
+**Collisions.** A hit particle is put back on the surface, then: bounce adds normal × (normal · speed) × (−1 − bounce factor); slide removes the speed along the normal; stop zeroes the speed; delete ends the particle. Flag 2 also stops its spin; flag 1 makes the shape follow the control point.
+- Plane: hit when normal · position < distance (default plane 0 1 0, distance −150).
+- Sphere: hit inside the radius (default origin 0 −200 0, radius 50).
+- Bounds: the scene's four edges as planes, moved into the layer's own space.
+- Quad: only a particle that crossed the rectangle since the last step, front to back, inside both half-sizes, is hit; it is pushed back 1.05 × its depth. Default origin 0 −150 0, size 200 × 200 (half of each is used), plane 0 1 0, forward 0 0 1.
+- Box: read from the file but does nothing in 2.8.
+- Model: the model's skeleton becomes capsules, one per bone (a segment with a radius). A particle inside one is pushed to its surface; the last capsule hit wins. With more than 10000 particles only every n-th group of four is tested per frame (n = ⌊count ÷ 10000⌋ + 1). A model with no skeleton gives no capsules, so nothing collides; how a bone's capsule size is worked out was not traced, since the player doesn't load skeletons yet.
+
+**Map sequence around a control point** (initializer). Defaults: count 32, bounds 0..1, repeat, axis 0 0 1. The k-th particle sits at angle (bounds start + range × t) × 2π on a ring around the axis, t stepping by 1 ÷ count; repeat wraps t, mirror turns the step around. Speeds are drawn per axis as min + random × max (that is how the program does it): x along the ring, y outwards, z along the axis.
+
+**Map sequence between control points.** t steps by 1 ÷ (count − 1) from the start point to the end point. bulge = 1 − (2t − 1)². Flags: 1 scales the sideways spread by bulge, 8 adds an arc (arc direction × bulge × length × arc amount, default 0.3 and 0 1 0), 2 scales the speed by bulge, 4 makes the middle bigger (size × (1 − r + r × bulge), r default 0.9).
+
+**Vortex v2.** Defaults in 2D: distances 500..650, speeds 2500..0, centre force 1, ring radius 300, ring width 50, ring pull distance 50, ring pull force 10; an empty axis means 0 0 1. Flag 1 measures distance across the axis only, flag 2 holds particles at their distance (centre force), flag 4 pulls them onto the ring.
+
+**Remap value and remap initial value.** One value (lifetime fraction, size, opacity, speed, rotation, angular speed, distance to or place between control points, times, time of day, colour, position, velocity, a control point, the offset or direction to it, the layer origin) is read, mapped from its input range to 0..1 (flag 1 clamps), shaped (none, sine, square, saw, triangle, simplex noise, fractal noise; scale default 2, octaves 3), mapped to the output range (flag 2 clamps), then set into, multiplied with, added to or taken from the output value. The initial version does it once, on the birth values. Noise lanes x, y and z use the particle's own random number with fixed different seeds. Lifetime fraction and the times can't be written.
+
+**Inherit value from event.** A child made by a particle's event copies (or multiplies, or adds) colour, opacity, both, speed, size, rotation or spin from that particle. The operator does it every step (default: colour and opacity); the initializer once at birth (default: colour).
+
+**Layer image emitter.** The source layer is drawn as usual (with its effects), read back from the GPU, and every pixel with alpha ≥ 127 is kept with its colour and its place (pixels from the layer's centre, y down, at the middle of the texel). Each new particle starts on a random kept pixel, moved by the source layer's transform into the particle layer. Emitter `flags`:
+- 0x10000: the particle's colour is multiplied by its pixel's colour;
+- 0x20000: the picture is read again every second (for moving layers);
+- 0x40000: the particle gets the speed of its pixel as the layer moves (place now minus place last frame, over the frame time), times speedmin..speedmax;
+- 0x80000: the start is moved by a random offset in offsetmin..offsetmax.
+For puppet layers each pixel also follows its bone; the player has no puppets yet.
+
+**Particle file `flags` (top level):** bit 1 is world space. This is inferred: the editor's labels are "Worldspace", "No frame blending" and "Perspective", and the scenes that set bit 1 (firework hit bursts) are the ones that must stay where they were made.

@@ -841,6 +841,8 @@ async function load() {
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
   for (const o of scene.objects) for (const e of o.effects || []) for (const p of e.passes || [])
     for (const t of [].concat(p.textures || [])) { const m = /^_rt_imageLayerComposite_(\d+)_/.exec(t || ''); if (m) wanted.add(+m[1]); }
+  // So are layers a particle "layer image" emitter starts particles on.
+  for (const o of scene.objects) for (const d of o.dependencies || []) if (d.type === 'emitterimage') wanted.add(+d.id);
   // With scripts, hidden layers and effects are loaded too: a script may show them.
   loadHidden = scene.objects.some(o => JSON.stringify(o).includes('"script"'));
 
@@ -936,6 +938,14 @@ async function loadNode(n) {
     const sys = await loadParticles(o);
     if (!sys) { report.skipped.push(o.name + ': particles ' + o.particle); return; }
     n.L = { node: n, particle: sys, t0: n.t0 };
+    // Emitter i of a "layer image" emitter reads the finished picture of the layer the scene names.
+    const deps = (o.dependencies || []).filter(d => d.type === 'emitterimage');
+    if (deps.length) sys.layerImage = i => {
+      const d = deps.find(d => num(d.index, 0) === i), src = d && nodes.find(m => m.id === +d.id);
+      if (!src || !src.L || !src.L.size) return null;
+      const [w, h] = src.L.size;
+      return { target: composites.get(src.id) || null, size: [w, h], offset: [src.L.ax * w, src.L.ay * h], m: world(src).m4 };
+    };
     return;
   }
   if (o.text != null) { if (shown || mayShow(n)) await loadText(n); return; }

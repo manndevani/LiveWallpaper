@@ -224,7 +224,7 @@ function noteOnce(what) { if (!noted.has(what)) { noted.add(what); missing(what)
 const engine = {
   get frametime() { return scripts.dt; },
   get runtime() { return scripts.t; },
-  get timeOfDay() { const d = new Date(); return (d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000) / 86400; },
+  get timeOfDay() { return dayFraction(); },
   get canvasSize() { const op = val(scene.general.orthogonalprojection); return op ? new Vec2(op.width, op.height) : new Vec2(0, 0); },
   get screenResolution() { return new Vec2(screen.w, screen.h); },
   get userProperties() { return userProperties(); },

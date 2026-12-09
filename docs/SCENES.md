@@ -163,10 +163,9 @@ How it was checked, by eye:
 - **The shine effect preview:** now has its snow, so its light rays show.
 - **Cost:** simulating Stellar's ~640 particles takes about 0.1 ms per frame in the browser pane. Memory not measured.
 
+Added 2026-12-09, decoded from Wallpaper Engine's program (FINDINGS.md, "Particle parts decoded from Wallpaper Engine's program") and checked on its preview scenes: boids, collisions (plane, sphere, bounds, quad, model), the "maintain distance" operators, "reduce movement near control point", remap value and remap initial value, values inherited from events, `vortex_v2`, "map sequence" placement, and the layer image emitter. Model collision uses the model's skeleton, which comes with puppets and the 3D leftovers (step 9). Without a skeleton Wallpaper Engine has nothing to collide with either.
+
 Not done yet (each is logged in `sceneReport.missing` when a scene uses it):
-- **Operators:** boids, collisions, the "maintain distance" operators, "reduce movement near control point", remap value and remap initial value, values inherited from events, and `vortex_v2`.
-- **Starting values:** "map sequence" placement around or between control points.
-- **Emitters:** the layer image emitter.
 - **Drawing:** lit particles (`LIGHTING`, which needs lights), and scaled child systems.
 
 **The defaults now come from Wallpaper Engine itself** (2026-12-08). The docs don't give them, and the files leave out any value that equals the default (Stellar's shooting star has no emission rate and no box size in its file). They were read from the program, as FINDINGS.md "Wallpaper Engine particle defaults" describes, and sit in one table, `DEFAULTS` in `particles.js`. The biggest changes from the first guesses:
@@ -372,7 +371,8 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Shimmer effect shader compiles (generated overloads for a shorter-vector function).
 - [x] Stellar's shadow note was false (texture slots the shader never reads).
 - [x] Shaders: 53 of 54 compile with their own defaults, lighting on and off (FINDINGS.md, "Wallpaper Engine's "4" lighting"). `puppettexturechannels` waits for puppets.
-- [ ] Particles: operators boids, collisions, maintain distance, reduce movement near a control point, remap value / initial value, inherited values, vortex_v2; "map sequence" placement; the layer image emitter; lit particles; scaled child systems.
+- [x] Particles: operators boids, collisions, maintain distance, reduce movement near a control point, remap value / initial value, inherited values, vortex_v2; "map sequence" placement; the layer image emitter (2026-12-09). Model collision waits for skeletons (step 9).
+- [ ] Particles: lit particles; scaled child systems.
 - [ ] Particle maths checked against the program: oscillators, turbulence, gusts, hue steps, periodic emission.
 - [ ] Text: outlines, drop shadows, background, SDF/MSDF fonts.
 - [ ] Layer animations, video textures, particle control from scripts.
