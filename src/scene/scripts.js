@@ -379,7 +379,7 @@ function particleInstanceApi(sys) {
   Object.defineProperty(api, 'colorn', { get: () => new Vec3(io.color[0], io.color[1], io.color[2]), set: v => { const a = arr(v, 3); if (a) { io.color = a; noteOnce('script: particle colour changed (the program re-tints random colours in HSV; livewall multiplies)'); } }, enumerable: true });
   for (let i = 0; i < 8; i++) {
     Object.defineProperty(api, 'controlpoint' + i, { get: () => { const c = sys.controlPoint(sys.def, i); return new Vec3(c[0], c[1], c[2]); }, set: v => { const a = arr(v, 3); if (a) io.cp[i] = a; }, enumerable: true });
-    Object.defineProperty(api, 'controlpointangle' + i, { get: () => new Vec3(0, 0, 0), set: () => noteOnce('particle control point angles'), enumerable: true });
+    Object.defineProperty(api, 'controlpointangle' + i, { get: () => { const a = io.cpAngle[i] || [0, 0, 0]; return new Vec3(a[0], a[1], a[2]); }, set: v => { const a = arr(v, 3); if (a) io.cpAngle[i] = a; }, enumerable: true });
   }
   return (sys.api = api);
 }

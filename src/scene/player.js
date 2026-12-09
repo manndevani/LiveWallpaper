@@ -921,7 +921,7 @@ const wanted = new Set();
 // reads it: a layer's own value, a particle layer's override, or a material's linked value. Scene
 // values (scene.general) are read every frame anyway.
 const animated = [];
-const ANIMATED_OVERRIDE = /^(count|rate|size|speed|lifetime|alpha|brightness|colorn|controlpoint[0-7])$/;
+const ANIMATED_OVERRIDE = /^(count|rate|size|speed|lifetime|alpha|brightness|colorn|controlpoint[0-7]|controlpointangle[0-7])$/;
 function findAnimations() {
   const add = (x, where, target) => {
     if (!x || typeof x !== 'object' || !x.animation) return;

@@ -237,6 +237,13 @@ function rotateAround(v, axis, a) {
   return [v[0] * c + x[0] * s + k[0] * d, v[1] * c + x[1] * s + k[1] * d, v[2] * c + x[2] * s + k[2] * d];
 }
 
+// v turned by a control point's angles a (radians): around x first, then y, then z, the order of an
+// object's angles (models.js trs3). Checked against Wallpaper Engine with vortex v2 (FINDINGS.md).
+function turnByAngles(v, a) {
+  if (!a || !(a[0] || a[1] || a[2])) return v;
+  return rotateAround(rotateAround(rotateAround(v, [1, 0, 0], a[0]), [0, 1, 0], a[1]), [0, 0, 1], a[2]);
+}
+
 // HSV to RGB as WE does it: hue × 6 wrapped to 0..6 picks the sector; anything else (a negative or
 // invalid hue) gives grey.
 function hsvToRgb(h, s, v) {
@@ -269,7 +276,8 @@ async function particleDef(path) {
       operators: (j.operator || []).map(comp), renderer: comp((j.renderer || [])[0] || { name: 'sprite' }),
       controlpoints: [], children: [], mat: null,
     };
-    for (const c of j.controlpoint || []) if (vecOf(c.angles, [0, 0, 0]).some(v => v)) missing('particle control point angles');
+    // A control point's "angles" in the particle file change nothing in Wallpaper Engine (checked: a vortex
+    // with them set stays flat); only the scene's controlpointangle overrides turn it.
     for (const c of j.controlpoint || []) def.controlpoints[num(c.id, 0)] = { offset: vecOf(c.offset, [0, 0, 0]), pointer: bool(c.locktopointer, false) || !!(num(c.flags, 0) & 1) };
     for (const e of def.emitters) if (!/^(sphererandom|boxrandom|layerimage)$/.test(e.name)) missing('particle emitter: ' + e.name);
     for (const c of def.initializers) if (!INIT[c.name]) missing('particle initializer: ' + c.name);
@@ -333,7 +341,8 @@ function overrides(io) {
     cp: [],
   };
   for (let i = 0; i < 8; i++) if (io['controlpoint' + i] != null) o.cp[i] = vecOf(io['controlpoint' + i], [0, 0, 0]);
-  for (let i = 0; i < 8; i++) if (io['controlpointangle' + i] != null && vecOf(io['controlpointangle' + i], [0, 0, 0]).some(v => v)) missing('particle control point angles');
+  o.cpAngle = [];                            // each control point's angles (radians), turning its operators' axes
+  for (let i = 0; i < 8; i++) if (io['controlpointangle' + i] != null) o.cpAngle[i] = vecOf(io['controlpointangle' + i], [0, 0, 0]);
   return o;
 }
 
@@ -606,6 +615,7 @@ class ParticleSystem {
     // so slow frames don't over-damp (FINDINGS.md, "Particle time steps").
     x.dt2 = dt > 0.025 ? Math.pow(0.025 / dt, 0.7) * dt : dt;
     x.cp = b.cp; x.cpPrev = b.cpPrev; x.frame = b.frame;
+    x.cpAngle = b.def === this.def ? this.io.cpAngle : [];
     return x;
   }
   update(b, dt) {
@@ -857,7 +867,7 @@ const OPS = {
   // by the speed for the distance, every frame. Centre = control point + offset; flag 1 measures the
   // distance across the axis only.
   vortex: (c, p, f, k, x) => {
-    const axis = unit(vecOf(c.axis, [0, 0, 1]), [0, 0, 1]), cp = x.cp[Math.min(7, num(c.controlpoint, 0))], off = vecOf(c.offset, [0, 0, 0]);
+    const ci = Math.min(7, num(c.controlpoint, 0)), axis = turnByAngles(unit(vecOf(c.axis, [0, 0, 1]), [0, 0, 1]), x.cpAngle[ci]), cp = x.cp[ci], off = vecOf(c.offset, [0, 0, 0]);
     const d = [p.pos[0] - cp[0] - off[0], p.pos[1] - cp[1] - off[1], p.pos[2] - cp[2] - off[2]];
     if (num(c.flags, 0) & 1) { const along = dot(d, axis); for (let i = 0; i < 3; i++) d[i] -= axis[i] * along; }
     const dist = len(d);
@@ -871,7 +881,7 @@ const OPS = {
   // (flag 4). Flag 1: only the distance across the axis counts. (FINDINGS.md, "Particle vortex v2".)
   vortex_v2: (c, p, f, k, x) => {
     const flags = num(c.flags, 0), ring = flags & 4, cp = x.cp[Math.min(7, num(c.controlpoint, 0))];
-    const a = len(vecOf(c.axis, [0, 0, 1])) < 0.001 ? [0, 0, 1] : unit(vecOf(c.axis, [0, 0, 1]));
+    const a = turnByAngles(len(vecOf(c.axis, [0, 0, 1])) < 0.001 ? [0, 0, 1] : unit(vecOf(c.axis, [0, 0, 1])), x.cpAngle[Math.min(7, num(c.controlpoint, 0))]);
     const d = sub(p.pos, cp), h = flags & 1 ? dot(d, a) : 0;
     const across = [d[0] - a[0] * h, d[1] - a[1] * h, d[2] - a[2] * h], r = len(across), u = unit(across, [0, 0, 0]);
     const R = num(c.ringradius, 300);
