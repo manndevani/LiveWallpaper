@@ -1618,9 +1618,10 @@ function render() {
   gl.clearDepth(1);
   gl.clear(gl.COLOR_BUFFER_BIT | (screen.depth ? gl.DEPTH_BUFFER_BIT : 0));
   screen.copied = false;
-  for (const n of order) {
-    if (!n.L || n.dead) continue;
-    if (n.L.model) { if (world(n).visible) { drawModel(n.L, cam); screen.copied = false; } continue; }
+  for (const e of order) {
+    if (e.node) { if (world(e.node).visible) { drawModel(e.node.L, cam, e.part); screen.copied = false; } continue; }
+    const n = e;
+    if (!n.L || n.dead || n.L.model) continue;
     if (n.L.particle && cam && cam.depth) drawLayer(n.L, cam.vp, cam);   // 3D particles: through the 3D camera
     else drawLayer(n.L, proj);
   }
