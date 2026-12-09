@@ -165,8 +165,7 @@ How it was checked, by eye:
 
 Added 2026-12-09, decoded from Wallpaper Engine's program (FINDINGS.md, "Particle parts decoded from Wallpaper Engine's program") and checked on its preview scenes: boids, collisions (plane, sphere, bounds, quad, model), the "maintain distance" operators, "reduce movement near control point", remap value and remap initial value, values inherited from events, `vortex_v2`, "map sequence" placement, and the layer image emitter. Model collision uses the model's skeleton, which comes with puppets and the 3D leftovers (step 9). Without a skeleton Wallpaper Engine has nothing to collide with either.
 
-Not done yet (each is logged in `sceneReport.missing` when a scene uses it):
-- **Drawing:** lit particles (`LIGHTING`, which needs lights), and scaled child systems.
+Also added 2026-12-09: lit particles and scaled or turned child systems (FINDINGS.md, "Light kinds, and lit particles" and "Particle child systems"). No particle part is known to be missing now; any that a scene uses is still logged in `sceneReport.missing`.
 
 **The defaults now come from Wallpaper Engine itself** (2026-12-08). The docs don't give them, and the files leave out any value that equals the default (Stellar's shooting star has no emission rate and no box size in its file). They were read from the program, as FINDINGS.md "Wallpaper Engine particle defaults" describes, and sit in one table, `DEFAULTS` in `particles.js`. The biggest changes from the first guesses:
 - emitters make 10 particles a second, not 5;
@@ -372,7 +371,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Stellar's shadow note was false (texture slots the shader never reads).
 - [x] Shaders: 53 of 54 compile with their own defaults, lighting on and off (FINDINGS.md, "Wallpaper Engine's "4" lighting"). `puppettexturechannels` waits for puppets.
 - [x] Particles: operators boids, collisions, maintain distance, reduce movement near a control point, remap value / initial value, inherited values, vortex_v2; "map sequence" placement; the layer image emitter (2026-12-09). Model collision waits for skeletons (step 9).
-- [ ] Particles: lit particles; scaled child systems.
+- [x] Particles: lit particles; scaled child systems (2026-12-09). Lit particles needed the light values passed to their draws, and the "4" lighting needed `lpoint` lights, not `point` (FINDINGS.md).
 - [x] Particle maths checked against the program: oscillators, turbulence (textbook 3D simplex noise), gusts (1D simplex), hue steps, periodic emission (emitter flag 4), emitter timing, audio response on emitters, gusts, turbulence and vortices, the first vortex, control point attract, fades, the dt2 time step (2026-12-09; FINDINGS.md). Audio response is untested: nothing in the test set uses it.
 - [ ] Text: outlines, drop shadows, background, SDF/MSDF fonts.
 - [ ] Layer animations, video textures, particle control from scripts.

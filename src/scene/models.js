@@ -243,25 +243,35 @@ function modelOrder(list, cam) {
 // Wallpaper Engine sorts its lights by a key of kind and origin before taking them; that order is
 // not matched yet (no test scene has more than three lights).
 
-// Point lights in the scene. The arrays are sized by this count when a shader is built; a light
-// that is hidden gets colour 0 and adds nothing.
-function pointLights() { return nodes.filter(n => !n.dead && n.o.light && val(n.o.light) === 'point'); }
+// The two sets take different lights (WE's program: "lpoint", "lspot", "ltube" and "ldirectional" are
+// kinds 0..3, which its PerformLighting_V1 packing reads; "point" is kind 5, which that packing skips):
+// - "point" lights: the older four-light arrays;
+// - "lpoint" lights: PerformLighting_V1. Its arrays are sized by this count when a shader is built;
+//   a light that is hidden gets colour 0 and adds nothing.
+const lightsOf = kind => nodes.filter(n => !n.dead && n.o.light && val(n.o.light) === kind);
+function pointLights() { return lightsOf('lpoint'); }
 
 function sceneLights() {
   const pos = new Float32Array(12), col = new Float32Array(16);
   const all = pointLights(), pc = new Float32Array(Math.max(1, all.length) * 4), po = new Float32Array(pc.length);
-  let k = 0;
   for (const n of nodes) {
     if (n.dead || !n.o.light || !world(n).visible) continue;
-    if (val(n.o.light) !== 'point') noteLight(val(n.o.light));
+    if (!/^l?point$/.test(val(n.o.light))) noteLight(val(n.o.light));
   }
+  const light = n => {
+    const p = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1);
+    return { p: [p[12], p[13], p[14]], c: [c[0] * s, c[1] * s, c[2] * s, num(n.o.radius, 1)] };
+  };
   all.forEach((n, i) => {
     pc[i * 4 + 3] = 1;                                   // a hidden light: no colour, radius 1
     if (!world(n).visible) return;
-    const p = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), r = num(n.o.radius, 1);
-    pc.set([c[0] * s, c[1] * s, c[2] * s, r], i * 4);
-    po.set([p[12], p[13], p[14], num(n.o.exponent, 2)], i * 4);
-    if (k < 4) { pos.set([p[12], p[13], p[14]], k * 3); col.set([c[0] * s, c[1] * s, c[2] * s, r], k * 4); k++; }
+    const l = light(n);
+    pc.set(l.c, i * 4);
+    po.set([...l.p, num(n.o.exponent, 2)], i * 4);
+  });
+  lightsOf('point').filter(n => world(n).visible).slice(0, 4).forEach((n, k) => {
+    const l = light(n);
+    pos.set(l.p, k * 3); col.set(l.c, k * 4);
   });
   return { g_LightsPosition: pos, g_LightsColorRadius: col, g_LPoint_Color: pc, g_LPoint_Origin: po };
 }

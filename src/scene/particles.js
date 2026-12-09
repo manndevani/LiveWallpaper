@@ -305,11 +305,13 @@ async function particleDef(path) {
     for (const c of j.children || []) {
       const d = await particleDef(c.name);
       if (!d) continue;
-      const scale = vecOf(c.scale, [1, 1, 1]);
-      if (scale[0] !== 1 || scale[1] !== 1) missing('scaled child particle system');
+      // A child that is scaled or turned is its own system in WE, with the matrix origin × angles × scale
+      // (FINDINGS.md, "Particle child systems"): it gets a batch of its own.
+      const origin = vecOf(c.origin, [0, 0, 0]), angles = vecOf(c.angles, [0, 0, 0]), scale = vecOf(c.scale, [1, 1, 1]);
+      const turned = angles.some(a => a !== 0) || scale.some(x => x !== 1);
       def.children.push({
-        def: d, type: val(c.type) || 'static', origin: vecOf(c.origin, [0, 0, 0]), maxcount: num(c.maxcount, 10),
-        probability: num(c.probability, 1),
+        def: turned ? { ...d } : d, type: val(c.type) || 'static', origin, maxcount: num(c.maxcount, 10),
+        probability: num(c.probability, 1), m: turned ? trs3(origin, angles, scale) : null,
       });
     }
     return def;
@@ -367,12 +369,34 @@ class ParticleSystem {
     this.t = 0;                              // the head start happened before time 0: else every later
   }                                          // frame looks like a step back in time and starts over
   // parent: the particle whose event made this instance ("inherit value from event" reads it).
-  addInstance(def, at, follow, root, parent) {
-    const inst = { def, at, follow, root, parent, emitters: def.emitters.map(e => ({ e, acc: 0, timer: 0, emitted: 0 })), done: false };
+  // space: the scaled or turned child instance whose own space the positions are in (null: the layer's).
+  addInstance(def, at, follow, root, parent, space = null, xform = null) {
+    const inst = { def, at, follow, root, parent, space, xform, emitters: def.emitters.map(e => ({ e, acc: 0, timer: 0, emitted: 0 })), done: false };
     this.instances.push(inst);
     // Static children start with their parent instance.
-    for (const c of def.children) if (c.type === 'static') this.addInstance(c.def, () => { const p = at(); return [p[0] + c.origin[0], p[1] + c.origin[1], p[2] + c.origin[2]]; }, null, false);
+    for (const c of def.children) if (c.type === 'static') this.addChild(c, at, null, undefined, space);
     return inst;
+  }
+  // A child system at the place base() gives (in the space "space"). A plain child just moves by its
+  // origin. A scaled or turned one (c.m) keeps its particles in its own space, drawn through
+  // place × c.m like WE's model matrix, so sizes, spread and movement scale too; in world space
+  // ("worldspace" flag) WE applies c.m only where particles are born, to their place and direction.
+  addChild(c, base, follow, parent, space) {
+    if (!c.m) return this.addInstance(c.def, () => { const p = base(); return [p[0] + c.origin[0], p[1] + c.origin[1], p[2] + c.origin[2]]; }, follow, false, parent, space);
+    const xform = { m: c.m, home: base, up: space };
+    if (c.def.world) return this.addInstance(c.def, () => [0, 0, 0], follow, false, parent, space, xform);
+    const inst = { def: c.def, at: () => [0, 0, 0], follow, root: false, parent, space: null, xform,
+      emitters: c.def.emitters.map(e => ({ e, acc: 0, timer: 0, emitted: 0 })), done: false };
+    inst.space = inst;                       // its particles and its own children live in its space
+    this.instances.push(inst);
+    for (const k of c.def.children) if (k.type === 'static') this.addChild(k, inst.at, null, undefined, inst);
+    return inst;
+  }
+  // The matrix from a child instance's space to the layer's: each scaled or turned parent, then place × m.
+  spaceMatrix(sp) {
+    const x = sp.xform, h = x.home(), t = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, h[0], h[1], h[2], 1]);
+    const m = mat4mul(t, x.m);
+    return x.up ? mat4mul(this.spaceMatrix(x.up), m) : m;
   }
   controlPoint(def, i) {
     const set = this.cpSet.get(def);
@@ -465,7 +489,7 @@ class ParticleSystem {
     const p = {
       alive: true, seed: this.nextSeed++, age: 0, life: 1, pos: [0, 0, 0], vel: [0, 0, 0], rot: [0, 0, 0], av: [0, 0, 0],
       size0: 20, size: 20, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, histT: 0, born: null,
-      rnd: Math.fround(R()), parent: inst.parent || null, prev: null,
+      rnd: Math.fround(R()), parent: inst.parent || null, prev: null, space: inst.space,
     };
     let tint = null;
     if (e.name === 'layerimage') { if (!(tint = this.layerImageSpawn(es, e, p, R))) return; }
@@ -492,6 +516,16 @@ class ParticleSystem {
       p.pos[i] = at[i] + origin[i] + cp[i] + off[i];
     }
     }
+    // A scaled or turned child in world space: its matrix moves where the particle is born and turns
+    // its starting direction; the speed stays (WE normalises the turned velocity and puts the speed back).
+    if (inst.xform && def.world) {
+      const m = inst.xform.m, h = inst.xform.home(), q = p.pos, v = p.vel, sp = len(v);
+      p.pos = [0, 1, 2].map(i => h[i] + m[i] * q[0] + m[4 + i] * q[1] + m[8 + i] * q[2] + m[12 + i]);
+      if (sp > 0) {
+        const d = [0, 1, 2].map(i => m[i] * v[0] + m[4 + i] * v[1] + m[8 + i] * v[2]), l = len(d) || 1;
+        for (let i = 0; i < 3; i++) v[i] = d[i] / l * sp;
+      }
+    }
     const x = this.context(b, 0);
     for (const c of def.initializers) { const f = INIT[c.name]; if (f) f(c, p, R, this, def, x); }
     if (io) {
@@ -506,8 +540,8 @@ class ParticleSystem {
     for (const c of def.children) {
       if (c.type === 'static' || this.rand() > c.probability) continue;
       if (this.instances.filter(i => i.def === c.def).length >= c.maxcount) continue;
-      if (c.type === 'eventfollow') this.addInstance(c.def, () => [p.pos[0] + c.origin[0], p.pos[1] + c.origin[1], p.pos[2] + c.origin[2]], p, false, p);
-      else if (c.type === 'eventspawn') { const q = p.pos.slice(); this.addInstance(c.def, () => [q[0] + c.origin[0], q[1] + c.origin[1], q[2] + c.origin[2]], null, false, p); }
+      if (c.type === 'eventfollow') this.addChild(c, () => p.pos, p, p, p.space);
+      else if (c.type === 'eventspawn') { const q = p.pos.slice(); this.addChild(c, () => q, null, p, p.space); }
     }
   }
   // Layer image emitter: particles start on the opaque pixels (alpha at least half) of another layer's
@@ -561,7 +595,7 @@ class ParticleSystem {
         for (const c of def.children) if (c.type === 'eventdeath' && this.rand() <= c.probability &&
             this.instances.filter(i => i.def === c.def).length < c.maxcount) {
           const q = p.pos.slice();
-          this.addInstance(c.def, () => [q[0] + c.origin[0], q[1] + c.origin[1], q[2] + c.origin[2]], null, false, p);
+          this.addChild(c, () => q, null, p, p.space);
         }
         continue;
       }
@@ -1206,8 +1240,8 @@ function grow(b, floats) {
 }
 
 const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]];
-function spriteVerts(b) {
-  const def = b.def, list = b.particles, v = grow(b, list.length * 4 * SPRITE_FLOATS), seq = def.sequence;
+function spriteVerts(b, list) {
+  const def = b.def, v = grow(b, list.length * 4 * SPRITE_FLOATS), seq = def.sequence;
   let o = 0;
   for (const p of list) {
     const f = Math.min(0.9999, p.age / p.life);
@@ -1236,8 +1270,8 @@ function ropeSegment(v, o, a, b, ta, tb, sa, sb, ca, cb, len, place) {
   return o;
 }
 const tangent = (prev, next) => [(next[0] - prev[0]) / 6, (next[1] - prev[1]) / 6, (next[2] - prev[2]) / 6];
-function ropeVerts(b) {
-  const def = b.def, list = b.particles;
+function ropeVerts(b, list) {
+  const def = b.def;
   const colour = p => [p.col[0], p.col[1], p.col[2], Math.max(0, Math.min(1, p.a))];
   if (def.renderer.name === 'rope') {                  // one line through the particles, oldest first
     const n = list.length - 1;
@@ -1267,6 +1301,15 @@ function ropeVerts(b) {
   return n;
 }
 
+// A batch's particles by the space they live in: one draw each (almost always just the layer's).
+const ONE_SPACE = [[null, null]];
+function spaces(list) {
+  if (!list.some(p => p.space)) { ONE_SPACE[0][1] = list; return ONE_SPACE; }
+  const g = new Map();
+  for (const p of list) { const k = p.space || null; if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
+  return g;
+}
+
 // The inverse on the layer's own z = 0 plane, as the flat camera sees it: for the mouse.
 function invert2d(m) {
   const a = m[0], b = m[1], c = m[4], d = m[5], tx = m[12], ty = m[13], det = a * d - b * c || 1;
@@ -1280,11 +1323,13 @@ function drawParticles(L, proj, pointerScene) {
   sys.m = L.m;                               // collisions with the scene's edges need the layer's place
   sys.layerTime = time - (L.t0 || 0);
   sys.advance(sys.layerTime, pl);
-  const P = particleGL(), mvp = mat4mul(proj, L.m);
-  for (const b of sys.batches.values()) {
+  const P = particleGL(), mvpLayer = mat4mul(proj, L.m);
+  let lights = null;                         // the scene's light values, for lit particles (LIGHTING)
+  for (const b of sys.batches.values()) for (const [space, list] of spaces(b.particles)) {
     const def = b.def, rope = def.rope;
-    const n = rope ? ropeVerts(b) : spriteVerts(b);
+    const n = rope ? ropeVerts(b, list) : spriteVerts(b, list);
     if (!n) continue;
+    const model = space ? mat4mul(L.m, sys.spaceMatrix(space)) : L.m, mvp = space ? mat4mul(proj, model) : mvpLayer;
     ensureIndices(n);
     const t0 = def.mat.loaded[0], r = def.renderer, sheet = t0 && t0.sheet;
     let rv0 = [0, 0, 0, 0], rv1 = [0, 0, 0, 0];
@@ -1297,8 +1342,9 @@ function drawParticles(L, proj, pointerScene) {
     if (sheet && !rope) rv1 = [sheet.w / t0.res[0], sheet.h / t0.res[1], sheet.frames, sheet.h / sheet.w];
     const floats = n * 4 * (rope ? ROPE_FLOATS : SPRITE_FLOATS);
     draw(def.mat, screen.rt, {
-      mvp, model: L.m, vp: proj, tex: def.mat.loaded.slice(),
-      over: { g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(L.m), g_EyePosition: [0, 0, 1e5] },
+      mvp, model, vp: proj, tex: def.mat.loaded.slice(),
+      over: { ...(def.mat.combos.LIGHTING ? lights || (lights = sceneLights()) : null),
+        g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(model), g_EyePosition: [0, 0, 1e5] },
       drawCall: () => {
         gl.bindBuffer(gl.ARRAY_BUFFER, P.vbo);
         gl.bufferData(gl.ARRAY_BUFFER, b.verts.subarray(0, floats), gl.STREAM_DRAW);

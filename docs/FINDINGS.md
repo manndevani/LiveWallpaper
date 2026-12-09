@@ -541,7 +541,7 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
   - `g_LightsPosition[4]`, and `g_LightsColorRadius[4]` (colour × intensity, then radius);
   - `g_LightAmbientColor` and `g_LightSkylightColor`, from the scene's `ambientcolor` and `skylightcolor`.
 - **Lighting:** `generic`'s lighting (`common_fragment.h`) fades a light to nothing at its radius. The shaders written for the scenes themselves mostly do their own thing.
-- **Lights:** objects with `"light": "point"`, a colour, an intensity, a radius and an origin. The docs allow four at most.
+- **Lights:** objects with `"light": "point"`, a colour, an intensity, a radius and an origin. The docs allow four at most. These feed the older four-light arrays only; the "4" lighting takes `lpoint` lights ("Light kinds", 2026-12-09).
 - **Full-screen models:** some models are full-screen backgrounds whose vertex shader ignores the camera (DNA Fragment's and Retro's `bg`). They read `g_TexelSize` as one screen pixel.
 
 **Which side is the front, and depth.**
@@ -666,7 +666,7 @@ Read from `wallpaper64.exe` 2.8.42 and checked by compiling every shader in the 
   - tube (`g_LTube_OriginA/OriginB/Color`) and directional (`g_LDirectional_Color/Direction`) also exist; their packing was not traced in full.
   - shadow and cookie versions (`g_LFeature_Shadow…`, combos `LIGHTS_SHADOW_MAPPING`, `LIGHTS_COOKIE`) also exist.
 - **Light fields:** colour 0x2CC, intensity 0x2E4, radius 0x2E8, exponent 0x2EC (JSON `exponent`, 2 when not given), inner cone 0x2F0, outer cone 0x2F4.
-- **What the player does:** it writes its own `PerformLighting_V1` for point lights, with arrays sized to the scene's point lights. A hidden light gets colour 0. Other kinds are named as missing; they come with step 9.
+- **What the player does:** it writes its own `PerformLighting_V1` for point lights (`"light": "lpoint"`; see "Light kinds" below), with arrays sized to the scene's `lpoint` lights. A hidden light gets colour 0. Other kinds are named as missing; they come with step 9.
 - **Other fixes, each from a real shader:**
   - Direct3D system values declared as `gl_` names (`in uint gl_InstanceID;`, `varying uint gl_ViewportIndex;`): the declaration of a GLSL built-in is dropped, and any other `gl_` name becomes a plain variable.
   - `texSample2DBackBuffer(s, uv, size)` and `texLoad2D(s, uv, size)`: the program defines them only for Direct3D (`Load` at uv × size). The player maps them to `texture` and `texelFetch`.
@@ -773,3 +773,24 @@ Read from `wallpaper64.exe` 2.8.42. "r" below is the particle's one random numbe
   - inside `threshold`, velocity moves toward the point by scale × (1 − distance / threshold) × dt2. livewall had a constant pull with dt and added `offset`, which WE reads but never uses.
   - Flag 2: the pull is never more than the distance.
   - Flag 1: a particle whose path this frame (previous to current position) passes within `deletethreshold` of the point gets its age set to its lifetime, so it dies.
+
+### Particle child systems: origin, angles and scale (2026-12-09)
+
+Read from WE's program (the child loader and the code that makes a child system):
+- **The matrix:** each child entry gets a 4×4 matrix: rotation from `angles` (radians; X first, then Y, then Z, the same order as object angles), each of its three axes multiplied by `scale`, and `origin` as the move. Also read: `type`, `probability`, `maxcount` and `controlpointstartindex`.
+- **Placement:** a new child system keeps this matrix. Its own transform is translate(place) × matrix, where the place is the particle's position for event children.
+- **Drawing:** the particle vertex shader builds each sprite in the system's own space and then applies the model matrix. So in a child that is not in world space, the scale shrinks everything: sprite size, spread and movement. Rotation turns the sprites too.
+- **Emission:** the emitter applies a control point's matrix to new particles' places and directions only when the system is in world space or the control point is not 0. The direction is turned, then normalised and given back its speed.
+- **Assets:** only the magic glyphs preset uses this (a static child at 0.55). Its preview now shows the smaller glyph ring that WE shows.
+
+### Light kinds, and lit particles (2026-12-09)
+
+Read from WE's program:
+- **Two kinds of point light.** The program maps light names to kinds with a table: `lpoint` 0, `lspot` 1, `ltube` 2, `ldirectional` 3, and `point` 5. A new light starts as kind 5.
+- **The "4" lighting.** The code that packs lights for `PerformLighting_V1` switches on the kind: 0 point, 1 spot, 2 tube, 3 directional. Any other kind is skipped, so a `point` light never lights the "4" shaders or lit particles.
+- **Which scenes use which.** Scenes made with the current editor use `lpoint` (the model editor template, the collision-model particle preview). Older scenes with `generic` materials use `point`.
+- **Our player was wrong:** it gave `point` lights to the "4" lighting. It now gives `lpoint` lights to the "4" lighting and `point` lights to the older arrays. Whether WE's older arrays also take `lpoint` lights was not traced.
+- **The generated `generic4` test scenes** (copies of Arsenal) were changed to `lpoint`. With `point` lights WE would have left them unlit.
+- **Lit particles** (`genericparticle` with `LIGHTING` 1): the shader turns each sprite's normal toward the eye (or uses its normal map), then adds `PerformLighting_V1` to ambient × colour.
+  - The player compiled this already, but never passed the light values to particle draws. It does now.
+  - The collision-model preview (the only asset with lit particles) shows its orange halos lit by its one `lpoint` light over a black ambient; before, they drew black.
