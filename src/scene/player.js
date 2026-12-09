@@ -183,6 +183,8 @@ function num(x, def) { x = val(x); return x == null ? def : +x; }
 const canvas = document.getElementById('scene');
 const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, premultipliedAlpha: false });
 const s3tc = gl.getExtension('WEBGL_compressed_texture_s3tc');
+const anisotropic = gl.getExtension('EXT_texture_filter_anisotropic');
+const ANISOTROPY = anisotropic ? Math.min(8, gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
 const floatTargets = gl.getExtension('EXT_color_buffer_float');
 gl.getExtension('OES_texture_float_linear');
 
@@ -232,6 +234,9 @@ async function loadTexture(name, clamp) {
   const nearest = t.flags & 1;
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, nearest ? gl.NEAREST : levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
+  // Wallpaper Engine samples textures from files anisotropically, up to 8 times (its sampler for them,
+  // 0x140099980 called from the texture loader; FINDINGS.md). Render targets stay trilinear.
+  if (!nearest && anisotropic) gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT, ANISOTROPY);
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
   return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null };
 }
