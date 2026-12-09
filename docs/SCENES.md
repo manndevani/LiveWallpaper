@@ -381,7 +381,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - **Order (user's decision, 2026-12-09):** the goal is Wallpaper Engine scene zips. The player is made solid and accurate first, checked side by side with WE on real scene zips; wiring it into livewall (step 6 above) comes last.
 - [ ] Mouse: hit test by transparency; parallax in 2D and 3D; camera shake in 3D.
 - [ ] 3D: spot, tube and directional lights, shadows, light order past 4 lights, layer lighting (`g_LightsColorPremultiplied`), keyframe zoom, puppets, fur shells (`gl_InstanceID` with `INSTANCECOUNT`). Eagle Flag's movement checked.
-- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below).
+- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); particle size and sphere placement fixed from it. Next: DNA Fragment (looks upside down, DNA model missing), Techno, then the scenes scoring 3–5.
 
 ## Accuracy: how close to Wallpaper Engine
 

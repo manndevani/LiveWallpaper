@@ -498,7 +498,7 @@ class ParticleSystem {
     if (b.particles.length >= def.maxcount * (io ? io.count : 1)) return;
     const p = {
       alive: true, seed: this.nextSeed++, age: 0, life: 1, pos: [0, 0, 0], vel: [0, 0, 0], rot: [0, 0, 0], av: [0, 0, 0],
-      size0: 20, size: 20, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, histT: 0, born: null,
+      size0: 0.5, size: 0.5, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, histT: 0, born: null,
       rnd: Math.fround(R()), parent: inst.parent || null, prev: null, space: inst.space,
     };
     let tint = null;
@@ -512,14 +512,21 @@ class ParticleSystem {
       const lo = vecOf(e.distancemin, [0, 0, 0]), hi = vecOf(e.distancemax, [256, 256, 0]);
       off = [0, 1, 2].map(i => lerp(lo[i], hi[i], R()) * (R() < 0.5 ? -1 : 1) * dir[i]);
     } else {
-      let d = [R() * 2 - 1, R() * 2 - 1, R() * 2 - 1];
-      for (let k = 0; k < 8 && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 1; k++) d = [R() * 2 - 1, R() * 2 - 1, R() * 2 - 1];
-      d = d.map((x, i) => dir[i] ? x : 0);
-      const n = Math.hypot(d[0], d[1], d[2]) || 1;
-      const dist = lerp(num(e.distancemin, 0), num(e.distancemax, 256), R());
-      off = d.map((x, i) => x / n * dist * dir[i]);
+      // As the program places it (FINDINGS.md, "sphererandom"): a point spread evenly through the unit
+      // ball (cube root of a random radius), stretched per axis by "directions"; the stretched point's
+      // length L picks the distance, distancemin + (distancemax - distancemin) * L, along its direction.
+      const th = TAU * R(), u = R() * 2 - 1, rad = Math.cbrt(R()), s = Math.sqrt(Math.max(0, 1 - u * u));
+      const q = [rad * u * dir[0], rad * s * Math.sin(th) * dir[1], rad * s * Math.cos(th) * dir[2]];
+      const L = Math.hypot(q[0], q[1], q[2]), dmin = num(e.distancemin, 0);
+      const dist = dmin + (num(e.distancemax, 256) - dmin) * L;
+      off = L > 0 ? q.map(x => x / L * dist) : [0, 0, 0];
       const speed = lerp(num(e.speedmin, 0), num(e.speedmax, 0), R());
-      if (speed) for (let i = 0; i < 3; i++) p.vel[i] = d[i] / n * speed;
+      if (speed) {                           // outward; a random direction when born at the centre
+        let v = off;
+        if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < 1e-4) v = [0, 1, 2].map(i => (R() * 2 - 1) * dir[i]);
+        const n = Math.hypot(v[0], v[1], v[2]) || 1;
+        for (let i = 0; i < 3; i++) p.vel[i] = v[i] / n * speed;
+      }
     }
     for (let i = 0; i < 3; i++) {
       if (sign[i] > 0) off[i] = Math.abs(off[i]); else if (sign[i] < 0) off[i] = -Math.abs(off[i]);
@@ -644,8 +651,9 @@ class ParticleSystem {
 // Initializers: set a particle up when it is born.
 const INIT = {
   lifetimerandom: (c, p, R) => { p.life = Math.max(0.01, ranged(num(c.min, 0), num(c.max, 1), R(), num(c.exponent, 1))); },
-  sizerandom: (c, p, R) => { p.size0 = ranged(num(c.min, 5), num(c.max, 50), R(), num(c.exponent, 1)); },
-  alpharandom: (c, p, R) => { p.a0 = ranged(num(c.min, 0.05), num(c.max, 1), R(), num(c.exponent, 1)); },
+  // A new particle starts at size 0.5 and alpha 1 (the program's birth values); these multiply them.
+  sizerandom: (c, p, R) => { p.size0 *= ranged(num(c.min, 5), num(c.max, 50), R(), num(c.exponent, 1)); },
+  alpharandom: (c, p, R) => { p.a0 *= ranged(num(c.min, 0.05), num(c.max, 1), R(), num(c.exponent, 1)); },
   colorrandom: (c, p, R) => {
     const lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]), r = R(), e = num(c.exponent, 1);
     for (let i = 0; i < 3; i++) p.col0[i] *= ranged(lo[i], hi[i], r, e) / 255;      // WE multiplies (all colour initializers do)
