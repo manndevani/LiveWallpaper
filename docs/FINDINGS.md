@@ -476,7 +476,7 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
 **Bloom: HDR scenes.**
 - The docs say HDR bloom is drawn only at the Ultra post-processing setting; below that, the standard chain runs.
 - The HDR passes (`hdr_downsample*`, `combine_hdr_upsample`) get a "blend" value worked out from the HDR threshold *t* and feather *f*: (*t*, *t* − *t·f*, 2·*t·f*, a constant ÷ (*t·f* + a small constant)). This is a soft knee. The strength is divided by a value worked out from the iteration count.
-- Decoded fully since, see "Wallpaper Engine HDR bloom and audio input". Not built: livewall matches the default (standard bloom), by the user's decision.
+- Decoded fully since, see "Wallpaper Engine HDR bloom and audio input". Built as livewall's own Ultra option, off by default like Wallpaper Engine's.
 
 **Camera shake (flat scenes).**
 - **Formula,** read from `wallpaper64.exe`:
@@ -611,13 +611,27 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
 Read from wallpaper64.exe 2.8.42 and scenescript64.dll. Written in our own words; nothing copied.
 
 **HDR bloom** (Ultra post-processing only, which is off by default):
-- It runs only when the scene asks for HDR and the Ultra setting is on. Otherwise the standard bloom chain runs, which is what livewall draws.
+- It runs only when the scene asks for HDR and the Ultra setting is on. Otherwise the standard bloom chain runs, which is what livewall draws by default.
+- Materials, all from `materials/util`: `hdr_downsample_bloom` (bright pass), `hdr_downsample`, `hdr_upsample`, `hdr_upsample_cubic`, then `combine_hdr_upsample`. A display in HDR mode uses `combine_dhdr_upsample` instead.
+- Defaults when the scene leaves them out: strength 2, threshold 1, feather 0.1, scatter 1.619, iterations 8.
 - Level targets: the smaller side of the screen is halved until it reaches 0, at most 8 levels, each a float texture half the size of the one before. The number used is the scene's `bloomhdriterations`, at least 1 and at most the levels there are.
 - The bright pass gets:
-  - strength = `bloomhdrstrength` ÷ (*f*(`bloomhdrscatter`, max(levels, 2) − 2) + 1), where *f* is very likely a power function;
+  - strength = `bloomhdrstrength` ÷ (*f*(`bloomhdrscatter`, max(levels, 2) − 2) + 1), where *f* is the C runtime's `powf` (its code was recognised);
   - a soft knee from threshold *t* and feather *k*: (*t*, *t* − *t·k*, 2·*t·k*, 0.25 ÷ (*t·k* + 0.00001));
   - `bloomtint`.
-- Each upsample pass adds the smaller level on top, weighted by `bloomhdrscatter`. The last pass adds the result to the picture; outside linear mode it is clamped to 0..1 first.
+- Passes and their sample offsets (`g_RenderVar0` = (+x, +y, −x, −y), sampled at the four diagonal corners):
+  - bright pass: the frame into level 0, offsets of 1 full-size pixel;
+  - each smaller level *i* from level *i* − 1, offsets of 2^*i* full-size pixels (one pixel of the level read);
+  - back up, for *i* from the smallest to 1: level *i* added onto level *i* − 1, offsets of 2^*i* full-size pixels (half a pixel of the level read), times `bloomhdrscatter`. The bicubic version is used while *i* ≥ levels − 2, so for the two smallest.
+  - last: level 0 added onto the frame.
+- The last pass converts to linear light and multiplies by a value the renderer gives it, for a screen that takes linear light. livewall uses the material's `LINEAR` version instead, which gives the same picture on a normal screen. *Inferred:* the program's value there was not read.
+- The frame for these scenes is a floating-point target (format numbers 22 or 26 by a flag, the levels 27), so layers can be brighter than white.
+
+**HDR brightness** (the per-layer brightness of HDR scenes):
+- The docs: it over-brightens a layer and changes the picture only when the user has HDR on.
+- Older image materials (no `version` combo) multiply by `g_Brightness` themselves, with a 0..2 slider that is older than HDR, so it works without Ultra too.
+- Newer ones (`"version": 2`, as Razer Bedroom's waves) have no brightness input; they multiply only by `g_Color4`. So with Ultra the brightness has to come in through that colour. *Inferred* from the shader and the docs; where the program fills `g_Color4` was not found.
+- With Ultra on, Razer Bedroom's waves (brightness 3 and 4) reach about 14 × white in the frame and glow.
 - Seen in scenes: Razer Bedroom (threshold 1, feather 0.1, scatter 1.62, strength 2.5); Shimmering Particles (threshold 0.7, feather 0, scatter 1.13, strength from its glow setting).
 
 **Audio input, capture side** (a thread in wallpaper64.exe, using WASAPI loopback itself):
@@ -633,3 +647,10 @@ Read from wallpaper64.exe 2.8.42 and scenescript64.dll. Written in our own words
 - Each value is divided by its group's gain (at least 0.001), then followed with rate min(20 × frame time, 1). The shown value moves toward that by at most 40 × frame time per frame, up or down.
 - The 64-value spectra are the shown values. The 32-value ones take the larger of each pair of neighbours, and the 16-value ones the larger of each pair of those. They feed the shader inputs `g_AudioSpectrum16/32/64Left/Right`.
 - Scripts get `registerAudioBuffers(16|32|64)` with `left`, `right` and `average` arrays, read from the same data each frame. The average is (left + right) ÷ 2.
+
+## Particle head start (2026-12-09)
+
+- A particle system's `starttime` runs it ahead before the scene starts. Shimmering Particles' dust motes have 50 s.
+- The player ran those 50 s and left the system's clock at 50. The next frame, at a few seconds, looked like a step back in time, so the system started over and ran the 50 s again: 1,500 steps every frame, about 204 ms. Shimmering ran at about 2 frames a second.
+- Fixed: the clock goes back to 0 after the head start. A frame now takes about 2 ms of processor time.
+- In the browser pane even an empty animation callback runs only about twice a second while the page is emulated at a fixed size, so frame rates must be measured with `gl.finish()` around `render()`, not by counting frames there.

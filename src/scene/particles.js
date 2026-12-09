@@ -201,7 +201,8 @@ class ParticleSystem {
     this.addInstance(this.def, () => [0, 0, 0], null, true);
     this.local = { pointer: [0, 0, 0] };
     for (let left = this.def.starttime; left > 1e-6; left -= 1 / 30) this.step(Math.min(1 / 30, left));
-  }
+    this.t = 0;                              // the head start happened before time 0: else every later
+  }                                          // frame looks like a step back in time and starts over
   addInstance(def, at, follow, root, parentCp) {
     const inst = { def, at, follow, root, emitters: def.emitters.map(e => ({ e, t: 0, acc: 0, burst: false, on: true, phase: 0, emitted: 0 })), done: false };
     this.instances.push(inst);

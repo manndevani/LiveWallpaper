@@ -746,9 +746,8 @@ async function load() {
   const g = scene.general;
   if (!g.orthogonalprojection) await loadCameraPath(scene.camera);
   if (bool(g.cameraparallax, false)) missing('scene: cameraparallax');
-  if (bool(g.hdr, false) && bool(g.bloom, false)) missing('scene: HDR bloom (standard bloom is drawn)');
   copyMat = makeCopyMaterial();
-  if (bool(g.bloom, false) || changeable(g.bloom)) await loadBloom(g);
+  if (bool(g.bloom, false) || changeable(g.bloom)) { await loadBloom(g); if (bool(g.hdr, false)) await loadHdrBloom(); }
 
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
   for (const o of scene.objects) for (const e of o.effects || []) for (const p of e.passes || [])
@@ -980,11 +979,13 @@ function drawText(n) {
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr);
-  if (screen.rt && screen.w === cw && screen.h === ch) return;
+  const hdrFrame = hdrOn();
+  if (screen.rt && screen.w === cw && screen.h === ch && screen.hdr === hdrFrame) return;
   canvas.width = cw; canvas.height = ch;
   freeTarget(screen.rt); freeTarget(screen.copy);
   screen.w = cw; screen.h = ch;
-  screen.rt = makeTarget(cw, ch); screen.copy = makeTarget(cw, ch);
+  const fmt = hdrFrame ? 'rgba16161616f' : 'rgba8888';
+  screen.rt = makeTarget(cw, ch, fmt); screen.copy = makeTarget(cw, ch, fmt); screen.hdr = hdrFrame;
   if (scene && scene.objects.some(o => o.model)) {          // 3D models need a depth buffer
     const db = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, db);
@@ -1090,7 +1091,10 @@ function drawLayer(L, proj) {
   }
   if (!visible && !L.keep) return;
   if (L.textLayer) drawText(n);
-  const color4 = [n.color[0], n.color[1], n.color[2], n.alpha];
+  // Newer ("version") image materials take the layer colour only; with Ultra the layer brightness is
+  // folded into it, so the layer can be brighter than white (inferred, FINDINGS.md "HDR brightness").
+  const over = screen.hdr ? n.brightness : 1;
+  const color4 = [n.color[0] * over, n.color[1] * over, n.color[2] * over, n.alpha];
   const effects = L.effects.filter(f => f.visible);
   const [w, h] = L.size;
   const x0 = -w / 2 + L.ax * w, x1 = w / 2 + L.ax * w, y0 = h / 2 + L.ay * h, y1 = -h / 2 + L.ay * h;
@@ -1190,8 +1194,7 @@ const start = performance.now();
 // frame at a quarter of its size keeping only what is brighter than the threshold, then an eighth
 // blurred across, then blurred down, then added onto the frame. Every pass is given one full-frame
 // pixel as its step, which the blur shaders widen to eighth-size steps.
-// "hdr" scenes get the same standard bloom: Wallpaper Engine draws its HDR bloom only at its highest
-// quality setting.
+// "hdr" scenes get the same standard bloom unless Ultra is on (below).
 const bloom = { passes: null };
 async function loadBloom(g) {
   const constants = {};                     // the scene's values are given each frame (drawBloom)
@@ -1203,7 +1206,61 @@ async function loadBloom(g) {
   if (mats.some(m => !m)) { missing('bloom shaders not found'); return; }
   bloom.passes = mats;
 }
+// ---- Ultra: HDR bloom ----------------------------------------------------------------------------
+// Wallpaper Engine's highest post-processing setting, off by default there and here (?ultra=1, or
+// livewallUltra(true)). It changes only scenes marked "hdr" (FINDINGS.md "Wallpaper Engine HDR bloom
+// and audio input"): their frame is drawn in floating point so it can be brighter than white, layer
+// brightness also brightens newer image materials (drawLayer), and the HDR bloom chain replaces the
+// standard one. It costs much more graphics work.
+const HDR_LEVELS = 8;                       // the most half-size steps
+const HDR_DEFAULTS = { bloomhdrstrength: 2, bloomhdrthreshold: 1, bloomhdrfeather: 0.1, bloomhdrscatter: 1.619, bloomhdriterations: 8 };
+let ultra = q.get('ultra') === '1';
+const hdr = { passes: null };
+function hdrOn() { return ultra && !!floatTargets && !!scene && bool(scene.general.hdr, false); }
+window.livewallUltra = on => { ultra = !!on; if (ultra && !floatTargets) noteOnce('Ultra: this graphics card cannot draw in floating point'); };
+async function loadHdrBloom() {
+  const names = ['hdr_downsample_bloom', 'hdr_downsample', 'hdr_upsample', 'hdr_upsample_cubic', 'combine_hdr_upsample_linear'];
+  const mats = await Promise.all(names.map(async n => {
+    const m = await getJson('materials/util/' + n + '.json'), p = m && m.passes && m.passes[0];
+    return p ? material(p.shader, { combos: p.combos || {}, constants: {}, blending: p.blending || 'normal' }) : null;
+  }));
+  if (mats.some(m => !m)) { missing('HDR bloom shaders not found'); return; }
+  hdr.passes = mats;
+}
+function hdrValue(key) { const v = num(scene.general[key], NaN); return Number.isFinite(v) ? v : HDR_DEFAULTS[key]; }
+function drawHdrBloom() {
+  const [bright, down, up, upCubic, combine] = hdr.passes, W = screen.w, H = screen.h, g = scene.general;
+  let levels = 0;
+  for (let m = Math.min(W, H) >> 1; m > 0 && levels < HDR_LEVELS; m >>= 1) levels++;
+  const count = Math.max(1, Math.min(levels, Math.trunc(hdrValue('bloomhdriterations'))));
+  const t = hdrValue('bloomhdrthreshold'), k = hdrValue('bloomhdrfeather'), scatter = hdrValue('bloomhdrscatter');
+  const strength = hdrValue('bloomhdrstrength') / (Math.pow(scatter, Math.max(count, 2) - 2) + 1);
+  const at = s => [s / W, s / H, -s / W, -s / H];          // the four sample offsets
+  const L = [];
+  for (let i = 0; i < count; i++) L.push(takeTemp(Math.max(1, W >> (i + 1)), Math.max(1, H >> (i + 1)), 'rgba16161616f'));
+  setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+  draw(bright, L[0], { mvp: IDENTITY, tex: [screen.rt], over: {
+    g_RenderVar0: at(1), g_BloomStrength: [strength], g_BloomTint: vec(g.bloomtint, [1, 1, 1]),
+    g_BloomBlendParams: [t, t - t * k, 2 * t * k, 0.25 / (t * k + 1e-5)] } });
+  for (let i = 1; i < count; i++) draw(down, L[i], { mvp: IDENTITY, tex: [L[i - 1]], over: { g_RenderVar0: at(1 << i) } });
+  for (let i = count - 1; i >= 1; i--)                      // the two smallest steps use the smoother filter
+    draw(i < count - 2 ? up : upCubic, L[i - 1], { mvp: IDENTITY, tex: [L[i]], over: { g_RenderVar0: at(1 << i), g_BloomScatter: [scatter] } });
+  const full = takeTemp(W, H);
+  draw(combine, full, { mvp: IDENTITY, tex: [screen.rt, L[0]] });
+  for (const l of L) giveTemp(l);
+  giveTemp(full);
+  return full;
+}
+
 function drawBloom() {
+  if (screen.hdr) {                         // a floating-point frame is always finished into a normal one
+    if (hdr.passes && bool(scene.general.bloom, false)) return drawHdrBloom();
+    const full = takeTemp(screen.w, screen.h);
+    setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+    draw(copyMat, full, { mvp: IDENTITY, tex: [screen.rt], blend: 'normal' });
+    giveTemp(full);
+    return full;
+  }
   if (!bloom.passes || !bool(scene.general.bloom, false)) return screen.rt;
   const [quarter, eighthBlur, blur, combine] = bloom.passes, W = screen.w, H = screen.h, g = scene.general;
   const step = { g_TexelSize: [1 / W, 1 / H] };

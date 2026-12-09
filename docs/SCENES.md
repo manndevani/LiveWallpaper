@@ -255,7 +255,7 @@ How it was checked, in the browser pane:
 - **All 14 scene test folders:** load with no script or shader errors.
 
 Not done yet:
-- **HDR bloom:** decoded fully (FINDINGS); not built. Wallpaper Engine draws it only at Ultra, which is off by default, so livewall keeps standard bloom like the default (user's decision, 2026-12-09).
+- **HDR bloom:** built as an **Ultra** option, see "Ultra results".
 - **Camera parallax:** no test scene uses it, so there is nothing to check against.
 - **Shake in 3D scenes.**
 - **Audio input:** done in the player, see "Audio input results".
@@ -319,7 +319,34 @@ Still open, none of it used by a test scene:
 - **Skinned and animated models (puppets).**
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
 
-Step 5 is finished (2026-12-09): HDR bloom stays standard bloom by decision, and audio input is below.
+Step 5 is finished (2026-12-09): audio input and Ultra are below.
+
+## Ultra results (2026-12-09)
+
+The user asked for Ultra as a setting, with a warning about its cost.
+
+What the player does (`player.js`, "Ultra: HDR bloom"):
+- Off by default, as in Wallpaper Engine. It is turned on with `?ultra=1` or `window.livewallUltra(true)`.
+- It changes only scenes marked "hdr" (here Razer Bedroom and Shimmering Particles):
+  - Their frame is drawn in floating point.
+  - The HDR bloom chain from Wallpaper Engine's own materials replaces the standard one.
+  - Layer brightness also reaches newer image materials.
+- Every other scene looks and costs the same with it on.
+
+The setting, for step 6:
+- A switch in Settings, off by default, saved in config.ini and handed to the player.
+- Its label is "Ultra glow for scenes made for it".
+- Its warning, shown under it: "Uses noticeably more graphics power and battery. Only changes scenes their authors made for Ultra."
+- It comes with the scene support in step 6, so it is never a switch that does nothing.
+
+How it was checked, in the browser pane at 960×540:
+- Both scenes draw with no shader errors either way.
+- **Razer Bedroom:** the waves reach about 14 × white in the frame, and the picture gets brighter where they glow (mean 20.5 → 23.3 of 255).
+- **Shimmering Particles:** the frame reaches about 2 × white, and the picture gets much brighter (mean 95 → 134).
+- **Cost:** one frame of drawing, waited for on the graphics card, went 0.40 → 0.59 ms (Razer) and 0.13 → 0.26 ms (Shimmering). At 4K it will be higher; measure it in livewall in step 6.
+- **Not checked:** against Wallpaper Engine itself with Ultra on. Shimmering's preview is in different colours (another setting), so it can't be compared directly.
+
+Found and fixed on the way: particle systems with a head start (`starttime`) ran it again every frame. Shimmering ran at about 2 frames a second (FINDINGS "Particle head start").
 
 ## Audio input results (2026-12-09)
 
