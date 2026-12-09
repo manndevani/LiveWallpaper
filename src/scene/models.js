@@ -234,23 +234,52 @@ function modelOrder(list, cam) {
   return list.map(n => (n.L && !n.dead && n.L.model ? sorted[k++] : n));
 }
 
-// ---- lights: up to four point lights, in the scene's order -------------------------------------
+// ---- lights -----------------------------------------------------------------------------------
+// Two sets of values, both read from wallpaper64.exe (FINDINGS.md "Wallpaper Engine lights"):
+// - older shaders read up to four point lights: g_LightsPosition and g_LightsColorRadius;
+// - the "4" shaders call PerformLighting_V1, which Wallpaper Engine writes into the shader itself,
+//   with one array entry per light: g_LPoint_Color = (colour × intensity, radius) and
+//   g_LPoint_Origin = (position, exponent).
 // Wallpaper Engine sorts its lights by a key of kind and origin before taking them; that order is
 // not matched yet (no test scene has more than three lights).
 
+// Point lights in the scene. The arrays are sized by this count when a shader is built; a light
+// that is hidden gets colour 0 and adds nothing.
+function pointLights() { return nodes.filter(n => !n.dead && n.o.light && val(n.o.light) === 'point'); }
+
 function sceneLights() {
   const pos = new Float32Array(12), col = new Float32Array(16);
+  const all = pointLights(), pc = new Float32Array(Math.max(1, all.length) * 4), po = new Float32Array(pc.length);
   let k = 0;
   for (const n of nodes) {
-    if (k >= 4 || n.dead || !n.o.light || !world(n).visible) continue;
-    if (val(n.o.light) !== 'point') { noteLight(val(n.o.light)); continue; }
-    const p = world3(n);
-    pos.set([p[12], p[13], p[14]], k * 3);
-    const c = vec(n.o.color, [1, 1, 1]), i = num(n.o.intensity, 1);
-    col.set([c[0] * i, c[1] * i, c[2] * i, num(n.o.radius, 1)], k * 4);
-    k++;
+    if (n.dead || !n.o.light || !world(n).visible) continue;
+    if (val(n.o.light) !== 'point') noteLight(val(n.o.light));
   }
-  return { g_LightsPosition: pos, g_LightsColorRadius: col };
+  all.forEach((n, i) => {
+    pc[i * 4 + 3] = 1;                                   // a hidden light: no colour, radius 1
+    if (!world(n).visible) return;
+    const p = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), r = num(n.o.radius, 1);
+    pc.set([c[0] * s, c[1] * s, c[2] * s, r], i * 4);
+    po.set([p[12], p[13], p[14], num(n.o.exponent, 2)], i * 4);
+    if (k < 4) { pos.set([p[12], p[13], p[14]], k * 3); col.set([c[0] * s, c[1] * s, c[2] * s, r], k * 4); k++; }
+  });
+  return { g_LightsPosition: pos, g_LightsColorRadius: col, g_LPoint_Color: pc, g_LPoint_Origin: po };
+}
+
+// PerformLighting_V1 as Wallpaper Engine generates it for point lights (the strings in the program):
+// each light adds ComputePBRLightShadow (common_pbr_2.h) with no shadow.
+function lightingSource(points) {
+  if (!points) return 'vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) { return vec3(0.0); }\n';
+  return `uniform vec4 g_LPoint_Color[${points}];
+uniform vec4 g_LPoint_Origin[${points}];
+vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) {
+  vec3 light = vec3(0.0);
+  for (int i = 0; i < ${points}; i++)
+    light += ComputePBRLightShadow(normal, g_LPoint_Origin[i].xyz - worldPos, viewVector, color, g_LPoint_Color[i].rgb,
+      g_LPoint_Color[i].w, g_LPoint_Origin[i].w, specularTint, ambient, roughness, metallic, 1.0);
+  return light;
+}
+`;
 }
 const lightKinds = new Set();
 function noteLight(kind) { if (!lightKinds.has(kind)) { lightKinds.add(kind); missing('light: ' + kind); } }
@@ -273,7 +302,9 @@ const FRONT_FACE = 0x0900;                            // gl.CW
 // A model material's textures, with the engine's render targets filled in.
 function modelTextures(mat) {
   if (mat.engineUnits === undefined) mat.engineUnits = mat.units.some(u => u && u.startsWith('_rt_'));
-  return mat.engineUnits ? mat.loaded.map((t, i) => (mat.units[i] && mat.units[i].startsWith('_rt_') ? named(mat.units[i]) : t)) : mat.loaded;
+  if (!mat.engineUnits) return mat.loaded;
+  const used = usedUnits(mat);              // only slots the shader samples (player.js texturesFor)
+  return mat.loaded.map((t, i) => (used.has(i) && mat.units[i] && mat.units[i].startsWith('_rt_') ? named(mat.units[i]) : t));
 }
 function drawModel(L, cam) {
   const model = world3(L.node);

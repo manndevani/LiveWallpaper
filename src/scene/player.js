@@ -299,6 +299,8 @@ const PRELUDE = `
 #define MapTexCoordToFrameBuffer(uv) (uv)
 #define texture2D texture
 #define sampler2DBackBuffer sampler2D
+#define texSample2DBackBuffer(s, u, r) texture(s, (u))
+#define texLoad2D(s, u, r) texelFetch(s, ivec2((u) * (r)), 0)
 float wl_pow(float a, float b) { return pow(a, b); }
 vec2 wl_pow(vec2 a, vec2 b) { return pow(a, b); }
 vec3 wl_pow(vec3 a, vec3 b) { return pow(a, b); }
@@ -312,7 +314,14 @@ vec3 wl_pow(vec3 a, int wl_n) { return pow(a, vec3(wl_n)); }
 vec4 wl_pow(vec4 a, int wl_n) { return pow(a, vec4(wl_n)); }
 #define pow wl_pow
 `;
-const PRELUDE_NAMES = new Set([...PRELUDE.matchAll(/#define (\w+)/g)].map(m => m[1]));
+// Direct3D's clip(x): drop the pixel when any part of x is below 0 (fragment shaders only).
+const CLIP = `void wl_clip(float x) { if (x < 0.0) discard; }
+void wl_clip(vec2 x) { if (any(lessThan(x, vec2(0.0)))) discard; }
+void wl_clip(vec3 x) { if (any(lessThan(x, vec3(0.0)))) discard; }
+void wl_clip(vec4 x) { if (any(lessThan(x, vec4(0.0)))) discard; }
+#define clip wl_clip
+`;
+const PRELUDE_NAMES =new Set([...PRELUDE.matchAll(/#define (\w+)/g)].map(m => m[1]));
 
 async function withIncludes(src, seen = new Set()) {
   const parts = src.split(/^[ \t]*#include[ \t]+"([^"]+)"[^\n]*$/m);
@@ -367,6 +376,7 @@ function fixIfs(src, known) {
 // compiler rejects, whole numbers (outside [] indexes) become decimals, and it tries again.
 function compileFixing(type, src) {
   let s = null, last = '';
+  overloaded.clear();
   for (let tries = 0; tries < 6; tries++) {
     if (s) gl.deleteShader(s);
     s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -377,14 +387,26 @@ function compileFixing(type, src) {
     const key = errs.map(e => e.join()).join('|');
     if (!errs.length || key === last) return s;
     last = key;
-    const lines = src.split('\n');
+    const lines = src.split('\n'), noMatch = new Set();
     const intNames = new Set([...src.matchAll(/\bint\s+(\w+)/g)].map(m => m[1]));
     for (const [i, msg] of errs) {
       if (lines[i] == null || /^\s*#/.test(lines[i])) continue;
       if (/boolean expression expected/.test(msg)) { lines[i] = boolIfs(lines[i]); continue; }   // if (x) with a number x
+      const nm = /'(\w+)' : no matching overloaded function found/.exec(msg);
+      // f(someVec4) where the shader's own f takes a vec2 (built-ins such as clamp(x, 0, 1) go on below)
+      if (nm && !overloaded.has(nm[1]) && functionDefs(src, nm[1]).length) { noMatch.add(nm[1]); continue; }
       const cut = /cannot convert from '[^']*?(\d)-component vector[^']*' to '[^']*?(?:(\d)-component vector|float)/.exec(msg);
       if (cut && (+cut[2] || 1) < +cut[1]) { lines[i] = truncate(lines[i], +cut[2] || 1); continue; }   // float x = someVec4;
       if (/cannot convert from '[^']*float' to '[^']*int'/.test(msg)) { lines[i] = toInt(lines[i]); continue; }   // int x = someFloat;
+      // uint < float: Direct3D compares them as floats.
+      const mixed = /wrong operand types - no operation '([^']+)' exists that takes a left-hand operand of type '[^']*?\buint' and a right operand of type '[^']*float'/.exec(msg);
+      if (mixed) {
+        const op = mixed[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        lines[i] = lines[i].replace(new RegExp('\\b([A-Za-z_]\\w*)(\\s*' + op + '\\s*)(?=[\\w.(])'), (m, id, o) => `float(${id})${o}`);
+        continue;
+      }
+      const grow = /cannot convert from '[^']*float' to '[^']*?(\d)-component vector/.exec(msg);   // vec2 x = 1.0;
+      if (grow) { lines[i] = lines[i].replace(/=\s*([^;=][^;]*);/, (m, v) => `= vec${grow[1]}(${v});`); continue; }
       const decimals = t => t.replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0');
       lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ?
         part.replace(/\bint\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, (m, inner) => 'int(' + decimals(inner) + ')') :   // [int(x * 16)]
@@ -393,8 +415,39 @@ function compileFixing(type, src) {
               (m, decl, id, after) => decl || after || !intNames.has(id) ? m : 'float(' + id + ')')).join('');
     }
     src = lines.join('\n');
+    for (const name of noMatch) { overloaded.add(name); src = addOverloads(src, name); }
   }
   return s;
+}
+
+// Direct3D cuts a longer vector down when a function takes a shorter one (and a vector given for a
+// float gives its first part). GLSL ES matches types exactly, so a function of the shader's own that
+// gets no match is given overloads taking the longer types, which pass on the first parts.
+const overloaded = new Set();               // names already given overloads, per compile
+const LONGER = { float: ['vec2', 'vec3', 'vec4'], vec2: ['vec3', 'vec4'], vec3: ['vec4'] };
+const FIRST = { float: '.x', vec2: '.xy', vec3: '.xyz' };
+function functionDefs(src, name) {
+  return [...src.matchAll(new RegExp('^[ \\t]*(\\w+)[ \\t]+' + name + '[ \\t]*\\(([^)]*)\\)\\s*\\{', 'gm'))];
+}
+function addOverloads(src, name) {
+  const defs = functionDefs(src, name), extra = [];
+  let at = -1;
+  for (const m of defs) {
+    let depth = 0, i = m.index + m[0].length - 1;          // the end of the definition
+    for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break; }
+    at = Math.max(at, i + 1);
+    const params = m[2].trim() ? m[2].split(',').map(p => p.trim().split(/\s+/)) : [];
+    if (params.some(p => /^(out|inout)$/.test(p[0]))) continue;     // results can't be cut
+    const parts = params.map(p => ({ t: p[p.length - 2], id: p[p.length - 1] }));
+    let combos = [[]];
+    for (const p of parts) combos = combos.flatMap(c => [p.t, ...(LONGER[p.t] || [])].map(o => [...c, o]));
+    for (const c of combos.slice(1, 65)) {                            // the first is the original
+      const args = parts.map((p, k) => c[k] === p.t ? p.id : p.id + FIRST[p.t]);
+      extra.push(m[1] + ' ' + name + '(' + parts.map((p, k) => c[k] + ' ' + p.id).join(', ') + ') { ' +
+        (m[1] === 'void' ? '' : 'return ') + name + '(' + args.join(', ') + '); }');
+    }
+  }
+  return extra.length ? src.slice(0, at) + '\n' + extra.join('\n') + src.slice(at) : src;   // after it, so they can call it
 }
 
 // Direct3D keeps the first parts of a longer vector given to a shorter one.
@@ -426,7 +479,22 @@ function boolIfs(line) {
 // Names that GLSL ES 3.00 keeps for itself but these shaders use for variables.
 const RESERVED = /\b(sample|input|output|filter|active|common|half|fixed|texture|union|cast|partition|this|resource|smooth|flat|centroid|layout|precise|noperspective|patch|subroutine|buffer|shared|coherent|readonly|writeonly|superp|namespace|using|class|template|goto|inline|noinline|volatile|public|static|extern|external|interface|long|short|double|unsigned|sizeof)\b/g;
 function prepare(src, known) {
-  return hoistUniforms(fixIfs(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1'), known));
+  return hoistUniforms(fixIfs(builtins(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1')), known));
+}
+// Wallpaper Engine's shaders declare the Direct3D system values they use as gl_ names
+// ("in uint gl_InstanceID;", "varying uint gl_ViewportIndex;"). GLSL ES has gl_InstanceID built in
+// (an int) and no viewport index: a built-in's declaration is dropped, and any other gl_ name becomes
+// a plain variable of the shader's own.
+const GLSL_BUILTINS = new Set(['gl_InstanceID', 'gl_VertexID', 'gl_Position', 'gl_PointSize', 'gl_FragCoord', 'gl_FrontFacing', 'gl_PointCoord', 'gl_FragDepth']);
+function builtins(src) {
+  const renamed = [];
+  src = src.replace(/^[ \t]*(?:in|out|varying|attribute)[ \t]+(\w+)[ \t]+(gl_\w+)[ \t]*;/gm, (m, type, name) => {
+    if (GLSL_BUILTINS.has(name)) return '';
+    renamed.push(name);
+    return (type === 'uint' ? 'int' : type) + ' wl_' + name.slice(3) + ';';   // GLSL's gl_ integers are ints
+  });
+  for (const name of renamed) src = src.replace(new RegExp('\\b' + name + '\\b', 'g'), 'wl_' + name.slice(3));
+  return src;
 }
 // Included files may use a uniform the shader declares after the #include; Wallpaper Engine takes
 // that. Uniforms declared outside any #if go to the top.
@@ -442,8 +510,11 @@ function hoistUniforms(src) {
 }
 
 const programs = new Map();
+const LIT = /\bPerformLighting_V1\s*\(/;
 function program(sh, combos) {
-  const key = sh.name + JSON.stringify(Object.entries(combos).sort());
+  // A shader that calls PerformLighting_V1 gets it written in (models.js), sized to the scene's point lights.
+  const points = LIT.test(sh.vs + sh.fs) ? pointLights().length : -1;
+  const key = sh.name + JSON.stringify(Object.entries(combos).sort()) + (points >= 0 ? '|lights' + points : '');
   if (programs.has(key)) return programs.get(key);
   const defs = Object.entries(combos).map(([k, v]) => `#define ${k} ${v | 0}\n`).join('');
   const known = new Set([...PRELUDE_NAMES, ...Object.keys(combos)]);
@@ -454,6 +525,16 @@ function program(sh, combos) {
   const tf = types(sh.fs);                    // same name, different type in the two halves: allowed by Direct3D
   for (const [n, t] of types(vsBody)) if (tf.has(n) && tf.get(n) !== t) vsBody = vsBody.replace(new RegExp('\\b' + n + '\\b', 'g'), n + '_wlv');
   let fsBody = prepare(sh.fs, known);
+  // It goes right after ComputePBRLightShadow (common_pbr_2.h), so it is there exactly when that is:
+  // shaders include the file only with LIGHTING on.
+  const addLighting = src => {
+    const def = LIT.test(src) && functionDefs(src, 'ComputePBRLightShadow')[0];
+    if (!def) return src;
+    let depth = 0, i = def.index + def[0].length - 1;
+    for (; i < src.length; i++) if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break;
+    return src.slice(0, i + 1) + '\n' + lightingSource(points) + src.slice(i + 1);
+  };
+  vsBody = addLighting(vsBody); fsBody = addLighting(fsBody);
   // A value passed from one half to the other, declared with different sizes: Direct3D matches the
   // parts it can. Here both get the larger size and the smaller side reads only its parts.
   const size = t => t === 'float' ? 1 : +(/^vec(\d)$/.exec(t) || [0, 0])[1];
@@ -470,7 +551,7 @@ function program(sh, combos) {
   const vv = vary(vsBody);                    // read by one half, never written by the other
   for (const [n, t] of vf) if (!vv.has(n) && !new RegExp('#define ' + n + '\\b').test(vsBody)) vsBody += `\nvarying ${t} ${n};\n`;
   const vs = head + '#define attribute in\n#define varying out\n' + vsBody;
-  const fs = head + '#define varying in\nout vec4 wl_FragColor;\n' + fsBody.replace(/\bgl_FragColor\b/g, 'wl_FragColor');
+  const fs = head + '#define varying in\nout vec4 wl_FragColor;\n' + CLIP + fsBody.replace(/\bgl_FragColor\b/g, 'wl_FragColor');
   const p = gl.createProgram();
   const parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, src]) => {
     const s = compileFixing(type, src); gl.attachShader(p, s); s.src = s.fixedSrc; return s;
@@ -594,6 +675,13 @@ function invert4(m) {
     (a10 * b10 - a11 * b08 + a13 * b06) * d, (a01 * b08 - a00 * b10 - a03 * b06) * d, (a30 * b04 - a31 * b02 + a33 * b00) * d, (a21 * b02 - a20 * b04 - a23 * b00) * d,
     (a11 * b07 - a10 * b09 - a12 * b06) * d, (a00 * b09 - a01 * b07 + a02 * b06) * d, (a31 * b01 - a30 * b03 - a32 * b00) * d, (a20 * b03 - a21 * b01 + a22 * b00) * d]);
 }
+// The matrix that turns normals with the model: the inverse transpose of its 3×3 part (column-major).
+// The "4" shaders read it as g_NormalModelMatrix; how Wallpaper Engine builds it was not traced.
+function normalMatrix(m) {
+  const inv = invert4(m), n = new Float32Array(9);
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) n[c * 3 + r] = inv[r * 4 + c];
+  return n;
+}
 function mat4mul(a, b) {
   const o = new Float32Array(16);
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
@@ -619,6 +707,7 @@ function engineValue(name, ctx) {
     case 'g_TextureReductionScale': return [1];
     case 'g_ModelViewProjectionMatrix': return ctx.mvp;
     case 'g_ModelMatrix': case 'g_LayerModelMatrix': case 'g_ModelViewMatrix': return ctx.model || IDENTITY;
+    case 'g_NormalModelMatrix': return normalMatrix(ctx.model || IDENTITY);
     case 'g_ViewProjectionMatrix': return ctx.vp || IDENTITY;
     case 'g_EffectModelViewProjectionMatrix': case 'g_EffectModelMatrix': return IDENTITY;
     case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
@@ -1057,11 +1146,17 @@ function named(name, layer, prev, input) {
 }
 const reportedTargets = new Set();
 
+function usedUnits(mat) {
+  return mat.prog.used || (mat.prog.used = new Set(mat.prog.uniforms.filter(u => u.unit >= 0).map(u => u.unit)));
+}
 function texturesFor(mat, layer, prev, bind, input) {
   const tex = mat.loaded.slice();
-  mat.units.forEach((n, i) => { if (n && (n.startsWith('_rt_') || n === 'previous')) tex[i] = named(n, layer, prev, input); });
+  // Only the slots the compiled shader samples: a slot cut out by a combo (the shadow map without a
+  // shadow-casting light, the frame copy when no effect reads it) costs nothing and isn't missing.
+  const used = usedUnits(mat);
+  mat.units.forEach((n, i) => { if (n && used.has(i) && (n.startsWith('_rt_') || n === 'previous')) tex[i] = named(n, layer, prev, input); });
   if (prev && (!mat.units[0] || mat.units[0] === 'previous' || !mat.units[0].startsWith('_rt_'))) tex[0] = prev;
-  for (const b of bind || []) tex[b.index] = named(b.name, layer, prev, input);
+  for (const b of bind || []) if (used.has(b.index)) tex[b.index] = named(b.name, layer, prev, input);
   return tex;
 }
 

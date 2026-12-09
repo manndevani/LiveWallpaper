@@ -36,7 +36,7 @@ Each step ends with screenshots of real scenes beside Wallpaper Engine's own `pr
 2. **Effects.** First version done (2026-12-08), see "Step 2 results". The shader pipeline: `#include`, combos (`[COMBO]`), the macros from the docs, uniforms with their defaults, multi-pass effects, render targets (`_rt_*`), effects stacked on a layer. Load built-in effects from the user's `assets` folder; write our own for the simplest ones. Check: the scenes in the test set whose layers are only pictures and effects look like their previews.
 3. **Particles.** First version done (2026-12-08), see "Step 3 results". Emitters, initialisers, operators, renderers (sprites, ropes), as described in each scene's particle files.
 4. **Scripts.** First version done (2026-12-09), see "Step 4 results". SceneScript, in order of use in the test set: `update()`, time, `thisLayer` position/scale/rotation/opacity/visible, text layers (clock, date), user properties, `input` (mouse), `shared`. Scripts run inside the browser's sandbox, offline, like web page wallpapers.
-5. **The rest.** First version done in part (2026-12-09), see "Step 5 results": sound layers, settings changed while running, standard bloom and camera shake. 3D models followed (2026-12-09), see "3D model results". Still open: HDR bloom, parallax and audio-reactive scripts. The plan as written: sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
+5. **The rest.** First version done in part (2026-12-09), see "Step 5 results": sound layers, settings changed while running, standard bloom and camera shake. 3D models followed (2026-12-09), see "3D model results". Audio input and Ultra (HDR bloom) followed the same day. Still open from steps 1–5 (the user asked for all of it before step 6, 2026-12-09): the list in "Open before step 6" below. The plan as written: sound and audio-reactive scripts (the helper is muted today: a setting to allow it), the scene's own settings in Settings' *Customize* panel (it already does this for web pages from `project.json`), mouse parallax, bloom and HDR, 3D models.
 6. **In livewall.** Import takes scenes (a scene is no longer refused when the player can show it, and refused with a clear reason when it can't), pause and brightness work as for web pages, `-snapshot` and `-check` take scenes, the README says what works.
 
 Not planned: the app dock's buttons that start programs (livewall never starts programs from a wallpaper), and scenes made for Wallpaper Engine's mobile app only.
@@ -319,7 +319,7 @@ Still open, none of it used by a test scene:
 - **Skinned and animated models (puppets).**
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
 
-Step 5 is finished (2026-12-09): audio input and Ultra are below.
+Audio input and Ultra are below. Step 5 is not finished: see "Open before step 6".
 
 ## Ultra results (2026-12-09)
 
@@ -364,6 +364,21 @@ How it was checked, in the browser pane:
 - **All 20 test scenes** load with no shader, script or load errors, with the audio feed on. The only notes left are HDR bloom in Razer Bedroom and Shimmering Particles.
 
 Not checked yet: against Wallpaper Engine with the same sound playing, since the capture is step 6.
+
+## Open before step 6 (2026-12-09)
+
+Everything below is from steps 1–5 and is finished before step 6 starts.
+
+- [x] Shimmer effect shader compiles (generated overloads for a shorter-vector function).
+- [x] Stellar's shadow note was false (texture slots the shader never reads).
+- [x] Shaders: 53 of 54 compile with their own defaults, lighting on and off (FINDINGS.md, "Wallpaper Engine's "4" lighting"). `puppettexturechannels` waits for puppets.
+- [ ] Particles: operators boids, collisions, maintain distance, reduce movement near a control point, remap value / initial value, inherited values, vortex_v2; "map sequence" placement; the layer image emitter; lit particles; scaled child systems.
+- [ ] Particle maths checked against the program: oscillators, turbulence, gusts, hue steps, periodic emission.
+- [ ] Text: outlines, drop shadows, background, SDF/MSDF fonts.
+- [ ] Layer animations, video textures, particle control from scripts.
+- [ ] Mouse: hit test by transparency; parallax in 2D and 3D; camera shake in 3D.
+- [ ] 3D: spot, tube and directional lights, shadows, light order past 4 lights, layer lighting (`g_LightsColorPremultiplied`), keyframe zoom, puppets, fur shells (`gl_InstanceID` with `INSTANCECOUNT`). Eagle Flag's movement checked.
+- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below).
 
 ## Accuracy: how close to Wallpaper Engine
 

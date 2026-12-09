@@ -654,3 +654,24 @@ Read from wallpaper64.exe 2.8.42 and scenescript64.dll. Written in our own words
 - The player ran those 50 s and left the system's clock at 50. The next frame, at a few seconds, looked like a step back in time, so the system started over and ran the 50 s again: 1,500 steps every frame, about 204 ms. Shimmering ran at about 2 frames a second.
 - Fixed: the clock goes back to 0 after the head start. A frame now takes about 2 ms of processor time.
 - In the browser pane even an empty animation callback runs only about twice a second while the page is emulated at a fixed size, so frame rates must be measured with `gl.finish()` around `render()`, not by counting frames there.
+
+## Wallpaper Engine's "4" lighting, and the last shader fixes (2026-12-09)
+
+Read from `wallpaper64.exe` 2.8.42 and checked by compiling every shader in the install with its own default settings (not with none: `LIGHTING` defaults to 1 in the "4" shaders, so a test with no settings missed them).
+
+- **PerformLighting_V1 is not in any file.** `generic4`, `chroma4`, `foliage4`, `fur4`, `genericimage4` and the particle shaders call it, but Wallpaper Engine writes it into the shader itself. The program holds it as pieces of text: one block per light, with the light's number as a constant. Each block adds `ComputePBRLightShadow` (from `common_pbr_2.h`) for that light. The `ambient` parameter is passed on as the base reflectance.
+- **One array per light kind**, each a `vec4` per light:
+  - point: `g_LPoint_Color` = (colour × intensity, radius) and `g_LPoint_Origin` = (position, exponent);
+  - spot: `g_LSpot_Color` (as point), `g_LSpot_Origin` = (position, cos(inner cone)), `g_LSpot_Direction` = (the light's x axis, cos(outer cone)), `g_LSpot_Exponent.x` = exponent. The light fades between the two cones with `smoothstep`. Cone angles are in degrees.
+  - tube (`g_LTube_OriginA/OriginB/Color`) and directional (`g_LDirectional_Color/Direction`) also exist; their packing was not traced in full.
+  - shadow and cookie versions (`g_LFeature_Shadow…`, combos `LIGHTS_SHADOW_MAPPING`, `LIGHTS_COOKIE`) also exist.
+- **Light fields:** colour 0x2CC, intensity 0x2E4, radius 0x2E8, exponent 0x2EC (JSON `exponent`, 2 when not given), inner cone 0x2F0, outer cone 0x2F4.
+- **What the player does:** it writes its own `PerformLighting_V1` for point lights, with arrays sized to the scene's point lights. A hidden light gets colour 0. Other kinds are named as missing; they come with step 9.
+- **Other fixes, each from a real shader:**
+  - Direct3D system values declared as `gl_` names (`in uint gl_InstanceID;`, `varying uint gl_ViewportIndex;`): the declaration of a GLSL built-in is dropped, and any other `gl_` name becomes a plain variable.
+  - `texSample2DBackBuffer(s, uv, size)` and `texLoad2D(s, uv, size)`: the program defines them only for Direct3D (`Load` at uv × size). The player maps them to `texture` and `texelFetch`.
+  - Also handled: `clip(x)` (drop the pixel when any part is below 0), a decimal given to a vector (`vec2 t = 1.0;`), a `uint` compared with a decimal, and a function of the shader's own given a longer vector (overloads that pass on the first parts).
+- **Result:** 53 of 54 shaders compile, with lighting on and off. The one left is `puppettexturechannels`, which needs `BLENDROWCOUNT`, a value the engine sets for puppets.
+- **Texture slots a shader never reads** are left empty. Stellar's material names `_rt_shadowAtlas` in a slot its compiled shader doesn't use, so the player had reported missing shadows that were never drawn. Fixing that also cut Stellar's frame copies from 19 to 9.
+- **`g_NormalModelMatrix`** (a `mat3`, read only by the "4" shaders) was never set, so normals were zero and lit models drew black. The player now gives it the inverse transpose of the model matrix's 3×3 part, the usual normal matrix. How Wallpaper Engine builds it was not traced: its uniform switch sends that id to the default case. Test (a generated copy of Arsenal with `generic4` materials): frame mean 16.7 with the two point lights, and 0.7 with their intensity at 0, from the sky light alone.
+- **Regression caught by the scene test:** the overloads for a shader's own functions had also caught built-ins (`clamp(x, 0, y)` in `hdr_downsample_bloom`), which skipped the older whole-number fix and broke HDR bloom in Razer Bedroom and Shimmering. Overloads are now made only for functions the shader defines.
