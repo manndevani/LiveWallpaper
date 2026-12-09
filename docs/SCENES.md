@@ -255,10 +255,10 @@ How it was checked, in the browser pane:
 - **All 14 scene test folders:** load with no script or shader errors.
 
 Not done yet:
-- **HDR bloom:** Ultra only; the blend values are decoded but not the rest.
+- **HDR bloom:** decoded fully (FINDINGS); not built. Wallpaper Engine draws it only at Ultra, which is off by default, so livewall keeps standard bloom like the default (user's decision, 2026-12-09).
 - **Camera parallax:** no test scene uses it, so there is nothing to check against.
 - **Shake in 3D scenes.**
-- **Audio-reactive scripts:** no test scene uses them; audio buffers stay silent.
+- **Audio input:** done in the player, see "Audio input results".
 - **3D models:** done next, see "3D model results".
 
 To check against Wallpaper Engine: Shimmering's standard bloom looks much stronger than its soft preview. Its author probably tuned it with HDR on. The fair comparison is Wallpaper Engine set below Ultra.
@@ -319,7 +319,24 @@ Still open, none of it used by a test scene:
 - **Skinned and animated models (puppets).**
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
 
-Also still open from step 5: HDR bloom (Razer Bedroom, Shimmering Particles) and audio-reactive scripts.
+Step 5 is finished (2026-12-09): HDR bloom stays standard bloom by decision, and audio input is below.
+
+## Audio input results (2026-12-09)
+
+What the player does now (`src/scene/audio.js`):
+- It processes the sound spectrum each frame as Wallpaper Engine does (FINDINGS "Wallpaper Engine HDR bloom and audio input"): per-group gain, smoothing, a speed limit, and silence shown as 0.
+- It fills the shader inputs `g_AudioSpectrum16/32/64Left/Right` and the script buffers from `registerAudioBuffers` (left, right, average). The same arrays are kept, so scripts that hold on to them see new values each frame.
+- Its input is `window.livewallAudio(values)`: 128 numbers, left 64 then right 64, the same as Wallpaper Engine's capture makes. With nothing fed, everything stays 0.
+
+Decided (user, 2026-12-09):
+- Listening to the PC's sound is an opt-in switch in Settings, **off by default**.
+- The capture runs in the web page helper process, only while a scene that reacts to sound is showing. The engine stays untouched. It is built in step 6.
+
+How it was checked, in the browser pane:
+- **Audiophile,** fed a made-up bump that sweeps across the bands about 60 times a second (no real sound): values settle near 1 where the bump is and 0 elsewhere, and the bars rise. Stopping the feed brings every output to 0 and the bars down.
+- **All 20 test scenes** load with no shader, script or load errors, with the audio feed on. The only notes left are HDR bloom in Razer Bedroom and Shimmering Particles.
+
+Not checked yet: against Wallpaper Engine with the same sound playing, since the capture is step 6.
 
 ## Accuracy: how close to Wallpaper Engine
 

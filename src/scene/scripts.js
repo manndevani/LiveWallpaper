@@ -233,11 +233,7 @@ const engine = {
   isRunningInEditor: () => false, isPortrait: () => screen.h > screen.w, isLandscape: () => screen.w >= screen.h,
   openUserShortcut() { noteOnce('script: user shortcut (livewall never starts programs)'); return false; },
   registerAsset(file, precache) { return { file: String(file), __asset: true }; },
-  registerAudioBuffers(n) {
-    noteOnce('script: audio');
-    n = n || 16;
-    return { left: new Float32Array(n), right: new Float32Array(n), average: new Float32Array(n), resolution: n };
-  },
+  registerAudioBuffers(n) { return audio.sets[n] || audio.sets[16]; },   // live: audio.js fills them each frame
   setTimeout(cb, ms) { const h = window.setTimeout(() => { try { cb(); } catch (e) { scriptError(null, 'setTimeout', e); } }, ms || 0); return () => window.clearTimeout(h); },
   setInterval(cb, ms) {
     if (!(ms > 0)) return null;

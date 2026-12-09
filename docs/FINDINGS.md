@@ -476,7 +476,7 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
 **Bloom: HDR scenes.**
 - The docs say HDR bloom is drawn only at the Ultra post-processing setting; below that, the standard chain runs.
 - The HDR passes (`hdr_downsample*`, `combine_hdr_upsample`) get a "blend" value worked out from the HDR threshold *t* and feather *f*: (*t*, *t* − *t·f*, 2·*t·f*, a constant ÷ (*t·f* + a small constant)). This is a soft knee. The strength is divided by a value worked out from the iteration count.
-- Not decoded further; HDR bloom is not done.
+- Decoded fully since, see "Wallpaper Engine HDR bloom and audio input". Not built: livewall matches the default (standard bloom), by the user's decision.
 
 **Camera shake (flat scenes).**
 - **Formula,** read from `wallpaper64.exe`:
@@ -605,3 +605,31 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
 **Tilted layers in flat scenes.** Any object, not only a model, keeps x, y and z angles and gets the same Rz · Ry · Rx rotation. Under the flat camera depth is dropped, so a flat layer tilted in x or y looks squeezed, and particles' own z movement shows on screen. Shimmering Particles tilts three particle systems by about 23°, −17° and 3° around y. The player now builds every layer's full 3D transform. For flat layers it keeps only the x, y and translation columns, which equals the old 2D matrix when nothing is tilted (checked on 1000 random parent and child pairs, difference 4e-7).
 
 **Engine aliases.** `_alias_lightCookie` is the default texture of a slot (`g_Texture7`, or 5 in particles) that only the `LIGHTS_COOKIE` combo uses. No shader in this version samples it, so nothing needs to be loaded for it. The player now names an `_alias_` texture only if the compiled shader really reads it.
+
+## Wallpaper Engine HDR bloom and audio input (2026-12-09)
+
+Read from wallpaper64.exe 2.8.42 and scenescript64.dll. Written in our own words; nothing copied.
+
+**HDR bloom** (Ultra post-processing only, which is off by default):
+- It runs only when the scene asks for HDR and the Ultra setting is on. Otherwise the standard bloom chain runs, which is what livewall draws.
+- Level targets: the smaller side of the screen is halved until it reaches 0, at most 8 levels, each a float texture half the size of the one before. The number used is the scene's `bloomhdriterations`, at least 1 and at most the levels there are.
+- The bright pass gets:
+  - strength = `bloomhdrstrength` ÷ (*f*(`bloomhdrscatter`, max(levels, 2) − 2) + 1), where *f* is very likely a power function;
+  - a soft knee from threshold *t* and feather *k*: (*t*, *t* − *t·k*, 2·*t·k*, 0.25 ÷ (*t·k* + 0.00001));
+  - `bloomtint`.
+- Each upsample pass adds the smaller level on top, weighted by `bloomhdrscatter`. The last pass adds the result to the picture; outside linear mode it is clamped to 0..1 first.
+- Seen in scenes: Razer Bedroom (threshold 1, feather 0.1, scatter 1.62, strength 2.5); Shimmering Particles (threshold 0.7, feather 0, scatter 1.13, strength from its glow setting).
+
+**Audio input, capture side** (a thread in wallpaper64.exe, using WASAPI loopback itself):
+- Gain is `audioinputvolume` (config.json, default 50) × 0.02.
+- FFT length N = 64 × max(sample rate ÷ 44100, 1) × a size factor; M = 64 × a bin factor frequency bins are used. Where those two factors are set was not found (no direct writes); they matter only for the step-6 capture.
+- Bins 1..M−1 go into 64 slots per channel. The slot grows as a power of the bin's position (so low frequencies get more slots) and never jumps more than one slot past the last. Each bin is weighted by a raised cosine window term and the slot keeps the largest weighted magnitude.
+- All 128 values (left 64, then right 64; a mono device copies left to right) are scaled by gain × 0.001 × M ÷ (N ÷ 2), then handed over under a lock. There is no smoothing here.
+
+**Audio input, per frame** (the render side, for each wallpaper):
+- The 128 values form 16 groups of 8. A group's peak is the largest of its 8, but at least 0.333 × the overall peak.
+- If the overall peak is below 0.0001, everything shown is 0 (silence). When sound starts after silence, every group's gain starts at 1.
+- Each group's gain moves toward its peak by at most the frame time, at full rate going up and half rate going down (the frame time is capped at 1 s).
+- Each value is divided by its group's gain (at least 0.001), then followed with rate min(20 × frame time, 1). The shown value moves toward that by at most 40 × frame time per frame, up or down.
+- The 64-value spectra are the shown values. The 32-value ones take the larger of each pair of neighbours, and the 16-value ones the larger of each pair of those. They feed the shader inputs `g_AudioSpectrum16/32/64Left/Right`.
+- Scripts get `registerAudioBuffers(16|32|64)` with `left`, `right` and `average` arrays, read from the same data each frame. The average is (left + right) ÷ 2.

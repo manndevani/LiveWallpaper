@@ -612,6 +612,8 @@ for (const type of ['pointermove', 'pointerdown', 'pointerup'])
 
 // Values Wallpaper Engine gives every shader, as far as the shaders' names say.
 function engineValue(name, ctx) {
+  const spectrum = audioUniform(name);
+  if (spectrum) return spectrum;
   switch (name) {
     case 'g_Time': return [time];
     case 'g_TextureReductionScale': return [1];
@@ -1243,6 +1245,7 @@ function frame() {
   const t = (performance.now() - start) / 1000, dt = Math.min(0.25, Math.max(0, t - time));
   time = t;
   frameNo++;
+  updateAudio(dt);
   runScripts(dt);
   updateSounds();
   frameNo++;                                 // scripts may have moved layers
