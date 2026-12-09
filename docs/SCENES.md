@@ -381,7 +381,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - **Order (user's decision, 2026-12-09):** the goal is Wallpaper Engine scene zips. The player is made solid and accurate first, checked side by side with WE on real scene zips; wiring it into livewall (step 6 above) comes last.
 - [ ] Mouse: hit test by transparency; parallax in 2D and 3D; camera shake in 3D.
 - [ ] 3D: spot, tube and directional lights, shadows, light order past 4 lights, layer lighting (`g_LightsColorPremultiplied`), keyframe zoom, puppets, fur shells (`gl_InstanceID` with `INSTANCECOUNT`). Eagle Flag's movement checked.
-- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); particle size and sphere placement fixed from it. Next: DNA Fragment (looks upside down, DNA model missing), Techno, then the scenes scoring 3–5.
+- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects. Next: Techno (8.6), Shimmering Particles' leftover, then the scenes scoring 3–5 (Dino Run, Eagle Flag, Neon Sunset, Razer Bedroom), and the inside of Fantastic Car's car. Also check whether particle systems in 3D scenes should move to the sorted list that is drawn last (the program sets their bit 0x100; livewall keeps them in file order).
 
 ## Accuracy: how close to Wallpaper Engine
 
@@ -413,3 +413,7 @@ After step 2, count how many scenes in the test set pass (see Accuracy). If it i
 - Which DXT and LZ4 cases need decoding in JavaScript, and which the browser takes as they are?
 - Where Steam keeps Wallpaper Engine when it isn't in the main Steam library (`libraryfolders.vdf`), and how a user points livewall at an install that Steam doesn't know about (the test PC has one).
 - The 3D camera's field of view when a scene sets none (50° assumed), and how camera paths ease between keyframes. Wallpaper Engine itself is the reference.
+
+## Wallpaper types (user's decision, 2026-12-09)
+
+livewall is to support every Wallpaper Engine wallpaper type: scene, video, web page and application. Anything that can harm the user runs only after a clear warning they accept, for example an application wallpaper, which is a program from its author with full access to the PC. Plan it after scene support is done.

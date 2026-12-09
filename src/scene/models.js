@@ -114,7 +114,7 @@ function lookAt(eye, center, up) {
 // fovy in degrees. Row 0 of our targets is the top (see player.js), so y is turned over here.
 function perspective(fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy * Math.PI / 360), nf = 1 / (near - far);
-  return new Float32Array([f / aspect, 0, 0, 0, 0, -f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
 }
 
 // The camera path, played as Wallpaper Engine plays it (FINDINGS.md "Wallpaper Engine 3D models,
@@ -195,9 +195,10 @@ function cameraMatrices(flat) {
   const fov = Math.min(179.9, Math.max(0.1, num(g.fov, 50)));
   const proj = perspective(fov, screen.w / screen.h, num(g.nearz, 0.1), num(g.farz, 10000));
   // The reflection camera, as Wallpaper Engine makes it: the world turned over in the plane y = 0
-  // (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights"). Wallpaper Engine also negates
-  // the projection's y scale for its own target layout; ours (top row first) needs no change.
-  return { vp: mat4mul(proj, view), mirror: mat4mul(proj, mat4mul(view, MIRROR_Y)), eye: c.eye, ahead: norm3(sub3(c.center, c.eye)), over, depth: true };
+  // (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights"), with the projection's y scale
+  // negated, so the target holds the reflection upside down: floor shaders read it at their screen
+  // position without turning y over (generic4's v_ScreenPos).
+  return { vp: mat4mul(proj, view), mirror: mat4mul(MIRROR_Y, mat4mul(proj, mat4mul(view, MIRROR_Y))), eye: c.eye, ahead: norm3(sub3(c.center, c.eye)), over, depth: true };
 }
 
 const MIRROR_Y = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -218,20 +219,25 @@ function drawReflection(list, cam) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, screen.refl.fb);
   gl.clearColor(cc[0], cc[1], cc[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  const rc = { ...cam, vp: cam.mirror, rt: screen.refl, front: FRONT_FACE ^ 1 };   // the mirror turns triangles over
+  const rc = { ...cam, vp: cam.mirror, rt: screen.refl, front: FRONT_FACE };   // mirror and y turn: winding as normal
   for (const n of list) if (n.L && !n.dead && n.L.model && bool(n.o.reflected, false) && world(n).visible) drawModel(n.L, rc);
 }
 
-// Wallpaper Engine draws 3D objects far to near: a stable sort, largest first, on the object's own
-// origin · the view direction (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights").
-// Models trade places only with each other; 2D layers keep their place in the scene.
+// Wallpaper Engine's draw order for 3D objects (FINDINGS.md "Draw order of 3D objects"): it draws
+// the scene's objects in file order, but holds back the ones flagged for a second list and draws those
+// last, after a stable sort, largest first, on origin · view direction (far to near). Models with a
+// blended (not "normal") material go in that list: checked against Wallpaper Engine on DNA Fragment,
+// Neon Sunset, Razer Bedroom and a reordered DNA Fragment. Models trade places only with each other;
+// 2D layers keep their place in the scene.
+function seeThrough(n) { return n.L.model.some(m => m.mat && m.mat.blending && m.mat.blending !== 'normal'); }
 function modelOrder(list, cam) {
   const models = list.filter(n => n.L && !n.dead && n.L.model);
   if (!cam || !cam.ahead || models.length < 2) return list;
-  const key = n => dot3(n.origin, cam.ahead);
-  const sorted = models.map((n, i) => [key(n), i, n]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(e => e[2]);
+  const later = models.filter(seeThrough).map((n, i) => [dot3(n.origin, cam.ahead), i, n])
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(e => e[2]);
+  const order = models.filter(n => !seeThrough(n)).concat(later);
   let k = 0;
-  return list.map(n => (n.L && !n.dead && n.L.model ? sorted[k++] : n));
+  return list.map(n => (n.L && !n.dead && n.L.model ? order[k++] : n));
 }
 
 // ---- lights -----------------------------------------------------------------------------------

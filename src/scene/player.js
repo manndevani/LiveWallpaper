@@ -553,7 +553,10 @@ function program(sh, combos) {
   const defs = Object.entries(combos).map(([k, v]) => `#define ${k} ${v | 0}\n`).join('');
   const known = new Set([...PRELUDE_NAMES, ...Object.keys(combos)]);
   for (const m of (sh.vs + sh.fs).matchAll(/#[ \t]*define[ \t]+(\w+)/g)) known.add(m[1]);
-  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\n' + defs + PRELUDE;
+  // Wallpaper Engine compiles every shader for Direct3D 11 with these two defined (its program holds
+  // "#define HLSL 1" and "#define HLSL_SM40 1"). Their branches turn y over for screen positions and
+  // normal maps; our layout matches Direct3D's (see the end of this function), so they apply as is.
+  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\n#define HLSL 1\n#define HLSL_SM40 1\n' + defs + PRELUDE;
   let vsBody = prepare(sh.vs, known);
   const types = src => new Map([...src.matchAll(/\buniform\s+(\w+)\s+(\w+)/g)].map(m => [m[2], m[1]]));
   const tf = types(sh.fs);                    // same name, different type in the two halves: allowed by Direct3D
@@ -584,7 +587,12 @@ function program(sh, combos) {
   }
   const vv = vary(vsBody);                    // read by one half, never written by the other
   for (const [n, t] of vf) if (!vv.has(n) && !new RegExp('#define ' + n + '\\b').test(vsBody)) vsBody += `\nvarying ${t} ${n};\n`;
-  const vs = head + '#define attribute in\n#define varying out\n' + vsBody;
+  // Shaders are written for Wallpaper Engine's layout, where clip-space y = +1 is the top row. Our
+  // targets keep the top row first too, but WebGL puts y = -1 there, so every vertex shader's output
+  // is turned over at its end. Shaders that write positions themselves (DNA Fragment's background
+  // builds them from texture coordinates) then land where Wallpaper Engine puts them.
+  const vs = head + '#define attribute in\n#define varying out\n' + vsBody.replace(/\bvoid\s+main\s*\(\s*(void)?\s*\)/g, 'void wl_main()') +
+    '\nvoid main() { wl_main(); gl_Position.y = -gl_Position.y; }\n';
   const fs = head + '#define varying in\nout vec4 wl_FragColor;\n' + CLIP + fsBody.replace(/\bgl_FragColor\b/g, 'wl_FragColor');
   const p = gl.createProgram();
   const parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, src]) => {
@@ -1291,7 +1299,8 @@ function resize() {
 }
 
 // Everything is drawn upside down into our own targets, so that row 0 is the top in all of them
-// (as in the textures), and turned the right way up when shown.
+// (as in the textures), and turned the right way up when shown. The turn is made at the end of
+// every vertex shader (program()); matrices and quads use Wallpaper Engine's layout, +y up.
 // Camera shake, as Wallpaper Engine moves the camera (FINDINGS.md "Camera shake"): with
 // t = speed² × seconds, the direction (cos t, sin 1.333t, sin t), its length raised to roughness³
 // (unless that is about 0 or 1), times amplitude × 0.1. A flat scene has no third part, and the
@@ -1311,7 +1320,7 @@ function sceneProjection() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
   const s = Math.max(screen.w / op.width, screen.h / op.height);
   const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op.height) || [0, 0];
-  return new Float32Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, 0, 0, (-op.width / 2 - cx) * sx, (op.height / 2 + cy) * sy, 0, 1]);
+  return new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 0, (-op.width / 2 - cx) * sx, -(op.height / 2 + cy) * sy, 0, 1]);
 }
 
 // The mouse in scene units (y up), from the same fit and camera as sceneProjection.
@@ -1403,7 +1412,7 @@ function drawLayer(L, proj) {
       draw(L.background, screen.rt, { mvp, model, vp: proj, tex: [], color4: bg });
     }
     const uv = frameUV(L.base.loaded[0], L);
-    if (L.fullscreen) setQuad(-1, -1, 1, 1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
+    if (L.fullscreen) setQuad(-1, 1, 1, -1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
     const tex = texturesFor(L.base, L, null);
     draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: L.textLayer ? { ...layerValues(n), ...L.vars } : layerValues(n) });
     screen.copied = false;
@@ -1423,21 +1432,21 @@ function drawLayer(L, proj) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   if (L.fullscreen) {
-    setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+    setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: texturesFor(L.base, L, null), blend: 'normal' });
   } else if (L.passthrough) {
     setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp, model, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
   } else if (L.textLayer) {                               // the text, coloured, is what the effects work on
     if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
-    setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+    setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: bg ? 'translucent' : 'normal', over: L.vars });
   } else if (t0) {
     const uv = frameUV(t0, L);
-    setQuad(-1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3]);
+    setQuad(-1, 1, 1, -1, uv[0], uv[1], uv[2], uv[3]);
     draw(copyMat, prev, { mvp: IDENTITY, tex: [t0], blend: 'normal' });
   }
-  const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, -2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, 2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   for (const fx of effects) {
     for (const f of fx.fbos) {
       if (L.fbos.has(f.name)) continue;
@@ -1460,7 +1469,7 @@ function drawLayer(L, proj) {
       // A shader that uses the matrix gets a quad in pixels (skew and perspective move its corners by
       // the picture size); one that writes a_Position straight out needs the quad in -1..1.
       const px = p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
-      if (px) setQuad(-bw / 2, bh / 2, bw / 2, -bh / 2, 0, 0, 1, 1); else setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+      if (px) setQuad(-bw / 2, bh / 2, bw / 2, -bh / 2, 0, 0, 1, 1); else setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
       draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model, vp: proj, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
       if (!p.target) { if (prev !== input) giveTemp(prev); prev = target; }
     }
@@ -1474,7 +1483,7 @@ function drawLayer(L, proj) {
   }
   if (visible) {
     if (L.fullscreen) {
-      setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+      setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp: IDENTITY, tex: [prev], blend: L.base.blending });
     } else if (L.passthrough) {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
@@ -1541,7 +1550,7 @@ function drawHdrBloom() {
   const at = s => [s / W, s / H, -s / W, -s / H];          // the four sample offsets
   const L = [];
   for (let i = 0; i < count; i++) L.push(takeTemp(Math.max(1, W >> (i + 1)), Math.max(1, H >> (i + 1)), 'rgba16161616f'));
-  setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+  setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
   draw(bright, L[0], { mvp: IDENTITY, tex: [screen.rt], over: {
     g_RenderVar0: at(1), g_BloomStrength: [strength], g_BloomTint: vec(g.bloomtint, [1, 1, 1]),
     g_BloomBlendParams: [t, t - t * k, 2 * t * k, 0.25 / (t * k + 1e-5)] } });
@@ -1559,7 +1568,7 @@ function drawBloom() {
   if (screen.hdr) {                         // a floating-point frame is always finished into a normal one
     if (hdr.passes && bool(scene.general.bloom, false)) return drawHdrBloom();
     const full = takeTemp(screen.w, screen.h);
-    setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+    setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(copyMat, full, { mvp: IDENTITY, tex: [screen.rt], blend: 'normal' });
     giveTemp(full);
     return full;
@@ -1569,7 +1578,7 @@ function drawBloom() {
   const step = { g_TexelSize: [1 / W, 1 / H] };
   for (const [key, u] of quarter.keys) if (g[key] != null) step[u] = vec(g[key], null);   // settings and scripts change these
   const q = takeTemp(W / 4, H / 4), e = takeTemp(W / 8, H / 8), b = takeTemp(W / 8, H / 8), full = takeTemp(W, H);
-  setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
+  setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
   draw(quarter, q, { mvp: IDENTITY, tex: [screen.rt], over: step });
   draw(eighthBlur, e, { mvp: IDENTITY, tex: [q], over: step });
   draw(blur, b, { mvp: IDENTITY, tex: [e], over: step });
