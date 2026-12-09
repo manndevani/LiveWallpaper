@@ -373,7 +373,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Shaders: 53 of 54 compile with their own defaults, lighting on and off (FINDINGS.md, "Wallpaper Engine's "4" lighting"). `puppettexturechannels` waits for puppets.
 - [x] Particles: operators boids, collisions, maintain distance, reduce movement near a control point, remap value / initial value, inherited values, vortex_v2; "map sequence" placement; the layer image emitter (2026-12-09). Model collision waits for skeletons (step 9).
 - [ ] Particles: lit particles; scaled child systems.
-- [ ] Particle maths checked against the program: oscillators, turbulence, gusts, hue steps, periodic emission.
+- [x] Particle maths checked against the program: oscillators, turbulence (textbook 3D simplex noise), gusts (1D simplex), hue steps, periodic emission (emitter flag 4), emitter timing, audio response on emitters, gusts, turbulence and vortices, the first vortex, control point attract, fades, the dt2 time step (2026-12-09; FINDINGS.md). Audio response is untested: nothing in the test set uses it.
 - [ ] Text: outlines, drop shadows, background, SDF/MSDF fonts.
 - [ ] Layer animations, video textures, particle control from scripts.
 - [ ] Mouse: hit test by transparency; parallax in 2D and 3D; camera shake in 3D.

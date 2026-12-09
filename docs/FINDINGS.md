@@ -457,10 +457,10 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
   - rope trail: `length` 1, `segments` 4, `subdivision` 1, `uvscale` 1.
 - **Child systems:** `type` "static", `maxcount` 10, `probability` 1, `scale` "1 1 1".
 - **Not settled here.** These are the values the program stores, not how it uses them. Still open:
-  - what `huesteps` 6 does when a file doesn't ask for it;
-  - when periodic emission is used;
+  - what `huesteps` 6 does when a file doesn't ask for it (settled: "Particle oscillators, turbulence, gusts, colours and emitter timing");
+  - when periodic emission is used (settled: emitter flag 4, same section);
   - a sprite trail's `minlength`;
-  - the formulas themselves, such as what turbulence's `timescale` and `scale` multiply.
+  - the formulas themselves, such as what turbulence's `timescale` and `scale` multiply (settled for oscillators, turbulence and gusts, same section).
 
 ## Wallpaper Engine bloom, camera shake and sound layers (2026-12-09)
 
@@ -714,3 +714,62 @@ Read from `wallpaper64.exe` 2.8.42 (each operator's step code and the code that 
 For puppet layers each pixel also follows its bone; the player has no puppets yet.
 
 **Particle file `flags` (top level):** bit 1 is world space. This is inferred: the editor's labels are "Worldspace", "No frame blending" and "Perspective", and the scenes that set bit 1 (firework hit bursts) are the ones that must stay where they were made.
+
+## Particle time steps (2026-12-09)
+
+Read from `wallpaper64.exe` 2.8.42: the operator step takes the frame time `dt` and a second value, `dt2`.
+- `dt2` = min(0.025 ÷ T, 1)^0.7 × `dt`. Below 1/40 s per frame it equals `dt`; at 30 frames a second it is 0.82 × `dt`, at 20 it is 0.62 × `dt`. Movement drag, boids and the vortex v2 spin use it, so slow frames don't damp too hard.
+- T is a scene value that is also what the layer image emitter divides a pixel's movement by to get a speed, so it is the frame time.
+- When another scene value is between 1 and 20, the whole operator step runs twice with half of `dt` and half of `dt2`. What that value is was not found. The player instead cuts any frame longer than 1/30 s into steps of at most 1/30 s, which only matters for frames slower than 30 a second.
+
+## Particle oscillators, turbulence, gusts, colours and emitter timing (2026-12-09)
+
+Read from `wallpaper64.exe` 2.8.42. "r" below is the particle's one random number (the same one the remap noise uses as its seed); "age" is the particle's age in seconds.
+
+- **Oscillate alpha and size:**
+  - frequency f = min + r × (max − min) and phase φ = min + r × (max − min) use the same r;
+  - value = scalemin + r × (scalemax − scalemin) × (1 + sin((φ + age) × f)) / 2. The phase is added to the age before multiplying by f, and r also shrinks the swing.
+  - Alpha is multiplied by the value; when blended, by lerp(1, value, weight).
+  - Size is multiplied by the value; when blended, by 1 + weight × value (not a lerp).
+- **Oscillate position:**
+  - amplitude A = scalemin + r × range (times the blend weight when blended);
+  - each frame it moves by A × (sin(P × f) − sin((P − dt) × f)) with P = φ + age;
+  - x and z use that P; y uses P + 2π × r. Each axis is multiplied by its mask.
+- **When an operator is "blended":** WE runs a separate blended version only when the blend-in end is above 0.01 or the blend-out start is below 0.99, and one of the ramps (or the gap between them) is longer than 0.01. The weight itself is the usual in-ramp × out-ramp over the life fraction.
+- **Turbulence:**
+  - speed = (speedmin + r × (speedmax − speedmin)) × audio level × blend weight × dt2;
+  - phase = r × (phasemax − phasemin) + scene time × timescale. `phasemin` itself is never added.
+  - Noise inputs are (position + phase) × scale. The x velocity reads noise(x, y, z), y reads noise(z, x, y) and z reads noise(y, z, x). Only axes with a non-zero mask are read.
+  - The noise is the textbook 3D simplex noise: Perlin's permutation table with a mod-12 copy, 12 edge gradients, corner falloff (0.6 − d²)⁴ and a final factor 32.
+- **Gust (turbulent velocity random):**
+  - phase = phasemin + random × (phasemax − phasemin) × audio level;
+  - angle = noise1D((phase + scene time) × timescale) × π × scale + offset. noise1D is the textbook 1D simplex noise with the same table: falloff (1 − d²)⁴, gradients ±1..8 and a factor 0.395.
+  - "forward" is turned by the angle around "right" (the standard counter-clockwise axis-angle matrix) and times speedmin + random × (speedmax − speedmin).
+  - The result also goes through the emitter control point's rotation; livewall's control points have none.
+- **Audio response:**
+  - Available on emitters (rate), gusts (phase range), turbulence (speed), vortex and vortex v2 (both speeds).
+  - `audioprocessingmode` 1 reads the left channel, 2 the right and 3 the average of both. The peak is taken over `audioprocessingfrequencystart`..`end` (bands 0..15 of a 16-band spectrum, swapped if reversed).
+  - t = (peak − bounds[0]) / (bounds[1] − bounds[0]), clamped to 0..1, then (3 − 2t)t², raised to `audioprocessingexponent` (2 when missing) and clamped to 0..1.
+  - No WE asset or test scene uses it, so it is untested against WE.
+- **HSV colour random:**
+  - The hue step is (huemax − huemin) / (huesteps − 1), or / huesteps when the range is a whole number of turns (within 1/360). The hue is huemin + k × step, with k a random whole number 0..huesteps.
+  - With the stored default of 6 steps, a range that is not whole turns can reach past huemax. huesteps 0 gives a single hue.
+  - The colour is HSV→RGB with hue × 6 wrapped by fmod; a negative or invalid hue gives grey.
+  - Like colour random and colour list, it multiplies the particle's colour instead of setting it.
+- **Emitter timing:**
+  - Order: emit; then, while the delay is above 0, count it down; otherwise count the duration down when it is above 0. When the duration reaches 0 it becomes −1, and rate emission stops. Duration 0 means forever.
+  - **Periodic emission is on when the emitter's flags have 4** (all six periodic emitters in WE's assets set it). It is on for a random time from the min/max periodic duration. Each "on" brings the instantaneous burst back and resets the per-period count; then it is off for a random time from the min/max periodic delay. It starts on, at the first frame.
+  - The burst count is subtracted from the rate's running count, so a burst delays the steady stream by burst ÷ rate seconds.
+  - Flag 2 allows at most one particle per frame from the rate. `maxtoemitperperiod` caps only a periodic emitter's rate particles.
+  - The rate is multiplied by the audio level.
+- **Simpler operators checked the same day:**
+  - alpha fade (in until `fadeintime`, out after `fadeouttime`, both fractions of the life) and size/alpha/colour change match what livewall had. Where fade-in and fade-out overlap, WE joins the two values by OR-ing their float bits; livewall now does the same.
+  - Cap velocity matches; blended, it is lerp(1, min(1, maxspeed / speed), weight).
+- **Vortex (the first one):**
+  - centre = control point + `offset`; flag 1 removes the part of the offset along the axis (the axis is normalised when loaded);
+  - speed = speedinner + t × (speedouter − speedinner), with t = (distance − distanceinner) / (distanceouter − distanceinner) clamped to 0..1, times audio level and dt2;
+  - velocity += normalise(offset) × axis × speed every frame. It is a push, not a steer. livewall had it turning the velocity, the other way round, and without `offset`.
+- **Control point attract:**
+  - inside `threshold`, velocity moves toward the point by scale × (1 − distance / threshold) × dt2. livewall had a constant pull with dt and added `offset`, which WE reads but never uses.
+  - Flag 2: the pull is never more than the distance.
+  - Flag 1: a particle whose path this frame (previous to current position) passes within `deletethreshold` of the point gets its age set to its lifetime, so it dies.

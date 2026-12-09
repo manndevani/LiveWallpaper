@@ -14,10 +14,9 @@
 // Engine particle defaults"). It keeps a second set for 3D scenes (sizes near 1 instead of in pixels).
 
 const TAU = Math.PI * 2;
+// Periodic emission (on 2..3 s, off 1..2 s) is used only when the emitter's flags have 4.
 const EMITTER = { rate: 10, origin: '0 0 0', directions: '1 1 0', sign: '0 0 0', speedmin: 0, speedmax: 0, instantaneous: 0,
-  duration: 0, delay: 0, controlpoint: 0 };
-// Wallpaper Engine also fills in periodic emission (on 2..3 s, off 1..2 s) for every emitter; what turns
-// it on isn't known yet, so the step below uses those numbers only when the file names one of the keys.
+  duration: 0, delay: 0, controlpoint: 0, flags: 0, minperiodicduration: 2, maxperiodicduration: 3, minperiodicdelay: 1, maxperiodicdelay: 2 };
 const COLLISION = { collisionbehavior: 'bounce', bouncefactor: 0.5, flags: 0, controlpoint: 0 };
 const REMAP = { operation: 'multiply', input: 'lifetimefraction', output: 'size', inputcomponent: 'all', outputcomponent: 'all',
   inputrangemin: 0, inputrangemax: 1, outputrangemin: 0, outputrangemax: 1, inputcontrolpoint0: 0, inputcontrolpoint1: 1,
@@ -36,7 +35,7 @@ const DEFAULTS = {
   turbulentvelocityrandom: { speedmin: 100, speedmax: 250, phasemin: 0, phasemax: 0.1, timescale: 1, scale: 1, offset: 0, forward: '0 1 0', right: '0 0 1' },
   positionoffsetrandom: { directions: '1 1 0', sign: '0 0 0', scale: 0.001, distance: 100, timescale: 1, octaves: 6 },
   // Wallpaper Engine also fills in huesteps 6; what it does with it isn't known yet, so it isn't set here.
-  hsvcolorrandom: { huemin: 0, huemax: 1, saturationmin: 0.5, saturationmax: 1, valuemin: 0.5, valuemax: 1 },
+  hsvcolorrandom: { huemin: 0, huemax: 1, huesteps: 6, saturationmin: 0.5, saturationmax: 1, valuemin: 0.5, valuemax: 1 },
   movement: { gravity: '0 0 0', drag: 0 },
   angularmovement: { force: '0 0 0', drag: 0 },
   alphafade: { fadeintime: 0.5, fadeouttime: 0.5 },
@@ -47,7 +46,7 @@ const DEFAULTS = {
   oscillatesize: { frequencymin: 1, frequencymax: 10, scalemin: 0.8, scalemax: 1.2, phasemin: 0, phasemax: TAU },
   oscillateposition: { mask: '1 1 0', frequencymin: 1, frequencymax: 5, scalemin: 0, scalemax: 10, phasemin: 0, phasemax: TAU },
   turbulence: { timescale: 20, mask: '1 1 0', scale: 0.01, speedmin: 500, speedmax: 1000, phasemin: 0, phasemax: 0 },
-  vortex: { offset: '0 0 0', axis: '0 0 1', distanceinner: 500, distanceouter: 650, speedinner: 2500, speedouter: 0, controlpoint: 0 },
+  vortex: { offset: '0 0 0', axis: '0 0 1', flags: 0, distanceinner: 500, distanceouter: 650, speedinner: 2500, speedouter: 0, controlpoint: 0 },
   controlpointattract: { offset: '0 0 0', scale: 512, threshold: 512, deletethreshold: 15, controlpoint: 0 },
   capvelocity: { maxspeed: 100 },
   boids: { separationthreshold: 20, neighborthreshold: 50, maxspeed: 500, separationfactor: 15, alignmentfactor: 1, cohesionfactor: 2, flags: 1 },
@@ -93,14 +92,51 @@ function hash(a, b, c) {                                // 0..1 from three integ
   h = Math.imul(h ^ (h >>> 13), 1103515245);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
-function noise(x, y, z) {                               // smooth value noise, 0..1
-  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-  const s = t => t * t * (3 - 2 * t);
-  const fx = s(x - xi), fy = s(y - yi), fz = s(z - zi);
-  const l = (a, b, t) => a + (b - a) * t;
-  const c = (i, j, k) => hash(xi + i, yi + j, zi + k);
-  return l(l(l(c(0, 0, 0), c(1, 0, 0), fx), l(c(0, 1, 0), c(1, 1, 0), fx), fy),
-           l(l(c(0, 0, 1), c(1, 0, 1), fx), l(c(0, 1, 1), c(1, 1, 1), fx), fy), fz);
+// Turbulence and gusts use the textbook simplex noise (Perlin's permutation table, 12 edge gradients
+// in 3D, falloff 0.6 and a factor 32; 1D with falloff 1 and a factor 0.395), read from WE's program
+// (FINDINGS.md, "Particle turbulence and gusts"). Results are about -1..1.
+const PERM = new Uint8Array(512);
+PERM.set([
+  151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225, 140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148,
+  247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32, 57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175,
+  74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122, 60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54,
+  65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169, 200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64,
+  52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212, 207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213,
+  119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9, 129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104,
+  218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241, 81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157,
+  184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93, 222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180
+]);
+PERM.copyWithin(256, 0, 256);
+const GRAD3 = [1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, -1, 0, 1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1];
+function simplex3(x, y, z) {
+  const s = (x + y + z) / 3, i = Math.floor(x + s), j = Math.floor(y + s), k = Math.floor(z + s);
+  const t = (i + j + k) / 6, x0 = x - (i - t), y0 = y - (j - t), z0 = z - (k - t);
+  let i1, j1, k1, i2, j2, k2;                           // which simplex the point is in
+  if (x0 >= y0) {
+    if (y0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+    else if (x0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 0; k2 = 1; }
+    else { i1 = 0; j1 = 0; k1 = 1; i2 = 1; j2 = 0; k2 = 1; }
+  } else if (y0 < z0) { i1 = 0; j1 = 0; k1 = 1; i2 = 0; j2 = 1; k2 = 1; }
+  else if (x0 < z0) { i1 = 0; j1 = 1; k1 = 0; i2 = 0; j2 = 1; k2 = 1; }
+  else { i1 = 0; j1 = 1; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+  const ii = i & 255, jj = j & 255, kk = k & 255;
+  const corner = (dx, dy, dz, a, b, c) => {
+    const q = 0.6 - dx * dx - dy * dy - dz * dz;
+    if (q < 0) return 0;
+    const g = (PERM[ii + a + PERM[jj + b + PERM[kk + c]]] % 12) * 3;
+    return q * q * q * q * (GRAD3[g] * dx + GRAD3[g + 1] * dy + GRAD3[g + 2] * dz);
+  };
+  return 32 * (corner(x0, y0, z0, 0, 0, 0) +
+    corner(x0 - i1 + 1 / 6, y0 - j1 + 1 / 6, z0 - k1 + 1 / 6, i1, j1, k1) +
+    corner(x0 - i2 + 2 / 6, y0 - j2 + 2 / 6, z0 - k2 + 2 / 6, i2, j2, k2) +
+    corner(x0 - 0.5, y0 - 0.5, z0 - 0.5, 1, 1, 1));
+}
+function simplex1(x) {
+  const i = Math.floor(x), corner = (h, d) => {
+    const q = 1 - d * d, g = ((h & 7) + 1) * (h & 8 ? -1 : 1);
+    return q * q * q * q * g * d;
+  };
+  return 0.395 * (corner(PERM[i & 255], x - i) + corner(PERM[(i + 1) & 255], x - i - 1));
 }
 // Wallpaper Engine's own noise for "simplexnoise" and "fbmnoise" (FINDINGS.md, "Particle remap noise"):
 // 2D simplex noise with an integer seed that picks the gradients. Result about -1..1.
@@ -133,6 +169,7 @@ function fbm2(seed, x, y, octaves) {
 }
 const f32 = new Float32Array(1), i32 = new Int32Array(f32.buffer);
 const floatBits = x => { f32[0] = x; return i32[0]; };   // WE seeds the noise with a random float's bits
+const bitsFloat = x => { i32[0] = x; return f32[0]; };
 
 // The time of day as 0..1 from midnight (scripts' engine.timeOfDay and the remap input "timeofday").
 function dayFraction() {
@@ -168,6 +205,52 @@ function blendWeight(c, f) {
   if (c.blendinstart != null || c.blendinend != null) w *= ramp(f, num(c.blendinstart, 0), num(c.blendinend, 0));
   if (c.blendoutstart != null || c.blendoutend != null) w *= 1 - ramp(f, num(c.blendoutstart, 1), num(c.blendoutend, 1));
   return w;
+}
+
+// WE runs an operator's blended version only when its blend times differ from the defaults by more than 0.01
+// (read from WE's program); oscillate size behaves differently in that version.
+function isBlended(c) {
+  if (c.blended !== undefined) return c.blended;
+  const is = num(c.blendinstart, 0), ie = num(c.blendinend, 0), os = num(c.blendoutstart, 1), oe = num(c.blendoutend, 1);
+  const start = Math.min(is, ie - 0.0001), end = Math.max(oe, os + 0.0001);
+  return (c.blended = (ie > 0.01 || os < 0.99) && (os - ie > 0.01 || ie - start > 0.01 || end - os > 0.01));
+}
+
+// Audio response of emitters, gusts, turbulence and vortices (read from WE's program): the loudest of
+// the 16-band spectrum between the start and end bands (1 left, 2 right, 3 both averaged), placed
+// between the bounds, smoothed (3t² - 2t³) and raised to the exponent. 1 when the setting is off.
+function audioLevel(c, sys) {
+  const mode = num(c.audioprocessingmode, 0);
+  if (!mode || typeof audio === 'undefined') return 1;
+  const s = audio.sets[16], b = vecOf(c.audioprocessingbounds, [0, 1]);
+  let a = Math.min(num(c.audioprocessingfrequencystart, 0), 15), z = Math.min(num(c.audioprocessingfrequencyend, 15), 15), v = 0;
+  if (z < a) [a, z] = [z, a];
+  for (let i = a; i <= z; i++) v = Math.max(v, mode === 1 ? s.left[i] : mode === 2 ? s.right[i] : (s.left[i] + s.right[i]) * 0.5);
+  const t = Math.min(Math.max((v - b[0]) / (b[1] - b[0]), 0), 1) || 0;
+  return Math.min(Math.max(Math.pow((3 - 2 * t) * t * t, num(c.audioprocessingexponent, 2)), 0), 1);
+}
+
+// v turned by angle a (radians, counter-clockwise) around the axis.
+function rotateAround(v, axis, a) {
+  const k = unit(axis, [0, 0, 1]), c = Math.cos(a), s = Math.sin(a), d = dot(k, v) * (1 - c), x = cross(k, v);
+  return [v[0] * c + x[0] * s + k[0] * d, v[1] * c + x[1] * s + k[1] * d, v[2] * c + x[2] * s + k[2] * d];
+}
+
+// HSV to RGB as WE does it: hue × 6 wrapped to 0..6 picks the sector; anything else (a negative or
+// invalid hue) gives grey.
+function hsvToRgb(h, s, v) {
+  const hh = (h * 6) % 6, c = v * s, x = c * (1 - Math.abs((hh % 2) - 1)), m = v - c;
+  const t = hh >= 0 && hh < 1 ? [c, x, 0] : hh >= 1 && hh < 2 ? [x, c, 0] : hh >= 2 && hh < 3 ? [0, c, x] :
+    hh >= 3 && hh < 4 ? [0, x, c] : hh >= 4 && hh < 5 ? [x, 0, c] : hh >= 5 && hh < 6 ? [c, 0, x] : [0, 0, 0];
+  return [t[0] + m, t[1] + m, t[2] + m];
+}
+
+// An oscillator's value: lowest scale plus the random share of the range, swung by a sine from 0 to 1.
+function oscillateScale(c, p, lo, hi) {
+  const r = p.rnd, fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 10), r);
+  const s = 0.5 + 0.5 * Math.sin((lerp(num(c.phasemin, 0), num(c.phasemax, TAU), r) + p.age) * fr);
+  const min = num(c.scalemin, lo);
+  return min + (num(c.scalemax, hi) - min) * r * s;
 }
 
 // ---- loading -----------------------------------------------------------------------------------
@@ -285,7 +368,7 @@ class ParticleSystem {
   }                                          // frame looks like a step back in time and starts over
   // parent: the particle whose event made this instance ("inherit value from event" reads it).
   addInstance(def, at, follow, root, parent) {
-    const inst = { def, at, follow, root, parent, emitters: def.emitters.map(e => ({ e, t: 0, acc: 0, burst: false, on: true, phase: 0, emitted: 0 })), done: false };
+    const inst = { def, at, follow, root, parent, emitters: def.emitters.map(e => ({ e, acc: 0, timer: 0, emitted: 0 })), done: false };
     this.instances.push(inst);
     // Static children start with their parent instance.
     for (const c of def.children) if (c.type === 'static') this.addInstance(c.def, () => { const p = at(); return [p[0] + c.origin[0], p[1] + c.origin[1], p[2] + c.origin[2]]; }, null, false);
@@ -323,40 +406,58 @@ class ParticleSystem {
     this.instances = this.instances.filter(i => !i.done);
     for (const b of this.batches.values()) this.update(b, dt);
   }
+  // Emitter timing in WE's order (read from its program; FINDINGS.md, "Particle emitter timing"): emit,
+  // then count the delay down, and only once it is over the duration (0 means forever).
   emit(inst, dt) {
-    const def = inst.def, io = this.io, rate = inst.root ? io.rate * io.count : 1;
+    const io = this.io, rate = inst.root ? io.rate * io.count : 1;
     let live = false;
     for (const s of inst.emitters) {
       const e = s.e;
-      s.t += dt;
-      const delay = num(e.delay, 0), duration = num(e.duration, 0);
-      if (s.t < delay) { live = true; continue; }
-      if (duration > 0 && s.t - delay > duration) continue;
-      // "Random periodic emission": on for a while, then off for a while.
-      if (e.maxperiodicduration != null || e.minperiodicduration != null) {
-        s.phase -= dt;
-        if (s.phase <= 0) {
-          s.on = !s.on;
-          s.phase = s.on ? ranged(num(e.minperiodicduration, 2), num(e.maxperiodicduration, 3), this.rand())
-                         : ranged(num(e.minperiodicdelay, 1), num(e.maxperiodicdelay, 2), this.rand());
-          if (s.on) { s.burst = false; s.emitted = 0; }
-        }
-        if (!s.on) { live = true; continue; }
+      if (s.delay === undefined) {
+        s.delay = num(e.delay, 0); s.dur = num(e.duration, 0);
+        s.pending = Math.round(num(e.instantaneous, 0) * (inst.root ? io.count : 1));
       }
-      if (e.name === 'layerimage') this.layerImageStep(inst, s, dt);
-      const cap = num(e.maxtoemitperperiod, 0);
-      const spawn = () => { if (!cap || s.emitted < cap) { s.emitted++; this.spawn(inst, e, s); } };
-      if (!s.burst) { s.burst = true; for (let i = Math.round(num(e.instantaneous, 0) * (inst.root ? io.count : 1)); i > 0; i--) spawn(); }
-      const r = num(e.rate, 10) * rate;
-      if (r > 0) {
-        s.acc += r * dt;
-        for (; s.acc >= 1; s.acc--) spawn();
-        live = true;
-      }
+      if (s.delay <= 0) live = this.emitStep(inst, s, dt, rate) || live;
+      else live = true;
+      if (s.delay > 0) s.delay -= dt;
+      else if (s.dur > 0 && (s.dur -= dt) <= 0) s.dur = -1;
     }
     // An instance made by an event ends when its emitters are done, or when the particle it
     // follows dies.
     if (!inst.root && (!live || (inst.follow && !inst.follow.alive))) inst.done = true;
+  }
+  // One emitter's particles this frame; true while it still emits. Flag 4 is random periodic emission:
+  // on for a random time (which also brings the instantaneous burst back), then off for a random time.
+  // The burst is taken out of the rate's running count, so a big burst delays the steady stream. Flag 2
+  // allows one particle a frame; the per-period cap counts only periodic emitters' steady stream.
+  emitStep(inst, s, dt, rate) {
+    const e = s.e, flags = num(e.flags, 0), periodic = flags & 4, between = (lo, hi) => {
+      const a = Math.min(num(e[lo], 0), num(e[hi], 0));
+      return a + this.rand() * (num(e[hi], 0) - a);
+    };
+    let on = true;
+    if (periodic) {
+      if (s.timer > 0) {
+        if ((s.timer -= dt) < 0) s.timer = -between('minperiodicdelay', 'maxperiodicdelay');
+      } else if ((s.timer += dt) >= 0) {
+        s.timer = between('minperiodicduration', 'maxperiodicduration');
+        s.pending = Math.round(num(e.instantaneous, 0) * (inst.root ? this.io.count : 1));
+        s.emitted = 0;
+      } else on = false;
+    }
+    if (e.name === 'layerimage') this.layerImageStep(inst, s, dt);
+    const burst = s.pending, r = on ? num(e.rate, 10) * rate * audioLevel(e, this) : 0, acc = r * dt + s.acc;
+    let n = 0;
+    s.pending = 0;
+    if (acc >= 1 && s.dur >= 0) {
+      n = Math.floor(acc);
+      s.acc = acc - (n + burst);
+      if (flags & 2) n = Math.min(n, 1);
+      const cap = num(e.maxtoemitperperiod, 0);
+      if (periodic && cap) { n = Math.max(0, Math.min(cap - s.emitted, n)); s.emitted += n; }
+    } else s.acc = acc - burst;
+    for (let i = burst + n; i > 0; i--) this.spawn(inst, e, s);
+    return !!periodic || (r > 0 && s.dur >= 0);
   }
   spawn(inst, e, es) {
     const def = inst.def, b = this.batchFor(def), io = inst.root ? this.io : null, R = this.rand;
@@ -444,7 +545,9 @@ class ParticleSystem {
   context(b, dt) {
     const x = b.x || (b.x = { sys: this, def: b.def, b });
     x.dt = dt;
-    x.dt2 = dt;                              // WE damps some parts with a second, scaled step (FINDINGS.md); not decoded yet
+    // WE's second step for drag, flocking and vortex pull: shorter when frames are longer than 1/40 s,
+    // so slow frames don't over-damp (FINDINGS.md, "Particle time steps").
+    x.dt2 = dt > 0.025 ? Math.pow(0.025 / dt, 0.7) * dt : dt;
     x.cp = b.cp; x.cpPrev = b.cpPrev; x.frame = b.frame;
     return x;
   }
@@ -500,19 +603,23 @@ const INIT = {
   alpharandom: (c, p, R) => { p.a0 = ranged(num(c.min, 0.05), num(c.max, 1), R(), num(c.exponent, 1)); },
   colorrandom: (c, p, R) => {
     const lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]), r = R(), e = num(c.exponent, 1);
-    for (let i = 0; i < 3; i++) p.col0[i] = ranged(lo[i], hi[i], r, e) / 255;
+    for (let i = 0; i < 3; i++) p.col0[i] *= ranged(lo[i], hi[i], r, e) / 255;      // WE multiplies (all colour initializers do)
   },
+  // Hue in whole steps (read from WE's program): a random step 0..huesteps of (huemax - huemin) / (huesteps - 1),
+  // or / huesteps when the range is whole turns; so with the default 6 steps the last step can pass huemax.
+  // Multiplies the colour.
   hsvcolorrandom: (c, p, R) => {
-    let h = ranged(num(c.huemin, 0), num(c.huemax, 1), R());
-    const steps = num(c.huesteps, 0);
-    if (steps > 1) h = Math.floor(h * steps) / steps;
-    const s = ranged(num(c.saturationmin, 0.5), num(c.saturationmax, 1), R()), v = ranged(num(c.valuemin, 0.5), num(c.valuemax, 1), R());
-    const k = n => (n + h * 6) % 6;
-    p.col0 = [5, 3, 1].map(n => v - v * s * Math.max(0, Math.min(k(n), 4 - k(n), 1)));
+    const steps = Math.max(0, Math.trunc(num(c.huesteps, 6))), lo = num(c.huemin, 0), range = num(c.huemax, 1) - lo;
+    const div = steps - 1 + (Math.abs(range % 1) < 1 / 360 ? 1 : 0), step = steps > 0 && range ? range / div : 0;
+    const smin = num(c.saturationmin, 0.5), vmin = num(c.valuemin, 0.5);
+    const h = lo + Math.min(steps, Math.floor(R() * (steps + 1))) * step;
+    const sat = smin + R() * (num(c.saturationmax, 1) - smin), v = vmin + R() * (num(c.valuemax, 1) - vmin);
+    const rgb = hsvToRgb(h, sat, v);
+    for (let i = 0; i < 3; i++) p.col0[i] *= rgb[i];
   },
   colorlist: (c, p, R) => {
     const list = [].concat(val(c.colors) || []);
-    if (list.length) p.col0 = vecOf(list[Math.floor(R() * list.length) % list.length], [1, 1, 1]);
+    if (list.length) { const c = vecOf(list[Math.floor(R() * list.length) % list.length], [1, 1, 1]); for (let i = 0; i < 3; i++) p.col0[i] *= c[i]; }
   },
   velocityrandom: (c, p, R) => {
     const lo = vecOf(c.min, [-32, -32, 0]), hi = vecOf(c.max, [32, 32, 0]), e = num(c.exponent, 1);
@@ -526,16 +633,14 @@ const INIT = {
     const lo = vecOf(c.min, [0, 0, -5]), hi = vecOf(c.max, [0, 0, 5]), e = num(c.exponent, 1);
     for (let i = 0; i < 3; i++) p.av[i] = ranged(lo[i], hi[i], R(), e);
   },
-  // A gust: the direction turns around "right" by an amount that drifts with time (noise).
+  // A gust: "forward" turned around "right" by an angle that drifts with time (1D noise), times a random
+  // speed. Audio response widens the random phase.
   turbulentvelocityrandom: (c, p, R, sys) => {
-    const fwd = vecOf(c.forward, [0, 1, 0]), scale = num(c.scale, 1);
-    const phase = lerp(num(c.phasemin, 0), num(c.phasemax, 0.1), R());
-    const a = num(c.offset, 0) + (noise((sys.t + phase) * num(c.timescale, 1), 0.5, p.seed % 97) * 2 - 1) * scale * Math.PI;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const speed = lerp(num(c.speedmin, 100), num(c.speedmax, 250), R());
-    p.vel[0] += (fwd[0] * ca - fwd[1] * sa) * speed;
-    p.vel[1] += (fwd[0] * sa + fwd[1] * ca) * speed;
-    p.vel[2] += fwd[2] * speed;
+    const phmin = num(c.phasemin, 0), phase = phmin + R() * (num(c.phasemax, 0.1) - phmin) * audioLevel(c, sys);
+    const a = simplex1((phase + sys.t) * num(c.timescale, 1)) * Math.PI * num(c.scale, 1) + num(c.offset, 0);
+    const smin = num(c.speedmin, 100), speed = smin + R() * (num(c.speedmax, 250) - smin);
+    const d = rotateAround(vecOf(c.forward, [0, 1, 0]), vecOf(c.right, [0, 0, 1]), a);
+    for (let i = 0; i < 3; i++) p.vel[i] += d[i] * speed;
   },
   positionoffsetrandom: (c, p, R) => {
     const d = num(c.distance, 100), a = R() * TAU, r = Math.sqrt(R()) * d;
@@ -646,10 +751,12 @@ const OPS = {
       p.rot[i] += p.av[i] * x.dt;
     }
   },
+  // Fades in until fadeintime and out after fadeouttime (fractions of the life). Where the two overlap,
+  // WE joins the two values by OR-ing their bits (read from its program), kept here as it is.
   alphafade: (c, p, f) => {
-    const fi = num(c.fadeintime, 0.5), fo = num(c.fadeouttime, 0.5);
-    if (fi > 0 && f < fi) p.a *= f / fi;
-    if (f > fo) p.a *= fo < 1 ? Math.max(0, 1 - (f - fo) / (1 - fo)) : 1;
+    const fi = num(c.fadeintime, 0.5), fo = num(c.fadeouttime, 0.5), inn = f < fi, out = fo < f;
+    const a = inn ? f / fi : 1, b = out ? (1 - f) / (1 - fo) : 1;
+    p.a *= inn && out ? bitsFloat(floatBits(a) | floatBits(b)) : inn ? a : b;
   },
   sizechange: (c, p, f) => { p.size *= lerp(num(c.startvalue, 1), num(c.endvalue, 0), ramp(f, num(c.starttime, 0), num(c.endtime, 1))); },
   alphachange: (c, p, f) => { p.a *= lerp(num(c.startvalue, 1), num(c.endvalue, 0), ramp(f, num(c.starttime, 0), num(c.endtime, 1))); },
@@ -657,45 +764,50 @@ const OPS = {
     const s = vecOf(c.startvalue, [1, 1, 1]), e = vecOf(c.endvalue, [0, 0, 0]), t = ramp(f, num(c.starttime, 0), num(c.endtime, 1));
     for (let i = 0; i < 3; i++) p.col[i] *= lerp(s[i], e[i], t);
   },
-  // Oscillators swing between their low and high scale at a per-particle frequency and phase.
-  oscillatealpha: (c, p, f, k) => {
-    const w = blendWeight(c, f);
-    const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 10), pr(p, k, 0)), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, 1));
-    const s = lerp(num(c.scalemin, 0), num(c.scalemax, 1), 0.5 + 0.5 * Math.sin(p.age * fr + ph));
-    p.a *= lerp(1, s, w);
+  // Oscillators (read from WE's program): the particle's one random number picks the frequency, the phase and
+  // the scale together, and the phase is added to the age before multiplying by the frequency.
+  oscillatealpha: (c, p, f) => {
+    const v = oscillateScale(c, p, 0, 1);
+    p.a *= isBlended(c) ? lerp(1, v, blendWeight(c, f)) : v;
   },
-  oscillatesize: (c, p, f, k) => {
-    const w = blendWeight(c, f);
-    const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 10), pr(p, k, 0)), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, 1));
-    const s = lerp(num(c.scalemin, 0.8), num(c.scalemax, 1.2), 0.5 + 0.5 * Math.sin(p.age * fr + ph));
-    p.size *= lerp(1, s, w);
+  oscillatesize: (c, p, f) => {
+    const v = oscillateScale(c, p, 0.8, 1.2);
+    p.size *= isBlended(c) ? 1 + blendWeight(c, f) * v : v;    // WE's blended size grows by 1 + weight × value
   },
+  // Moves by the change of a sine since the last frame. x and z share a phase; y is shifted by 2π × the random number.
   oscillateposition: (c, p, f, k, x) => {
-    const w = blendWeight(c, f), mask = vecOf(c.mask, [1, 1, 0]);
-    for (let i = 0; i < 3; i++) {
-      if (!mask[i]) continue;
-      const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 5), pr(p, k, i * 3));
-      const ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), pr(p, k, i * 3 + 1));
-      const s = lerp(num(c.scalemin, 0), num(c.scalemax, 10), pr(p, k, i * 3 + 2));
-      p.pos[i] += mask[i] * s * w * (Math.sin(p.age * fr + ph) - Math.sin((p.age - x.dt) * fr + ph));
-    }
+    const r = p.rnd, mask = vecOf(c.mask, [1, 1, 0]);
+    const fr = lerp(num(c.frequencymin, 1), num(c.frequencymax, 5), r), ph = lerp(num(c.phasemin, 0), num(c.phasemax, TAU), r) + p.age;
+    const amp = lerp(num(c.scalemin, 0), num(c.scalemax, 10), r) * (isBlended(c) ? blendWeight(c, f) : 1);
+    const dxz = amp * (Math.sin(ph * fr) - Math.sin((ph - x.dt) * fr)), py = ph + TAU * r;
+    const dy = amp * (Math.sin(py * fr) - Math.sin((py - x.dt) * fr));
+    p.pos[0] += dxz * mask[0]; p.pos[1] += dy * mask[1]; p.pos[2] += dxz * mask[2];
   },
+  // Pushes along 3D noise of the position. Each axis reads the noise with the coordinates turned
+  // (x: x y z, y: z x y, z: y z x). The random number picks the phase and the speed; WE leaves phasemin out.
   turbulence: (c, p, f, k, x) => {
-    const w = blendWeight(c, f), mask = vecOf(c.mask, [1, 1, 0]), sc = num(c.scale, 0.01);
-    const speed = lerp(num(c.speedmin, 500), num(c.speedmax, 1000), pr(p, k, 0));
-    const tt = (x.sys.t + lerp(num(c.phasemin, 0), num(c.phasemax, 0), pr(p, k, 1))) * num(c.timescale, 20) * sc;
-    const px = p.pos[0] * sc, py = p.pos[1] * sc, pz = p.pos[2] * sc + tt;
-    const v = [noise(px, py, pz), noise(px + 31.4, py + 17.2, pz), noise(px + 7.7, py + 51.3, pz)];
-    for (let i = 0; i < 3; i++) p.vel[i] += (v[i] * 2 - 1) * speed * mask[i] * w * x.dt;
+    const mask = vecOf(c.mask, [1, 1, 0]), sc = num(c.scale, 0.01), r = p.rnd;
+    const smin = num(c.speedmin, 500), level = audioLevel(c, x.sys) * (isBlended(c) ? blendWeight(c, f) : 1);
+    const speed = (smin + r * (num(c.speedmax, 1000) - smin)) * level * x.dt2;
+    const ph = r * (num(c.phasemax, 0) - num(c.phasemin, 0)) + x.sys.t * num(c.timescale, 20);
+    const X = (p.pos[0] + ph) * sc, Y = (p.pos[1] + ph) * sc, Z = (p.pos[2] + ph) * sc;
+    if (mask[0]) p.vel[0] += simplex3(X, Y, Z) * mask[0] * speed;
+    if (mask[1]) p.vel[1] += simplex3(Z, X, Y) * mask[1] * speed;
+    if (mask[2]) p.vel[2] += simplex3(Y, Z, X) * mask[2] * speed;
   },
+  // Pushes particles around the axis (read from WE's program): along (direction from the centre) × axis,
+  // by the speed for the distance, every frame. Centre = control point + offset; flag 1 measures the
+  // distance across the axis only.
   vortex: (c, p, f, k, x) => {
-    const axis = vecOf(c.axis, [0, 0, 1]), cp = x.cp[Math.min(7, num(c.controlpoint, 0))];
-    const d = sub(p.pos, cp), t = cross(axis, d);
-    const dist = len(d), tl = len(t) || 1;
-    const speed = lerp(num(c.speedinner, 2500), num(c.speedouter, 0), ramp(dist, num(c.distanceinner, 500), num(c.distanceouter, 650)));
-    // Steer the velocity around the axis (a trail is drawn along the velocity, so it must turn too).
-    const w = blendWeight(c, f), along = dot(p.vel, t) / tl;
-    for (let i = 0; i < 3; i++) p.vel[i] += t[i] / tl * (speed - along) * w;
+    const axis = unit(vecOf(c.axis, [0, 0, 1]), [0, 0, 1]), cp = x.cp[Math.min(7, num(c.controlpoint, 0))], off = vecOf(c.offset, [0, 0, 0]);
+    const d = [p.pos[0] - cp[0] - off[0], p.pos[1] - cp[1] - off[1], p.pos[2] - cp[2] - off[2]];
+    if (num(c.flags, 0) & 1) { const along = dot(d, axis); for (let i = 0; i < 3; i++) d[i] -= axis[i] * along; }
+    const dist = len(d);
+    if (!dist) return;
+    const speed = lerp(num(c.speedinner, 2500), num(c.speedouter, 0), ramp(dist, num(c.distanceinner, 500), num(c.distanceouter, 650))) *
+      audioLevel(c, x.sys) * (isBlended(c) ? blendWeight(c, f) : 1) * x.dt2 / dist;
+    const t = cross(d, axis);
+    for (let i = 0; i < 3; i++) p.vel[i] += t[i] * speed;
   },
   // A vortex that can also hold particles at a set distance (centre force) or pull them onto a ring
   // (flag 4). Flag 1: only the distance across the axis counts. (FINDINGS.md, "Particle vortex v2".)
@@ -711,19 +823,31 @@ const OPS = {
       const inner = num(c.distanceinner, 500), outer = num(c.distanceouter, 650);
       t = clamp01((r - inner) * (outer !== inner ? 1 / (outer - inner) : -0));
     }
-    const speed = lerp(num(c.speedinner, 2500), num(c.speedouter, 0), t) * x.dt2;
+    const speed = lerp(num(c.speedinner, 2500), num(c.speedouter, 0), t) * audioLevel(c, x.sys) * x.dt2;
     const q = [0, 1, 2].map(i => p.pos[i] + p.vel[i] * x.dt - cp[i] - h * a[i]), ql = len(q);
     let pull = ql > 0 && x.dt > 0 ? (r / ql - 1) * (flags & 2 ? num(c.centerforce, 1) : 0) / x.dt : 0;
     if (ring) pull += Math.sign(R - r) * (t > 0 ? 1 - t : 0) * x.dt * num(c.ringpullforce, 10);
     const spin = cross(u, a), w = blendWeight(c, f);
     for (let i = 0; i < 3; i++) p.vel[i] += (spin[i] * speed + q[i] * pull) * w;
   },
+  // Pulls particles inside "threshold" toward the control point, harder the closer they are:
+  // scale × (1 - distance / threshold) per second (read from WE's program). Flag 2: never past the point.
+  // Flag 1: a particle whose path this frame passes within "deletethreshold" of the point dies. WE reads
+  // "offset" but uses it nowhere.
   controlpointattract: (c, p, f, k, x) => {
-    const cp = x.cp[Math.min(7, num(c.controlpoint, 0))], o = vecOf(c.offset != null ? c.offset : c.origin, [0, 0, 0]);
-    const d = [cp[0] + o[0] - p.pos[0], cp[1] + o[1] - p.pos[1], cp[2] + o[2] - p.pos[2]], dist = len(d);
-    if (dist > num(c.threshold, 512) || dist < 1e-3) return;
-    const s = num(c.scale, 512) * x.dt * blendWeight(c, f);
-    for (let i = 0; i < 3; i++) p.vel[i] += d[i] / dist * s;
+    const cp = x.cp[Math.min(7, num(c.controlpoint, 0))], flags = num(c.flags, 0), th = num(c.threshold, 512);
+    const d = sub(p.pos, cp), dist = len(d);
+    if (dist > 1e-6 && dist < th) {
+      let s = (1 - dist / th) * num(c.scale, 512) * x.dt2 * (isBlended(c) ? blendWeight(c, f) : 1);
+      if (flags & 2 && dist < s) s = dist;
+      for (let i = 0; i < 3; i++) p.vel[i] -= d[i] / dist * s;
+    }
+    if (flags & 1 && p.prev) {
+      const from = p.prev, seg = sub(p.pos, from), sl = len(seg), u = sl > 0 ? [seg[0] / sl, seg[1] / sl, seg[2] / sl] : [0, 0, 0];
+      const t = Math.min(Math.max(dot(sub(cp, from), u), 0), sl), del = num(c.deletethreshold, 15);
+      const q = [from[0] + u[0] * t - cp[0], from[1] + u[1] * t - cp[1], from[2] + u[2] * t - cp[2]];
+      if (dot(q, q) < del * del) p.age = p.life;
+    }
   },
   capvelocity: (c, p, f) => {
     const m = num(c.maxspeed, 100), v = len(p.vel);
