@@ -483,9 +483,9 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
   - *t* = `camerashakespeed`² × scene seconds.
   - The direction is (cos *t*, sin 1.333*t*).
   - If `camerashakeroughness`³ is above 0.001 and not 1, the direction's length is raised to that power.
-  - The result is multiplied by `camerashakeamplitude` × 0.1 × the scene's height (`orthogonalprojection.height`).
+  - The result is multiplied by `camerashakeamplitude` × 0.1 × 0.1 × the scene's height (`orthogonalprojection.height`). The first version of this note left out one 0.1 (corrected 2026-12-09; see "Camera shake" under 3D models).
 - **What moves:** the camera, and so the whole scene, by that many scene units.
-- **3D scenes:** they use a third part, sin *t*, and no height factor. Not done.
+- **3D scenes:** they use a third part, sin *t*, and no height factor. Done; see "Camera shake" under 3D models.
 - **Unsure:** which of the program's two maths calls is sine and which is cosine is inferred from their order in the program. Swapping them would only change where the circle starts.
 - **Open-source projects:** none draws shake. linux-wallpaperengine only reads the values.
 
@@ -550,20 +550,58 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
   - `cullmode`: `normal` or `nocull`;
   - `depthtest` and `depthwrite`: `enabled` or `disabled`;
   - `blending`.
-- **Depth and blending (inferred, not read from the program):** see-through surfaces (`translucent`, `additive`) must not write depth even when their material says `enabled`. Neon Sunset's sun is a see-through square, and its preview shows the mountains behind it.
+- **Depth comes from the material alone** (read from `wallpaper64.exe`):
+  - A pass keeps `depthtest` and `depthwrite` as one byte each; 1 means `disabled`.
+  - A new pass starts with both at 0, so a missing key means **enabled**, whatever the blending.
+  - When drawing, a byte of 1 switches that part of depth off; nothing else changes it.
+  - Neon Sunset's sun and grid are see-through and ask for depth writing. The sun's empty corners would hide the mountains if the sun were drawn first; it is not, because of the draw order below.
+- **Draw order of 3D objects** (read from the program; one part inferred):
+  - Before drawing, the program sorts its 3D objects with a stable insertion sort, **largest key first**.
+  - The key is the object's own `origin` · a vector V. Objects with one flag set (0x200, meaning not found) get −∞ and so come last.
+  - **Inferred:** V is the view direction, so objects are drawn far to near. The code that fills V was not found. Wallpaper Engine's own render of Neon Sunset only fits this: the grid (origin z −1.275) is drawn before the sun (z −0.711).
+  - 2D layers are not in this list. A full-screen sky with key 0 would otherwise be drawn over the models.
+  - Lights are put in order the same way (a key of kind and `origin` · V) before the first four are taken. This order is not matched yet: no test scene has more than three lights.
+- **Light values** (read from the program):
+  - A light object keeps its colour at 0x2CC, intensity at 0x2E4 and radius at 0x2E8.
+  - `g_LightsColorRadius[i]` = (colour × intensity, radius).
+  - A new light starts with colour and intensity 0 and radius 1. Every light in the test scenes sets all three.
+  - `g_LightsColorPremultiplied` (used only by `genericimage2` with layer lighting) packs four lights' colours, the fourth spread over the `.w` parts. What it is multiplied by is not known; no test scene uses it, and the player names it when a shader reads it.
 
-**The 3D camera.**
-- **Where it is set:**
-  - `scene.json` `camera` holds `eye`, `center` and `up`.
-  - A scene with no `orthogonalprojection` is 3D.
-  - None of the test scenes sets `fov`, `nearz` or `farz`. Both open-source projects use 50° as the default fov. catsout uses near 0.01 and far 10000; we use the same.
-- **The fov (50° assumed) is not settled:**
-  - Arsenal and Neon Sunset look close to their previews.
-  - DNA Fragment's helix sits about 21° off the camera's line of sight. Its preview shows it centred and smaller.
-  - The preview may come from a different view, so Wallpaper Engine itself is the reference to check against.
-- **Camera paths** (`camera.paths`, a file like `scripts/camera_00.json`):
-  - The file holds a list of shots. Each shot has a `duration` and keyframes (`eye`, `center`, `up` at a `timestamp`).
-  - Arsenal's last keyframe falls at the end of each shot.
-  - Demon Core's keyframes end at 40 in shots of 300–450.
-  - **Inferred:** the shots play in turn and then loop, and keyframes that end early are stretched over the shot.
-  - **Not known:** whether Wallpaper Engine eases between keyframes or blends from one shot into the next.
+**Rotation order** (read from the program): the object's `angles` (x at 0x140, y at 0x144, z at 0x148) build the rotation Rz · Ry · Rx with the usual signs, so x turns first. Our `trs3` gives the same matrix (checked numerically, difference 2e-8).
+
+**The 3D camera** (read from `wallpaper64.exe`).
+- **Where it is set:** `scene.json` `camera` holds `eye`, `center` and `up`. A scene with no `orthogonalprojection` is 3D.
+- **Defaults:** `fov` 50, `nearz` 0.1, `farz` 10000, `perspectiveoverridefov` 95. None of the test scenes sets the first three.
+- **The fov is vertical.** It is clamped to 0.1–179.9 and turned into radians. The projection is DirectXMath's right-handed perspective, with aspect = width ÷ height.
+- **Orthographic:** a camera with the flat flag uses near −2000 and far 2000.
+
+**Camera paths** (`camera.paths`, a file like `scripts/camera_00.json`), read from the program.
+- **The file** holds shots (`paths`). Each shot has a `duration` and keyframes (`transforms`: `eye`, `center`, `up`, `timestamp`, `zoom`).
+  - Shots and keyframes with `"disabled": true` are left out.
+  - A keyframe without a timestamp gets index ÷ (count − 1) × duration.
+  - Keyframe `zoom` defaults to 1. Every test keyframe that has it says 1; what it changes was not traced.
+- **Playback:** the camera keeps a shot, a keyframe k and a time T in the shot.
+  - While T is before keyframe k, the camera holds k; that step ends at tₖ + tₖ₊₁ (tₖ when k is the last).
+  - While k has a next keyframe, the camera moves from k to k + 1 on a curve; the step ends at tₖ₊₁.
+  - At the last keyframe, the camera holds it; the step ends at duration − tₖ.
+  - T then grows by the frame's time. Past the step's end, k moves on if the next keyframe comes before the shot's duration. Otherwise the next shot starts at T = 0, and after the last shot the first.
+- **The curve** is a Hermite curve between the two keyframes whose slopes at both ends are (b − a) ÷ 2. It is read from the constants 0.5, 3 and 1, and the s², s³ terms.
+- **Demon Core:** keyframes end at 40 in shots of 300–450, so the camera moves for about 40 seconds and then holds.
+
+**Camera shake** (read from the program; one function serves flat and 3D scenes).
+- t = `camerashakespeed`² × scene seconds. The direction is (cos t, sin 1.333t, sin t). A flat camera uses 0 for the third part.
+- If `camerashakeroughness`³ is above 0.001 and not 1, the direction's length is raised to that power.
+- **Scale:** amplitude × 0.1 in 3D. A flat scene also multiplies by its height × 0.1. The first flat note left out that 0.1, so flat shake was ten times too strong; fixed.
+- The offset is added to both the eye and the point it looks at, after the path (or the still camera) has placed them. It runs for every kind of camera.
+
+**Reflections** (read from the program).
+- **What draws into it:** objects with `"reflected": true` are drawn into `_rt_Reflection`, a screen-sized target, before the scene. It is cleared to the scene's `clearcolor` with alpha 1, and its depth is cleared too.
+- **The reflection camera:** the view is multiplied by the mirror in the plane y = 0 (scale 1, −1, 1). The program also negates the projection's y scale and turns the triangle winding over, for its own target layout.
+- **Who reads it:** materials list `_rt_Reflection` as a texture and sample it at the pixel's own screen position: Fantastic Car's and Audiophile's floors (`grid`), and `generic2` with `REFLECTION`.
+- **In our player** (top row first, y already turned over in the projection), the mirrored picture needs no negation, only the winding flip. Checked on Fantastic Car: the car and its wheel show in the floor under it, as in Wallpaper Engine's own render.
+
+- **When the pass runs:** the program reads `"reflected"` per object and keeps those objects in a list. The pass (clear, then draw) is guarded by a scene flag that is set when any object reports a certain flag bit (8), which was not identified. A material may sample `_rt_Reflection` with nothing reflected: Arsenal's floor (`generic` with `REFLECTION`) adds the target × 0.35. With nothing drawn into it, the target can only hold the clear colour, black in Arsenal, so it adds nothing. The player makes the target whenever a model material samples it, and clears it every frame.
+
+**Tilted layers in flat scenes.** Any object, not only a model, keeps x, y and z angles and gets the same Rz · Ry · Rx rotation. Under the flat camera depth is dropped, so a flat layer tilted in x or y looks squeezed, and particles' own z movement shows on screen. Shimmering Particles tilts three particle systems by about 23°, −17° and 3° around y. The player now builds every layer's full 3D transform. For flat layers it keeps only the x, y and translation columns, which equals the old 2D matrix when nothing is tilted (checked on 1000 random parent and child pairs, difference 4e-7).
+
+**Engine aliases.** `_alias_lightCookie` is the default texture of a slot (`g_Texture7`, or 5 in particles) that only the `LIGHTS_COOKIE` combo uses. No shader in this version samples it, so nothing needs to be loaded for it. The player now names an `_alias_` texture only if the compiled shader really reads it.

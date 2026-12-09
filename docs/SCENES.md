@@ -270,12 +270,13 @@ What was added (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights" has
   - The `.mdl` layout was read from the test scenes' own files.
   - Each mesh gets its own vertex buffer and material. A file may hold several meshes.
 - **The 3D camera:**
-  - It takes `eye`, `center` and `up` from the scene file, with 50° fov, near 0.01 and far 10000 when the scene sets none.
-  - Camera paths play shot after shot.
+  - It takes `eye`, `center` and `up` from the scene file. The defaults, read from the program, are a vertical fov of 50 (clamped to 0.1–179.9), near 0.1 and far 10000.
+  - Camera paths play as the program plays them: keyframes on a curve, holds, shots in turn and then from the first.
 - **Drawing models:**
   - A depth buffer, used only when a scene has models.
   - Back faces culled as the material says (clockwise is the front, as in Direct3D).
-  - Depth test and write as the material says; see-through surfaces don't write depth.
+  - Depth test and write as the material says (a missing key means enabled).
+  - Models drawn far to near, as the program sorts them; 2D layers keep their place.
   - Full 3D rotation and scale, parents first.
 - **Lights:** up to four point lights, plus the scene's ambient and sky light colours.
 - **Values tied to settings** reach model materials (Neon Sunset's mountain height).
@@ -299,13 +300,26 @@ How it was checked, in the browser pane, against each scene's preview:
 - **Techno** (version 0023 model files): the glowing hexagon floor, the light rays and the orbits.
 - **Audiophile** (older model files, one with two skins): the floor and clouds. Its bars rise with music, which the player doesn't hear yet, so they stay flat.
 
-Not done yet:
-- **Light kinds other than point:** none in the test set. Any other kind is reported as missing.
-- **Shake and parallax in 3D scenes.**
-- **Skinned and animated models (puppets):** none in the test set.
-- **Mirror reflections** (`"reflected": true`, Audiophile's bars on the floor): reported as missing.
-- **Field of view:** DNA Fragment shows its helix off to one side and larger than in its preview. Either the preview was taken from another view, or the default field of view differs. Compare with Wallpaper Engine on this PC.
-- **`generic4` and the other 3D shaders that don't compile yet** (step 2 results): no test scene uses them.
+Second pass, every open point settled from Wallpaper Engine's program (2026-12-09; FINDINGS.md has the addresses and details):
+- **Settled and matched:** fov, near and far defaults and the fov clamp; camera path playback (curve, holds, disabled shots, missing timestamps); the rotation order (Rz · Ry · Rx, checked numerically); light colour × intensity and radius; depth state taken from the material only.
+- **Fixed after reading the program:**
+  - The earlier rule "see-through surfaces don't write depth" was wrong. The program draws models far to near instead, which is what keeps Neon Sunset's sun from hiding the mountains. Checked against its preview.
+  - Flat-scene camera shake was ten times too strong (a 0.1 was missed). The same function now also moves 3D cameras (Ricepod).
+  - `_alias_lightCookie` is no longer reported: no shader in this version samples it.
+- **Added:** layers and particle systems tilted in x or y in flat scenes (Shimmering Particles) now use the full 3D rotation; this was reported as missing before.
+- **Added:** the reflection target is also made when a material samples it with nothing reflected (Arsenal's floor), so it holds the clear colour instead of being reported as missing.
+- **Added:** mirror reflections. Fantastic Car shows the car and its wheel in the floor under it, as in Wallpaper Engine's render. Audiophile's bars reflect too, but they stay flat without sound.
+
+Still open, none of it used by a test scene:
+- **Light kinds other than point.** Any other kind is reported as missing.
+- **Light order when a scene has more than four lights** (the program sorts them first).
+- **Layer lighting** (`g_LightsColorPremultiplied`): reported when a shader reads it.
+- **Keyframe `zoom`:** every test keyframe says 1.
+- **Parallax in 3D scenes:** no test scene turns it on.
+- **Skinned and animated models (puppets).**
+- **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
+
+Also still open from step 5: HDR bloom (Razer Bedroom, Shimmering Particles) and audio-reactive scripts.
 
 ## Accuracy: how close to Wallpaper Engine
 

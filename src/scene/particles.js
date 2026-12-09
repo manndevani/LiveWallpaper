@@ -578,7 +578,8 @@ function ropeVerts(b) {
   return n;
 }
 
-function invert2d(m) {                                  // the inverse of a flat 4x4 (2D) transform
+// The inverse on the layer's own z = 0 plane, as the flat camera sees it: for the mouse.
+function invert2d(m) {
   const a = m[0], b = m[1], c = m[4], d = m[5], tx = m[12], ty = m[13], det = a * d - b * c || 1;
   const ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
   return new Float32Array([ia, ib, 0, 0, ic, id, 0, 0, 0, 0, 1, 0, -(ia * tx + ic * ty), -(ib * tx + id * ty), 0, 1]);
@@ -606,7 +607,7 @@ function drawParticles(L, proj, pointerScene) {
     const floats = n * 4 * (rope ? ROPE_FLOATS : SPRITE_FLOATS);
     draw(def.mat, screen.rt, {
       mvp, model: L.m, vp: proj, tex: def.mat.loaded.slice(),
-      over: { g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: inv, g_EyePosition: [0, 0, 1e5] },
+      over: { g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(L.m), g_EyePosition: [0, 0, 1e5] },
       drawCall: () => {
         gl.bindBuffer(gl.ARRAY_BUFFER, P.vbo);
         gl.bufferData(gl.ARRAY_BUFFER, b.verts.subarray(0, floats), gl.STREAM_DRAW);

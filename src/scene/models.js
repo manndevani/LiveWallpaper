@@ -76,7 +76,6 @@ async function loadModel(n) {
   if (!b) { report.skipped.push(n.name + ': model ' + n.o.model); return null; }
   let mdl;
   try { mdl = readMdl(b); } catch (e) { report.skipped.push(n.name + ': ' + e.message); return null; }
-  if (bool(n.o.reflected, false)) missing('model reflection');
   const skin = num(n.o.skin, 0), meshes = [];
   for (const m of mdl.meshes) {
     const path = m.materials[Math.min(skin, m.materials.length - 1)];
@@ -92,7 +91,8 @@ async function loadModel(n) {
       // Blended surfaces don't write depth (inferred from Neon Sunset's preview: the mountains behind
       // the sun's see-through square still show; see FINDINGS.md).
       depthTest: pass.depthtest !== 'disabled',
-      depthWrite: pass.depthwrite !== 'disabled' && !/^(translucent|additive)$/.test(pass.blending || 'normal'),
+      // A missing key means enabled, whatever the blending (read from the program).
+      depthWrite: pass.depthwrite !== 'disabled',
       cull: pass.cullmode || 'normal',
     });
   }
@@ -117,50 +117,126 @@ function perspective(fovy, aspect, near, far) {
   return new Float32Array([f / aspect, 0, 0, 0, 0, -f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
 }
 
-// The camera now: the scene's own, or its camera path. A path file holds shots, played one after
-// the other and then from the start again. A shot lasts `duration` seconds and moves through its
-// keyframes (eye, center, up at `timestamp`); keyframes that end early are stretched over the shot
-// (inferred, FINDINGS.md "Wallpaper Engine 3D models").
-let cameraShots = [], cameraCycle = 0;
+// The camera path, played as Wallpaper Engine plays it (FINDINGS.md "Wallpaper Engine 3D models,
+// cameras and lights", read from the program). The file holds shots; a shot holds keyframes (eye,
+// center, up at `timestamp` seconds; without one, index ÷ (count − 1) × duration). Shots and
+// keyframes marked "disabled" are left out, and keyframes keep the file's order.
+// The state is the shot, the keyframe k and the time T in the shot:
+// - T before keyframe k: hold k; the step ends at tₖ + tₖ₊₁ (or tₖ with no next keyframe).
+// - k is not the last: move from k to k + 1 on a curve; the step ends at tₖ₊₁.
+// - k is the last: hold it; the step ends at duration − tₖ.
+// T then grows by the frame's time. Past the step's end, k moves on if the next keyframe comes
+// before the shot's duration, otherwise the next shot starts (after the last, the first) at T = 0.
+const cameraPath = { shots: [], shot: 0, k: 0, t: 0, end: 0 };
 async function loadCameraPath(cam) {
-  cameraShots = []; cameraCycle = 0;
+  Object.assign(cameraPath, { shots: [], shot: 0, k: 0, t: 0, end: 0 });
   const file = cam && cam.paths && cam.paths[0];
   if (!file) return;
   const j = await getJson(file);
   for (const p of (j && j.paths) || []) {
-    const tr = (p.transforms || []).map(k => ({ t: num(k.timestamp, 0), eye: vec(k.eye, null), center: vec(k.center, null), up: vec(k.up, [0, 1, 0]) }))
-      .filter(k => k.eye && k.center).sort((a, b) => a.t - b.t);
-    if (!tr.length) continue;
-    const last = tr[tr.length - 1].t, dur = num(p.duration, last) || last || 1;
-    cameraShots.push({ tr, dur, stretch: last > 0 ? last / dur : 0 });
-    cameraCycle += dur;
+    if (bool(p.disabled, false)) continue;
+    const dur = num(p.duration, 0), list = (p.transforms || []).filter(k => !bool(k.disabled, false));
+    const keys = list.map((k, i) => ({
+      t: typeof val(k.timestamp) === 'number' ? val(k.timestamp) : i > 0 ? i / (list.length - 1) * dur : 0,
+      eye: vec(k.eye, [0, 0, 0]), center: vec(k.center, [0, 0, 0]), up: vec(k.up, [0, 0, 0]),
+    }));
+    cameraPath.shots.push({ dur, keys });
   }
+  if (!cameraPath.shots.length || !cameraPath.shots[0].keys.length) cameraPath.shots = [];
+}
+// Hermite curve from a to b whose two slopes are both (b − a) ÷ 2.
+function cameraCurve(a, b, s) {
+  const s2 = s * s, s3 = s2 * s, h00 = 2 * s3 - 3 * s2 + 1, h01 = 3 * s2 - 2 * s3, hm = (s3 - 2 * s2 + s) + (s3 - s2);
+  return a.map((v, i) => h00 * v + hm * 0.5 * (b[i] - v) + h01 * b[i]);
 }
 function cameraNow() {
-  const cam = scene.camera || {};
-  const still = { eye: vec(cam.eye, [0, 0, 1]), center: vec(cam.center, [0, 0, 0]), up: vec(cam.up, [0, 1, 0]) };
-  if (!cameraCycle) return still;
-  let t = time % cameraCycle, s = 0;
-  while (s < cameraShots.length - 1 && t >= cameraShots[s].dur) t -= cameraShots[s++].dur;
-  const { tr, stretch } = cameraShots[s];
-  t *= stretch;
-  let i = 0;
-  while (i < tr.length - 2 && t >= tr[i + 1].t) i++;
-  const a = tr[i], b = tr[i + 1] || a, k = b === a ? 0 : Math.min(1, Math.max(0, (t - a.t) / ((b.t - a.t) || 1)));
-  const mix = key => a[key].map((v, j) => v + (b[key][j] - v) * k);
-  return { eye: mix('eye'), center: mix('center'), up: mix('up') };
+  const P = cameraPath, shot = P.shots[P.shot];
+  if (!shot || !shot.keys.length) {
+    P.end = 0;
+    const cam = scene.camera || {};
+    return { eye: vec(cam.eye, [0, 0, 1]), center: vec(cam.center, [0, 0, 0]), up: vec(cam.up, [0, 1, 0]) };
+  }
+  const a = shot.keys[P.k], b = shot.keys[P.k + 1];
+  if (P.t >= a.t && b) {
+    const s = (P.t - a.t) / (b.t - a.t);
+    P.end = b.t;
+    return { eye: cameraCurve(a.eye, b.eye, s), center: cameraCurve(a.center, b.center, s), up: cameraCurve(a.up, b.up, s) };
+  }
+  P.end = P.t >= a.t ? shot.dur - a.t : a.t + (b ? b.t : 0);
+  return { eye: a.eye, center: a.center, up: a.up };
+}
+// Put the path where it is after t seconds, played in steps of 1/30 s (Wallpaper Engine's own
+// default frame time). For drawing one chosen moment (sceneAt).
+function cameraPathAt(t) {
+  Object.assign(cameraPath, { shot: 0, k: 0, t: 0, end: 0 });
+  if (!cameraPath.shots.length) return;
+  for (let n = Math.floor(t * 30); n > 0; n--) { cameraNow(); advanceCamera(1 / 30); }
+}
+// After a frame is drawn: move the path on by that frame's seconds.
+function advanceCamera(dt) {
+  const P = cameraPath, shot = P.shots[P.shot];
+  if (!shot) return;
+  P.t += dt;
+  if (P.t <= P.end) return;
+  const next = shot.keys[P.k + 1];
+  if (next && shot.dur > next.t) { P.k++; return; }
+  P.shot = (P.shot + 1) % P.shots.length;
+  P.k = 0; P.t = 0;
 }
 // The camera's matrices and the values every model shader may read this frame. A flat scene's models
 // use its flat projection (`flat`, from sceneProjection) and draw in order, without depth.
 function cameraMatrices(flat) {
   const g = scene.general, over = { ...sceneLights(), g_TexelSize: [1 / screen.w, 1 / screen.h] };
   if (g.orthogonalprojection) return { vp: flat, eye: [0, 0, 1], over, depth: false };
-  const c = cameraNow(), view = lookAt(c.eye, c.center, c.up);
-  const proj = perspective(num(g.fov, 50), screen.w / screen.h, num(g.nearz, 0.01), num(g.farz, 10000));
-  return { vp: mat4mul(proj, view), eye: c.eye, over, depth: true };
+  const c = cameraNow(), shake = cameraShake();
+  if (shake) { c.eye = c.eye.map((v, i) => v + shake[i]); c.center = c.center.map((v, i) => v + shake[i]); }
+  const view = lookAt(c.eye, c.center, c.up);
+  // Vertical fov, clamped as Wallpaper Engine clamps it; its defaults (FINDINGS.md).
+  const fov = Math.min(179.9, Math.max(0.1, num(g.fov, 50)));
+  const proj = perspective(fov, screen.w / screen.h, num(g.nearz, 0.1), num(g.farz, 10000));
+  // The reflection camera, as Wallpaper Engine makes it: the world turned over in the plane y = 0
+  // (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights"). Wallpaper Engine also negates
+  // the projection's y scale for its own target layout; ours (top row first) needs no change.
+  return { vp: mat4mul(proj, view), mirror: mat4mul(proj, mat4mul(view, MIRROR_Y)), eye: c.eye, ahead: norm3(sub3(c.center, c.eye)), over, depth: true };
 }
 
-// ---- lights: up to four point lights, nearest objects first in the scene's order ---------------
+const MIRROR_Y = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+// A scene needs the reflection target when a model is reflected or a model material samples it.
+// With nothing reflected it holds only the clear colour (Arsenal's floor asks for it; its clear
+// colour is black, so it adds nothing, as in Wallpaper Engine).
+function needsReflection() {
+  return nodes.some(n => n.L && n.L.model && (bool(n.o.reflected, false) ||
+    n.L.model.some(mesh => mesh.mat && mesh.mat.units.includes('_rt_Reflection'))));
+}
+
+// The reflection pass, before the scene: models marked "reflected" are drawn through the mirrored
+// camera into _rt_Reflection, cleared first to the scene's clear colour. It shares the depth buffer,
+// which the scene clears again after it.
+function drawReflection(list, cam) {
+  const cc = vec(scene.general.clearcolor, [0, 0, 0]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, screen.refl.fb);
+  gl.clearColor(cc[0], cc[1], cc[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const rc = { ...cam, vp: cam.mirror, rt: screen.refl, front: FRONT_FACE ^ 1 };   // the mirror turns triangles over
+  for (const n of list) if (n.L && !n.dead && n.L.model && bool(n.o.reflected, false) && world(n).visible) drawModel(n.L, rc);
+}
+
+// Wallpaper Engine draws 3D objects far to near: a stable sort, largest first, on the object's own
+// origin · the view direction (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights").
+// Models trade places only with each other; 2D layers keep their place in the scene.
+function modelOrder(list, cam) {
+  const models = list.filter(n => n.L && !n.dead && n.L.model);
+  if (!cam || !cam.ahead || models.length < 2) return list;
+  const key = n => dot3(n.origin, cam.ahead);
+  const sorted = models.map((n, i) => [key(n), i, n]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(e => e[2]);
+  let k = 0;
+  return list.map(n => (n.L && !n.dead && n.L.model ? sorted[k++] : n));
+}
+
+// ---- lights: up to four point lights, in the scene's order -------------------------------------
+// Wallpaper Engine sorts its lights by a key of kind and origin before taking them; that order is
+// not matched yet (no test scene has more than three lights).
 
 function sceneLights() {
   const pos = new Float32Array(12), col = new Float32Array(16);
@@ -182,13 +258,7 @@ function noteLight(kind) { if (!lightKinds.has(kind)) { lightKinds.add(kind); mi
 // ---- drawing -----------------------------------------------------------------------------------
 
 // The node's full 3D transform, parents first.
-function world3(n) {
-  if (n.w3f === frameNo) return n.w3;
-  const p = n.parent && !n.parent.dead ? world3(n.parent) : IDENTITY;
-  n.w3 = mat4mul(p, trs3(n.origin, n.angles, n.scale));
-  n.w3f = frameNo;
-  return n.w3;
-}
+function world3(n) { return world(n).m4; }
 // Translation × rotation × scale. Rotation order: see FINDINGS.md "Wallpaper Engine 3D models".
 function trs3(o, a, s) {
   const [cx, cy, cz] = a.map(Math.cos), [sx, sy, sz] = a.map(Math.sin);
@@ -200,14 +270,19 @@ function trs3(o, a, s) {
 
 // Clockwise triangles face the camera (tested on Arsenal: the other way round shows only insides).
 const FRONT_FACE = 0x0900;                            // gl.CW
+// A model material's textures, with the engine's render targets filled in.
+function modelTextures(mat) {
+  if (mat.engineUnits === undefined) mat.engineUnits = mat.units.some(u => u && u.startsWith('_rt_'));
+  return mat.engineUnits ? mat.loaded.map((t, i) => (mat.units[i] && mat.units[i].startsWith('_rt_') ? named(mat.units[i]) : t)) : mat.loaded;
+}
 function drawModel(L, cam) {
   const model = world3(L.node);
   for (const m of L.model) {
     if (cam.depth && m.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
     gl.depthMask(cam.depth && m.depthWrite);
-    if (m.cull === "nocull") gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(FRONT_FACE); }
-    draw(m.mat, screen.rt, {
-      mvp: mat4mul(cam.vp, model), model, vp: cam.vp, eye: cam.eye, tex: m.mat.loaded, over: cam.over,
+    if (m.cull === "nocull") gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(cam.front || FRONT_FACE); }
+    draw(m.mat, cam.rt || screen.rt, {
+      mvp: mat4mul(cam.vp, model), model, vp: cam.vp, eye: cam.eye, tex: modelTextures(m.mat), over: cam.over,
       color4: [L.node.color[0], L.node.color[1], L.node.color[2], L.node.alpha],
       drawCall: () => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); },
     });

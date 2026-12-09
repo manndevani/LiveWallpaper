@@ -492,6 +492,7 @@ function program(sh, combos) {
       const u = gl.getActiveUniform(p, i), name = u.name.replace(/\[0\]$/, '').replace(/_wlv$/, '');
       uniforms.push({ name, type: u.type, size: u.size, loc: gl.getUniformLocation(p, u.name), unit: -1 });
     }
+    for (const u of uniforms) if (UNFILLED[u.name]) missing(UNFILLED[u.name]);
     let unit = 0;
     for (const u of uniforms) {
       const m = /^g_Texture(\d+)$/.exec(u.name);
@@ -522,6 +523,9 @@ function pad(v, n) {
   const o = new Float32Array(n); o.set(v.slice(0, n)); return o;
 }
 
+// Textures the engine makes, not files: render targets (_rt_) and aliases (_alias_).
+const ENGINE_TEXTURE = /^_(rt|alias)_/;
+
 // A material ready to draw: program, fixed uniform values, textures by unit, blending.
 async function material(shaderName, { combos = {}, constants = {}, textures = [], blending = 'translucent', engineCombos = {} }) {
   const sh = await loadShader(shaderName);
@@ -538,11 +542,13 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
     const m = /^g_Texture(\d+)$/.exec(name);
     if (m && a.combo && units[+m[1]]) all[a.combo.toUpperCase()] = 1;
   }
-  const loaded = await Promise.all(units.map(t => t && !t.startsWith('_rt_') && t !== 'previous' ? texture(t, false) : null));
+  const loaded = await Promise.all(units.map(t => t && !ENGINE_TEXTURE.test(t) && t !== 'previous' ? texture(t, false) : null));
   loaded.forEach((t, i) => { if (t) all['TEX' + i + 'FORMAT'] = t.fmt; });
   Object.assign(all, typeof engineCombos === 'function' ? engineCombos(loaded) : engineCombos);
   const prog = program(sh, all);
   if (!prog) return null;
+  // An engine alias the shader really samples (unused samplers are dropped when it is compiled).
+  units.forEach((t, i) => { if (t && t.startsWith('_alias_') && prog.uniforms.some(u => u.name === 'g_Texture' + i)) missing('engine texture ' + t); });
   const fixed = new Map(), keys = new Map(), linked = [];   // keys: the material's name for a value -> uniform
   for (const u of prog.uniforms) {
     const a = sh.uniforms[u.name] || {};
@@ -573,6 +579,21 @@ function setQuad(x0, y0, x1, y1, u0, v0, u1, v1) {     // corners and texture co
   gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STREAM_DRAW);
 }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+// The inverse of a 4x4 transform (column-major), by cofactors; the identity if it has none.
+function invert4(m) {
+  const [a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33] = m;
+  const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12, b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+  const det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (!det) return IDENTITY;
+  const d = 1 / det;
+  return new Float32Array([
+    (a11 * b11 - a12 * b10 + a13 * b09) * d, (a02 * b10 - a01 * b11 - a03 * b09) * d, (a31 * b05 - a32 * b04 + a33 * b03) * d, (a22 * b04 - a21 * b05 - a23 * b03) * d,
+    (a12 * b08 - a10 * b11 - a13 * b07) * d, (a00 * b11 - a02 * b08 + a03 * b07) * d, (a32 * b02 - a30 * b05 - a33 * b01) * d, (a20 * b05 - a22 * b02 + a23 * b01) * d,
+    (a10 * b10 - a11 * b08 + a13 * b06) * d, (a01 * b08 - a00 * b10 - a03 * b06) * d, (a30 * b04 - a31 * b02 + a33 * b00) * d, (a21 * b02 - a20 * b04 - a23 * b00) * d,
+    (a11 * b07 - a10 * b09 - a12 * b06) * d, (a00 * b09 - a01 * b07 + a02 * b06) * d, (a31 * b01 - a30 * b03 - a32 * b00) * d, (a20 * b03 - a21 * b01 + a22 * b00) * d]);
+}
 function mat4mul(a, b) {
   const o = new Float32Array(16);
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
@@ -625,6 +646,11 @@ function engineValue(name, ctx) {
   return undefined;
 }
 
+// Engine inputs a shader may read that the player does not fill yet: named once per shader.
+// g_LightsColorPremultiplied (layer lighting, genericimage2) holds four light colours; what it is
+// multiplied by is not known (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights").
+const UNFILLED = { g_LightsColorPremultiplied: 'layer lighting' };
+
 const BLANK = { tex: null, res: [1, 1, 1, 1], mips: 1 };
 let blankTex = null;
 function draw(mat, target, ctx) {
@@ -674,10 +700,6 @@ function mul3(a, b) {
   for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++)
     o[c * 3 + r] = a[r] * b[c * 3] + a[3 + r] * b[c * 3 + 1] + a[6 + r] * b[c * 3 + 2];
   return o;
-}
-function trs(x, y, rot, sx, sy) {
-  const c = Math.cos(rot), s = Math.sin(rot);
-  return [c * sx, s * sx, 0, -s * sy, c * sy, 0, x, y, 1];
 }
 
 // Older scenes tie a shader value to a scene setting by name: "usershadervalues": {"<setting>": "<value>"}.
@@ -804,12 +826,15 @@ function createNode(o) {
   return n;
 }
 
-// The node's place on the screen and whether it shows, parents first; worked out once a frame.
+// The node's place and whether it shows, parents first; worked out once a frame. m4 is the full 3D
+// transform (trs3, the program's rotation order). m is what the flat camera sees of a layer's own
+// z = 0 plane: the x, y and translation columns, so a layer tilted in x or y is drawn foreshortened.
+const ROOT = { m4: IDENTITY, visible: true };
 function world(n) {
   if (n.wf === frameNo) return n.w;
-  const p = n.parent && !n.parent.dead ? world(n.parent) : { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], visible: true };
-  if (!n.tilted && !n.o.model && (Math.abs(n.angles[0]) > 1e-4 || Math.abs(n.angles[1]) > 1e-4)) { n.tilted = true; missing('3D rotation of a layer'); }
-  n.w = { m: mul3(p.m, trs(n.origin[0], n.origin[1], n.angles[2], n.scale[0], n.scale[1])), visible: p.visible && n.own };
+  const p = n.parent && !n.parent.dead ? world(n.parent) : ROOT;
+  const m4 = mat4mul(p.m4, trs3(n.origin, n.angles, n.scale));
+  n.w = { m4, m: [m4[0], m4[1], 0, m4[4], m4[5], 0, m4[12], m4[13], 1], visible: p.visible && n.own };
   n.wf = frameNo;
   return n.w;
 }
@@ -966,36 +991,43 @@ function resize() {
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, db);
     if (screen.depth) gl.deleteRenderbuffer(screen.depth);
     screen.depth = db;
+    freeTarget(screen.refl); screen.refl = null;
+    if (needsReflection()) {                                   // reflections: see models.js
+      screen.refl = makeTarget(cw, ch);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, screen.refl.fb);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, db);
+    }
   }
 }
 
 // Everything is drawn upside down into our own targets, so that row 0 is the top in all of them
 // (as in the textures), and turned the right way up when shown.
-// Camera shake, as Wallpaper Engine moves a flat scene's camera (FINDINGS.md "Camera shake"): with
-// t = speed² × seconds, the direction (cos t, sin 1.333t), its length raised to roughness³ (unless that
-// is about 0 or 1), times amplitude × 0.1 × the scene's height, in scene units.
-function cameraShake(op) {
+// Camera shake, as Wallpaper Engine moves the camera (FINDINGS.md "Camera shake"): with
+// t = speed² × seconds, the direction (cos t, sin 1.333t, sin t), its length raised to roughness³
+// (unless that is about 0 or 1), times amplitude × 0.1. A flat scene has no third part, and the
+// offset is also scaled by its height × 0.1. The offset moves the eye and what it looks at.
+function cameraShake(flatHeight) {
   const g = scene.general;
-  if (!bool(g.camerashake, false)) return [0, 0];
-  const speed = num(g.camerashakespeed, 0), t = speed * speed * time;
-  let x = Math.cos(t), y = Math.sin(1.333 * t);
+  if (!bool(g.camerashake, false)) return null;
+  const speed = num(g.camerashakespeed, 0), t = speed * speed * time, flat = flatHeight != null;
+  let x = Math.cos(t), y = Math.sin(1.333 * t), z = flat ? 0 : Math.sin(t);
   const e = Math.pow(num(g.camerashakeroughness, 0), 3);
-  if (e > 0.001 && e !== 1) { const len = Math.hypot(x, y), k = len ? Math.pow(len, e) / len : 0; x *= k; y *= k; }
-  const a = num(g.camerashakeamplitude, 0) * 0.1 * op.height;
-  return [x * a, y * a];
+  if (e > 0.001 && e !== 1) { const len = Math.hypot(x, y, z), k = len ? Math.pow(len, e) / len : 0; x *= k; y *= k; z *= k; }
+  const a = num(g.camerashakeamplitude, 0) * 0.1 * (flat ? 0.1 * flatHeight : 1);
+  return [x * a, y * a, z * a];
 }
 
 function sceneProjection() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
   const s = Math.max(screen.w / op.width, screen.h / op.height);
-  const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op);
+  const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op.height) || [0, 0];
   return new Float32Array([sx, 0, 0, 0, 0, -sy, 0, 0, 0, 0, 0, 0, (-op.width / 2 - cx) * sx, (op.height / 2 + cy) * sy, 0, 1]);
 }
 
 // The mouse in scene units (y up), from the same fit and camera as sceneProjection.
 function pointerScene() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
-  const s = Math.max(screen.w / op.width, screen.h / op.height), [cx, cy] = cameraShake(op);
+  const s = Math.max(screen.w / op.width, screen.h / op.height), [cx, cy] = cameraShake(op.height) || [0, 0];
   return [(pointer[0] * screen.w - screen.w / 2) / s + op.width / 2 + cx, op.height / 2 - (pointer[1] * screen.h - screen.h / 2) / s + cy];
 }
 
@@ -1012,6 +1044,7 @@ const composites = new Map();               // layer id -> its finished picture,
 function named(name, layer, prev, input) {
   if (name === 'previous' || name === 'prev') return input || prev;
   if (name === '_rt_FullFrameBuffer' || name === '_rt_MipMappedFrameBuffer') return frameCopy();
+  if (name === '_rt_Reflection' && screen.refl) return screen.refl;
   const m = /^_rt_imageLayerComposite_(\d+)_/.exec(name);
   if (m) return composites.get(+m[1]) || null;
   // Buffers an effect keeps between frames are named "<buffer>_<layer id>_<effect id>" in the scene.
@@ -1048,7 +1081,7 @@ function drawLayer(L, proj) {
   const n = L.node, w0 = world(n), visible = w0.visible, model = affine4(w0.m);
   if (L.particle) {
     if (!visible) return;
-    L.m = model;
+    L.m = w0.m4;                             // particles move in z too: a tilt shows it
     drawParticles(L, proj, pointerScene());
     screen.copied = false;
     return;
@@ -1185,15 +1218,17 @@ function drawBloom() {
 
 function render() {
   resize();
+  const proj = sceneProjection();
+  const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
+  const order = modelOrder(nodes, cam);
+  if (screen.refl && cam && cam.mirror) drawReflection(order, cam);
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);
   gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
   gl.clearColor(cc[0], cc[1], cc[2], 1);
   gl.clearDepth(1);
   gl.clear(gl.COLOR_BUFFER_BIT | (screen.depth ? gl.DEPTH_BUFFER_BIT : 0));
   screen.copied = false;
-  const proj = sceneProjection();
-  const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
-  for (const n of nodes) {
+  for (const n of order) {
     if (!n.L || n.dead) continue;
     if (n.L.model) { if (world(n).visible) { drawModel(n.L, cam); screen.copied = false; } continue; }
     drawLayer(n.L, proj);
@@ -1212,10 +1247,11 @@ function frame() {
   updateSounds();
   frameNo++;                                 // scripts may have moved layers
   render();
+  advanceCamera(dt);
   if (!paused) requestAnimationFrame(frame);
 }
 let paused = q.has('still');                 // ?still=<seconds>: draw one frame at that time, for comparing
-window.sceneAt = t => { time = t; frameNo++; runScripts(0); frameNo++; render(); };
+window.sceneAt = t => { time = t; cameraPathAt(t); frameNo++; runScripts(0); frameNo++; render(); };
 
 function init() {
   blankTex = gl.createTexture();
