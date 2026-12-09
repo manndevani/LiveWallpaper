@@ -282,6 +282,8 @@ async function particleDef(path) {
     if (!pass) { missing('particle material: ' + j.material); return null; }
     const rope = /^rope/.test(def.renderer.name), trail = /trail$/.test(def.renderer.name);
     def.rope = rope;
+    def.depthTest = pass.depthtest !== 'disabled';              // used in 3D scenes, as for models
+    def.depthWrite = pass.depthwrite !== 'disabled';
     // Rope renderers keep "genericparticle" in their material: the rope shader is chosen here.
     const shader = rope && pass.shader === 'genericparticle' ? 'genericropeparticle' : pass.shader;
     def.mat = await material(shader, {
@@ -1339,7 +1341,8 @@ function invert2d(m) {
   return new Float32Array([ia, ib, 0, 0, ic, id, 0, 0, 0, 0, 1, 0, -(ia * tx + ic * ty), -(ib * tx + id * ty), 0, 1]);
 }
 
-function drawParticles(L, proj, pointerScene) {
+// cam: the 3D camera in 3D scenes (null in flat ones): particles then face it and are depth tested.
+function drawParticles(L, proj, pointerScene, cam) {
   const sys = L.particle, inv = invert2d(L.m);
   const pl = [inv[0] * pointerScene[0] + inv[4] * pointerScene[1] + inv[12], inv[1] * pointerScene[0] + inv[5] * pointerScene[1] + inv[13], 0];
   sys.m = L.m;                               // collisions with the scene's edges need the layer's place
@@ -1366,10 +1369,11 @@ function drawParticles(L, proj, pointerScene) {
     if (r.name === 'rope') rv0 = [n + 1, 0, 1, n + 1];
     if (sheet && !rope) rv1 = [sheet.w / t0.res[0], sheet.h / t0.res[1], sheet.frames, sheet.h / sheet.w];
     const floats = n * 4 * (rope ? ROPE_FLOATS : SPRITE_FLOATS);
+    if (cam) { if (def.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST); gl.depthMask(def.depthWrite); }
     draw(def.mat, screen.rt, {
-      mvp, model, vp: proj, tex: def.mat.loaded.slice(),
+      mvp, model, vp: proj, view: cam, tex: def.mat.loaded.slice(),
       over: { ...(def.mat.combos.LIGHTING ? lights || (lights = sceneLights()) : null),
-        g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(model), g_EyePosition: [0, 0, 1e5] },
+        g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(model), g_EyePosition: cam ? cam.eye : [0, 0, 1e5] },
       drawCall: () => {
         gl.bindBuffer(gl.ARRAY_BUFFER, P.vbo);
         gl.bufferData(gl.ARRAY_BUFFER, b.verts.subarray(0, floats), gl.STREAM_DRAW);
@@ -1379,4 +1383,5 @@ function drawParticles(L, proj, pointerScene) {
       },
     });
   }
+  if (cam) { gl.disable(gl.DEPTH_TEST); gl.depthMask(true); }
 }

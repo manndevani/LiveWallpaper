@@ -765,9 +765,10 @@ function engineValue(name, ctx) {
     case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
     case 'g_ParallaxPosition': return [0.5, 0.5];
     case 'g_EyePosition': return ctx.eye || [0, 0, 1];
-    case 'g_ViewUp': case 'g_OrientationUp': return [0, 1, 0];
-    case 'g_ViewRight': case 'g_OrientationRight': return [1, 0, 0];
-    case 'g_OrientationForward': return [0, 0, -1];
+    // The camera's axes: the flat camera looks down -z with y up; a 3D camera passes its own (ctx.view).
+    case 'g_ViewUp': case 'g_OrientationUp': return ctx.view ? ctx.view.up : [0, 1, 0];
+    case 'g_ViewRight': case 'g_OrientationRight': return ctx.view ? ctx.view.right : [1, 0, 0];
+    case 'g_OrientationForward': return ctx.view ? ctx.view.ahead : [0, 0, -1];
     case 'g_Texture0Rotation': return [1, 0, 0, 1];
     case 'g_Texture0Translation': return [0, 0];
     case 'g_TexelSize': { const r = ctx.tex[0] ? ctx.tex[0].res : [1, 1]; return [1 / r[0], 1 / r[1]]; }
@@ -1290,7 +1291,8 @@ function resize() {
   screen.w = cw; screen.h = ch;
   const fmt = hdrFrame ? 'rgba16161616f' : 'rgba8888';
   screen.rt = makeTarget(cw, ch, fmt); screen.copy = makeTarget(cw, ch, fmt); screen.hdr = hdrFrame;
-  if (scene && scene.objects.some(o => o.model)) {          // 3D models need a depth buffer
+  // 3D models and 3D scenes (no flat projection: drawn through the 3D camera) need a depth buffer.
+  if (scene && (scene.objects.some(o => o.model) || !scene.general.orthogonalprojection)) {
     const db = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, db);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, cw, ch);
@@ -1398,12 +1400,12 @@ function layerValues(n) {
   return { g_Brightness: n.brightness !== 1 ? [n.brightness] : null, g_UserAlpha: n.alpha !== 1 ? [n.alpha] : null };
 }
 
-function drawLayer(L, proj) {
+function drawLayer(L, proj, cam) {
   const n = L.node, w0 = world(n), visible = w0.visible, model = affine4(w0.m);
   if (L.particle) {
     if (!visible) return;
     L.m = w0.m4;                             // particles move in z too: a tilt shows it
-    drawParticles(L, proj, pointerScene());
+    drawParticles(L, proj, pointerScene(), cam);
     screen.copied = false;
     return;
   }
@@ -1608,7 +1610,7 @@ function render() {
   resize();
   const proj = sceneProjection();
   const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
-  const order = modelOrder(nodes, cam);
+  const order = modelOrder(nodes, cam);       // particles keep their place in the file, also in 3D scenes
   if (screen.refl && cam && cam.mirror) drawReflection(order, cam);
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);
   gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
@@ -1619,7 +1621,8 @@ function render() {
   for (const n of order) {
     if (!n.L || n.dead) continue;
     if (n.L.model) { if (world(n).visible) { drawModel(n.L, cam); screen.copied = false; } continue; }
-    drawLayer(n.L, proj);
+    if (n.L.particle && cam && cam.depth) drawLayer(n.L, cam.vp, cam);   // 3D particles: through the 3D camera
+    else drawLayer(n.L, proj);
   }
   const out = drawBloom();
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);

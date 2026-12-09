@@ -198,7 +198,9 @@ function cameraMatrices(flat) {
   // (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights"), with the projection's y scale
   // negated, so the target holds the reflection upside down: floor shaders read it at their screen
   // position without turning y over (generic4's v_ScreenPos).
-  return { vp: mat4mul(proj, view), mirror: mat4mul(MIRROR_Y, mat4mul(proj, mat4mul(view, MIRROR_Y))), eye: c.eye, ahead: norm3(sub3(c.center, c.eye)), over, depth: true };
+  // The camera's own axes (the rows of the view matrix): particles face the camera along them.
+  const right = [view[0], view[4], view[8]], up = [view[1], view[5], view[9]];
+  return { vp: mat4mul(proj, view), mirror: mat4mul(MIRROR_Y, mat4mul(proj, mat4mul(view, MIRROR_Y))), eye: c.eye, ahead: norm3(sub3(c.center, c.eye)), right, up, over, depth: true };
 }
 
 const MIRROR_Y = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
