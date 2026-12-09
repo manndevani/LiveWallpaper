@@ -207,6 +207,10 @@ async function loadTexture(name, clamp) {
   let w = mips[0].w, h = mips[0].h, fmt = t.format, levels = mips.length;
   if (t.file !== -1) {                                   // a whole PNG/JPEG
     const bmp = await createImageBitmap(new Blob([mips[0].data]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    // Other textures load while this one decodes and leave theirs bound: bind ours again, or the
+    // picture lands in whichever texture was bound last.
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     w = bmp.width; h = bmp.height; fmt = 0; levels = 2;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -878,7 +882,7 @@ async function load() {
   if (!g.orthogonalprojection) await loadCameraPath(scene.camera);
   if (bool(g.cameraparallax, false)) missing('scene: cameraparallax');
   copyMat = makeCopyMaterial();
-  if (bool(g.bloom, false) || changeable(g.bloom)) { await loadBloom(g); if (bool(g.hdr, false)) await loadHdrBloom(); }
+  if (bloomOn() || changeable(g.bloom)) { await loadBloom(g); if (bool(g.hdr, false)) await loadHdrBloom(); }
 
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
   for (const o of scene.objects) for (const e of o.effects || []) for (const p of e.passes || [])
@@ -1508,6 +1512,9 @@ const start = performance.now();
 // pixel as its step, which the blur shaders widen to eighth-size steps.
 // "hdr" scenes get the same standard bloom unless Ultra is on (below).
 const bloom = { passes: null };
+// A scene without a "bloom" key gets bloom: Wallpaper Engine draws Techno (no key) with it, and the
+// same scene with "bloom": false without it (FINDINGS.md "Bloom is on unless the scene says no").
+function bloomOn() { return bool(scene.general.bloom, true); }
 async function loadBloom(g) {
   const constants = {};                     // the scene's values are given each frame (drawBloom)
   const names = ['downsample_quarter_bloom', 'downsample_eighth_blur_v', 'blur_h_bloom', 'combine'];
@@ -1566,14 +1573,14 @@ function drawHdrBloom() {
 
 function drawBloom() {
   if (screen.hdr) {                         // a floating-point frame is always finished into a normal one
-    if (hdr.passes && bool(scene.general.bloom, false)) return drawHdrBloom();
+    if (hdr.passes && bloomOn()) return drawHdrBloom();
     const full = takeTemp(screen.w, screen.h);
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(copyMat, full, { mvp: IDENTITY, tex: [screen.rt], blend: 'normal' });
     giveTemp(full);
     return full;
   }
-  if (!bloom.passes || !bool(scene.general.bloom, false)) return screen.rt;
+  if (!bloom.passes || !bloomOn()) return screen.rt;
   const [quarter, eighthBlur, blur, combine] = bloom.passes, W = screen.w, H = screen.h, g = scene.general;
   const step = { g_TexelSize: [1 / W, 1 / H] };
   for (const [key, u] of quarter.keys) if (g[key] != null) step[u] = vec(g[key], null);   // settings and scripts change these
