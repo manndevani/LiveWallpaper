@@ -287,7 +287,7 @@ function layerApi(n) {
     solid: { get: () => !!n.solid, set: v => { n.solid = !!v; }, enumerable: true },
     alignment: { get: () => n.alignment, set: v => { n.alignment = v; }, enumerable: true },
     parallaxDepth: { get: () => new Vec2(1, 1), set: () => {}, enumerable: true },
-    instance: { get: () => (n.instance = n.instance || {}), enumerable: true },
+    instance: { get: () => n.L && n.L.particle ? particleInstanceApi(n.L.particle) : (n.instance = n.instance || {}), enumerable: true },
   });
   Object.assign(api, {
     getParent: () => n.parent && !n.parent.dead ? layerApi(n.parent) : null,
@@ -299,17 +299,101 @@ function layerApi(n) {
       const e = typeof x === 'number' ? fx.find(f => f.index === x) : fx.find(f => f.name === x);
       return e ? effectApi(e) : null;
     },
-    getAnimation: () => null, getTextureAnimation: () => null, getVideoTexture: () => null,
-    // Sound layers (sounds.js). Particle playback control isn't done yet: emitParticles does nothing.
-    play() { if (n.sound) soundPlay(n.sound); },
-    pause() { if (n.sound) soundPause(n.sound); },
-    stop() { if (n.sound) soundStop(n.sound); },
-    isPlaying: () => !!(n.sound && n.sound.playing),
-    emitParticles() {},
+    // A keyframed value of this layer, by its animation's name or the value's name ("origin").
+    getAnimation(name) {
+      if (name == null) { noteOnce('script: getAnimation() without a name'); return null; }
+      const a = animated.find(a => a.node === n && (a.an.name === name || a.where === name || a.where === 'instanceoverride.' + name));
+      return a ? animationApi(a.an) : null;
+    },
+    getTextureAnimation: () => textureAnimationApi(n),
+    getVideoTexture: () => { const t = n.L && n.L.base && n.L.base.loaded && n.L.base.loaded[0]; return t && t.video ? videoApi(t.video) : null; },
+    // Sound layers (sounds.js) and particle systems.
+    play() { if (n.sound) soundPlay(n.sound); else if (n.L && n.L.particle) particlePlay(n.L.particle); },
+    pause() { if (n.sound) soundPause(n.sound); else if (n.L && n.L.particle) n.L.particle.emitting = false; },
+    stop() { if (n.sound) soundStop(n.sound); else if (n.L && n.L.particle) particleStop(n.L.particle); },
+    isPlaying: () => (n.sound ? !!n.sound.playing : n.L && n.L.particle ? n.L.particle.emitting !== false : false),
+    emitParticles(count) { if (n.L && n.L.particle) n.L.particle.emitNow(count); },
   });
   n.api = api;
   return api;
 }
+// ---- playback control: keyframed values, sprite sheets, videos, particle systems --------------
+
+function animationApi(an) {
+  if (an.api) return an.api;
+  an.api = {
+    get fps() { return an.fps; }, get frameCount() { return an.length; }, get duration() { return an.duration; },
+    get name() { return an.name; },
+    get rate() { return an.rate; }, set rate(v) { an.rate = +v || 0; },
+    play() { if (an.done) { an.done = false; if (an.mode === 'single') an.time = 0; } an.playing = true; },
+    stop() { an.playing = false; an.time = 0; an.back = false; an.done = false; },
+    pause() { an.playing = false; },
+    isPlaying: () => an.playing && !an.done,
+    getFrame: () => an.time * an.fps,
+    setFrame(f) { an.time = Math.max(0, Math.min(an.duration, (+f || 0) / an.fps)); an.done = false; },
+  };
+  return an.api;
+}
+// A sprite sheet's playback. Layers showing the same sheet share the scene clock; pause, stop, a frame
+// set by a script or a rate other than 1 give the layer its own clock until join().
+function textureAnimationApi(n) {
+  const t = n.L && n.L.base && n.L.base.loaded && n.L.base.loaded[0], sh = t && t.sheet;
+  if (!sh || !sh.list) return null;
+  const total = sh.list.reduce((a, f) => a + f.time, 0);
+  const own = () => n.L.sheetClock || (n.L.sheetClock = { time: total > 0 ? time % total : 0, rate: 1, playing: true });
+  const frameAt = tm => { let k = tm, i = 0; for (; i < sh.list.length - 1; i++) { if (k < sh.list[i].time) break; k -= sh.list[i].time; } return i; };
+  const now = () => (n.L.sheetClock ? n.L.sheetClock.time : total > 0 ? time % total : 0);
+  return {
+    get frameCount() { return sh.list.length; }, get duration() { return total; },
+    get rate() { return n.L.sheetClock ? n.L.sheetClock.rate : 1; }, set rate(v) { own().rate = +v || 0; },
+    play() { own().playing = true; }, pause() { own().playing = false; },
+    stop() { const c = own(); c.playing = false; c.time = 0; },
+    isPlaying: () => (n.L.sheetClock ? n.L.sheetClock.playing : true),
+    getFrame: () => frameAt(now()),
+    setFrame(f) { const c = own(); let tm = 0; for (let i = 0; i < Math.max(0, Math.trunc(+f || 0)) && i < sh.list.length; i++) tm += sh.list[i].time; c.time = tm; },
+    join() { n.L.sheetClock = null; },
+  };
+}
+function videoApi(v) {
+  if (v.api) return v.api;
+  const el = v.el;
+  v.api = {
+    get duration() { return el.duration || 0; },
+    get rate() { return el.playbackRate; }, set rate(x) { el.playbackRate = +x || 1; },
+    get loop() { return el.loop; }, set loop(x) { el.loop = !!x; },
+    play() { el.play().catch(() => {}); }, pause() { el.pause(); },
+    stop() { el.pause(); el.currentTime = 0; },
+    isPlaying: () => !el.paused && !el.ended,
+    getCurrentTime: () => el.currentTime,
+    setCurrentTime(x) { el.currentTime = Math.max(0, +x || 0); },
+    addEndedCallback(f) { if (typeof f === 'function') v.ended.push(f); },
+  };
+  return v.api;
+}
+// The particle system's "instance": its override values, changed while it runs.
+const INSTANCE_NUMBERS = ['alpha', 'brightness', 'size', 'count', 'speed', 'lifetime', 'rate'];
+function particleInstanceApi(sys) {
+  if (sys.api) return sys.api;
+  const api = {}, io = sys.io;
+  for (const k of INSTANCE_NUMBERS) Object.defineProperty(api, k, { get: () => io[k], set: v => { io[k] = +v; }, enumerable: true });
+  Object.defineProperty(api, 'colorn', { get: () => new Vec3(io.color[0], io.color[1], io.color[2]), set: v => { const a = arr(v, 3); if (a) { io.color = a; noteOnce('script: particle colour changed (the program re-tints random colours in HSV; livewall multiplies)'); } }, enumerable: true });
+  for (let i = 0; i < 8; i++) {
+    Object.defineProperty(api, 'controlpoint' + i, { get: () => { const c = sys.controlPoint(sys.def, i); return new Vec3(c[0], c[1], c[2]); }, set: v => { const a = arr(v, 3); if (a) io.cp[i] = a; }, enumerable: true });
+    Object.defineProperty(api, 'controlpointangle' + i, { get: () => new Vec3(0, 0, 0), set: () => noteOnce('particle control point angles'), enumerable: true });
+  }
+  return (sys.api = api);
+}
+// play() after stop() (or once the system has finished) starts it over.
+function particlePlay(sys) {
+  if (sys.stopped) { sys.reset(); sys.t = sys.simTime || 0; sys.stopped = false; }
+  sys.emitting = true;
+}
+function particleStop(sys) {
+  sys.reset(); sys.t = sys.simTime || 0;
+  for (const b of sys.batches.values()) b.particles.length = 0;
+  sys.emitting = false; sys.stopped = true;
+}
+
 function effectApi(fx) {
   if (fx.api) return fx.api;
   const mats = fx.passes.filter(p => p.mat);
@@ -367,7 +451,8 @@ const sceneApi = new Proxy({
     return true;
   },
   getInitialLayerConfig(x) { const n = nodeOf(x); return n ? JSON.parse(JSON.stringify(n.o)) : null; },
-  getAnimation: () => null, getActiveCamera: () => null, setActiveCamera: () => false,
+  getAnimation(name) { const a = animated.find(a => a.an.name === name || (a.target.general && a.where === 'scene.' + name)); return a ? animationApi(a.an) : null; },
+  getActiveCamera: () => null, setActiveCamera: () => false,
 }, {
   get(t, k) {
     if (k in t) return t[k];

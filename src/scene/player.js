@@ -66,11 +66,12 @@ function readTex(buf) {
   const v = +r.cstr().slice(4);                     // TEXB0001..0004
   const count = r.i32();
   t.file = v >= 3 ? r.i32() : -1;                   // -1: raw pixels, else a whole picture file
-  t.video = v >= 4 ? r.i32() : 0;
+  t.video = v >= 4 ? r.i32() : 0;                   // non-zero: the mipmap is a whole MP4 file
   t.images = [];
   for (let k = 0; k < count; k++) {
     const mips = [], mc = r.i32();
     for (let j = 0; j < mc; j++) {
+      if (t.video) { r.i32(); r.i32(); r.cstr(); r.i32(); }   // video mipmaps: three numbers and a text first
       const w = r.i32(), h = r.i32();
       if (deep) r.i32();
       let packed = 0, full = 0;
@@ -169,8 +170,8 @@ function vec(x, def) {
   while (def && a.length < def.length) a.push(def[a.length]);
   return a;
 }
-// A value the user (through the scene's settings) or a script can change while the scene runs.
-function changeable(x) { return !!x && typeof x === 'object' && (x.user != null || x.script != null); }
+// A value the user (through the scene's settings), a script or keyframes can change while the scene runs.
+function changeable(x) { return !!x && typeof x === 'object' && (x.user != null || x.script != null || x.animation != null); }
 // A hidden layer is loaded anyway if it, or a parent, could be shown later.
 function mayShow(n) { for (let p = n; p; p = p.parent) if (changeable(p.o.visible)) return true; return loadHidden; }
 
@@ -197,7 +198,7 @@ async function loadTexture(name, clamp) {
   const b = await getFile('materials/' + name + '.tex');
   if (!b) { missing('texture not found: ' + name); return null; }
   const t = readTex(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-  if (t.video) { missing('video texture'); return null; }
+  if (t.video) return videoTexture(t, clamp);
   if (t.images.length > 1) missing('animated texture (first frame shown)');
   if (t.flags & 0x40) { missing('colour lookup table texture'); return null; }
   const mips = t.images[0], tex = gl.createTexture();
@@ -229,6 +230,39 @@ async function loadTexture(name, clamp) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
   return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null };
+}
+
+// A video texture: the MP4 plays muted and looping in a video element, and each new frame is copied
+// into the texture (updateVideos, once a frame).
+const videos = [];
+function videoTexture(t, clamp) {
+  const el = document.createElement('video');
+  el.muted = true; el.loop = true; el.playsInline = true; el.preload = 'auto';
+  el.src = URL.createObjectURL(new Blob([t.images[0][0].data], { type: 'video/mp4' }));
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  const wrap = clamp || (t.flags & 2) ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  const w = t.imgW, h = t.imgH, v = { el, tex, shown: -1, sized: false, ended: [] };
+  el.addEventListener('ended', () => v.ended.forEach(f => f()));
+  el.addEventListener('timeupdate', () => { if (el.loop && el.currentTime < v.last) v.ended.forEach(f => f()); v.last = el.currentTime; });
+  videos.push(v);
+  el.play().catch(() => {});
+  return { tex, fmt: 0, res: [w, h, w, h], u: 1, v: 1, w, h, mips: 1, sheet: null, video: v };
+}
+function updateVideos() {
+  for (const v of videos) {
+    const el = v.el;
+    if (el.readyState < 2 || el.currentTime === v.shown) continue;
+    gl.bindTexture(gl.TEXTURE_2D, v.tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, el);
+    v.shown = el.currentTime;
+  }
 }
 
 // ---- render targets ----------------------------------------------------------
@@ -846,6 +880,7 @@ async function load() {
   // With scripts, hidden layers and effects are loaded too: a script may show them.
   loadHidden = scene.objects.some(o => JSON.stringify(o).includes('"script"'));
 
+  findAnimations();
   nodes = scene.objects.map(makeNode);
   for (const n of nodes) {
     n.parent = n.o.parent != null ? nodes.find(p => p.id === n.o.parent) || null : null;
@@ -856,11 +891,71 @@ async function load() {
     await loadNode(n);
     if (n.L && world(n).visible) report.drawn++;
   }
+  linkAnimations();
   if (typeof startScripts === 'function') startScripts();
   report.ms = Math.round(performance.now() - t0);
 }
 
 const wanted = new Set();
+
+// ---- keyframed values (animation.js) ------------------------------------------------------------
+// Each one is worked out every frame and written back as the value's "value", then handed to what
+// reads it: a layer's own value, a particle layer's override, or a material's linked value. Scene
+// values (scene.general) are read every frame anyway.
+const animated = [];
+const ANIMATED_OVERRIDE = /^(count|rate|size|speed|lifetime|alpha|brightness|colorn|controlpoint[0-7])$/;
+function findAnimations() {
+  const add = (x, where, target) => {
+    if (!x || typeof x !== 'object' || !x.animation) return;
+    const base = typeof x.value === 'number' ? [x.value] : String(x.value == null ? '' : x.value).trim().split(/\s+/).map(Number);
+    const an = parseAnimation(x.animation, base);
+    if (!an) return;
+    if (an.events) missing('animation events');
+    if (an.random) missing('animation option: random');
+    if (!target) { missing('animated value: ' + where); return; }
+    animated.push({ x, an, base, number: typeof x.value === 'number', out: [], target, where, mats: [] });
+  };
+  for (const [k, v] of Object.entries(scene.general)) add(v, 'scene.' + k, { general: true });
+  scene.objects.forEach(o => {
+    for (const [k, v] of Object.entries(o)) {
+      if (k === 'instanceoverride' && v) for (const [ik, iv] of Object.entries(v)) add(iv, 'instanceoverride.' + ik, ANIMATED_OVERRIDE.test(ik) ? { override: o } : null);
+      else if (k === 'effects' && Array.isArray(v)) v.forEach(e => (e.passes || []).forEach(p =>
+        Object.entries(p.constantshadervalues || {}).forEach(([ck, cv]) => add(cv, ck, { material: true, owner: o }))));
+      else if (k === 'instance' && v) Object.entries(v.constantshadervalues || {}).forEach(([ck, cv]) => add(cv, ck, { material: true, owner: o }));
+      else add(v, k, NODE_VALUES[k] ? { node: o, key: k } : null);
+    }
+  });
+  for (const a of animated) writeAnimated(a);
+}
+// After loading: find the node and the materials each value goes to.
+function linkAnimations() {
+  for (const a of animated) {
+    const owner = a.target.node || a.target.override || a.target.owner;
+    if (owner) a.node = nodes.find(n => n.o === owner) || null;
+    if (a.target.material) for (const m of linkedMaterials) for (const [u, raw] of m.linked) if (raw === a.x) a.mats.push([m, u]);
+  }
+}
+function writeAnimated(a) {
+  const v = sampleAnimation(a.an, a.out);
+  if (a.number) { a.x.value = v[0]; return; }
+  const parts = a.base.slice();
+  for (let c = 0; c < v.length; c++) parts[c] = v[c];
+  a.x.value = parts.join(' ');
+}
+function updateAnimations(dt) {
+  for (const n of nodes) {                   // sprite sheets with a clock of their own
+    const c = n.L && n.L.sheetClock, t = c && n.L.base.loaded[0], total = t && t.sheet && t.sheet.total;
+    if (c && c.playing && total > 0) c.time = (((c.time + dt * c.rate) % total) + total) % total;
+  }
+  for (const a of animated) {
+    stepAnimation(a.an, dt);
+    writeAnimated(a);
+    const n = a.node;
+    if (a.target.node && n) n[a.target.key] = NODE_VALUES[a.target.key](a.x);
+    else if (a.target.override && n && n.L && n.L.particle) Object.assign(n.L.particle.io, overrides(n.o.instanceoverride));
+    for (const [m, u] of a.mats) { const v = vec(a.x, null); if (v) m.fixed.set(u, v); }
+  }
+}
 
 // ---- the scene's settings, changed while it runs ------------------------------------------------
 // livewall hands a wallpaper the user's values the way Wallpaper Engine does for web pages:
@@ -1264,12 +1359,14 @@ function texturesFor(mat, layer, prev, bind, input) {
 }
 
 // The part of the texture to show: all of the picture, or the current frame of a sprite sheet.
-function frameUV(t) {
+// Layers share the scene clock, unless a script gave the layer its own (scripts.js, getTextureAnimation).
+function frameUV(t, L) {
   if (!t) return [0, 0, 1, 1];
   const s = t.sheet;
   if (!s || !s.list) return [0, 0, t.u, t.v];
-  const total = s.list.reduce((a, f) => a + f.time, 0);
-  let k = total > 0 ? time % total : 0, f = s.list[0];
+  const total = s.total != null ? s.total : (s.total = s.list.reduce((a, f) => a + f.time, 0));
+  const clock = L && L.sheetClock;
+  let k = clock ? clock.time : total > 0 ? time % total : 0, f = s.list[0];
   for (const g of s.list) { if (k < g.time) { f = g; break; } k -= g.time; }
   return [f.x / t.res[0], f.y / t.res[1], (f.x + f.w) / t.res[0], (f.y + f.h) / t.res[1]];
 }
@@ -1305,7 +1402,7 @@ function drawLayer(L, proj) {
       setQuad(-iw / 2 + L.ax * iw, ih / 2 + L.ay * ih, iw / 2 + L.ax * iw, -ih / 2 + L.ay * ih, 0, 0, 1, 1);
       draw(L.background, screen.rt, { mvp, model, vp: proj, tex: [], color4: bg });
     }
-    const uv = frameUV(L.base.loaded[0]);
+    const uv = frameUV(L.base.loaded[0], L);
     if (L.fullscreen) setQuad(-1, -1, 1, 1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
     const tex = texturesFor(L.base, L, null);
     draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: L.textLayer ? { ...layerValues(n), ...L.vars } : layerValues(n) });
@@ -1336,7 +1433,7 @@ function drawLayer(L, proj) {
     setQuad(-1, -1, 1, 1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: bg ? 'translucent' : 'normal', over: L.vars });
   } else if (t0) {
-    const uv = frameUV(t0);
+    const uv = frameUV(t0, L);
     setQuad(-1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3]);
     draw(copyMat, prev, { mvp: IDENTITY, tex: [t0], blend: 'normal' });
   }
@@ -1509,6 +1606,8 @@ function frame() {
   time = t;
   frameNo++;
   updateAudio(dt);
+  updateAnimations(dt);
+  updateVideos();
   runScripts(dt);
   updateSounds();
   frameNo++;                                 // scripts may have moved layers
@@ -1517,7 +1616,7 @@ function frame() {
   if (!paused) requestAnimationFrame(frame);
 }
 let paused = q.has('still');                 // ?still=<seconds>: draw one frame at that time, for comparing
-window.sceneAt = t => { time = t; cameraPathAt(t); frameNo++; runScripts(0); frameNo++; render(); };
+window.sceneAt = t => { time = t; cameraPathAt(t); for (const a of animated) resetAnimation(a.an); updateAnimations(t); updateVideos(); frameNo++; runScripts(0); frameNo++; render(); };
 
 function init() {
   blankTex = gl.createTexture();

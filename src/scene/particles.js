@@ -268,6 +268,7 @@ async function particleDef(path) {
       operators: (j.operator || []).map(comp), renderer: comp((j.renderer || [])[0] || { name: 'sprite' }),
       controlpoints: [], children: [], mat: null,
     };
+    for (const c of j.controlpoint || []) if (vecOf(c.angles, [0, 0, 0]).some(v => v)) missing('particle control point angles');
     for (const c of j.controlpoint || []) def.controlpoints[num(c.id, 0)] = { offset: vecOf(c.offset, [0, 0, 0]), pointer: bool(c.locktopointer, false) || !!(num(c.flags, 0) & 1) };
     for (const e of def.emitters) if (!/^(sphererandom|boxrandom|layerimage)$/.test(e.name)) missing('particle emitter: ' + e.name);
     for (const c of def.initializers) if (!INIT[c.name]) missing('particle initializer: ' + c.name);
@@ -329,6 +330,7 @@ function overrides(io) {
     cp: [],
   };
   for (let i = 0; i < 8; i++) if (io['controlpoint' + i] != null) o.cp[i] = vecOf(io['controlpoint' + i], [0, 0, 0]);
+  for (let i = 0; i < 8; i++) if (io['controlpointangle' + i] != null && vecOf(io['controlpointangle' + i], [0, 0, 0]).some(v => v)) missing('particle control point angles');
   return o;
 }
 
@@ -433,7 +435,8 @@ class ParticleSystem {
   // Emitter timing in WE's order (read from its program; FINDINGS.md, "Particle emitter timing"): emit,
   // then count the delay down, and only once it is over the duration (0 means forever).
   emit(inst, dt) {
-    const io = this.io, rate = inst.root ? io.rate * io.count : 1;
+    // The instance's "count" scales emission; its "rate" is the system's speed (FINDINGS.md).
+    const io = this.io, rate = inst.root ? io.count : 1;
     let live = false;
     for (const s of inst.emitters) {
       const e = s.e;
@@ -441,6 +444,7 @@ class ParticleSystem {
         s.delay = num(e.delay, 0); s.dur = num(e.duration, 0);
         s.pending = Math.round(num(e.instantaneous, 0) * (inst.root ? io.count : 1));
       }
+      if (inst.root && this.emitting === false) { live = true; continue; }   // paused or stopped by a script
       if (s.delay <= 0) live = this.emitStep(inst, s, dt, rate) || live;
       else live = true;
       if (s.delay > 0) s.delay -= dt;
@@ -482,6 +486,12 @@ class ParticleSystem {
     } else s.acc = acc - burst;
     for (let i = burst + n; i > 0; i--) this.spawn(inst, e, s);
     return !!periodic || (r > 0 && s.dur >= 0);
+  }
+  // A script's emitParticles(count): count particles (1 if not given) from each of the root's
+  // emitters now, whether the system is playing or not; the system's limit still holds.
+  emitNow(count) {
+    const root = this.instances.find(i => i.root);
+    if (root) for (const s of root.emitters) for (let k = Math.max(1, Math.trunc(+count || 0)); k > 0; k--) this.spawn(root, s.e, s);
   }
   spawn(inst, e, es) {
     const def = inst.def, b = this.batchFor(def), io = inst.root ? this.io : null, R = this.rand;
@@ -1322,8 +1332,11 @@ function drawParticles(L, proj, pointerScene) {
   const sys = L.particle, inv = invert2d(L.m);
   const pl = [inv[0] * pointerScene[0] + inv[4] * pointerScene[1] + inv[12], inv[1] * pointerScene[0] + inv[5] * pointerScene[1] + inv[13], 0];
   sys.m = L.m;                               // collisions with the scene's edges need the layer's place
-  sys.layerTime = time - (L.t0 || 0);
-  sys.advance(sys.layerTime, pl);
+  // The system's own clock runs at the instance's rate (at least 0.01, as in the program).
+  const lt = time - (L.t0 || 0), speed = Math.max(0.01, sys.io.rate);
+  sys.simTime = sys.lastLayerTime == null || lt < sys.lastLayerTime ? lt * speed : sys.simTime + (lt - sys.lastLayerTime) * speed;
+  sys.lastLayerTime = sys.layerTime = lt;
+  sys.advance(sys.simTime, pl);
   const P = particleGL(), mvpLayer = mat4mul(proj, L.m);
   let lights = null;                         // the scene's light values, for lit particles (LIGHTING)
   for (const b of sys.batches.values()) for (const [space, list] of spaces(b.particles)) {
