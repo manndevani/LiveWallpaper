@@ -77,6 +77,7 @@ const comp = c => ({ ...(DEFAULTS[c.name] || {}), ...c });
 
 // ---- numbers -----------------------------------------------------------------------------------
 
+const RUN_SEED = +(new URLSearchParams(location.search).get('seed') || 0) | 0;
 function rng(seed) {                                    // mulberry32: the same particles on every run
   let a = seed >>> 0;
   return () => {
@@ -337,7 +338,9 @@ function overrides(io) {
 async function loadParticles(o) {
   const def = await particleDef(o.particle);
   if (!def) return null;
-  return new ParticleSystem(def, overrides(o.instanceoverride), o.id || 1);
+  // Wallpaper Engine picks new random values on every run; this player repeats one run, or another
+  // with "seed=N" in the page address (for comparing many runs).
+  return new ParticleSystem(def, overrides(o.instanceoverride), (o.id || 1) + RUN_SEED * 1000003);
 }
 
 // ---- simulation --------------------------------------------------------------------------------

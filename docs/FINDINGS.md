@@ -572,7 +572,7 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
 - **Where it is set:** `scene.json` `camera` holds `eye`, `center` and `up`. A scene with no `orthogonalprojection` is 3D.
 - **Defaults:** `fov` 50, `nearz` 0.1, `farz` 10000, `perspectiveoverridefov` 95. None of the test scenes sets the first three.
 - **The fov is vertical.** It is clamped to 0.1–179.9 and turned into radians. The projection is DirectXMath's right-handed perspective, with aspect = width ÷ height.
-- **Orthographic:** a camera with the flat flag uses near −2000 and far 2000.
+- **Orthographic:** a camera with the flat flag uses near −2000 and far 2000. This is the camera of every flat (2D) scene, so anything more than 2000 in front of or behind the camera is not drawn, although depth does not move it on screen. Checked 2026-12-09 with one particle in Shimmering Particles' scene: at z ±1990 it shows, at ±2010 it does not. livewall's flat projection does the same, measured along the scene camera's view direction from its eye.
 
 **Camera paths** (`camera.paths`, a file like `scripts/camera_00.json`), read from the program.
 - **The file** holds shots (`paths`). Each shot has a `duration` and keyframes (`transforms`: `eye`, `center`, `up`, `timestamp`, `zoom`).
@@ -852,3 +852,12 @@ Read from WE's program (the text object's property table, its constructor, the s
   - So a missing `bloom` key means on. livewall had read it as off. Strength and threshold, when missing, are the bloom shader's own defaults (2 and 0.65); with them Techno went from 8.57 to 3.54 against WE. What is left there is mostly where the bright spot sits at the capture moment.
   - How it was found: a test copy with the shader writing out its inputs (pattern, edge gradient, eye term) matched WE at 3.1, and its result scaled by 0.1 matched at 0.94. So the shader's maths was right and the difference came after it, on values above 1.
 - **Fixed (2026-12-09): a texture could load into the wrong texture.** A `.tex` holding a whole PNG/JPEG binds its texture, then waits for the picture to decode. Other textures loading at the same time bound their own, so the decoded picture went into whichever texture was bound last, leaving that one black or wrong. It showed in a Techno test scene where the hexagon texture came out black. The loader now binds its texture again after the wait.
+- **Fixed (2026-12-09): the flat camera's depth range, found on Shimmering Particles.**
+  - Shimmering's motes are spread ±2500 in depth. Wallpaper Engine drops the ones more than 2000 away (the flat camera's near and far planes, above); livewall drew them all. Those motes sit mostly in the middle of the cloud, where the screen looks, so livewall showed about 10% more motes there.
+  - How it was found. A scene this random can't be compared frame by frame, so totals were compared over many runs. Wallpaper Engine picks new random values each run; the player now takes `seed=N` in its address to do the same.
+    - With fewer motes in the test copies, each piece matched Wallpaper Engine on its own: placement for one axis, a ball and a stretched ball; mote size; mote count when everything is on screen; lifetime and start time.
+    - The test copies with Shimmering's real spread (5000 motes, additive, three runs each side) were 8% brighter in livewall (2.95 against 2.73). The extra light sat in the middle rows and the middle columns, which is where the deepest motes of a ball are.
+    - One mote at z ±1500 shows in Wallpaper Engine; at ±2200 it does not.
+  - Wallpaper Engine's random numbers come from a Mersenne Twister (constant 0x9908B0DF, 624 words, function 0x14007F5B0), the top 24 bits divided by 2^24. Its sphere placement code (0x140237D71 to 0x140237F1D) does the same steps as livewall's.
+  - After the fix: the 5000-mote copy 2.66 against 2.73. Over 20 runs each, Shimmering itself averages 18.96 ± 0.92 in livewall and 18.35 ± 0.62 in Wallpaper Engine (mean red level; was 15% brighter before). Its side-by-side score is 10.5, nearly all random placement: two Wallpaper Engine runs differ by about as much.
+  - Still open, small: motes drawn only a few pixels wide come out 1–3% dimmer in livewall (one 28-pixel mote: 1908 against 1934 summed red); at 70 pixels and more they match exactly.

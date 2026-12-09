@@ -1320,11 +1320,16 @@ function cameraShake(flatHeight) {
   return [x * a, y * a, z * a];
 }
 
+const FLAT_DEPTH = 2000;                   // the flat camera's near and far distance, -2000 and 2000
 function sceneProjection() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
   const s = Math.max(screen.w / op.width, screen.h / op.height);
   const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op.height) || [0, 0];
-  return new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 0, 0, (-op.width / 2 - cx) * sx, -(op.height / 2 + cy) * sy, 0, 1]);
+  // Depth: Wallpaper Engine's flat camera keeps only what lies within FLAT_DEPTH in front of or behind
+  // the camera (FINDINGS.md "The 3D camera"; checked: a particle at z ±1990 shows, at ±2010 not).
+  const cam = scene.camera || {}, eye = vec(cam.eye, [0, 0, 0]), ahead = norm3(sub3(vec(cam.center, [0, 0, -1]), eye));
+  const [ax, ay, az] = ahead.map(v => v / FLAT_DEPTH);
+  return new Float32Array([sx, 0, ax, 0, 0, sy, ay, 0, 0, 0, az, 0, (-op.width / 2 - cx) * sx, -(op.height / 2 + cy) * sy, -dot3(ahead, eye) / FLAT_DEPTH, 1]);
 }
 
 // The mouse in scene units (y up), from the same fit and camera as sceneProjection.
