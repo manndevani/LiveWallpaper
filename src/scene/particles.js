@@ -1274,7 +1274,8 @@ function grow(b, floats) {
 }
 
 const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]];
-function spriteVerts(b, list) {
+// k: size factor (world-space systems undo the layer's scale; see drawParticles).
+function spriteVerts(b, list, k) {
   const def = b.def, v = grow(b, list.length * 4 * SPRITE_FLOATS), seq = def.sequence;
   let o = 0;
   for (const p of list) {
@@ -1282,7 +1283,7 @@ function spriteVerts(b, list) {
     const life = def.animation === 'randomframe' ? p.frame : Math.min(0.9999, (f * seq) % 1);
     for (const [u, w] of CORNERS) {
       v[o++] = p.pos[0]; v[o++] = p.pos[1]; v[o++] = p.pos[2];
-      v[o++] = u; v[o++] = w; v[o++] = p.rot[2]; v[o++] = p.size;
+      v[o++] = u; v[o++] = w; v[o++] = p.rot[2]; v[o++] = p.size * k;
       v[o++] = p.rot[0]; v[o++] = p.rot[1];
       v[o++] = p.col[0]; v[o++] = p.col[1]; v[o++] = p.col[2]; v[o++] = Math.max(0, Math.min(1, p.a));
       v[o++] = p.vel[0]; v[o++] = p.vel[1]; v[o++] = p.vel[2]; v[o++] = life;
@@ -1304,7 +1305,7 @@ function ropeSegment(v, o, a, b, ta, tb, sa, sb, ca, cb, len, place) {
   return o;
 }
 const tangent = (prev, next) => [(next[0] - prev[0]) / 6, (next[1] - prev[1]) / 6, (next[2] - prev[2]) / 6];
-function ropeVerts(b, list) {
+function ropeVerts(b, list, k) {
   const def = b.def;
   const colour = p => [p.col[0], p.col[1], p.col[2], Math.max(0, Math.min(1, p.a))];
   if (def.renderer.name === 'rope') {                  // one line through the particles, oldest first
@@ -1314,7 +1315,7 @@ function ropeVerts(b, list) {
     let o = 0;
     for (let i = 0; i < n; i++) {
       const p0 = list[Math.max(0, i - 1)].pos, p1 = list[i].pos, p2 = list[i + 1].pos, p3 = list[Math.min(n, i + 2)].pos;
-      o = ropeSegment(v, o, p1, p2, tangent(p0, p2), tangent(p1, p3), list[i].size, list[i + 1].size, colour(list[i]), colour(list[i + 1]), n + 1, n - i);
+      o = ropeSegment(v, o, p1, p2, tangent(p0, p2), tangent(p1, p3), list[i].size * k, list[i + 1].size * k, colour(list[i]), colour(list[i + 1]), n + 1, n - i);
     }
     return n;
   }
@@ -1329,7 +1330,7 @@ function ropeVerts(b, list) {
     for (let i = 0; i + 1 < pts.length; i++, n++) {
       const a = pts[i], z = pts[i + 1];
       o = ropeSegment(v, o, a, z, tangent(pts[Math.max(0, i - 1)], z), tangent(a, pts[Math.min(pts.length - 1, i + 2)]),
-        p.size, p.size, c, c, pts.length, i);
+        p.size * k, p.size * k, c, c, pts.length, i);
     }
   }
   return n;
@@ -1344,6 +1345,8 @@ function spaces(list) {
   return g;
 }
 
+// The layer's scale on screen: the mean length of its x and y axes.
+function layerScale(m) { return Math.sqrt(Math.hypot(m[0], m[1], m[2]) * Math.hypot(m[4], m[5], m[6])) || 1; }
 // The inverse on the layer's own z = 0 plane, as the flat camera sees it: for the mouse.
 function invert2d(m) {
   const a = m[0], b = m[1], c = m[4], d = m[5], tx = m[12], ty = m[13], det = a * d - b * c || 1;
@@ -1365,7 +1368,10 @@ function drawParticles(L, proj, pointerScene, cam) {
   let lights = null;                         // the scene's light values, for lit particles (LIGHTING)
   for (const b of sys.batches.values()) for (const [space, list] of spaces(b.particles)) {
     const def = b.def, rope = def.rope;
-    const n = rope ? ropeVerts(b, list) : spriteVerts(b, list);
+    // A world-space system ("worldspace" flag) keeps its particle sizes when the layer is scaled: its places
+    // scale, its sizes don't (checked against Wallpaper Engine at scales 0.3 and 0.557; FINDINGS.md).
+    const k = def.world && !space ? 1 / layerScale(L.m) : 1;
+    const n = rope ? ropeVerts(b, list, k) : spriteVerts(b, list, k);
     if (!n) continue;
     const model = space ? mat4mul(L.m, sys.spaceMatrix(space)) : L.m, mvp = space ? mat4mul(proj, model) : mvpLayer;
     ensureIndices(n);

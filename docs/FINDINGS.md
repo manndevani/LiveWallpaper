@@ -880,5 +880,18 @@ Read from WE's program (the text object's property table, its constructor, the s
   - Tests: the vortex orb with a still angle, captured in Wallpaper Engine. (0.6 0.9 0.3) and (1.2 0 0): same shapes; (0 1.2 0): the same tilt direction; (0.8 0 1.2) tells the orders apart (z·y·x turns the axis to 0.67 −0.26 0.70, x·y·z to 0 −0.72 0.70): x then y then z matches.
   - A control point's `angles` in the particle file change nothing in Wallpaper Engine (the orb with `angles` "0 1.2 0" there stays a flat ring), so livewall ignores them too.
   - The preset itself spins its angle a full turn every 3 s. Stepped frame by frame from the start, livewall's orb has Wallpaper Engine's shape.
-- **Open (2026-12-09): the vortex orb is about 3 times dimmer in livewall,** with or without angles (the no-angle ring adds about +3 to the grey background in Wallpaper Engine and +1 in livewall). The particle count matches (4860 alive against 5000 a second for 1 s), and the sprite trail preview on its own matches, so it is elsewhere in this system (vortex v2 with centre force, maintain distance to control point, or the instance size 0.36).
+- **Fixed (2026-12-10): the vortex orb was about 3 times dimmer in livewall. Cause: in a world-space particle system, particle size does not follow the layer's scale.**
+  - The orb's particle file sets top-level flag 1 ("worldspace") and the layer is scaled to 0.557. Wallpaper Engine scales where the particles are, but not how big they are; livewall scaled both. Sprite trail length grows with size, so the orb's ring came out thin and short.
+  - How it was narrowed down (WE captures of edited copies, compared by ring brightness against distance from the centre):
+    - Without the start speed, or without the fade, WE's ring was still about twice as wide as livewall's, so neither was the cause.
+    - Plain sprites instead of trails: the ring had the same radius in both, but WE's sprites were wider. The places were right, so the size was wrong.
+    - Sprites at instance size 0.1, 0.36 and 1: WE about twice as wide at all three, so the instance size is applied correctly.
+    - At layer scale 0.3 and 0.557: WE wider by 3.3 and 1.8–1.9 times, which is 1 ÷ scale.
+    - The same file with the world-space flag cleared: WE's sprites shrink with the scale, as in livewall (12 against 11 pixels wide). The trail test at scale 0.102 (not world space) also has scaled sizes in both.
+    - Single trails in a sparse copy have the same length in both, so trail length follows the size.
+  - WE's particle shaders have no step that undoes the scale, so WE does this before drawing; the program code was not traced. livewall divides the size by the layer's scale (the mean length of its x and y axes) for world-space systems.
+  - Results: the orb 1.93 → 0.68; sprites at scale 0.557 1.79 → 0.92, at size 1 5.73 → 0.77, at scale 0.3 15.91 → 1.06. The 17 test scenes are unchanged (none has a world-space particle file of its own).
+  - Not checked: a turned or unevenly scaled world-space layer; a world-space child system inside a scaled layer; trails short enough that their length comes from the speed rather than the maximum.
+  - Still different: WE's ring has a faint outer edge about 6 pixels wider (with trails only; plain sprites match). Where it comes from is not known.
+  - On the way, from WE's program: maintain distance to control point and vortex v2 match livewall step for step. Both use the processor's fast, approximate inverse square root (`rsqrtps`, about 1 part in 2700); livewall uses the exact one.
 - **Snapshot limit (2026-12-09):** `sceneAt(t)` sets each keyframed value straight to its value at t, and particles then run the whole time with that one value. For a keyframed particle override (like the orb's spinning angle) the still differs from live play, which changes the value every frame. Comparisons of such scenes must step from 0 in frame steps.
