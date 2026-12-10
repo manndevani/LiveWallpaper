@@ -238,7 +238,7 @@ async function loadTexture(name, clamp) {
   // 0x140099980 called from the texture loader; FINDINGS.md). Render targets stay trilinear.
   if (!nearest && anisotropic) gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT, ANISOTROPY);
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
-  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest: !!nearest };
+  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest: !!nearest, flags: t.flags };
 }
 
 // A video texture: the MP4 plays muted and looping in a video element, and each new frame is copied
@@ -689,6 +689,13 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   }
   const loaded = await Promise.all(units.map(t => t && !ENGINE_TEXTURE.test(t) && t !== 'previous' ? texture(t, false) : null));
   loaded.forEach((t, i) => { if (t) all['TEX' + i + 'FORMAT'] = t.fmt; });
+  // A texture made of parts (the PBR mask: metallic, roughness, reflection, emissive in R, G, B, A) turns
+  // on the combo of each part its file marks as painted: flag bit 0x100000 for the first part, then
+  // 0x200000 and so on (FINDINGS.md "Painted mask parts"; the program's list is read at 0x1402A763B).
+  for (const [name, a] of Object.entries(sh.uniforms)) {
+    const m = /^g_Texture(\d+)$/.exec(name), t = m && loaded[+m[1]];
+    if (t && Array.isArray(a.components)) a.components.forEach((c, i) => { if (c.combo && t.flags & (0x100000 << i)) all[c.combo.toUpperCase()] = 1; });
+  }
   Object.assign(all, typeof engineCombos === 'function' ? engineCombos(loaded) : engineCombos);
   // An "alphatocoverage" pass compiles with ALPHATOCOVERAGE (0x140154BC1); with GLSL set, the shaders'
   // ApplyAlphaToCoverage then drops pixels under half alpha.
@@ -894,7 +901,7 @@ function makeCopyMaterial(tint) {
 // Every object of the scene is a node, in drawing order, with its own values (scripts change them).
 // A node that draws something has a layer record in node.L.
 let scene = null, nodes = [], frameNo = 0, nextId = 1, loadHidden = false;
-const screen = { w: 1, h: 1, rt: null, copy: null, copied: false };
+const screen = { w: 1, h: 1, rt: null, copy: null, copied: false, mip: null, mipUsed: false };
 
 function mul3(a, b) {
   const o = new Array(9);
@@ -1398,7 +1405,7 @@ function resize() {
   const hdrFrame = hdrOn();
   if (screen.rt && screen.w === cw && screen.h === ch && screen.hdr === hdrFrame) return;
   canvas.width = cw; canvas.height = ch;
-  freeTarget(screen.rt); freeTarget(screen.copy);
+  freeTarget(screen.rt); freeTarget(screen.copy); freeTarget(screen.mip); screen.mip = null;
   screen.w = cw; screen.h = ch;
   const fmt = hdrFrame ? 'rgba16161616f' : 'rgba8888';
   screen.rt = makeTarget(cw, ch, fmt); screen.copy = makeTarget(cw, ch, fmt); screen.hdr = hdrFrame;
@@ -1466,6 +1473,38 @@ function frameCopy() {
   }
   return screen.copy;
 }
+// _rt_MipMappedFrameBuffer: the last finished frame (before bloom) with its mipmap chain. Measured in WE
+// on the Knight demo (FINDINGS.md "Mip-mapped screen copy"): reflections show the previous frame, not the
+// screen so far (0.5 against 1.4 with reflection), and g_Texture3MipMapInfo, the blur at roughness 1, is
+// the level count less 5 (best 6 at 1296×759 and 5 at 656×399). WE makes it at the screen's size asking
+// for 15 levels (0x14017223A). The first frame has no last frame: it takes the screen so far.
+function mipFrameCopy() {
+  if (!screen.mip) {
+    const levels = Math.floor(Math.log2(Math.max(screen.w, screen.h))) + 1, tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, levels, screen.hdr ? gl.RGBA16F : gl.RGBA8, screen.w, screen.h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    screen.mip = { tex, fb, w: screen.w, h: screen.h, res: [screen.w, screen.h, screen.w, screen.h], u: 1, v: 1, fmt: 0, mips: Math.max(1, levels - 5), target: true };
+    fillMipCopy();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
+  }
+  screen.mipUsed = true;
+  return screen.mip;
+}
+// At the end of a frame whose layers read the copy: the finished picture goes into it for the next frame.
+function fillMipCopy() {
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, screen.rt.fb);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, screen.mip.fb);
+  gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, 0, screen.w, screen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindTexture(gl.TEXTURE_2D, screen.mip.tex);
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
 // Whether a pass writes depth (FINDINGS.md "Depth comes from the material and the blending"): the material's
 // depthwrite, but Wallpaper Engine's renderer picks its no-write depth state for every translucent or additive
 // draw (0x140099F84), whatever the material asks. normal and alphatocoverage follow the material.
@@ -1474,6 +1513,7 @@ const FRAME_COPIES = new Set(['_rt_FullFrameBuffer', '_rt_MipMappedFrameBuffer']
 const composites = new Map();               // layer id -> its finished picture, for other layers to read
 function named(name, layer, prev, input) {
   if (name === 'previous' || name === 'prev') return input || prev;
+  if (name === '_rt_MipMappedFrameBuffer') return mipFrameCopy();
   if (FRAME_COPIES.has(name)) return frameCopy();
   if (name === '_rt_Reflection' && screen.refl) return screen.refl;
   if (name === '_rt_shadowAtlas') return screen.shadow || null;
@@ -1790,6 +1830,7 @@ function render() {
     if (n.L.particle && cam && cam.depth) drawLayer(n.L, cam.vp, cam);   // 3D particles: through the 3D camera
     else drawLayer(n.L, proj);
   }
+  if (screen.mipUsed) { fillMipCopy(); screen.mipUsed = false; }
   const out = drawBloom();
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);

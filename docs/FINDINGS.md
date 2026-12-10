@@ -898,6 +898,18 @@ Checked later the same day against WE on generated test puppets and on two Works
   - The program's own tags are MDLV0023, MDLS0004, MDLA0006, MDAT0001, MDLE0002 and PUED0002 (editor data, used only in the editor).
 - **Why the first test file was ignored (2026-12-10).** It was named `models/pup.mdl` beside the image's `models/pup.json`. When the scene is opened for editing, WE first looks for `<puppet path without its extension>.json` as the editor's own puppet data (PUED), and this found the image's model file instead. Renamed to `pupmesh.mdl`, the same file deforms. Probes with 200 bones, a missing file and a broken header all gave the same plain picture, which pointed to this.
 
+### Painted mask parts (2026-12-11)
+
+A texture slot whose shader note lists `components` (genericimage2's PBR mask: metallic, roughness, reflection and emissive in R, G, B and A) turns on each part's combo (`METALLIC_MAP` and so on) when the texture file marks that part as painted: TEXI flag bit 0x100000 for the first part, 0x200000 for the second, and so on. The material's own combos don't list them. The Knight demo's mask has flags 0x00300002 (metallic and roughness painted), the plain masks 0x2.
+- **Checked in WE (2.9.0.3)** on still copies of the Knight demo. With the mask as saved, roughness 0 and 1 look the same (0.3, noise). Adding bit 0x400000 (reflection map, whose blue channel is 0) removes the reflection exactly like turning reflection off (0.15). With only 0x100000, roughness changes the picture again (10.8).
+- The player had left these combos off and drew the armour with the material's single metallic and roughness values. The difference from WE was 9.7, and 0.5 after the fix. The program's list of parts is read at 0x1402A763B; the code that checks the bits was not traced.
+
+### Mip-mapped screen copy (2026-12-11)
+
+`_rt_MipMappedFrameBuffer` is made at the screen's size asking for 15 mip levels (0x14017223A). Measured in WE on the Knight demo:
+- **It holds the last finished frame,** not the screen so far: the reflection then shows the knight's own dark armour, as in WE. Difference with reflection on: 1.4 using the screen so far, 0.5 using the last frame (the same as with reflection off). The scene has no bloom, so whether the copy is taken before or after bloom is not known. The player takes it before.
+- **`g_Texture3MipMapInfo` is the level count less 5:** with only the metallic part painted and roughness 1, the best blur level is 6 at 1296×759 (11 levels) and 5 at 656×399 (10 levels). Neighbouring values are clearly worse. The value-filling code was not found.
+
 ### Puppets: the file and the motion, checked in WE (2026-12-10)
 
 Read from WE's reader (0x140261880 and the section readers after it), then checked on generated puppets captured in WE 2.8.42 and on two Workshop puppets in WE 2.9.0.3 ("Puppet Warp Test" 2541606883 and "Knight (Puppet Warp PBR Demo)" 2515150033, both MDLV0013/MDLS0001/MDLA0001).
@@ -911,7 +923,7 @@ Read from WE's reader (0x140261880 and the section readers after it), then check
 - **Timing:** frame = time × fps, wrapped by the length; frames floor(f) and floor(f) + 1 are mixed (frame "length" leads back to 0). Ten frames captured 2.4 s apart all fit (`sh_pupt`).
 - **Mixing two frames:** position and scale linearly; rotation as a straight mix of the quaternions, then normalised (nlerp). Mean difference 0.012 against 0.675 for slerp and about 2.2 unnormalised.
 - **Animation layers:** the pose starts at the rest pose; each visible layer, in the file's order, moves it toward its own pose by its blend (nlerp after each step). Blends 1 then 0.5: half and half (difference 0). 0.6 then 0.5: 0.3, 0.5 and 0.2 of the rest pose (0.016; normalising only once at the end gives 0.883; weighting the first layer first gives 2.9). One layer at 0.5: half way from the rest pose (0.033).
-- **Workshop puppets in the player:** the Puppet Warp Test matches WE within 1.3 (two moments). The knight's puppet bends the same; the rest of its difference (13.6, also with particles and scripts removed) is the armour's lighting, which is shinier in the player.
+- **Workshop puppets in the player:** the Puppet Warp Test matches WE within 1.3 (two moments). The knight's puppet bends the same. Its armour lighting differed (13.6) until the painted mask parts and the mip-mapped copy were fixed (2026-12-11): now 2.8 and 4.7 at two moments, the rest being random particles.
 - **Not checked yet:** the mirror and single modes, the flags-bit-1 animation block, puppets with effects, puppets not centred on their origin, and turning the shorter way when two frames' quaternions point apart.
 
 ### Cast shadows: spot, point and directional lights (2026-12-10)
