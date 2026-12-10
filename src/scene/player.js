@@ -1025,7 +1025,7 @@ function makeNode(o) {
     origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
     own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
     text: o.text != null ? String(val(o.text)) : null, solid: !!o.solid, alignment: val(o.alignment) || 'center',
-    wf: -1, w: null,
+    edge: edgeSigns(val(o.anchor)), wf: -1, w: null,
   };
   return n;
 }
@@ -1042,10 +1042,28 @@ function createNode(o) {
 // transform (trs3, the program's rotation order). m is what the flat camera sees of a layer's own
 // z = 0 plane: the x, y and translation columns, so a layer tilted in x or y is drawn foreshortened.
 const ROOT = { m4: IDENTITY, visible: true };
+// "anchor" ties a layer to an edge of the screen: where the screen's shape crops the scene, the layer
+// moves in by the cropped amount on that side, so it keeps its distance from the visible edge (measured
+// on Dino Run's score text in a 1296 x 759 window; FINDINGS.md). Signs per side: [x, y], y up.
+function edgeSigns(a) {
+  if (!a || a === 'none' || a === 'center') return null;
+  return [/right/.test(a) ? -1 : /left/.test(a) ? 1 : 0, /top/.test(a) ? -1 : /bottom/.test(a) ? 1 : 0];
+}
+// How much of the scene the screen crops on each side, in scene units (2D scenes only).
+function cropMargin() {
+  const op = scene && val(scene.general.orthogonalprojection);
+  if (!op) return [0, 0];
+  const s = Math.max(screen.w / op.width, screen.h / op.height);
+  return [(op.width - screen.w / s) / 2, (op.height - screen.h / s) / 2];
+}
+
 function world(n) {
   if (n.wf === frameNo) return n.w;
   const p = n.parent && !n.parent.dead ? world(n.parent) : ROOT;
-  const m4 = mat4mul(p.m4, trs3(n.origin, n.angles, n.scale));
+  // Checked only on layers without a parent; a child is moved the same, in its parent's units.
+  let origin = n.origin;
+  if (n.edge) { const c = cropMargin(); origin = [origin[0] + n.edge[0] * c[0], origin[1] + n.edge[1] * c[1], origin[2]]; }
+  const m4 = mat4mul(p.m4, trs3(origin, n.angles, n.scale));
   n.w = { m4, m: [m4[0], m4[1], 0, m4[4], m4[5], 0, m4[12], m4[13], 1], visible: p.visible && n.own };
   n.wf = frameNo;
   return n.w;
@@ -1206,25 +1224,41 @@ function signedDistance(alpha, w, h) {
 }
 
 const fonts = new Map();
+// A font: its CSS family and its ascender and descender in ems (from the file's "hhea" table, which
+// Wallpaper Engine places text by; null for the browser's own font, measured instead).
 function loadFont(path) {
-  if (!path) return Promise.resolve('sans-serif');
+  const plain = { family: 'sans-serif', asc: null, desc: null };
+  if (!path) return Promise.resolve(plain);
   if (!fonts.has(path)) fonts.set(path, (async () => {
     const b = await getFile(path);
-    if (!b) { missing('font not found: ' + path); return 'sans-serif'; }
+    if (!b) { missing('font not found: ' + path); return plain; }
     try {
       const family = 'lwfont' + fonts.size;
       const face = new FontFace(family, b);
       await face.load();
       document.fonts.add(face);
-      return family;
-    } catch { missing('font failed: ' + path); return 'sans-serif'; }
+      return { family, ...fontMetrics(b) };
+    } catch { missing('font failed: ' + path); return plain; }
   })());
   return fonts.get(path);
+}
+function fontMetrics(b) {
+  try {
+    const u = b instanceof ArrayBuffer ? new Uint8Array(b) : b, d = new DataView(u.buffer, u.byteOffset, u.byteLength);
+    let head = -1, hhea = -1;
+    for (let i = 0, n = d.getUint16(4); i < n; i++) {
+      const o = 12 + i * 16, tag = String.fromCharCode(u[o], u[o + 1], u[o + 2], u[o + 3]);
+      if (tag === 'head') head = d.getUint32(o + 8); else if (tag === 'hhea') hhea = d.getUint32(o + 8);
+    }
+    if (head < 0 || hhea < 0) return { asc: null, desc: null };
+    const em = d.getUint16(head + 18);
+    return { asc: d.getInt16(hhea + 4) / em, desc: -d.getInt16(hhea + 6) / em };
+  } catch { return { asc: null, desc: null }; }
 }
 async function loadText(n) {
   const o = n.o;
   const style = textStyle(o);
-  const family = await loadFont(val(o.font));
+  const font = await loadFont(val(o.font)), family = font.family;
   const t = { tex: gl.createTexture(), fmt: 9, res: [1, 1, 1, 1], u: 1, v: 1, w: 1, h: 1, mips: 1, sheet: null };
   textures.set('_text_' + n.id, Promise.resolve(t));
   const base = await material('font', { textures: ['_text_' + n.id], blending: 'translucent', combos: style.combos });
@@ -1232,8 +1266,8 @@ async function loadText(n) {
   // The background: WE's "fontbackground" material, a flat colour.
   const background = style.opaque ? await material('flat', { blending: 'translucent' }) : null;
   const effects = await loadEffects(n);
-  n.L = { node: n, textLayer: true, family, style, background, vars: {}, tex: t, drawn: null, keep: wanted.has(o.id), base, effects, passthrough: false, fullscreen: false,
-    solid: false, size: [1, 1], ...anchor(val(o.anchor) || 'center'), fbos: new Map(), composite: null };
+  n.L = { node: n, textLayer: true, family, font, style, background, vars: {}, tex: t, drawn: null, keep: wanted.has(o.id), base, effects, passthrough: false, fullscreen: false,
+    solid: false, size: [1, 1], ax: 0, ay: 0, fbos: new Map(), composite: null };
   drawText(n);
 }
 // Point sizes are at 300 dots per inch: the size in pixels is points * 300 / 72.
@@ -1246,9 +1280,17 @@ function drawText(n) {
   const c = textCanvas.getContext('2d', { willReadFrequently: true });
   const font = px + 'px "' + L.family + '"';
   c.font = font;
-  const lines = String(n.text).split('\n'), m = c.measureText('Hg');
-  const asc = m.fontBoundingBoxAscent || px * 0.8, lineH = asc + (m.fontBoundingBoxDescent || px * 0.25);
-  const widths = lines.map(l => c.measureText(l).width);
+  // Placement, as Wallpaper Engine does it (measured with three fonts; FINDINGS.md "Text placement"):
+  // a line is as wide as its last glyph's ink reaches (its right side bearing does not count), and
+  // a line is the font's ascender plus descender tall. The alignment puts the text against the layer's
+  // origin: right-aligned text ends there, left-aligned starts there; top-aligned text hangs below it,
+  // bottom-aligned stands on it, and centred text is centred on its ascender alone. The layer's "size"
+  // box plays no part. Line spacing for several lines and the padded background box were not checked.
+  const fm = L.font || {}, m = c.measureText('Hg');
+  const asc = fm.asc != null ? fm.asc * px : m.fontBoundingBoxAscent || px * 0.8;
+  const desc = fm.desc != null ? fm.desc * px : m.fontBoundingBoxDescent || px * 0.25, lineH = asc + desc;
+  const lines = String(n.text).split('\n');
+  const widths = lines.map(l => { const t = c.measureText(l); return l.trim() ? Math.max(0, t.actualBoundingBoxRight) : t.width; });
   const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
   // Distance-field text: the texture adds WE's margin round the box and is k texels per layer pixel.
   const M = st.sdf ? TEXT_ATLAS.margin * px / TEXT_ATLAS.em : 0, TW = W + 2 * M, TH = H + 2 * M;
@@ -1260,10 +1302,14 @@ function drawText(n) {
   if (st.sdf) c.setTransform(k, 0, 0, k, M * k, M * k);
   c.fillStyle = '#fff';
   c.textBaseline = 'alphabetic';
-  const ha = val(o.horizontalalign) || 'center';
-  c.textAlign = ha === 'left' ? 'left' : ha === 'right' ? 'right' : 'center';
-  const x = ha === 'left' ? pad[0] : ha === 'right' ? W - pad[0] : W / 2;
-  lines.forEach((l, i) => c.fillText(l, x, pad[1] + i * lineH + asc));
+  c.textAlign = 'left';
+  const ha = val(o.horizontalalign) || 'center', va = val(o.verticalalign) || 'center', inW = W - 2 * pad[0];
+  lines.forEach((l, i) => {
+    const x = pad[0] + (ha === 'left' ? 0 : ha === 'right' ? inW - widths[i] : (inW - widths[i]) / 2);
+    c.fillText(l, x, pad[1] + i * lineH + asc);
+  });
+  L.ax = ha === 'left' ? 0.5 : ha === 'right' ? -0.5 : 0;
+  L.ay = va === 'top' ? -0.5 : va === 'bottom' ? 0.5 : -desc / (2 * H);
   c.setTransform(1, 0, 0, 1, 0, 0);
   const rgba = c.getImageData(0, 0, cw, ch).data, a = new Uint8Array(cw * ch);
   for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3];
