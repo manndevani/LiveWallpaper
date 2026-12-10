@@ -228,30 +228,18 @@ function drawReflection(list, cam) {
   }
 }
 
-// Wallpaper Engine's draw order for 3D objects (FINDINGS.md "Draw order of 3D objects"): it draws
-// the scene's objects in file order, but holds back the ones flagged for a second list and draws those
-// last, after a stable sort, largest first, on origin · view direction (far to near). The parts of a
-// model with a blended (not "normal") material go in that list; its solid parts keep the model's place.
-// Checked against Wallpaper Engine on DNA Fragment, Neon Sunset, Razer Bedroom, a reordered DNA Fragment
-// and Fantastic Car (its glass is a part of the car: drawn after the seats, as in Wallpaper Engine).
-// Returns the list with each model as { node, part }: part false = its solid parts, true = its blended
-// parts, null = all of it. Models trade places only with each other; 2D layers keep their place.
+// Draw order of 3D objects (FINDINGS.md "Draw order of 3D objects", measured 2026-12-10): the scene's
+// objects in file order; each model draws its solid parts first and its blended (not "normal") parts
+// after them, and blended parts don't write depth, whatever their material asks. Checked against
+// Wallpaper Engine on Neon Sunset (the sun, first in the file, is hidden by the far mountains), Ricepod,
+// DNA Fragment, a reordered DNA Fragment and Fantastic Car (its glass is a part of the car, drawn after
+// the seats). Returns the list with each model as two entries { node, part }: part false = its solid
+// parts, true = its blended parts (null = all of it, for flat scenes). 2D layers keep their place.
 function blendedPart(m) { return !!(m.mat && m.mat.blending && m.mat.blending !== 'normal'); }
 function modelOrder(list, cam) {
   const live = n => n.L && !n.dead && n.L.model;
   if (!cam || !cam.ahead) return list.map(n => (live(n) ? { node: n, part: null } : n));
-  const models = list.filter(live);
-  const solid = models.filter(n => n.L.model.some(m => !blendedPart(m))).map(n => ({ node: n, part: false }));
-  const later = models.filter(n => n.L.model.some(blendedPart)).map((n, i) => [dot3(n.origin, cam.ahead), i, { node: n, part: true }])
-    .sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(e => e[2]);
-  const order = solid.concat(later), out = [];
-  let k = 0, seen = 0;                       // one entry per model place; the last place takes the rest
-  for (const n of list) {
-    if (!live(n)) out.push(n);
-    else if (++seen < models.length) out.push(order[k++]);
-    else out.push(...order.slice(k));
-  }
-  return out;
+  return list.flatMap(n => (live(n) ? [{ node: n, part: false }, { node: n, part: true }] : [n]));
 }
 
 // ---- lights -----------------------------------------------------------------------------------
@@ -342,7 +330,7 @@ function drawModel(L, cam, part) {
   for (const m of L.model) {
     if (part != null && blendedPart(m) !== part) continue;
     if (cam.depth && m.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(cam.depth && m.depthWrite);
+    gl.depthMask(cam.depth && m.depthWrite && !blendedPart(m));   // blended parts never write depth (modelOrder)
     if (m.cull === "nocull") gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(cam.front || FRONT_FACE); }
     draw(m.mat, cam.rt || screen.rt, {
       mvp: mat4mul(cam.vp, model), model, vp: cam.vp, eye: cam.eye, tex: modelTextures(m.mat), over: cam.over,

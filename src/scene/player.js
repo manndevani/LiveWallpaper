@@ -1421,10 +1421,11 @@ function frameCopy() {
   }
   return screen.copy;
 }
+const FRAME_COPIES = new Set(['_rt_FullFrameBuffer', '_rt_MipMappedFrameBuffer']);   // copies of the screen so far
 const composites = new Map();               // layer id -> its finished picture, for other layers to read
 function named(name, layer, prev, input) {
   if (name === 'previous' || name === 'prev') return input || prev;
-  if (name === '_rt_FullFrameBuffer' || name === '_rt_MipMappedFrameBuffer') return frameCopy();
+  if (FRAME_COPIES.has(name)) return frameCopy();
   if (name === '_rt_Reflection' && screen.refl) return screen.refl;
   const m = /^_rt_imageLayerComposite_(\d+)_/.exec(name);
   if (m) return composites.get(+m[1]) || null;
@@ -1444,6 +1445,9 @@ function texturesFor(mat, layer, prev, bind, input) {
   // shadow-casting light, the frame copy when no effect reads it) costs nothing and isn't missing.
   const used = usedUnits(mat);
   mat.units.forEach((n, i) => { if (n && used.has(i) && (n.startsWith('_rt_') || n === 'previous')) tex[i] = named(n, layer, prev, input); });
+  // A slot the shader doesn't sample still gives its size (g_TextureNResolution): the neon sunset's sky
+  // takes its aspect from the screen copy in slot 0 without reading it. No copy is made for that.
+  mat.units.forEach((n, i) => { if (!used.has(i) && FRAME_COPIES.has(n)) tex[i] = { res: [screen.w, screen.h, screen.w, screen.h] }; });
   if (prev && (!mat.units[0] || mat.units[0] === 'previous' || !mat.units[0].startsWith('_rt_'))) tex[0] = prev;
   for (const b of bind || []) if (used.has(b.index)) tex[b.index] = named(b.name, layer, prev, input);
   return tex;
