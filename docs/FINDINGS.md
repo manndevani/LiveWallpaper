@@ -945,6 +945,16 @@ Checked on an edited copy of the pistols scene (`sh_fur`: one pistol part switch
 - **Shadows:** fur casts through `shadowcasterfur4`, whose pixel shader is empty, so the whole base mesh casts with no alpha cut.
 - **Result:** mean difference 0.15 against WE (0.05 for the same scene without fur); the rest is along single hair edges.
 
+### Lighting in Wallpaper Engine 2.9 (2026-12-11)
+
+WE 2.9.0.3 changed how the "4" shaders are lit; the player's 2.8 code stopped compiling on its shaders (shadowed scenes drew nothing). Read from its program and headers, then checked against captures in WE 2.9.0.3.
+- **`SHADERVERSION` is 82** (0x1402A8089). Headers switch on `SHADERVERSION >= 70`: the shadow atlas and light cookie become named samplers `g_TextureShadowAtlas` and `g_TextureLightCookie` in `common_pbr_2.h` (the shaders' own `g_Texture6`/`g_Texture7` are only declared below 70). Morph data comes from a Direct3D byte buffer under `HLSL && SHADERVERSION >= 70`; WebGL has none, so the player takes the texture path there.
+- **`PerformLighting_V1`** is still written into the shader by the program (generator at 0x1402A3000–0x1402A4C80), but as one loop over a list of all point and spot lights (`g_LCluster_Origin/Color/Direction/Extra`, counts in `g_LCluster_Counts`: x point+spot, y tubes after them), not one loop per kind. Direct3D picks each pixel's lights from a grid (`g_LClusterData`, 256 lights); the OpenGL text loops over the whole list (32 lights, `LEGACY_CLUSTER_LIGHTS` in `common_pbr_legacy.h`). Directional lights keep `g_LDirectional_Color/Direction`.
+- **A light's four values:** Origin = position, radius; Color = colour × intensity, exponent; Direction = spot axis, cone scale (a tube's far end); Extra = cone offset, flags, shadow index, penumbra. The cone is smoothstep(0, 1, −cos × scale + offset) (a point light: scale 0, offset 1). Flags: 1 shadow, 2 cookie, 4 spot projection (else point faces).
+- **Shadows:** spot and point shadows read `g_LCluster_Projection`, `g_LCluster_ProjectionTransform` and `g_LCluster_PointProjection` by the light's shadow index; `g_LFeature_ShadowProjection*` now hold only directional cascades, three per light from index 0. `CalculateProjectedCoordsPoint` takes a per-face scale in Direction.xy (1/tan of half the face's field of view). The soft-shadow (PCSS) branches need `SHADOW_PCSS_ENABLED`; captures match the plain path, so the player leaves them out.
+- **`NATIVEBLENDPREP`** replaces `ALPHATOCOVERAGE`: 1 for additive (fog turns black), 2 for alpha to coverage (0x14027264C), 3 and 4 for other blend modes (jump table at 0x1401F7F7C). Without it fur shells drew their cut-away parts (fur 0.66).
+- **Result against WE 2.9:** spot 0.03, point 0.04, directional 0.07, fur 0.19, Knight 1.13; lit scenes and the other demos unchanged.
+
 ### Text: outline, blur, drop shadow and background (2026-12-09)
 
 Read from WE's program (the text object's property table, its constructor, the style builder and the font material setup). The font shader itself is `assets/shaders/font.frag`.

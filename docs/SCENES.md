@@ -319,7 +319,6 @@ Still open, none of it used by a test scene:
 - **Keyframe `zoom`:** changes nothing visible in Wallpaper Engine (checked 2026-12-10).
 - **Parallax in 3D scenes:** no test scene turns it on.
 - **Puppets:** with effects, or not centred on their origin; the mirror and single modes; morphs.
-- **Shadows with Wallpaper Engine 2.9:** its `common_pbr_2.h` changed `PerformShadowMapping` (now with penumbra and noise inputs), so the player's shadow code no longer compiles on 2.9's shaders and shadowed 3D scenes draw nothing (sh_dir, sh_fur, sh_point; found 2026-12-11). WE draws them the same as 2.8 did (within 0.4).
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
 
 Audio input and Ultra are below. Step 5 is not finished: see "Open before step 6".

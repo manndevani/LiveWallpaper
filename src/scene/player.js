@@ -531,8 +531,12 @@ function boolIfs(line) {
 // Names that GLSL ES 3.00 keeps for itself but these shaders use for variables.
 const RESERVED = /\b(sample|input|output|filter|active|common|half|fixed|texture|union|cast|partition|this|resource|smooth|flat|centroid|layout|precise|noperspective|patch|subroutine|buffer|shared|coherent|readonly|writeonly|superp|namespace|using|class|template|goto|inline|noinline|volatile|public|static|extern|external|interface|long|short|double|unsigned|sizeof)\b/g;
 function prepare(src, known) {
-  return hoistUniforms(fixIfs(builtins(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1')), known));
+  return hoistUniforms(fixIfs(builtins(d3dOnly(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1'))), known));
 }
+// Wallpaper Engine 2.9's shaders read morph data from Direct3D byte buffers under "HLSL && SHADERVERSION
+// >= 70" and from a texture otherwise (its OpenGL path). WebGL has no byte buffers, so those branches
+// take the texture path, though HLSL is defined here for its screen layout (see program()).
+function d3dOnly(src) { return src.replace(/\bHLSL[ \t]*&&[ \t]*SHADERVERSION[ \t]*>=[ \t]*70\b/g, '0'); }
 // Wallpaper Engine's shaders declare the Direct3D system values they use as gl_ names
 // ("in uint gl_InstanceID;", "varying uint gl_ViewportIndex;"). GLSL ES has gl_InstanceID built in
 // (an int) and no viewport index: a built-in's declaration is dropped, and any other gl_ name becomes
@@ -562,10 +566,16 @@ function hoistUniforms(src) {
 }
 
 const programs = new Map();
+// The value Wallpaper Engine 2.9.0.3 defines for its shaders (0x1402A8089); 2.8's shaders don't read it.
+const SHADER_VERSION = 82;
+const CLUSTER_HEADER = /\bSHADOW_PCSS_ACTIVE\b/;
 const LIT = /\bPerformLighting_V1\s*\(/;
 function program(sh, combos) {
   // A shader that calls PerformLighting_V1 gets it written in (models.js), sized by the scene's light config.
   const slots = LIT.test(sh.vs + sh.fs) ? lightSlots() : null;
+  // Wallpaper Engine 2.9 lights the "4" shaders from one list of all lights (its common_pbr_2.h has the
+  // soft-shadow code, SHADOW_PCSS_ACTIVE); 2.8 had one loop per light kind (models.js lightingSource).
+  if (slots && CLUSTER_HEADER.test(sh.fs)) clusterLights = true;
   // With shadow slots the program defines these for its shaders (0x1401983C8; models.js shadows).
   if (slots && slots.slice(4).some(Boolean)) combos = { ...combos, LIGHTS_SHADOW_MAPPING: 1, LIGHTS_SHADOW_MAPPING_QUALITY: shadowQuality };
   const key = sh.name + JSON.stringify(Object.entries(combos).sort()) + (slots ? '|lights' + slots.join(',') : '');
@@ -576,21 +586,21 @@ function program(sh, combos) {
   // Wallpaper Engine compiles every shader for Direct3D 11 with these two defined (its program holds
   // "#define HLSL 1" and "#define HLSL_SM40 1"). Their branches turn y over for screen positions and
   // normal maps; our layout matches Direct3D's (see the end of this function), so they apply as is.
-  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\nprecision highp sampler2DShadow;\n#define HLSL 1\n#define HLSL_SM40 1\n' + defs + PRELUDE;
+  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\nprecision highp sampler2DShadow;\n#define HLSL 1\n#define HLSL_SM40 1\n#define SHADERVERSION ' + SHADER_VERSION + '\n' + defs + PRELUDE;
   let vsBody = prepare(sh.vs, known);
   const types = src => new Map([...src.matchAll(/\buniform\s+(\w+)\s+(\w+)/g)].map(m => [m[2], m[1]]));
   const tf = types(sh.fs);                    // same name, different type in the two halves: allowed by Direct3D
   for (const [n, t] of types(vsBody)) if (tf.has(n) && tf.get(n) !== t) vsBody = vsBody.replace(new RegExp('\\b' + n + '\\b', 'g'), n + '_wlv');
   let fsBody = prepare(sh.fs, known);
-  // It goes right after the light functions of common_pbr_2.h (ComputePBRLightShadowInfinite, the
-  // last one, which directional lights call), so it is there exactly when they are: shaders include
-  // the file only with LIGHTING on.
+  // It goes right after the light functions of common_pbr_2.h (the last ComputePBRLightShadowInfinite,
+  // which directional lights call), so it is there exactly when they are: shaders include the file
+  // only with LIGHTING on.
   const addLighting = src => {
-    const def = LIT.test(src) && (functionDefs(src, 'ComputePBRLightShadowInfinite')[0] || functionDefs(src, 'ComputePBRLightShadow')[0]);
+    const def = LIT.test(src) && (functionDefs(src, 'ComputePBRLightShadowInfinite').at(-1) || functionDefs(src, 'ComputePBRLightShadow').at(-1));
     if (!def) return src;
     let depth = 0, i = def.index + def[0].length - 1;
     for (; i < src.length; i++) if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break;
-    return src.slice(0, i + 1) + '\n' + lightingSource(slots) + src.slice(i + 1);
+    return src.slice(0, i + 1) + '\n' + (clusterLights ? clusterLightingSource(slots, !!combos.PUPPET_VIRTUAL_DEPTH) : lightingSource(slots)) + src.slice(i + 1);
   };
   vsBody = addLighting(vsBody); fsBody = addLighting(fsBody);
   // A value passed from one half to the other, declared with different sizes: Direct3D matches the
@@ -640,7 +650,7 @@ function program(sh, combos) {
     let unit = 0;
     for (const u of uniforms) {
       const m = /^g_Texture(\d+)$/.exec(u.name);
-      if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_3D || u.type === gl.SAMPLER_2D_SHADOW) u.unit = m ? +m[1] : 8 + unit++;
+      if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_3D || u.type === gl.SAMPLER_2D_SHADOW) u.unit = m ? +m[1] : NAMED_SAMPLERS[u.name] ? NAMED_SAMPLERS[u.name][0] : 8 + unit++;
     }
     result = { p, uniforms };
   }
@@ -668,6 +678,14 @@ function pad(v, n) {
   const o = new Float32Array(n); o.set(v.slice(0, n)); return o;
 }
 
+// Wallpaper Engine 2.9's light headers read the shadow atlas and light cookie by name (common_pbr_2.h
+// under SHADERVERSION >= 70); its older shaders declared them as g_Texture6 and g_Texture7 with these
+// defaults. The named ones take the same slots and textures.
+const NAMED_SAMPLERS = { g_TextureShadowAtlas: [6, '_rt_shadowAtlas'], g_TextureLightCookie: [7, '_alias_lightCookie'] };
+// Wallpaper Engine 2.9's NATIVEBLENDPREP for the blend modes the player draws: additive turns fog to
+// black (1), alpha to coverage drops pixels under half alpha in ApplyAlphaToCoverage (2). Its other
+// values (3, 4) belong to blend modes the player doesn't have.
+const NATIVE_BLEND_PREP = { additive: 1, alphatocoverage: 2 };
 // Textures the engine makes, not files: render targets (_rt_) and aliases (_alias_).
 const ENGINE_TEXTURE = /^_(rt|alias)_/;
 
@@ -679,6 +697,7 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   for (const [name, a] of Object.entries(sh.uniforms)) {      // textures the shader asks for by default
     const m = /^g_Texture(\d+)$/.exec(name);
     if (m && typeof a.default === 'string') units[+m[1]] = a.default;
+    else if (NAMED_SAMPLERS[name] && !units[NAMED_SAMPLERS[name][0]]) units[NAMED_SAMPLERS[name][0]] = NAMED_SAMPLERS[name][1];
   }
   textures.forEach((t, i) => { if (t) units[i] = t; });
   const all = { ...sh.combos };
@@ -700,6 +719,8 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   // An "alphatocoverage" pass compiles with ALPHATOCOVERAGE (0x140154BC1); with GLSL set, the shaders'
   // ApplyAlphaToCoverage then drops pixels under half alpha.
   if (blending === 'alphatocoverage') all.ALPHATOCOVERAGE = 1;
+  // 2.9 names it NATIVEBLENDPREP instead, a number per blend mode (0x1401F7493, 0x14027264C).
+  if (NATIVE_BLEND_PREP[blending]) all.NATIVEBLENDPREP = NATIVE_BLEND_PREP[blending];
   const prog = program(sh, all);
   if (!prog) return null;
   // An engine alias the shader really samples (unused samplers are dropped when it is compiled).
@@ -839,9 +860,9 @@ function engineValue(name, ctx) {
     case 'g_LightSkylightColor': return vec(scene.general.skylightcolor, [0.3, 0.3, 0.3]);
     case 'g_Texture3MipMapInfo': return [ctx.tex[3] ? ctx.tex[3].mips : 1];
   }
-  const m = /^g_Texture(\d+)(Resolution|Texel)$/.exec(name);
+  const m = /^g_Texture(\d+)(Resolution|Texel)$/.exec(name) || /^(g_TextureShadowAtlas)(Texel)$/.exec(name);
   if (m) {
-    const t = ctx.tex[+m[1]];
+    const t = ctx.tex[NAMED_SAMPLERS[m[1]] ? NAMED_SAMPLERS[m[1]][0] : +m[1]];
     if (!t) return null;
     return m[2] === 'Resolution' ? t.res : [1 / t.res[0], 1 / t.res[1], t.res[0], t.res[1]];
   }

@@ -691,9 +691,18 @@ function sceneLights() {
   // cascades share g_LFeature_ShadowProjection, spot lights first (the shader's p1, p2, p3).
   const L = shadowLayout(pointShadows + spotShadows + 3 * dirShadows), firstSquare = { point: 0, spot: pointShadows, directional: pointShadows + spotShadows };
   if (pointShadows + spotShadows + dirShadows) out.shadowAtlas = L;
-  const projSlots = spotShadows + 3 * dirShadows, firstProj = { spot: 0, directional: spotShadows };
+  // 2.9 (clusterLights): spot and point shadows have their own arrays, indexed in atlas order, and the
+  // feature arrays hold only the cascades.
+  const projSlots = (clusterLights ? 0 : spotShadows) + 3 * dirShadows, firstProj = { spot: 0, directional: clusterLights ? 0 : spotShadows };
   if (projSlots) { out.g_LFeature_ShadowProjection = new Float32Array(16 * projSlots); out.g_LFeature_ShadowProjectionTransform = new Float32Array(4 * projSlots); }
-  if (pointShadows) { out.g_LFeature_ShadowPointProjection = new Float32Array(4 * pointShadows); out.g_LFeature_ShadowPointProjectionTransform = new Float32Array(4 * pointShadows); }
+  if (pointShadows && !clusterLights) { out.g_LFeature_ShadowPointProjection = new Float32Array(4 * pointShadows); out.g_LFeature_ShadowPointProjectionTransform = new Float32Array(4 * pointShadows); }
+  const shadowIndex = new Map(), lightShadows = Math.max(1, pointShadows + spotShadows);
+  if (clusterLights) {
+    out.g_LCluster_Projection = new Float32Array(16 * lightShadows);
+    out.g_LCluster_ProjectionTransform = new Float32Array(4 * lightShadows);
+    out.g_LCluster_PointProjection = new Float32Array(4 * lightShadows);
+  }
+  const cluster = clusterLights && { point: [], spot: [], tube: [] };
   LIGHT_KINDS.forEach((kind, k) => {
     const count = slots[k];
     if (!count) return;
@@ -706,10 +715,25 @@ function sceneLights() {
       list.slice(0, shadows).forEach((n, i) => {
         if (!bool(n.o.castshadow, false)) return;
         if (kind === 'point') {
-          const [x, y, t] = L.square(firstSquare.point + i), P = pointShadow(n, x, y, L.s);
-          out.g_LFeature_ShadowPointProjection.set(P.info, i * 4);
-          out.g_LFeature_ShadowPointProjectionTransform.set(t, i * 4);
+          const j = firstSquare.point + i, [x, y, t] = L.square(j), P = pointShadow(n, x, y, L.s);
+          if (clusterLights) {
+            out.g_LCluster_PointProjection.set(P.info, j * 4);
+            out.g_LCluster_ProjectionTransform.set(t, j * 4);
+            shadowIndex.set(n, j);
+          } else {
+            out.g_LFeature_ShadowPointProjection.set(P.info, i * 4);
+            out.g_LFeature_ShadowPointProjectionTransform.set(t, i * 4);
+          }
           out.shadowCasters.push(...P.casters);
+          return;
+        }
+        if (kind === 'spot' && clusterLights) {
+          const vp = spotShadowMatrix(n), j = firstSquare.spot + i, [x, y, t] = L.square(j), look = vp.slice();
+          look[14] += SHADOW_BIAS.spot;
+          out.g_LCluster_Projection.set(look, j * 16);
+          out.g_LCluster_ProjectionTransform.set(t, j * 4);
+          shadowIndex.set(n, j);
+          out.shadowCasters.push({ vp, x, y, w: L.s, h: L.s });
           return;
         }
         const vps = kind === 'spot' ? [spotShadowMatrix(n)] : cascadeMatrices(n, L.s);
@@ -727,6 +751,7 @@ function sceneLights() {
       const p = [m[12], m[13], m[14]], x = [m[0], m[1], m[2]], e = num(n.o.exponent, 2);
       const rgb = [c[0] * s, c[1] * s, c[2] * s];
       if (kind === 'directional') { A.Color.set([...rgb, 1], at); A.Direction.set([-x[0], -x[1], -x[2], 0], at); return; }
+      if (cluster) cluster[kind].push(clusterLight(n, kind, p, x, rgb, e, m, shadowIndex.get(n)));
       A.Color.set([...rgb, num(n.o.radius, 1)], at);
       if (kind === 'point') A.Origin.set([...p, e], at);
       if (kind === 'spot') {
@@ -743,6 +768,14 @@ function sceneLights() {
     const K = kind[0].toUpperCase() + kind.slice(1);
     for (const f of LIGHT_UNIFORMS[kind]) out['g_L' + K + '_' + f] = A[f];
   });
+  if (cluster) {                                            // 2.9: point and spot lights, then tubes
+    const list = [...cluster.point, ...cluster.spot].slice(0, CLUSTER_MAX), tubes = cluster.tube.slice(0, CLUSTER_MAX - list.length);
+    const all = [...list, ...tubes], arr = () => new Float32Array(4 * CLUSTER_MAX);
+    const C = { Origin: arr(), Color: arr(), Direction: arr(), Extra: arr() };
+    all.forEach((l, i) => { for (const f in C) C[f].set(l[f], i * 4); });
+    for (const f in C) out['g_LCluster_' + f] = C[f];
+    out.g_LCluster_Counts = [list.length, tubes.length, 0, 0];
+  }
   // The older arrays: four slots, one per "point" light (file order); a hidden light keeps its slot
   // with colour 0 and radius 1 (0x14025D288). Layer lighting (genericimage2) reads the colours
   // premultiplied: colour × intensity × radius², the fourth light's spread over the w parts (0x1400D99B1).
@@ -824,6 +857,112 @@ uniform vec4 g_LFeature_ShadowPointProjectionTransform[${points}];
   return `${decl}vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) {
   vec3 light = vec3(0.0);
 ${body}  return light;
+}
+`;
+}
+
+// Wallpaper Engine 2.9 (FINDINGS.md "Lighting in Wallpaper Engine 2.9", read from the generator at
+// 0x1402A3000): point and spot lights share one list, tube lights follow it, and directional lights
+// keep their own arrays. Its OpenGL build loops over the whole list (Direct3D first picks the lights
+// of the pixel's grid cell; the result is the same). Each light is four vec4s:
+//   Origin    position, radius            Color  colour × intensity, exponent
+//   Direction spot axis, cone scale       Extra  cone offset, flags, shadow index, penumbra
+// (a tube's Direction is its far end; a point shadow's face scale goes in Direction.xy). The cone is
+// smoothstep(0, 1, cos × scale + offset), so a point light has scale 0 and offset 1. Flags: 1 shadow,
+// 2 cookie, 4 spot projection. Directional cascades take g_LFeature_Shadow* from 0, three per light.
+// The soft-shadow (PCSS) branches are left out: they need WE's SHADOW_PCSS_ENABLED, which the player
+// doesn't set. puppet: the PUPPET_VIRTUAL_DEPTH form, which moves the shadow lookup toward the light.
+let clusterLights = false;
+const CLUSTER_MAX = 32;                       // LEGACY_CLUSTER_LIGHTS without HLSL (common_pbr_legacy.h)
+// One light's four values. p: position, x: the light's x axis, e: exponent, m: its world matrix,
+// shadow: its shadow index or undefined.
+function clusterLight(n, kind, p, x, rgb, e, m, shadow) {
+  const radius = num(n.o.radius, 1), flags = shadow === undefined ? 0 : kind === 'spot' ? 5 : 1;
+  const extra = [1, flags, shadow || 0, num(n.o.penumbra, 0)];
+  if (kind === 'tube') return { Origin: [...p, radius], Color: [...rgb, e], Direction: [2 * m[0] + m[12], 2 * m[1] + m[13], 2 * m[2] + m[14], 0], Extra: extra };
+  if (kind === 'point') {                     // a point shadow's face scale: 1 / tan(half its field of view)
+    const f = 1 / Math.tan((POINT_FOV[shadowQuality] || 94) * Math.PI / 360);
+    return { Origin: [...p, radius], Color: [...rgb, e], Direction: [f, f, 0, 0], Extra: extra };
+  }
+  const rad = Math.PI / 180, inner = Math.cos(num(n.o.innercone, 20) * rad), outer = Math.cos(num(n.o.outercone, 30) * rad);
+  const scale = 1 / Math.max(inner - outer, 1e-4);
+  extra[0] = -outer * scale;
+  return { Origin: [...p, radius], Color: [...rgb, e], Direction: [...x, scale], Extra: extra };
+}
+function clusterLightingSource(slots, puppet) {
+  const dirs = slots[3], dirShadows = shadowSlots(slots, 'directional');
+  const lightShadows = Math.max(1, shadowSlots(slots, 'spot') + shadowSlots(slots, 'point'));
+  const bias = to => puppet ? `ApplyPuppetShadowReceiverBias(shadowPos, ${to}, shadowReceiverBias)` : 'shadowPos';
+  let decl = `#ifndef LEGACY_CLUSTER_LIGHTS
+uniform vec4 g_LCluster_Origin[${CLUSTER_MAX}];
+uniform vec4 g_LCluster_Color[${CLUSTER_MAX}];
+uniform vec4 g_LCluster_Direction[${CLUSTER_MAX}];
+uniform vec4 g_LCluster_Extra[${CLUSTER_MAX}];
+uniform vec4 g_LCluster_Counts;
+#endif
+uniform mat4 g_LCluster_Projection[${lightShadows}];
+uniform vec4 g_LCluster_ProjectionTransform[${lightShadows}];
+uniform vec4 g_LCluster_PointProjection[${lightShadows}];
+`;
+  if (dirs) decl += `uniform vec4 g_LDirectional_Color[${dirs}];
+uniform vec4 g_LDirectional_Direction[${dirs}];
+`;
+  if (dirShadows) decl += `uniform mat4 g_LFeature_ShadowProjection[${3 * dirShadows}];
+uniform vec4 g_LFeature_ShadowProjectionTransform[${3 * dirShadows}];
+uniform vec4 g_LFeature_ShadowParams[${3 * dirShadows}];
+`;
+  if (puppet) decl += `vec3 ApplyPuppetShadowReceiverBias(vec3 p, vec3 toLight, float b) { return p + toLight * b; }
+`;
+  const shadows = slots.slice(4).some(Boolean);
+  // Spot and point shadows, by the light's flags.
+  const lightShadow = shadows ? `    if ((flags & 1u) != 0u) {
+      int p = int(e.z);
+      if ((flags & 4u) != 0u) {
+        vec3 c = CalculateProjectedCoords(${bias('normalize(o.xyz - shadowPos)')}, g_LCluster_Projection[p]);
+        shadow = PerformShadowMapping(c, g_LCluster_ProjectionTransform[p], g_LCluster_PointProjection[p], e.w, noisePos, none, none);
+      } else {
+        vec4 c = CalculateProjectedCoordsPoint(${bias('normalize(o.xyz - shadowPos)')}, o.xyz, d.xy, g_LCluster_PointProjection[p], g_LCluster_ProjectionTransform[p]);
+        shadow = PerformPointShadowMapping(c, g_LCluster_ProjectionTransform[p], g_LCluster_PointProjection[p], e.w, noisePos, none, none);
+      }
+    }
+` : '';
+  let directional = '';
+  for (let i = 0; i < dirs; i++) {
+    const L = `g_LDirectional_Direction[${i}].xyz`;
+    if (i < dirShadows) {
+      const p = 3 * i;
+      directional += `  {
+    vec3 at = ${puppet ? `ApplyPuppetShadowReceiverBias(shadowPos, ${L}, shadowReceiverBias)` : 'shadowPos'};
+    vec4 c1 = CalculateProjectedCoordsCascades(at, g_LFeature_ShadowProjection[${p}]);
+    vec4 c2 = CalculateProjectedCoordsCascades(at, g_LFeature_ShadowProjection[${p + 1}]);
+    vec4 c3 = CalculateProjectedCoordsCascades(at, g_LFeature_ShadowProjection[${p + 2}]);
+    vec3 c = mix(mix(c1.xyz, c2.xyz, c1.w), c3.xyz, c2.w);
+    int k = c2.w >= 0.5 ? ${p + 2} : c1.w >= 0.5 ? ${p + 1} : ${p};
+    float shadow = max(c3.w, PerformDirectionalShadowMapping(c, g_LFeature_ShadowProjectionTransform[k], g_LFeature_ShadowParams[k], noisePos, none, none));
+    shadow = mix(shadow, 1.0, c2.w * CalculateLastShadowCascadeFade(c3.xy));
+    light += ComputePBRLightShadowInfinite(normal, ${L}, viewVector, color, g_LDirectional_Color[${i}].rgb, specularTint, ambient, roughness, metallic, shadow);
+  }
+`;
+    } else directional += `  light += ComputePBRLightShadowInfinite(normal, ${L}, viewVector, color, g_LDirectional_Color[${i}].rgb, specularTint, ambient, roughness, metallic, 1.0);
+`;
+  }
+  return `${decl}vec3 PerformLighting_V1(vec3 worldPos, ${puppet ? 'vec3 inputShadowWorldPos, float shadowReceiverBias, ' : ''}vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) {
+  vec3 light = vec3(0.0), none = vec3(0.0), shadowPos = ${puppet ? 'inputShadowWorldPos' : 'worldPos'};
+  vec2 noisePos = gl_FragCoord.xy;
+  int lights = int(g_LCluster_Counts.x), tubes = int(g_LCluster_Counts.y);
+  for (int k = 0; k < lights; k++) {
+    vec4 o = g_LCluster_Origin[k], c = g_LCluster_Color[k], d = g_LCluster_Direction[k], e = g_LCluster_Extra[k];
+    vec3 delta = o.xyz - worldPos;
+    float cone = smoothstep(0.0, 1.0, -dot(normalize(delta), d.xyz) * d.w + e.x);
+    float shadow = 1.0;
+    uint flags = uint(e.y);
+${lightShadow}    light += ComputePBRLightShadow(normal, delta, viewVector, color, c.rgb * cone, o.w, c.w, specularTint, ambient, roughness, metallic, shadow);
+  }
+  for (int k = lights; k < lights + tubes; k++) {
+    vec4 o = g_LCluster_Origin[k], c = g_LCluster_Color[k];
+    light += ComputePBRLightShadow(normal, PointSegmentDelta(worldPos, o.xyz, g_LCluster_Direction[k].xyz), viewVector, color, c.rgb, o.w, c.w, specularTint, ambient, roughness, metallic, 1.0);
+  }
+${directional}  return light;
 }
 `;
 }
