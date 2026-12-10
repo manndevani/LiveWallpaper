@@ -404,6 +404,26 @@ No public document describes `.tex`, so this is read from the 440 textures in a 
 - **Open: Wallpaper Engine's texel edges are not evenly spaced in captures.** At exactly 4 screen pixels per texel, livewall's edges fall every 4 pixels; Wallpaper Engine's are mostly 4 apart but some 3 or 5 (x 376, 379, 383 … 395, 400; y 111, 126, 143), the same in all four formats. Colours are exact, only edges move, so it looks like Wallpaper Engine's picture being resampled slightly on its way to the window. It costs 0.3 to 0.6 in every comparison (the test scenes: 0.34 to 0.62) and was not traced further.
 - Not covered: a texture with several pictures that is not a sprite sheet (none exist here; livewall shows the first and reports it), video textures inside `.tex` (none here; checked earlier on a generated MP4), and other real packages (this PC has no Workshop folder).
 
+### Step 2 tested again (2026-12-10)
+
+All 44 effect previews in the install were captured in Wallpaper Engine (1296 × 759) and compared with livewall one by one. Where a gap was found, edited copies of the preview were captured to isolate it.
+
+- **Layer colour and opacity go on before the effects, not after.** The light shafts preview's layer has colour 0.569 and an effect that adds light. In a copy whose shader writes the effect's coordinates, Wallpaper Engine's values were exactly livewall's divided by 0.569: livewall had put the colour on the result. A copy whose shader adds 0.3 to its input gave 221 on white (1 × 0.569 + 0.3), not 145. With opacity 0.5 and a shader that writes full alpha, the white came out at 255, so the opacity went into the alpha the shader overwrote. livewall now multiplies the picture by colour and opacity before the first effect. The layer's material still puts the result on the scene: `genericimage2` with a blend mode reads the screen behind the layer, and drawing the whole material into the effect picture showed shrunken copies of the room in Razer Bedroom. Light shafts 21.4 → 0.55, Stellar 10.4 → 2.4; the other 16 scenes and 43 previews are unchanged.
+- **Engine inputs livewall never filled, all read as zero before:**
+  - `g_Frametime`: seconds since the last frame. The fluid simulation multiplies its emitters' push by it, so nothing moved. The cursor ripple reads it too.
+  - `g_EffectTextureProjectionMatrix` and its inverse: from the effect picture's −1..1 space (y up, top of the picture at +1) to the screen's. livewall builds it as the layer's screen transform times its half size. Cursor ripple, the fluid and x-ray use the inverse to find the cursor on the layer, and depth parallax uses it for the layer's turn.
+  - `g_ModelViewProjectionMatrixInverse`: the x-ray preview ships an older shader that finds the cursor with it.
+  - `g_ParallaxPosition`: the cursor, with y measured from the bottom. On a grid of 25 values, depth parallax matched best exactly at the recorded cursor with y flipped: 38.8 at the centre, 21.4 there. Whether Wallpaper Engine smooths it over time was not checked; the cursor stood still.
+  - `g_PointerState`: Wallpaper Engine's shaders read only its third value, which adds force while a button is held. livewall gives zero, as it does not track the buttons yet.
+- **The capture tool now records the cursor.** Wallpaper Engine follows the real cursor even when it is outside its window. The cursor's position on the window is saved next to each capture (`we_ref_ptr.txt`) and given to livewall for the comparison. In these captures it stood just right of the window (1.04, 0.63), which is where Wallpaper Engine drew the x-ray circle. X-ray 10.0 → 2.6.
+- **Frame-by-frame play for comparisons.** Stills set the time and draw once, so whatever builds up over frames was missing. The player can now play a still page forward in 1/30-second steps (`runTo`). With it: motion blur 8.2 → 2.4 and the fluid 91.8 → 11.8, with no other change. The rest of the fluid gap is its chaotic flow, which no two runs share.
+- **Result**, taking the better of a 0.25-second and a 0.02-second time search, or frame-by-frame play: 30 of the 44 previews now differ by under 1 (out of 255 per channel). 8 more are under 2.5: blend, scroll, water ripple, edge detection, perspective, transform, motion blur and foliage sway. Fast-moving previews need the fine search (blend 22.9 → 1.9, Nitro 3.5 → 0.6). The other 6 are listed below.
+- **Open:**
+  - Clouds 3.8: livewall's clouds are speckled where Wallpaper Engine's are smooth. It is not the shading (a copy without it is still 4.6), not the size of the layer's pictures, and not the GPU (both ran on the same NVIDIA chip).
+  - Depth parallax 21.4: the cursor input is right, the rest is not traced.
+  - Film grain 20.1 and shine 27.1: both draw new random noise every frame, which a single capture cannot match.
+  - X-ray 2.6 and the fluid 11.8 (above).
+
 ## Wallpaper Engine shaders in WebGL 2 (2026-12-08)
 
 Found by running every shader in a Wallpaper Engine 2.8.42 install through livewall's scene player (`src/scene/player.js`) in WebView2's WebGL 2. 45 of 59 shader pairs and 43 of 44 effect previews now run; see SCENES.md, "Step 2 results".

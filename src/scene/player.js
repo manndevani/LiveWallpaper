@@ -751,7 +751,7 @@ function mat4mul(a, b) {
 }
 const affine4 = m => new Float32Array([m[0], m[1], 0, 0, m[3], m[4], 0, 0, 0, 0, 1, 0, m[6], m[7], 0, 1]);
 
-let time = 0, pointer = [0.5, 0.5];
+let time = 0, frameDt = 0, pointer = [0.5, 0.5];      // frameDt: seconds since the last frame
 // Captured, so the position is current before scripts handle the same press, release or move.
 for (const type of ['pointermove', 'pointerdown', 'pointerup'])
   addEventListener(type, e => { pointer = [e.clientX / innerWidth, e.clientY / innerHeight]; }, true);
@@ -762,6 +762,16 @@ function engineValue(name, ctx) {
   if (spectrum) return spectrum;
   switch (name) {
     case 'g_Time': return [time];
+    case 'g_Frametime': return [frameDt];
+    // Wallpaper Engine's shaders read only .z of it, which adds force while a button is held (cursor
+    // ripple, fluid); the player does not track the buttons yet.
+    case 'g_PointerState': return [0, 0, 0, 0];
+    // From the effect picture's -1..1 space (y up, as the picture's top) to the screen's: how effects
+    // find the cursor on the layer (x-ray, cursor ripple, fluid) and the layer's turn (depth parallax).
+    case 'g_EffectTextureProjectionMatrix': return ctx.fxTex || IDENTITY;
+    case 'g_EffectTextureProjectionMatrixInverse': return ctx.fxTexInv || IDENTITY;
+    case 'g_EffectModelViewProjectionMatrixInverse': return IDENTITY;
+    case 'g_ModelViewProjectionMatrixInverse': return invert4(ctx.mvp || IDENTITY);   // older x-ray: the cursor on the layer
     case 'g_TextureReductionScale': return [1];
     case 'g_ModelViewProjectionMatrix': return ctx.mvp;
     case 'g_ModelMatrix': case 'g_LayerModelMatrix': case 'g_ModelViewMatrix': return ctx.model || IDENTITY;
@@ -770,7 +780,7 @@ function engineValue(name, ctx) {
     case 'g_EffectModelViewProjectionMatrix': case 'g_EffectModelMatrix': return IDENTITY;
     case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
     case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
-    case 'g_ParallaxPosition': return [0.5, 0.5];
+    case 'g_ParallaxPosition': return [pointer[0], 1 - pointer[1]];   // the cursor, y up (FINDINGS.md: depth parallax)
     case 'g_EyePosition': return ctx.eye || [0, 0, 1];
     // The camera's axes: the flat camera looks down -z with y up; a 3D camera passes its own (ctx.view).
     case 'g_ViewUp': case 'g_OrientationUp': return ctx.view ? ctx.view.up : [0, 1, 0];
@@ -827,13 +837,15 @@ function draw(mat, target, ctx) {
   if (ctx.drawCall) ctx.drawCall(); else gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
-// Our own small shader for putting a finished layer on the scene.
-let copyMat = null;
-function makeCopyMaterial() {
+// Our own small shader for putting a finished layer on the scene; tintMat is the same times the layer
+// colour and opacity (g_Color4).
+let copyMat = null, tintMat = null;
+function makeCopyMaterial(tint) {
   const sh = {
-    name: 'livewall-copy', combos: {}, uniforms: {},
+    name: tint ? 'livewall-tint' : 'livewall-copy', combos: {}, uniforms: {},
     vs: 'attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nuniform mat4 g_ModelViewProjectionMatrix;\nvarying vec2 v_TexCoord;\nvoid main() { v_TexCoord = a_TexCoord; gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix); }\n',
-    fs: 'uniform sampler2D g_Texture0;\nvarying vec2 v_TexCoord;\nvoid main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }\n',
+    fs: tint ? 'uniform sampler2D g_Texture0;\nuniform vec4 g_Color4;\nvarying vec2 v_TexCoord;\nvoid main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord) * g_Color4; }\n'
+      : 'uniform sampler2D g_Texture0;\nvarying vec2 v_TexCoord;\nvoid main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }\n',
   };
   return { name: sh.name, prog: program(sh, {}), fixed: new Map(), units: [], loaded: [], blending: 'translucent' };
 }
@@ -894,7 +906,7 @@ async function load() {
   const g = scene.general;
   if (!g.orthogonalprojection) await loadCameraPath(scene.camera);
   if (bool(g.cameraparallax, false)) missing('scene: cameraparallax');
-  copyMat = makeCopyMaterial();
+  copyMat = makeCopyMaterial(); tintMat = makeCopyMaterial(true);
   if (bloomOn() || changeable(g.bloom)) { await loadBloom(g); if (bool(g.hdr, false)) await loadHdrBloom(); }
 
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
@@ -1515,11 +1527,17 @@ function drawLayer(L, proj, cam) {
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: bg ? 'translucent' : 'normal', over: L.vars });
   } else if (t0) {
+    // Wallpaper Engine puts the layer colour and opacity on the picture before the effects run, not on
+    // their result (checked with edited light shafts copies: colour 0.569 and a shader adding 0.3 gave
+    // 0.869 on white, and opacity 0.5 stayed in the alpha the shader overwrote; FINDINGS.md). The
+    // layer's material then puts the result on the scene with white and full opacity.
     const uv = frameUV(t0, L);
     setQuad(-1, 1, 1, -1, uv[0], uv[1], uv[2], uv[3]);
-    draw(copyMat, prev, { mvp: IDENTITY, tex: [t0], blend: 'normal' });
+    draw(tintMat, prev, { mvp: IDENTITY, tex: [t0], color4, blend: 'normal' });
   }
   const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, 2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]));
+  const fxTexInv = invert4(fxTex);
   // Wallpaper Engine draws the last effect pass straight onto the screen, so it reads its input at the
   // layer's size on screen, not at the picture's (checked on Dino Run's grass: one scroll effect keeps
   // every texel of a 32-pixel tile repeated 14 times; a second effect after it makes the first one
@@ -1558,7 +1576,7 @@ function drawLayer(L, proj, cam) {
       // the picture size); one that writes a_Position straight out needs the quad in -1..1.
       const px = p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
       if (px) setQuad(-bw / 2, bh / 2, bw / 2, -bh / 2, 0, 0, 1, 1); else setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
-      draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model, vp: proj, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
+      draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model, vp: proj, fxTex, fxTexInv, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
       if (!p.target) { if (prev !== input) giveTemp(prev); prev = target; }
     }
     if (prev !== input) giveTemp(input);
@@ -1581,7 +1599,7 @@ function drawLayer(L, proj, cam) {
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: 'translucent' });
     } else {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
-      draw(L.base, screen.rt, { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4, over: layerValues(n) });
+      draw(L.base, screen.rt, { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [1, 1, 1, 1], over: { ...layerValues(n), g_UserAlpha: null } });
     }
     screen.copied = false;
   }
@@ -1703,9 +1721,9 @@ function render() {
   gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, screen.h, screen.w, 0, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   report.frames++;
 }
-function frame() {
-  const t = (performance.now() - start) / 1000, dt = Math.min(0.25, Math.max(0, t - time));
-  time = t;
+// One frame: the clock moves to t, dt seconds after the last frame.
+function step(t, dt) {
+  time = t; frameDt = dt;
   frameNo++;
   updateAudio(dt);
   updateAnimations(dt);
@@ -1715,10 +1733,17 @@ function frame() {
   frameNo++;                                 // scripts may have moved layers
   render();
   advanceCamera(dt);
+}
+function frame() {
+  const t = (performance.now() - start) / 1000;
+  step(t, Math.min(0.25, Math.max(0, t - time)));
   if (!paused) requestAnimationFrame(frame);
 }
 let paused = q.has('still');                 // ?still=<seconds>: draw one frame at that time, for comparing
-window.sceneAt = t => { time = t; cameraPathAt(t); for (const a of animated) resetAnimation(a.an); updateAnimations(t); updateVideos(); frameNo++; runScripts(0); frameNo++; render(); };
+// Plays a still page on from where it is to t seconds in steps of 1/fps, so whatever builds up from frame
+// to frame (scripts, particles, motion blur, fluids) is as it would be live. For comparing.
+window.runTo = (t, fps = 30) => { const dt = 1 / fps; while (time + dt <= t + 1e-6) step(time + dt, dt); };
+window.sceneAt = t => { time = t; frameDt = 0; cameraPathAt(t); for (const a of animated) resetAnimation(a.an); updateAnimations(t); updateVideos(); frameNo++; runScripts(0); frameNo++; render(); };
 
 function init() {
   blankTex = gl.createTexture();

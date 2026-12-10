@@ -121,6 +121,8 @@ Learned on the way:
 
 ## Step 2 results (2026-12-08)
 
+**Tested again 2026-12-10** (FINDINGS.md, "Step 2 tested again"): all 44 previews compared with Wallpaper Engine captures. Fixed: layer colour and opacity now go on before the effects (light shafts 21.4 → 0.55, Stellar 10.4 → 2.4), and five engine inputs that read as zero (frame time, the effect-to-screen matrix and its inverse, the older inverse matrix, the parallax cursor), which brought the fluid, x-ray and depth parallax to life. 30 previews are now under 1 and 8 more under 2.5. Open: clouds (speckled), depth parallax, film grain and shine (random each frame), and the fluid and x-ray leftovers. The text below is the first day's state.
+
 `player.js` is now about 925 lines. It turns Wallpaper Engine's shaders into WebGL 2 shaders as the scene loads and runs layer materials and effects with their passes and render targets. How the translation works, and the facts it rests on, are in FINDINGS.md, "Wallpaper Engine shaders in WebGL 2".
 
 How it was checked:
