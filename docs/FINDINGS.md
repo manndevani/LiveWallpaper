@@ -524,11 +524,20 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
 - **Unsure:** which of the program's two maths calls is sine and which is cosine is inferred from their order in the program. Swapping them would only change where the circle starts.
 - **Open-source projects:** none draws shake. linux-wallpaperengine only reads the values.
 
-**Camera parallax.**
-- No test scene turns it on, so it is not done.
-- What is known:
-  - **Docs:** a layer depth of 0 turns parallax off; only layers without a parent have a depth; a negative influence reverses the direction.
-  - **Open-source projects:** two of them disagree on the formula.
+**Camera parallax** (read from wallpaper64.exe and checked against Wallpaper Engine, 2026-12-10).
+- **Settings:** the scene keeps `cameraparallax` as flag 0x100 of its flag word (+0xE0), and amount, delay and mouse influence at +0x334, +0x338 and +0x33C (read at 0x14019B0D9 onwards). A layer's `parallaxDepth` is at +0x170; it is 1 1 when the file has none (constructor near 0x1401DDCE1).
+- **Only 2D scenes move layers.** Scene flag 0x8 means "orthographic size set" (cleared at 0x1401875D5 when the width or height is 0). The draw loop (0x14018AAC0) takes its parallax branch only when both 0x100 and 0x8 are set.
+- **The point that follows the cursor** (frame update, 0x140189B42–0x140189CEA):
+  - cursor x and 1 − cursor y, each held inside 0..1 (y up);
+  - target = size × 0.5 × (1 − influence) + size × cursor × influence, plus the camera's own offset (+0xF0, set by camera paths; 0 otherwise). Size is the orthographic width and height (+0x354, +0x358);
+  - with a delay above 0 the point moves min(1, (1 − delay ÷ 3) × 10 × dt) of the way to the target each frame; with 0 it jumps there. It starts at the middle of the scene (0x140188728).
+  - The influence is taken as 0 while one of the app's flags 0x200200 is set, and x is mirrored with its flag 0x800; both are Wallpaper Engine's own state, not scene content.
+- **Each layer moves** by amount × (origin − point) × parallax depth, in x and y, z 0. The origin and depth are those of the layer's top parent (the loop climbs the parent links, 0x14018B051), and the move is added to the view before the layer draws (0x14018B099–0x14018B14E). So children move with their top parent, which matches the docs ("only layers without a parent have a depth").
+- `g_ParallaxPosition` is this point divided by the size, held inside 0..1 (0x140189CBE). That is why it looked like "the cursor held inside the window" on the depth parallax preview, which has camera parallax on.
+- **Checked:** two edited copies of the depth parallax preview were captured in Wallpaper Engine with the cursor outside the window:
+  - depth 1 1 at amount 0.5: the layer is shifted about a third of the screen. livewall 1.03.
+  - depth 1.5 0.4, amount 0.25, influence 0.6: livewall 0.68.
+- **Not checked:** the delay over time (the cursor stood still); 3D scenes, where the program moves no layers.
 
 **Sound layers.**
 - **Fields:** `sound` (a list of files), `playbackmode`, `mintime`/`maxtime`, `startsilent` and `volume` (may be tied to a setting).

@@ -286,7 +286,7 @@ function layerApi(n) {
     size: { get: () => { const s = n.L && n.L.size; return s ? new Vec2(s[0], s[1]) : new Vec2(0, 0); }, enumerable: true },
     solid: { get: () => !!n.solid, set: v => { n.solid = !!v; }, enumerable: true },
     alignment: { get: () => n.alignment, set: v => { n.alignment = v; }, enumerable: true },
-    parallaxDepth: { get: () => new Vec2(1, 1), set: () => {}, enumerable: true },
+    parallaxDepth: { get: () => new Vec2(n.depth[0], n.depth[1]), set: v => { const a = arr(v, 2); if (a) n.depth = a; }, enumerable: true },
     instance: { get: () => n.L && n.L.particle ? particleInstanceApi(n.L.particle) : (n.instance = n.instance || {}), enumerable: true },
   });
   Object.assign(api, {

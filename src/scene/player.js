@@ -751,6 +751,29 @@ function mat4mul(a, b) {
 }
 const affine4 = m => new Float32Array([m[0], m[1], 0, 0, m[3], m[4], 0, 0, 0, 0, 1, 0, m[6], m[7], 0, 1]);
 
+// Camera parallax, read from wallpaper64.exe (FINDINGS.md "Camera parallax", 2026-12-10). Only 2D
+// scenes move their layers. The cursor (held inside the window, y up) becomes a point in the scene:
+// size × (0.5 + influence × (cursor − 0.5)). The point follows it each frame by min(1, (1 − delay ÷ 3) × 10 × dt)
+// of the way, or at once when the delay is 0, and starts at the middle. Each layer without a parent
+// is drawn moved by amount × (its origin − point) × its parallax depth.
+const parallax = { on: false, size: [1, 1], pos: [0.5, 0.5] };
+function updateParallax(dt) {
+  const g = scene.general, op = val(g.orthogonalprojection);
+  const on = !!op && bool(g.cameraparallax, false) && op.width > 0 && op.height > 0;
+  if (on && !parallax.on) { parallax.size = [op.width, op.height]; parallax.pos = [op.width / 2, op.height / 2]; }
+  parallax.on = on;
+  if (!on) return;
+  parallax.size = [op.width, op.height];
+  const f = num(g.cameraparallaxmouseinfluence, 1), delay = num(g.cameraparallaxdelay, 0);
+  const c = [clamp01(pointer[0]), clamp01(1 - pointer[1])];
+  const target = parallax.size.map((w, i) => w * (0.5 + f * (c[i] - 0.5)));
+  const k = dt == null || delay <= 0 ? 1 : Math.min(1, (1 - delay / 3) * 10 * dt);
+  parallax.pos = parallax.pos.map((p, i) => p + (target[i] - p) * k);
+}
+function parallaxShift(n, origin) {
+  const a = num(scene.general.cameraparallaxamount, 0.5);
+  return [origin[0] + a * (origin[0] - parallax.pos[0]) * n.depth[0], origin[1] + a * (origin[1] - parallax.pos[1]) * n.depth[1], origin[2]];
+}
 let time = 0, frameDt = 0, pointer = [0.5, 0.5];      // frameDt: seconds since the last frame
 // Captured, so the position is current before scripts handle the same press, release or move.
 for (const type of ['pointermove', 'pointerdown', 'pointerup'])
@@ -781,7 +804,7 @@ function engineValue(name, ctx) {
     case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
     case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
     // The cursor, y up, held inside the window: WE pins it at the edge when the cursor is outside (FINDINGS.md: depth parallax).
-    case 'g_ParallaxPosition': return [clamp01(pointer[0]), 1 - clamp01(pointer[1])];
+    case 'g_ParallaxPosition': return parallax.on ? parallax.pos.map((v, i) => clamp01(v / parallax.size[i])) : [clamp01(pointer[0]), 1 - clamp01(pointer[1])];
     case 'g_EyePosition': return ctx.eye || [0, 0, 1];
     // The camera's axes: the flat camera looks down -z with y up; a 3D camera passes its own (ctx.view).
     case 'g_ViewUp': case 'g_OrientationUp': return ctx.view ? ctx.view.up : [0, 1, 0];
@@ -906,7 +929,6 @@ async function load() {
   scene.general = scene.general || {};
   const g = scene.general;
   if (!g.orthogonalprojection) await loadCameraPath(scene.camera);
-  if (bool(g.cameraparallax, false)) missing('scene: cameraparallax');
   copyMat = makeCopyMaterial(); tintMat = makeCopyMaterial(true);
   if (bloomOn() || changeable(g.bloom)) { await loadBloom(g); if (bool(g.hdr, false)) await loadHdrBloom(); }
 
@@ -1038,7 +1060,7 @@ function makeNode(o) {
     origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
     own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
     text: o.text != null ? String(val(o.text)) : null, solid: !!o.solid, alignment: val(o.alignment) || 'center',
-    edge: edgeSigns(val(o.anchor)), wf: -1, w: null,
+    edge: edgeSigns(val(o.anchor)), depth: vec(o.parallaxDepth, [1, 1]).slice(0, 2), wf: -1, w: null,
   };
   return n;
 }
@@ -1076,6 +1098,7 @@ function world(n) {
   // Checked only on layers without a parent; a child is moved the same, in its parent's units.
   let origin = n.origin;
   if (n.edge) { const c = cropMargin(); origin = [origin[0] + n.edge[0] * c[0], origin[1] + n.edge[1] * c[1], origin[2]]; }
+  if (parallax.on && p === ROOT) origin = parallaxShift(n, origin);
   const m4 = mat4mul(p.m4, trs3(origin, n.angles, n.scale));
   n.w = { m4, m: [m4[0], m4[1], 0, m4[4], m4[5], 0, m4[12], m4[13], 1], visible: p.visible && n.own };
   n.wf = frameNo;
@@ -1741,7 +1764,7 @@ function render() {
 }
 // One frame: the clock moves to t, dt seconds after the last frame.
 function step(t, dt) {
-  time = t; frameDt = dt;
+  time = t; frameDt = dt; updateParallax(dt);
   frameNo++;
   updateAudio(dt);
   updateAnimations(dt);
@@ -1761,7 +1784,7 @@ let paused = q.has('still');                 // ?still=<seconds>: draw one frame
 // Plays a still page on from where it is to t seconds in steps of 1/fps, so whatever builds up from frame
 // to frame (scripts, particles, motion blur, fluids) is as it would be live. For comparing.
 window.runTo = (t, fps = 30) => { const dt = 1 / fps; while (time + dt <= t + 1e-6) step(time + dt, dt); };
-window.sceneAt = t => { time = t; frameDt = 0; cameraPathAt(t); for (const a of animated) resetAnimation(a.an); updateAnimations(t); updateVideos(); frameNo++; runScripts(0); frameNo++; render(); };
+window.sceneAt = t => { time = t; frameDt = 0; updateParallax(null); cameraPathAt(t); for (const a of animated) resetAnimation(a.an); updateAnimations(t); updateVideos(); frameNo++; runScripts(0); frameNo++; render(); };
 
 function init() {
   blankTex = gl.createTexture();
