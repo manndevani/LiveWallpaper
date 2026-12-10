@@ -780,7 +780,8 @@ function engineValue(name, ctx) {
     case 'g_EffectModelViewProjectionMatrix': case 'g_EffectModelMatrix': return IDENTITY;
     case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
     case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
-    case 'g_ParallaxPosition': return [pointer[0], 1 - pointer[1]];   // the cursor, y up (FINDINGS.md: depth parallax)
+    // The cursor, y up, held inside the window: WE pins it at the edge when the cursor is outside (FINDINGS.md: depth parallax).
+    case 'g_ParallaxPosition': return [clamp01(pointer[0]), 1 - clamp01(pointer[1])];
     case 'g_EyePosition': return ctx.eye || [0, 0, 1];
     // The camera's axes: the flat camera looks down -z with y up; a 3D camera passes its own (ctx.view).
     case 'g_ViewUp': case 'g_OrientationUp': return ctx.view ? ctx.view.up : [0, 1, 0];
@@ -891,7 +892,7 @@ async function loadEffect(e, layerName) {
     if (!mat) { missing('effect failed: ' + e.file); report.skipped.push(layerName + ': effect ' + e.file); return null; }
     passes.push({ mat, target: p.target, bind: p.bind || [] });
   }
-  return { file: e.file, passes, fbos: def.fbos || [] };
+  return { file: e.file, id: e.id, passes, fbos: def.fbos || [] };
 }
 
 async function load() {
@@ -1428,7 +1429,7 @@ function named(name, layer, prev, input) {
   const m = /^_rt_imageLayerComposite_(\d+)_/.exec(name);
   if (m) return composites.get(+m[1]) || null;
   // Buffers an effect keeps between frames are named "<buffer>_<layer id>_<effect id>" in the scene.
-  const t = layer && (layer.fbos.get(name) || layer.fbos.get(name.replace(/_(?:\d+|fullscreen)_\d+$/, '')));
+  const t = layer && (layer.fbos.get((layer.alias && layer.alias.get(name)) || name) || layer.fbos.get(name.replace(/_(?:\d+|fullscreen)_\d+$/, '')));
   if (!t && name.startsWith('_rt_') && !reportedTargets.has(name)) { reportedTargets.add(name); missing('render target ' + name); }
   return t || null;
 }
@@ -1533,7 +1534,9 @@ function drawLayer(L, proj, cam) {
     // layer's material then puts the result on the scene with white and full opacity.
     const uv = frameUV(t0, L);
     setQuad(-1, 1, 1, -1, uv[0], uv[1], uv[2], uv[3]);
-    draw(tintMat, prev, { mvp: IDENTITY, tex: [t0], color4, blend: 'normal' });
+    // The HDR brightness (folded into the colour with Ultra) stays for the end: the effect pictures hold
+    // 0..1, and a brightness of 3 would be cut to 1 here (Razer Bedroom's light strips lost their glow).
+    draw(tintMat, prev, { mvp: IDENTITY, tex: [t0], color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
   }
   const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, 2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]));
@@ -1553,23 +1556,29 @@ function drawLayer(L, proj, cam) {
     sw = Math.max(bw, Math.round(Math.abs(x1 - x0) * ux * k2)); sh = Math.max(bh, Math.round(Math.abs(y1 - y0) * uy * k2));
   }
   for (const fx of effects) {
+    // A "unique" buffer belongs to its effect alone (motion blur's running average); the others are
+    // shared by name across the layer's effects. A unique one is kept under the name the scene uses for
+    // it from outside, "<buffer>_<layer id>_<effect id>", and this effect's passes reach it by its own name.
+    if (!fx.alias) fx.alias = new Map(fx.fbos.filter(f => f.unique).map(f => [f.name, f.name + '_' + n.id + '_' + fx.id]));
+    L.alias = fx.alias;
+    const key = name => fx.alias.get(name) || name;
     for (const f of fx.fbos) {
-      if (L.fbos.has(f.name)) continue;
+      if (L.fbos.has(key(f.name))) continue;
       let fw = bw / (f.scale || 1), fh = bh / (f.scale || 1);
       if (f.fit) { const s = f.fit / Math.max(bw, bh); fw = bw * s; fh = bh * s; }
-      L.fbos.set(f.name, makeTarget(fw, fh, f.format));
+      L.fbos.set(key(f.name), makeTarget(fw, fh, f.format));
     }
     const input = prev;
     for (const p of fx.passes) {
       if (p.command === 'copy' || p.command === 'swap') {
-        const s = L.fbos.get(p.source), t = L.fbos.get(p.target);
+        const s = L.fbos.get(key(p.source)), t = L.fbos.get(key(p.target));
         if (!s || !t) continue;
-        if (p.command === 'swap') { L.fbos.set(p.source, t); L.fbos.set(p.target, s); continue; }
+        if (p.command === 'swap') { L.fbos.set(key(p.source), t); L.fbos.set(key(p.target), s); continue; }
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fb);
         gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
         continue;
       }
-      const target = p.target ? L.fbos.get(p.target) : p === lastPass ? takeTemp(sw, sh) : takeTemp(bw, bh);
+      const target = p.target ? L.fbos.get(key(p.target)) : p === lastPass ? takeTemp(sw, sh) : takeTemp(bw, bh);
       if (!target) continue;
       if (!p.target) setFilter(target, point);
       // A shader that uses the matrix gets a quad in pixels (skew and perspective move its corners by
@@ -1581,6 +1590,7 @@ function drawLayer(L, proj, cam) {
     }
     if (prev !== input) giveTemp(input);
   }
+  L.alias = null;
   if (L.keep) {
     if (!L.composite || L.composite.w !== bw || L.composite.h !== bh) { freeTarget(L.composite); L.composite = makeTarget(bw, bh); }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prev.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, L.composite.fb);
@@ -1599,7 +1609,7 @@ function drawLayer(L, proj, cam) {
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: 'translucent' });
     } else {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
-      draw(L.base, screen.rt, { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [1, 1, 1, 1], over: { ...layerValues(n), g_UserAlpha: null } });
+      draw(L.base, screen.rt, { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [over, over, over, 1], over: { ...layerValues(n), g_UserAlpha: null } });
     }
     screen.copied = false;
   }
