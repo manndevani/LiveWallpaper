@@ -390,7 +390,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] 3D: cast shadows from spot, point and directional lights (2026-12-10; FINDINGS.md "Cast shadows"). Checked on edited copies of the pistols scene: within 0.03–0.07 of WE.
 - [x] 3D: fur shells and alpha-to-coverage (2026-12-10; FINDINGS.md "Fur shells and alpha-to-coverage"). Within 0.15 of WE on an edited copy.
 - [x] 3D: puppets (2026-12-10). The file, skinning, timing, frame mixing and animation layers read from the program and matched to WE on generated puppets and two Workshop puppets (FINDINGS.md "Puppets: the file and the motion, checked in WE"). Effects, off-centre anchors, the mirror and single modes and the shorter-way turn checked in WE 2.9 (2026-12-11). Open: morphs.
-- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects; bloom on by default; a texture-loading race; the flat camera's depth range (Shimmering Particles); 8× anisotropic texture filtering (Eagle Flag, Techno); particles in 3D scenes drawn through the 3D camera; see-through parts of a model drawn late (Fantastic Car's glass); particle control point angles (vortex orb); particle sizes in world-space systems ignore the layer's scale (vortex orb). Unsmoothed textures stay unsmoothed through effects, and the last effect pass works at the layer's size on screen (Dino Run). Text is placed as Wallpaper Engine places it, and "anchor" keeps a layer at its screen edge (Dino Run). Next: the scenes scoring 3–5 (Dino Run, Neon Sunset, Razer Bedroom). (Checked: particles in 3D scenes stay in file order, as livewall draws them.)
+- [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects; bloom on by default; a texture-loading race; the flat camera's depth range (Shimmering Particles); 8× anisotropic texture filtering (Eagle Flag, Techno); particles in 3D scenes drawn through the 3D camera; see-through parts of a model drawn late (Fantastic Car's glass); particle control point angles (vortex orb); particle sizes in world-space systems ignore the layer's scale (vortex orb). Unsmoothed textures stay unsmoothed through effects, and the last effect pass works at the layer's size on screen (Dino Run). Text is placed as Wallpaper Engine places it, and "anchor" keeps a layer at its screen edge (Dino Run). Next: the scenes scoring 3–5 (Dino Run, Neon Sunset, Razer Bedroom). Twenty-two Workshop scenes compared with WE 2.9 (2026-12-11; table in "Accuracy" below, facts in FINDINGS.md): 15 within 2.6. Next: Angel, rain, Tank, Pixels, Lofi, Jinx, Shadows. (Checked: particles in 3D scenes stay in file order, as livewall draws them.)
 
 ## Accuracy: how close to Wallpaper Engine
 
@@ -411,6 +411,33 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - Scripts depend on the API matching. Each SceneScript function we add is checked against the docs and against a scene that uses it.
 
 The results go into a table in this file (scene, features, score, verdict), kept up to date at each step. The point to stop below uses it.
+
+**Workshop results (2026-12-11, WE 2.9.0.3, mean difference out of 255 at the best-fitting time; under about 2.5 looks the same):**
+
+| Scene (Workshop id) | Score | Notes |
+|---|---|---|
+| Aesthetic City (843532366) | 0.0 | was 125: `orthogonalprojection` `auto` |
+| Sonic (2859639752) | 0.2 | |
+| SouredApple (1948961570) | 0.3 | |
+| 星云 (833227004) | 0.5 | |
+| cat chips (3250755486) | 0.5 | |
+| Balatro (3491532281) | 1.0 | `instanceoverride` scripts |
+| Samurai (2482408967) | 1.1 | |
+| BlackHole (2981249186) | 1.3 | |
+| Bunk (2134765860) | 1.4 | |
+| PuppetTest (2541606883) | 1.4 | |
+| Knight (2515150033) | 1.4 | |
+| Lonely Cat (3299228616) | 1.9 | was 41.6: system fonts, an empty passthrough layer drawn |
+| Aurora (1275921440) | 2.0 | |
+| Gaze (1195626192) | 2.6 | |
+| Godzilla (3094637759) | 2.6 | the clock shows the real time, so the digits differ run to run |
+| Shadows (1725510475) | 4.1 | open |
+| Jinx (3096277901) | 5.5 | was 33.4 |
+| Lofi (2370927443) | 5.9 | open |
+| Pixels (3122339805) | 6.1 | was 27.7: TEXB0003 videos, solid layers with effects, label settings; the rest is text that scripts fill from the real clock |
+| Tank (904493969) | 6.8 | open |
+| rain (1444077782) | 10.6 | open |
+| Angel (3402234131) | 16.9 | was 63.8; open: red glow strength and light-shaft angle |
 
 **How to find the cause of a difference (learned 2026-12-10, from the vortex orb):**
 - Reading Wallpaper Engine's program for the parts you suspect can show they match and still miss the cause: the orb's two suspect operators matched step for step, and the cause was elsewhere. Read the program to learn *how* something works once the test has said *where* the difference is.

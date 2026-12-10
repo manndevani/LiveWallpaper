@@ -5,7 +5,7 @@
 // Engine's code. Its shaders are read from the scene and from the user's own install at run time.
 //
 // Page address: player.html?scene=<folder url>/&assets=<Wallpaper Engine assets url>/
-// The scene folder holds project.json and either scene.pkg or the loose files.
+// The scene folder holds project.json and either a package (scene.pkg, or named after its scene file) or the loose files.
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
@@ -82,7 +82,10 @@ function readTex(buf) {
     }
     t.images.push(mips);
   }
-  // A sprite sheet: "TEXS0002" or "TEXS0003", the frame count, (v3: frame width and height), then per
+  // TEXB0003 has no video number: flag 0x20 marks a mipmap that is a whole MP4 file (all 3 such files
+  // among 2,347 textures in the install and 22 Workshop scenes; none has the flag without an MP4).
+  if (v < 4 && (t.flags & 0x20)) t.video = 1;
+  // A sprite sheet: "TEXS0001" to "TEXS0003", the frame count, (v3: frame width and height), then per
   // frame: image, frame time, x, y and two axis vectors (32 bytes).
   if (r.p + 13 <= r.u8.length && r.u8[r.p] === 0x54 && r.u8[r.p + 3] === 0x53) {
     const sv = +r.cstr().slice(4), n = r.i32();
@@ -91,8 +94,8 @@ function readTex(buf) {
     const f = [];
     for (let i = 0; i < n && r.p + 32 <= r.u8.length; i++) {
       const image = r.i32(), time = r.v.getFloat32(r.p, true); r.p += 4;
-      const x = r.v.getFloat32(r.p, true), y = r.v.getFloat32(r.p + 4, true);
-      const w = r.v.getFloat32(r.p + 8, true), h = r.v.getFloat32(r.p + 20, true);
+      const num = o => sv >= 2 ? r.v.getFloat32(r.p + o, true) : r.v.getInt32(r.p + o, true);   // TEXS0001: whole numbers
+      const x = num(0), y = num(4), w = num(8), h = num(20);
       r.p += 24;
       f.push({ image, time, x, y, w, h });
     }
@@ -106,6 +109,8 @@ function readTex(buf) {
 
 const q = new URLSearchParams(location.search);
 const sceneUrl = q.get('scene') || './', assetsUrl = q.get('assets') || '';
+// Where the system's font files are (Windows' Fonts folder), for text layers set to a system font.
+const fontsUrl = q.get('fonts') || '';
 let pkg = null;
 
 async function fetchBytes(url) {
@@ -153,7 +158,9 @@ async function getJson(path) {
 let props = {};
 function val(x) {
   if (x && typeof x === 'object' && 'value' in x) {
-    if (typeof x.user === 'string' && props[x.user] && 'value' in props[x.user]) return props[x.user].value;
+    // A 'text' setting is only a label in the settings panel: a value bound to it keeps its own (Pixels binds
+    // an empty text layer to one whose stored value is false; Wallpaper Engine shows nothing).
+    if (typeof x.user === 'string' && props[x.user] && 'value' in props[x.user] && props[x.user].type !== 'text') return props[x.user].value;
     if (x.user && typeof x.user === 'object') {          // shown when a setting equals a value
       const p = props[x.user.name];
       return p ? String(p.value) === String(x.user.condition) : x.value;
@@ -201,9 +208,18 @@ async function loadTexture(name, clamp) {
   if (!b) { missing('texture not found: ' + name); return null; }
   const t = readTex(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   if (t.video) return videoTexture(t, clamp);
-  if (t.images.length > 1) missing('animated texture (first frame shown)');
   if (t.flags & 0x40) { missing('colour lookup table texture'); return null; }
-  const mips = t.images[0], tex = gl.createTexture();
+  // A texture made from a GIF holds several pictures (atlases of frames), and its sprite sheet says
+  // which picture each frame is on: all are uploaded.
+  if (t.images.length > 1 && !t.sheet) missing('texture with several pictures and no frame list (first shown)');
+  const pics = [];
+  for (const mips of t.sheet ? t.images : t.images.slice(0, 1)) { const u = await uploadMips(t, mips, clamp); if (!u) return null; pics.push(u); }
+  const { tex, w, h, fmt, levels, nearest } = pics[0];
+  // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
+  return { tex, texs: pics.length > 1 ? pics.map(u => u.tex) : null, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest, flags: t.flags };
+}
+async function uploadMips(t, mips, clamp) {
+  const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   let w = mips[0].w, h = mips[0].h, fmt = t.format, levels = mips.length;
@@ -237,8 +253,7 @@ async function loadTexture(name, clamp) {
   // Wallpaper Engine samples textures from files anisotropically, up to 8 times (its sampler for them,
   // 0x140099980 called from the texture loader; FINDINGS.md). Render targets stay trilinear.
   if (!nearest && anisotropic) gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT, ANISOTROPY);
-  // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
-  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest: !!nearest, flags: t.flags };
+  return { tex, w, h, fmt, levels, nearest: !!nearest };
 }
 
 // A video texture: the MP4 plays muted and looping in a video element, and each new frame is copied
@@ -365,6 +380,33 @@ vec2 wl_pow(vec2 a, int wl_n) { return pow(a, vec2(wl_n)); }
 vec3 wl_pow(vec3 a, int wl_n) { return pow(a, vec3(wl_n)); }
 vec4 wl_pow(vec4 a, int wl_n) { return pow(a, vec4(wl_n)); }
 #define pow wl_pow
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define float2x2 mat2
+#define float3x3 mat3
+#define float4x4 mat4
+#define int2 ivec2
+#define int3 ivec3
+#define int4 ivec4
+#define uint2 uvec2
+#define uint3 uvec3
+#define uint4 uvec4
+#define bool2 bvec2
+#define bool3 bvec3
+#define bool4 bvec4
+float wl_fmod(float a, float b) { return a - b * trunc(a / b); }
+vec2 wl_fmod(vec2 a, vec2 b) { return a - b * trunc(a / b); }
+vec3 wl_fmod(vec3 a, vec3 b) { return a - b * trunc(a / b); }
+vec4 wl_fmod(vec4 a, vec4 b) { return a - b * trunc(a / b); }
+vec2 wl_fmod(vec2 a, float b) { return a - b * trunc(a / b); }
+vec3 wl_fmod(vec3 a, float b) { return a - b * trunc(a / b); }
+vec4 wl_fmod(vec4 a, float b) { return a - b * trunc(a / b); }
+int wl_fmod(int a, int b) { return a % b; }
+uint wl_fmod(uint a, uint b) { return a % b; }
+vec4 wl_tex2D(sampler2D s, vec2 uv) { return texture(s, uv); }
+vec4 wl_tex2D(sampler2D s, vec3 uv) { return texture(s, uv.xy); }
+vec4 wl_tex2D(sampler2D s, vec4 uv) { return texture(s, uv.xy); }
 `;
 // Direct3D's clip(x): drop the pixel when any part of x is below 0 (fragment shaders only).
 const CLIP = `void wl_clip(float x) { if (x < 0.0) discard; }
@@ -429,7 +471,7 @@ function fixIfs(src, known) {
 function compileFixing(type, src) {
   let s = null, last = '';
   overloaded.clear();
-  for (let tries = 0; tries < 6; tries++) {
+  for (let tries = 0; tries < 12; tries++) {
     if (s) gl.deleteShader(s);
     s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     s.fixedSrc = src;
@@ -447,9 +489,29 @@ function compileFixing(type, src) {
       const nm = /'(\w+)' : no matching overloaded function found/.exec(msg);
       // f(someVec4) where the shader's own f takes a vec2 (built-ins such as clamp(x, 0, 1) go on below)
       if (nm && !overloaded.has(nm[1]) && functionDefs(src, nm[1]).length) { noMatch.add(nm[1]); continue; }
+      // A value of one number type met with another (2.0 * RESOLUTION, uint + 1, vec3 - vec2): Direct3D
+      // converts it (mixOperands).
+      const op = /wrong operand types - no operation '([^']+)' exists that takes a left-hand operand of type '([^']*)' and a right operand of type '([^']*)'/.exec(msg);
+      if (op) {
+        const r = mixOperands(lines[i], op[1], typeOf(op[2]), typeOf(op[3]), src);
+        if (r !== lines[i]) { lines[i] = r; continue; }
+      }
+      // A scalar read as a vector (x.r on a float): Direct3D allows it.
+      const field = /'(\w+)' :\s+field selection requires structure, vector, or interface block/.exec(msg);
+      if (field) {
+        lines[i] = lines[i].replace(new RegExp('\\b([A-Za-z_]\\w*)\\.' + field[1] + '\\b', 'g'), (m, id) =>
+          /^(float|int|uint|bool)$/.test(declType(src, id) || '') ? 'vec4(' + id + ').' + field[1] : m);
+        continue;
+      }
+      // The same input declared twice ("varying vec2 v_TexCoord;" two times): Direct3D's build keeps one.
+      if (/' : redefinition/.test(msg) && /^\s*(varying|uniform|in|out)\b[^;]*;\s*$/.test(lines[i])) { lines[i] = ''; continue; }
+      // A texture read with longer coordinates (a vec4 v_TexCoord): Direct3D uses the first two.
+      if (/'texture' : no matching overloaded function/.test(msg)) { lines[i] = lines[i].replace(/\b(?:texSample2D|texture)\s*\(/g, 'wl_tex2D('); continue; }
       const cut = /cannot convert from '[^']*?(\d)-component vector[^']*' to '[^']*?(?:(\d)-component vector|float)/.exec(msg);
       if (cut && (+cut[2] || 1) < +cut[1]) { lines[i] = truncate(lines[i], +cut[2] || 1); continue; }   // float x = someVec4;
-      if (/cannot convert from '[^']*float' to '[^']*int'/.test(msg)) { lines[i] = toInt(lines[i]); continue; }   // int x = someFloat;
+      if (/cannot convert from '[^']*float' to '[^']*\bint'/.test(msg)) { lines[i] = toType(lines[i], 'int', src); continue; }   // int x = someFloat;
+      const scalar = /cannot convert from '(?:[\w ]* )?(float|int|uint|bool)' to '(?:[\w ]* )?(float|int|uint|bool)'/.exec(msg);   // uint x = someInt;
+      if (scalar && !/component/.test(msg)) { lines[i] = toType(lines[i], scalar[2], src); continue; }
       // uint < float: Direct3D compares them as floats.
       const mixed = /wrong operand types - no operation '([^']+)' exists that takes a left-hand operand of type '[^']*?\buint' and a right operand of type '[^']*float'/.exec(msg);
       if (mixed) {
@@ -463,7 +525,7 @@ function compileFixing(type, src) {
       lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ?
         part.replace(/\bint\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, (m, inner) => 'int(' + decimals(inner) + ')') :   // [int(x * 16)]
         decimals(part)
-            .replace(/(\bint\s+)?(?<!\.)\b([A-Za-z_]\w*)\b(\s*(?:\+\+|--|\[|=(?!=)))?/g,   // whole-number variables, not .members
+            .replace(/(\bint\s+)?(?<!\.)\b([A-Za-z_]\w*)\b(\s*(?:\+\+|--|\[|[-+*/%]?=(?!=)))?/g,   // whole-number variables, not .members or x *= ...
               (m, decl, id, after) => decl || after || !intNames.has(id) ? m : 'float(' + id + ')')).join('');
     }
     src = lines.join('\n');
@@ -508,10 +570,121 @@ function truncate(line, n) {
   return m ? m[1] + '= (' + m[2] + ').' + 'xyzw'.slice(0, n) + ';' + m[3] : line;
 }
 
-// Direct3D turns a float stored in an int into a whole number (dropping the fraction), as int() does.
-function toInt(line) {
-  const m = /^(.*?[^=!<>+\-*/])=(?!=)(.*?);(.*)$/.exec(line);
-  return m ? m[1] + '= int(' + m[2] + ');' + m[3] : line;
+// Direct3D converts a value stored in a variable of another number type (a float into an int drops the
+// fraction, as int() does). Every assignment on the line to a variable of that type gets the conversion.
+function toType(line, t, src) {
+  let done = false;
+  const out = line.replace(/((?:\b(\w+)\s+)?\b([A-Za-z_]\w*)((?:\.\w+|\[[^\]]*\])*)\s*)([-+*/%]?=)(?!=)([^;]*);/g, (m, lhs, type, id, sub, op, rhs) => {
+    const decl = type && type !== 'return' ? type : src && declType(src, id);
+    const base = decl && (/^(float|int|uint|bool)$/.test(decl) ? decl : sub && /vec/.test(decl) ? { '': 'float', b: 'bool', i: 'int', u: 'uint' }[/^([biu]?)vec/.exec(decl)[1]] : null);
+    if (src && base && base !== t) return m;
+    done = true;
+    return lhs + op + ' ' + t + '(' + rhs.trim() + ');';
+  });
+  // A name declared with other types in other #if branches can hide the right one: then all of them.
+  return done ? out : src ? toType(line, t) : line;
+}
+
+// ---- operands of different number types --------------------------------------------------------
+// Direct3D converts the operands of an operator to one type: float if either is a float, else uint if
+// either is a uint; a longer vector against a shorter one keeps its first parts; and % on floats is
+// fmod (the remainder keeps the sign of the left side). GLSL ES has none of that, so the line that
+// fails gets the conversions written out.
+// A type from the compiler's message: "const int", "in highp 3-component vector of float".
+function typeOf(t) {
+  const m = /(?:(\d)-component vector of )?(float|int|uint|bool)\s*$/.exec(t);
+  return m ? { n: +(m[1] || 1), base: m[2] } : null;
+}
+// The declared type of a name in the shader, or of a #define'd whole number.
+function declType(src, id) {
+  const m = new RegExp('\\b(float|int|uint|bool|[biu]?vec[234]|mat[234])\\s+' + id + '\\b').exec(src);
+  return m ? m[1] : new RegExp('^[ \\t]*#[ \\t]*define[ \\t]+' + id + '[ \\t]+-?\\d+[ \\t]*$', 'm').test(src) ? 'int' : null;
+}
+function kindOf(text, src) {
+  text = text.trim();
+  if (/^-?\d+$/.test(text)) return { n: 1, base: 'int' };
+  if (/^-?\d+u$/i.test(text)) return { n: 1, base: 'uint' };
+  if (/^-?(\d+\.\d*|\.\d+)(e[+-]?\d+)?f?$/i.test(text)) return { n: 1, base: 'float' };
+  const t = /^[A-Za-z_]\w*$/.test(text) && declType(src, text);
+  if (!t) return null;
+  const v = /^([biu]?)vec(\d)$/.exec(t);
+  return v ? { n: +v[2], base: { '': 'float', b: 'bool', i: 'int', u: 'uint' }[v[1]] } : { n: 1, base: t };
+}
+// Where each use of the operator op is on the line, with the text of its two operands.
+function operandSpans(line, op) {
+  const out = [], word = /[\w.]/, assign = op.endsWith('=');
+  for (let p = line.indexOf(op); p >= 0; p = line.indexOf(op, p + 1)) {
+    const before = line[p - 1], after = line[p + op.length];
+    if (!assign && (after === '=' || after === op[0] || before === op[0])) continue;   // *=, ++, --
+    let j = p - 1;
+    while (j >= 0 && line[j] === ' ') j--;
+    if (j < 0 || /[=(,+\-*/%<>!?:&|]/.test(line[j])) continue;                          // unary minus
+    while (j >= 0) {
+      if (word.test(line[j])) j--;
+      else if (line[j] === ')' || line[j] === ']') {
+        const open = line[j] === ')' ? '(' : '[', close = line[j];
+        let d = 0;
+        for (; j >= 0; j--) { if (line[j] === close) d++; else if (line[j] === open && --d === 0) break; }
+        j--;
+      } else break;
+    }
+    const ls = j + 1;
+    let k = p + op.length;
+    while (line[k] === ' ') k++;
+    const rs = k;
+    if (assign) { let d = 0; for (; k < line.length; k++) { if ('([{'.includes(line[k])) d++; else if (')]}'.includes(line[k])) d--; else if (!d && (line[k] === ';' || line[k] === ',')) break; } }
+    else {
+      if ('-+!'.includes(line[k])) k++;
+      while (k < line.length) {
+        if (word.test(line[k])) k++;
+        else if (line[k] === '(' || line[k] === '[') {
+          const open = line[k], close = open === '(' ? ')' : ']';
+          let d = 0;
+          for (; k < line.length; k++) { if (line[k] === open) d++; else if (line[k] === close && --d === 0) break; }
+          k++;
+        } else break;
+      }
+    }
+    while (k > rs && line[k - 1] === ' ') k--;
+    out.push({ ls, le: p, rs, re: k, L: line.slice(ls, p).trimEnd(), R: line.slice(rs, k) });
+  }
+  return out;
+}
+function mixOperands(line, op, lt, rt, src) {
+  if (!lt || !rt) return line;
+  const spans = operandSpans(line, op), edits = [];
+  const ctorOf = (base, n) => n === 1 ? base : ({ float: 'vec', uint: 'uvec', int: 'ivec', bool: 'bvec' })[base] + n;
+  // Which operand of each use to change: one whose type is the one in the message, or, if no use has
+  // one, any whose type is unknown (an expression).
+  const fix = (side, want, change) => {
+    const known = spans.filter(s => { const k = kindOf(s[side], src); return k && k.base === want.base && k.n === want.n; });
+    for (const s of known.length ? known : spans.filter(s => !kindOf(s[side], src)))
+      side === 'L' ? edits.push({ s: s.ls, e: s.le, text: change(s.L) }) : edits.push({ s: s.rs, e: s.re, text: change(s.R) });
+  };
+  if (/^[^=!<>]?=$|^(<<|>>)=$/.test(op) && op !== '==') {        // x *= y: y becomes x's type
+    if (lt.base !== rt.base || lt.n !== rt.n) fix('R', rt, t => ctorOf(lt.base, lt.n) + '(' + t + ')');
+  } else {
+    const target = lt.base === 'float' || rt.base === 'float' ? 'float' : lt.base === 'uint' || rt.base === 'uint' ? 'uint' : 'int';
+    const n = Math.min(lt.n, rt.n), both = lt.n > 1 && rt.n > 1;
+    const swz = t => '(' + t + ').' + 'xyzw'.slice(0, n);
+    if (both && lt.n > rt.n) fix('L', lt, t => lt.base === target ? swz(t) : ctorOf(target, n) + '(' + swz(t) + ')');
+    else if (lt.base !== target) fix('L', lt, t => ctorOf(target, lt.n) + '(' + t + ')');
+    if (both && rt.n > lt.n) fix('R', rt, t => rt.base === target ? swz(t) : ctorOf(target, n) + '(' + swz(t) + ')');
+    else if (rt.base !== target) fix('R', rt, t => ctorOf(target, rt.n) + '(' + t + ')');
+    if (op === '%' && target === 'float')                         // a % b on floats: fmod
+      for (const s of spans) edits.push({ s: s.ls, e: s.ls, text: 'wl_fmod(' }, { s: s.le, e: s.rs, text: ', ' }, { s: s.re, e: s.re, text: ')' });
+  }
+  // Neighbouring uses share an operand (1 - y - z): each stretch of the line is changed once. From the
+  // end back; at one place a change goes in before an insertion.
+  const seen = new Set();
+  edits.sort((x, y) => y.s - x.s || (y.e - y.s) - (x.e - x.s));
+  for (const d of edits) {
+    const k = d.s + ':' + d.e;
+    if (d.e > d.s && seen.has(k)) continue;
+    seen.add(k);
+    line = line.slice(0, d.s) + d.text + line.slice(d.e);
+  }
+  return line;
 }
 
 function boolIfs(line) {
@@ -965,9 +1138,12 @@ async function load() {
   const t0 = performance.now();
   const project = await getJson('project.json');
   props = (project && project.general && project.general.properties) || {};
-  const pb = await fetchBytes(sceneUrl + 'scene.pkg');
+  // The package is named after the project's scene file with ".pkg" for its extension (0x14012A5C0):
+  // "gifscene.json" comes in "gifscene.pkg".
+  const file = (project && project.file) || 'scene.json';
+  const pb = await fetchBytes(sceneUrl + file.replace(/\.[^./]*$/, '') + '.pkg');
   if (pb) pkg = readPkg(pb.buffer);
-  scene = await getJson((project && project.file) || 'scene.json');
+  scene = await getJson(file);
   if (!scene) throw new Error('no scene.json');
   scene.general = scene.general || {};
   const g = scene.general;
@@ -994,12 +1170,28 @@ async function load() {
     await loadNode(n);
     if (n.L && world(n).visible) report.drawn++;
   }
+  autoProjection();
   linkAnimations();
   if (typeof startScripts === 'function') startScripts();
   report.ms = Math.round(performance.now() - t0);
 }
 
 const wanted = new Set();
+
+// "orthogonalprojection": {"auto": true} (GIF scenes): Wallpaper Engine then reads no width and height
+// (0x14017989B) and the scene takes the size of what is in it: here, the box around its picture layers.
+function autoProjection() {
+  const op = scene.general.orthogonalprojection;
+  if (!op || !bool(op.auto, false) || num(op.width, 0) > 0) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of nodes) {
+    if (!n.L || !n.L.size || n.L.particle || n.L.passthrough) continue;
+    const s = vec(n.o.scale, [1, 1, 1]), [ox, oy] = vec(n.o.origin, [0, 0, 0]);
+    const hw = Math.abs(n.L.size[0] * s[0]) / 2, hh = Math.abs(n.L.size[1] * s[1]) / 2;
+    x0 = Math.min(x0, ox - hw); x1 = Math.max(x1, ox + hw); y0 = Math.min(y0, oy - hh); y1 = Math.max(y1, oy + hh);
+  }
+  if (x1 > x0) scene.general.orthogonalprojection = { width: Math.round(x1), height: Math.round(y1) };
+}
 
 // ---- keyframed values (animation.js) ------------------------------------------------------------
 // Each one is worked out every frame and written back as the value's "value", then handed to what
@@ -1211,7 +1403,12 @@ async function loadNode(n) {
       anim: puppet.anims.find(a => a.id === num(l.animation, 0)) || null,
       blend: num(l.blend, 1), rate: num(l.rate, 1), visible: bool(l.visible, true), name: l.name || '' }));
   }
-  n.L = { node: n, keep, base, effects, passthrough, fullscreen, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null, puppet };
+  // A passthrough layer's effect result goes onto the scene through Wallpaper Engine's
+  // materials/util/effectpassthrough (shader genericimage3, blending "normal"), which takes the layer's
+  // blend mode against the screen; without a blend mode it is a plain copy.
+  const blendOut = passthrough && effects.length && blendMode ?
+    await material('genericimage3', { combos: { BLENDMODE: blendMode }, constants: {}, textures: [], blending: 'normal' }) : null;
+  n.L = { node: n, keep, base, effects, passthrough, fullscreen, blendOut, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null, puppet };
 }
 // The mesh is in the layer's units around its centre; an anchor other than the centre moves it as it
 // moves an image's quad (checked in WE with a top-left anchor: difference 0).
@@ -1323,13 +1520,23 @@ function signedDistance(alpha, w, h) {
 }
 
 const fonts = new Map();
+// Text layers can name a system font: Wallpaper Engine 2.9 keeps these names with the Windows font file
+// for each (its string table at 0x140593270), and uses arial.ttf for a font it can't find (0x1401B8969).
+const SYSTEM_FONTS = { systemfont_arial: 'arial.ttf', systemfont_calibri: 'calibri.ttf', systemfont_cambria: 'cambria.ttc',
+  systemfont_comicsans: 'comic.ttf', systemfont_consolas: 'consola.ttf', systemfont_sansserif: 'micross.ttf',
+  systemfont_segoe: 'segoeui.ttf', systemfont_verdana: 'verdana.ttf' };
+async function fontFile(path) {
+  const sys = SYSTEM_FONTS[path.toLowerCase()];
+  if (!sys) return getFile(path);
+  return fontsUrl ? (await fetchBytes(fontsUrl + sys)) || fetchBytes(fontsUrl + 'arial.ttf') : null;
+}
 // A font: its CSS family and its ascender and descender in ems (from the file's "hhea" table, which
 // Wallpaper Engine places text by; null for the browser's own font, measured instead).
 function loadFont(path) {
   const plain = { family: 'sans-serif', asc: null, desc: null };
   if (!path) return Promise.resolve(plain);
   if (!fonts.has(path)) fonts.set(path, (async () => {
-    const b = await getFile(path);
+    const b = await fontFile(path);
     if (!b) { missing('font not found: ' + path); return plain; }
     try {
       const family = 'lwfont' + fonts.size;
@@ -1552,6 +1759,9 @@ function named(name, layer, prev, input) {
   if (name === '_rt_Reflection' && screen.refl) return screen.refl;
   if (name === '_rt_shadowAtlas') return screen.shadow || null;
   const m = /^_rt_imageLayerComposite_(\d+)_/.exec(name);
+  // A layer naming its own composite means the picture its effects are working on (a full-screen
+  // post-processing layer in the Workshop scene "Angel - Lady Demon" binds its first effect to it).
+  if (m && layer && layer.node && +m[1] === layer.node.o.id) return input || prev;
   if (m) return composites.get(+m[1]) || null;
   // Buffers an effect keeps between frames are named "<buffer>_<layer id>_<effect id>" in the scene.
   const t = layer && (layer.fbos.get((layer.alias && layer.alias.get(name)) || name) || layer.fbos.get(name.replace(/_(?:\d+|fullscreen)_\d+$/, '')));
@@ -1587,6 +1797,7 @@ function frameUV(t, L) {
   const clock = L && L.sheetClock;
   let k = clock ? clock.time : total > 0 ? time % total : 0, f = s.list[0];
   for (const g of s.list) { if (k < g.time) { f = g; break; } k -= g.time; }
+  if (t.texs) t.tex = t.texs[f.image] || t.texs[0];   // read when the layer's textures are bound, right after
   return [f.x / t.res[0], f.y / t.res[1], (f.x + f.w) / t.res[0], (f.y + f.h) / t.res[1]];
 }
 
@@ -1616,6 +1827,10 @@ function drawLayer(L, proj, cam) {
   // A text layer's background: its colour (times its brightness in HDR scenes, as WE does) at the
   // layer's opacity.
   const bg = L.background && [...L.style.background.map(c => c * (screen.hdr ? L.style.brightness : 1)), n.alpha];
+  // A passthrough layer whose effects are all off only copies what is under it: nothing to draw (its
+  // material, composelayer, fills its own picture, not its rectangle on the screen; drawn on the screen
+  // it covered all of Lonely Cat with a magnified copy of one corner).
+  if (!effects.length && !L.keep && L.passthrough && !L.fullscreen) return;
   if (!effects.length && !L.keep) {                       // the plain case: straight onto the scene
     if (bg) {
       setQuad(-iw / 2 + L.ax * iw, ih / 2 + L.ay * ih, iw / 2 + L.ax * iw, -ih / 2 + L.ay * ih, 0, 0, 1, 1);
@@ -1656,6 +1871,9 @@ function drawLayer(L, proj, cam) {
   } else if (L.passthrough) {
     setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp, model, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
+  } else if (L.solid) {                                   // a solid layer's colour is what the effects work on
+    setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
+    draw(L.base, prev, { mvp: IDENTITY, tex: [], color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
   } else if (L.textLayer) {                               // the text, coloured, is what the effects work on
     if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
@@ -1691,8 +1909,9 @@ function drawLayer(L, proj, cam) {
   for (const fx of effects) {
     // A "unique" buffer belongs to its effect alone (motion blur's running average); the others are
     // shared by name across the layer's effects. A unique one is kept under the name the scene uses for
-    // it from outside, "<buffer>_<layer id>_<effect id>", and this effect's passes reach it by its own name.
-    if (!fx.alias) fx.alias = new Map(fx.fbos.filter(f => f.unique).map(f => [f.name, f.name + '_' + n.id + '_' + fx.id]));
+    // it from outside, "<buffer>_<layer id>_<effect id>" ("fullscreen" for the layer id on a full-screen
+    // layer, as the Workshop scene "rain" names it), and this effect's passes reach it by its own name.
+    if (!fx.alias) fx.alias = new Map(fx.fbos.filter(f => f.unique).map(f => [f.name, f.name + '_' + (L.fullscreen ? 'fullscreen' : n.id) + '_' + fx.id]));
     L.alias = fx.alias;
     const key = name => fx.alias.get(name) || name;
     for (const f of fx.fbos) {
@@ -1731,13 +1950,17 @@ function drawLayer(L, proj, cam) {
     composites.set(n.id, L.composite);
   }
   if (visible) {
-    if (L.fullscreen) {
+    if (L.passthrough && L.blendOut) {
+      if (L.fullscreen) setQuad(-1, 1, 1, -1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
+      const tex = texturesFor(L.blendOut, L, prev); tex[0] = prev;
+      draw(L.blendOut, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4: [1, 1, 1, 1] });
+    } else if (L.fullscreen) {
       setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp: IDENTITY, tex: [prev], blend: L.base.blending });
     } else if (L.passthrough) {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: L.base.blending });
-    } else if (L.textLayer) {
+    } else if (L.textLayer || L.solid) {                  // their material only paints a colour: the result is copied
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: 'translucent' });
     } else {

@@ -282,6 +282,7 @@ function layerApi(n) {
     alpha: { get: () => n.alpha, set: v => { n.alpha = +v; }, enumerable: true },
     brightness: { get: () => n.brightness, set: v => { n.brightness = +v; }, enumerable: true },
     intensity: { get: () => n.intensity, set: v => { n.intensity = +v; }, enumerable: true },   // lights
+    volume: { get: () => n.volume != null ? n.volume : num(n.o.volume, 1), set: v => { n.volume = +v; }, enumerable: true },   // sound layers
     color: v3('color'),
     text: { get: () => n.text == null ? undefined : n.text, set: v => { if (n.text != null) n.text = String(v); }, enumerable: true },
     size: { get: () => { const s = n.L && n.L.size; return s ? new Vec2(s[0], s[1]) : new Vec2(0, 0); }, enumerable: true },
@@ -477,7 +478,7 @@ function nodeOf(x) {
 
 // ---- finding the scripts in the scene ----------------------------------------------------------
 
-const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'intensity'];
+const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'intensity', 'volume'];
 function findScripts() {
   const out = [];
   const add = (holder, where, b) => {
@@ -488,6 +489,8 @@ function findScripts() {
   for (const n of nodes) {
     const o = n.o;
     for (const k of LAYER_KEYS) add(o[k], n.name + '.' + k, { kind: 'layer', node: n, key: k });
+    // A particle system's override values ("instanceoverride": rate, count, size and the others).
+    for (const [k, v] of Object.entries(o.instanceoverride || {})) add(v, n.name + '.instance.' + k, { kind: 'override', node: n, key: k });
     (o.effects || []).forEach((e, i) => {
       add(e.visible, n.name + '.effect' + i + '.visible', { kind: 'effect', node: n, index: i });
       (e.passes || []).forEach((p, j) => {
@@ -505,6 +508,7 @@ function effectOf(b) { return (b.node.L && b.node.L.effects || []).find(f => f.i
 function getValue(b) {
   switch (b.kind) {
     case 'layer': return layerApi(b.node)[b.key];
+    case 'override': { const p = b.node.L && b.node.L.particle; return p ? particleInstanceApi(p)[b.key] : val(b.value); }
     case 'general': return sceneApi[b.key];
     case 'effect': { const fx = effectOf(b); return fx ? fx.visible : !!val(b.value); }
     case 'constant': {
@@ -517,6 +521,7 @@ function getValue(b) {
 function setValue(b, v) {
   switch (b.kind) {
     case 'layer': layerApi(b.node)[b.key] = v; break;
+    case 'override': { const p = b.node.L && b.node.L.particle; if (p) particleInstanceApi(p)[b.key] = v; break; }
     case 'general': sceneApi[b.key] = v; break;
     case 'effect': { const fx = effectOf(b); if (fx) fx.visible = !!v; break; }
     case 'constant': {
@@ -529,6 +534,7 @@ function setValue(b, v) {
 }
 function thisObjectOf(b) {
   if (b.kind === 'layer') return layerApi(b.node);
+  if (b.kind === 'override') return b.node.L && b.node.L.particle ? particleInstanceApi(b.node.L.particle) : {};
   if (b.kind === 'general') return sceneApi;
   const fx = effectOf(b);
   if (b.kind === 'effect') return fx ? effectApi(fx) : {};

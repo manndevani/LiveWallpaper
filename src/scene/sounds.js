@@ -39,7 +39,7 @@ async function loadSound(n) {
 
 function soundVolume(s) {
   const n = s.node;
-  return soundOn ? Math.max(0, Math.min(1, num(n.o.volume, 1))) : 0;
+  return soundOn ? Math.max(0, Math.min(1, n.volume != null ? n.volume : num(n.o.volume, 1))) : 0;   // n.volume: set by a script
 }
 
 function soundStart(s) {

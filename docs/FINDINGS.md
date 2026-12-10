@@ -995,6 +995,32 @@ Read from WE's program (the text object's property table, its constructor, the s
   - `hsvcolorrandom` (0x1401D212B): the three ranges are centred on the set colour: hue min = set hue − range/2 (not wrapped); saturation and value start at set − range/2 clamped to 0..1, and their range is cut so it ends at 1.
   - livewall now does both. No test scene has `hascolor`, so nothing here was compared with WE.
 
+### Twenty-two Workshop scenes side by side with WE 2.9 (2026-12-11)
+
+Eighteen scenes were added to the four already tested, all subscribed from the Workshop, copied (never changed in place) and captured in WE 2.9.0.3 (`wecap.ps1`). Each was then compared with the player at the best-fitting time (mean difference out of 255; table in SCENES.md). What the comparison showed:
+
+- **Package name.** A scene's package is its scene file's name with `.pkg` (`gifscene.json` → `gifscene.pkg`, 0x14012A5C0), not always `scene.pkg`.
+- **System fonts.** A font path `systemfont_<name>` maps to a fixed table of Windows font files (0x140593270): arial, calibri, cambria (`.ttc`), comic, consola, micross (for `sansserif`), segoeui and verdana; anything else falls back to `arial.ttf` (0x1401B8969).
+- **TEXS0001** stores the frame rectangle (x, y, width, height) as 32-bit integers; versions 2 and 3 use floats.
+- **GIF textures** hold one picture per frame, each in its own image of the texture, and the frame list's `image` picks it.
+- **Video textures in TEXB0003.** That version has no video field. Flag 0x20 marks a texture whose first mipmap is a whole MP4 file. Among 2,347 textures (the install plus 22 scenes), exactly the 3 TEXB0003 files with MP4 data have it.
+- **`orthogonalprojection` `auto`** (0x14017989B) skips width and height and sets flags 0x18: the scene takes the size of what it holds. Taking the bounding box of the picture layers matched WE on Aesthetic City (125 → 0.05).
+- **Unique buffers on a fullscreen layer** are named `<buffer>_fullscreen_<effect id>`, not after the layer id.
+- **A passthrough layer** (`composelayer`, `passthrough: true`) with effects and a `colorBlendMode` is put on screen through `materials/util/effectpassthrough` (genericimage3, normal blending, `g_Texture4` = `_rt_FullFrameBuffer`, mixed by `ApplyBlending`). With all its effects off it draws nothing: its own material fills its picture, not the screen. Drawing it anyway covered Lonely Cat with a magnified corner (41.6 → 1.9).
+- **A layer that names its own `_rt_imageLayerComposite_<id>_a`** gets its current effect input.
+- **Solid layers** (`models/util/solidlayer.json`, shader `flat`) give their colour and alpha to their effects. Pixels draws its audio bars on a solid layer with alpha 0; drawing the flat colour without the effects made a white box.
+- **A `text` user setting** is only a label in the settings panel. A value bound to it keeps its own value (Pixels binds an empty text to one whose stored value is `false`; WE shows nothing).
+- **Script volume.** `thisLayer.volume` exists on sound layers. `instanceoverride` values can have their own scripts.
+- **Direct3D's lenient shader rules** that Workshop effects rely on, now converted:
+  - float op int gives float, and uint against int gives uint;
+  - a vec3 used as a vec2 is cut short;
+  - `%` on floats is a truncating fmod;
+  - `.r` on a scalar is allowed;
+  - a repeated varying is ignored;
+  - `texSample2D` with 3 or 4 coordinates uses `.xy`;
+  - the HLSL names `float2`…`float4x4`, `int2`…, `uint2`… and `bool2`… exist.
+- **Blend modes** 26 = Hue and 30 = Tint (max(base) × blend).
+
 ### Animation `random` and timeline events (2026-12-10)
 
 - **`random`** (in an animation's `options`) sets flag 4 on the animation (0x1401A8CA5); nothing that reads it was found. In WE, two layers with the same 100-second slide, one with `random`, stayed exactly in step, in two separate runs. It changes nothing visible for a keyframe animation; livewall ignores it.
