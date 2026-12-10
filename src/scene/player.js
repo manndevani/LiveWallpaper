@@ -1059,7 +1059,7 @@ function makeNode(o) {
     id: o.id != null ? o.id : nextId++, name: o.name || '', o, parent: null, L: null, dead: false, t0: time,
     origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
     own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
-    text: o.text != null ? String(val(o.text)) : null, solid: !!o.solid, alignment: val(o.alignment) || 'center',
+    text: o.text != null ? String(val(o.text)) : null, solid: bool(o.solid, true), stop: bool(o.disablepropagation, false), alignment: val(o.alignment) || 'center',
     edge: edgeSigns(val(o.anchor)), depth: vec(o.parallaxDepth, [1, 1]).slice(0, 2), wf: -1, w: null,
   };
   return n;
@@ -1741,6 +1741,7 @@ function render() {
   resize();
   const proj = sceneProjection();
   const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
+  screen.cam = cam;                                             // the cursor's hit test reads it (scripts.js)
   const order = modelOrder(nodes, cam);       // particles keep their place in the file, also in 3D scenes
   if (screen.refl && cam && cam.mirror) drawReflection(order, cam);
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);

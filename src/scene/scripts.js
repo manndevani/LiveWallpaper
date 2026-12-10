@@ -587,21 +587,48 @@ function invert3(m) {
   const d = m[0] * m[4] - m[1] * m[3] || 1e-9;
   return [m[4] / d, -m[1] / d, 0, -m[3] / d, m[0] / d, 0, (m[3] * m[7] - m[4] * m[6]) / d, (m[1] * m[6] - m[0] * m[7]) / d, 1];
 }
-const CURSOR = ['cursorDown', 'cursorUp', 'cursorClick', 'cursorMove', 'cursorEnter', 'cursorLeave'];
-// The top visible picture or text layer under the mouse that has scripts listening.
-function nodeUnderPointer() {
-  const p = pointerScene();
-  const listening = new Set(scripts.bindings.filter(b => b.node && b.mod && CURSOR.some(f => typeof b.mod[f] === 'function')).map(b => b.node));
-  const list = live();
+// The layers under the mouse, top first, as Wallpaper Engine finds them (FINDINGS.md "Cursor hit test",
+// read from the program 2026-12-10): every layer marked solid (the default) is tested, pictures and
+// text by their rectangle, models by their box against the ray through the cursor, layers that fill
+// the screen always. The search goes on below a hit unless that layer is visible and stops it
+// ("disablepropagation"). Hidden layers are tested too: the program checks visibility only there.
+function nodesUnderPointer() {
+  const p = pointerScene(), list = live(), hits = [];
   for (let i = list.length - 1; i >= 0; i--) {
     const n = list[i], L = n.L;
-    if (!listening.has(n) || !L || !L.size || L.particle || !world(n).visible) continue;
-    const inv = invert3(world(n).m);
-    const lx = inv[0] * p[0] + inv[3] * p[1] + inv[6], ly = inv[1] * p[0] + inv[4] * p[1] + inv[7];
-    const [w, h] = L.size, cx = L.ax * w, cy = L.ay * h;
-    if (Math.abs(lx - cx) <= Math.abs(w) / 2 && Math.abs(ly - cy) <= Math.abs(h) / 2) return n;
+    if (!n.solid || !L || !hitTest(n, L, p)) continue;
+    hits.push(n);
+    if (n.stop && world(n).visible) break;
   }
-  return null;
+  return hits;
+}
+function hitTest(n, L, p) {
+  if (L.model) return hitsModel(n, L.model.box);
+  if (L.particle || !L.size) return false;
+  if (L.fullscreen) return true;
+  const inv = invert3(world(n).m);
+  const lx = inv[0] * p[0] + inv[3] * p[1] + inv[6], ly = inv[1] * p[0] + inv[4] * p[1] + inv[7];
+  const [w, h] = L.size, cx = L.ax * w, cy = L.ay * h;
+  return Math.abs(lx - cx) <= Math.abs(w) / 2 && Math.abs(ly - cy) <= Math.abs(h) / 2;
+}
+// The ray through the cursor, taken into the model's own space, against its box (slab test).
+// Row 0 of the screen is its top (player.js), so the cursor's y maps to clip y unturned.
+function hitsModel(n, box) {
+  const cam = screen.cam;
+  if (!box || !cam) return false;
+  const inv = invert4(mat4mul(cam.vp, world(n).m4)), x = 2 * pointer[0] - 1, y = 2 * pointer[1] - 1;
+  const at = z => { const r = [0, 1, 2, 3].map(i => inv[i] * x + inv[4 + i] * y + inv[8 + i] * z + inv[12 + i]); return [r[0] / r[3], r[1] / r[3], r[2] / r[3]]; };
+  const a = at(-1), b = at(1);
+  let t0 = 0, t1 = 1;
+  for (let i = 0; i < 3; i++) {
+    const d = b[i] - a[i];
+    if (Math.abs(d) < 1e-12) { if (a[i] < box[0][i] || a[i] > box[1][i]) return false; continue; }
+    let u = (box[0][i] - a[i]) / d, v = (box[1][i] - a[i]) / d;
+    if (u > v) [u, v] = [v, u];
+    t0 = Math.max(t0, u); t1 = Math.min(t1, v);
+    if (t0 > t1) return false;
+  }
+  return true;
 }
 function sendCursor(n, fn) {
   if (!n || !scripts.started) return;
@@ -611,24 +638,26 @@ function sendCursor(n, fn) {
 addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   scripts.down = true;
-  scripts.press = nodeUnderPointer();
-  sendCursor(scripts.press, 'cursorDown');
+  scripts.press = nodesUnderPointer();
+  for (const n of scripts.press) sendCursor(n, 'cursorDown');
 });
 addEventListener('pointerup', e => {
   if (e.button !== 0) return;
   scripts.down = false;
-  const over = nodeUnderPointer(), press = scripts.press;
-  sendCursor(over, 'cursorUp');
-  if (press && press !== over) sendCursor(press, 'cursorUp');
-  if (press && press === over) sendCursor(over, 'cursorClick');
+  const over = nodesUnderPointer(), press = scripts.press || [];
+  for (const n of over) sendCursor(n, 'cursorUp');
+  for (const n of press) if (!over.includes(n)) sendCursor(n, 'cursorUp');
+  for (const n of press) if (over.includes(n)) sendCursor(n, 'cursorClick');
   scripts.press = null;
 });
 addEventListener('pointermove', () => {
   if (!scripts.started) return;
-  const over = nodeUnderPointer();
-  if (over !== scripts.hover) { sendCursor(scripts.hover, 'cursorLeave'); sendCursor(over, 'cursorEnter'); scripts.hover = over; }
-  sendCursor(over, 'cursorMove');
-  if (scripts.press && scripts.press !== over) sendCursor(scripts.press, 'cursorMove');
+  const over = nodesUnderPointer(), was = scripts.hover || [];
+  for (const n of was) if (!over.includes(n)) sendCursor(n, 'cursorLeave');
+  for (const n of over) if (!was.includes(n)) sendCursor(n, 'cursorEnter');
+  scripts.hover = over;
+  for (const n of over) sendCursor(n, 'cursorMove');
+  for (const n of scripts.press || []) if (!over.includes(n)) sendCursor(n, 'cursorMove');
 });
 
 // The user changed some of the scene's settings: scripts get only those.

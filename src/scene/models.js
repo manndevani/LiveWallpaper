@@ -96,7 +96,21 @@ async function loadModel(n) {
       cull: pass.cullmode || 'normal',
     });
   }
-  return meshes.length ? meshes : null;
+  if (!meshes.length) return null;
+  meshes.box = modelBox(mdl);
+  return meshes;
+}
+// The model's box in its own space, lowest then highest corner, from the vertex positions; the
+// cursor's hit test uses it (scripts.js).
+function modelBox(mdl) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  if (!(mdl.flags & 1)) return null;
+  for (const m of mdl.meshes) {
+    const f = new DataView(m.verts.buffer, m.verts.byteOffset, m.verts.byteLength);
+    for (let p = 0; p + 12 <= m.verts.byteLength; p += mdl.stride)
+      for (let i = 0; i < 3; i++) { const v = f.getFloat32(p + i * 4, true); if (v < lo[i]) lo[i] = v; if (v > hi[i]) hi[i] = v; }
+  }
+  return lo[0] <= hi[0] ? [lo, hi] : null;
 }
 
 // ---- the 3D camera -----------------------------------------------------------------------------

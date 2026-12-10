@@ -539,6 +539,17 @@ Source: the program itself (`wallpaper64.exe`, version 2.8.42), read with Visual
   - depth 1.5 0.4, amount 0.25, influence 0.6: livewall 0.68.
 - **Not checked:** the delay over time (the cursor stood still); 3D scenes, where the program moves no layers.
 
+**Cursor hit test** (read from wallpaper64.exe, 2026-12-10).
+- **Which layers:** a layer's flag word (+0x120) starts as 0x2001 (constructor, 0x1401DDC72). Bit 0x2000 is `solid` (setter 0x14019C3F0), so **layers are solid unless the file says `"solid": false`**. Bit 0x4000 is `disablepropagation` (setter 0x14019BB40).
+- **The search** (frame update, 0x14018A024–0x14018A40B) goes through the scene's layers from the top down and tests only solid ones:
+  - pictures and text: the ray through the cursor against the layer's rectangle (0x14019DBB0 → 0x14019D5A0). There is **no transparency test**: a see-through part of a picture still takes the click. A layer that fills the screen (+0x304 bit 2) is always hit.
+  - models: the ray against the model's box in its own space (slab test, 0x140185520).
+  - particle systems are not tested.
+  - The rectangle is moved by camera parallax first, as it is drawn.
+- **After a hit the search goes on** to the layers below, so every solid layer under the cursor gets its events. It stops after a layer that has `disablepropagation` and is visible with all its parents (0x14018A86F, 0x140185010).
+- **Hidden layers:** the loop checks visibility only for that stop, not before the test, so hidden solid layers take cursor events too. Inferred from the code; no test scene shows it.
+- livewall does the same (`scripts.js`, `nodesUnderPointer`). The model box comes from the vertex positions. Checked on Ricepod: the ship and the skybox at the screen's middle, the orbit ring at a corner.
+
 **Sound layers.**
 - **Fields:** `sound` (a list of files), `playbackmode`, `mintime`/`maxtime`, `startsilent` and `volume` (may be tied to a setting).
 - **What is known about them:**
