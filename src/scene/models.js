@@ -1,55 +1,147 @@
 'use strict';
-// 3D models, the 3D camera and lights for the scene player. Loaded after particles.js and before
-// player.js, whose state it uses at run time (gl, material, draw, getFile, getJson, val, vec, num,
-// missing, report, ATTRIBS).
+// 3D models, puppets, the 3D camera and lights for the scene player. Loaded after particles.js and
+// before player.js, whose state it uses at run time (gl, material, draw, getFile, getJson, val, vec,
+// num, missing, report, ATTRIBS).
 //
-// A model file (.mdl) as the test scenes have it (FINDINGS.md "Wallpaper Engine 3D models"):
-//   "MDLV00xx" and a zero byte, then three 32-bit numbers: the vertex parts (flags), the number of
-//   skins (material sets, usually 1) and the mesh count.
-//   Each mesh: one material path per skin (each ending in a zero byte), a 32-bit 0, the vertex data's
-//   size in bytes, the vertices, the index data's size in bytes and 16-bit triangle indices.
-//   Version 0023 adds, before the vertex data's size, the mesh's bounding box (6 floats) and its vertex
-//   parts again, and six bytes after the indices. 0004, 0013 and 0014 don't; versions between were
-//   not seen, so the repeated parts are checked.
-//   A vertex holds, in this order, whichever parts its flags name:
-//     1 position (3 floats)   2 normal (3)   4 tangent (4)   8 texture position (2)
-//     0x20 two texture positions (4), in place of 8: the second is the light map's.
+// A model file (.mdl), read in the order Wallpaper Engine's own reader takes it (wallpaper64.exe
+// 0x140261880; FINDINGS.md "Wallpaper Engine 3D models" and "Puppets"):
+//   "MDLV" and 4 version digits, a zero byte, then three 32-bit numbers: the vertex parts (flags), the
+//   number of skins (material sets, usually 1) and the mesh count.
+//   Each mesh: one material path per skin; from version 4 a 32-bit word (and one more if its bit 2 is
+//   set); from version 17 the mesh's bounding box (6 floats); from version 15 the mesh's own vertex
+//   parts; the vertex data and then the 16-bit triangle indices, each after its size in bytes. Version
+//   21 adds two optional blocks after the indices (a byte saying whether each is there) and version 23
+//   a count of morph targets.
+//   From version 13, tagged sections follow ("MDLS0001", ...), each starting with the file offset where
+//   it ends; an empty tag ends the list. MDLS holds the skeleton and MDLA the animations.
 
-const MDL_PARTS = [[1, 'a_Position', 3], [2, 'a_Normal', 3], [4, 'a_Tangent4', 4]];
+// The vertex parts, in the order a vertex holds them, with their size in bytes: Wallpaper Engine's
+// own table (masks at 0x140484A20, sizes at 0x1404849B0). Parts the player gives to shaders name
+// their attribute and element count; the others are stepped over.
+const VERTEX_PARTS = [
+  [1, 12, 'a_Position', 3], [0x10000, 16], [0x2000000, 12], [2, 12, 'a_Normal', 3], [4, 16, 'a_Tangent4', 4],
+  [0x800000, 16, 'a_BlendIndices', 4], [0x1000000, 16, 'a_BlendWeights', 4], [8, 8, 'a_TexCoord', 2], [0x10, 12],
+  [0x20, 16, 'a_TexCoordVec4', 4], [0x40, 8], [0x80, 12], [0x100, 16], [0x200, 8], [0x400, 12], [0x800, 16],
+  [0x1000, 8], [0x2000, 12], [0x4000, 16], [0x20000, 8], [0x40000, 12], [0x80000, 16], [0x100000, 8],
+  [0x200000, 12], [0x400000, 16], [0x8000, 16]];
+const vertexStride = flags => VERTEX_PARTS.reduce((s, [bit, bytes]) => s + (flags & bit ? bytes : 0), 0);
 
-function readMdl(buf) {
+// Reads little-endian values from a file; past the end it gives zeros and empty strings, as WE's does.
+function fileReader(buf) {
   const u8 = new Uint8Array(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-  const magic = String.fromCharCode(...u8.subarray(0, 8));
+  const r = {
+    p: 0, length: u8.length,
+    u8: () => r.p + 1 <= u8.length ? u8[r.p++] : 0,
+    u16: () => { if (r.p + 2 > u8.length) return 0; const v = dv.getUint16(r.p, true); r.p += 2; return v; },
+    u32: () => { if (r.p + 4 > u8.length) return 0; const v = dv.getUint32(r.p, true); r.p += 4; return v; },
+    f32: () => { if (r.p + 4 > u8.length) return 0; const v = dv.getFloat32(r.p, true); r.p += 4; return v; },
+    str: () => {
+      let e = u8.indexOf(0, r.p); if (e < 0) e = u8.length;
+      const s = new TextDecoder().decode(u8.subarray(r.p, e)); r.p = e + 1; return s;
+    },
+    blob: () => {                                       // a 32-bit size in bytes, then the bytes
+      const n = r.u32();
+      if (r.p + n > u8.length) { r.p = u8.length; return new Uint8Array(0); }
+      const b = u8.slice(r.p, r.p + n); r.p += n; return b;
+    },
+    skip: n => { r.p = Math.min(u8.length, r.p + n); },
+  };
+  return r;
+}
+const asFloats = b => new Float32Array(b.buffer, b.byteOffset, b.byteLength >> 2);
+
+function readMdl(buf) {
+  const r = fileReader(buf), magic = r.str();
   if (!/^MDLV\d{4}$/.test(magic)) throw new Error('not a model file');
-  let p = 9;
-  const version = +magic.slice(4), flags = dv.getUint32(p, true), skins = dv.getUint32(p + 4, true), count = dv.getUint32(p + 8, true);
-  p += 12;
-  const stride = MDL_PARTS.reduce((s, [bit, , n]) => s + (flags & bit ? n * 4 : 0), 0) + (flags & 0x20 ? 16 : flags & 8 ? 8 : 0);
+  const version = +magic.slice(4), flags = r.u32(), skins = r.u32(), count = r.u32();
   const meshes = [];
-  for (let i = 0; i < count && p < u8.length; i++) {
+  for (let i = 0; i < count && r.p < r.length; i++) {
     const materials = [];
-    for (let k = 0; k < skins; k++) {
-      const end = u8.indexOf(0, p);
-      materials.push(new TextDecoder().decode(u8.subarray(p, end)));
-      p = end + 1;
+    for (let k = 0; k < skins; k++) materials.push(r.str());
+    if (version >= 4 && r.u32() & 2) r.u32();
+    if (version >= 17) r.skip(24);                     // bounding box
+    const mflags = version >= 15 ? r.u32() : flags;
+    const verts = r.blob(), idx = new Uint16Array(r.blob().buffer);
+    if (version >= 21) {
+      if (r.u8()) { r.u32(); r.blob(); }
+      if (r.u8()) r.blob();
     }
-    p += 4;                                             // a 32-bit 0
-    const boxed = version > 14 && dv.getUint32(p + 24, true) === flags;
-    if (boxed) p += 28;                                 // bounding box, vertex parts
-    const vbytes = dv.getUint32(p, true); p += 4;
-    const verts = u8.slice(p, p + vbytes); p += vbytes;
-    const ibytes = dv.getUint32(p, true); p += 4;
-    const idx = new Uint16Array(u8.slice(p, p + ibytes).buffer); p += ibytes;
-    if (boxed) p += 6;                                  // six more bytes (0 in every file seen)
-    meshes.push({ materials, verts, idx });
+    if (version >= 23 && r.u32()) throw new Error('model with morph targets');
+    if (mflags & ~VERTEX_PARTS.reduce((s, [bit, , name]) => s | (name ? bit : 0), 0)) missing('model vertex parts ' + mflags.toString(16));
+    meshes.push({ materials, flags: mflags, stride: vertexStride(mflags), verts, idx });
   }
-  if (flags & ~0x2F) missing('model vertex parts ' + flags.toString(16));
-  return { version, flags, stride, meshes };
+  const mdl = { version, flags, meshes, skeleton: null, animations: [] };
+  if (version >= 13) {
+    for (let tag = r.str(); tag; tag = r.str()) {
+      const kind = tag.slice(0, 4), v = +tag.slice(4) || 0, end = Math.min(r.u32(), r.length);
+      if (end <= r.p) break;                          // a damaged file: never go back
+      if (kind === 'MDLS') mdl.skeleton = readSkeleton(r, v);
+      else if (kind === 'MDLA' && mdl.skeleton) mdl.animations = readAnimations(r, v, mdl);
+      r.p = end;                                       // WE goes on from the section's end too
+    }
+  }
+  return mdl;
+}
+
+// MDLS (0x1402624AF): the bone count (at most 128), then each bone: name, a 32-bit word, its parent's
+// index (all ones for none), its rest transform (a 64-byte, column-major 4×4, relative to the parent;
+// checked in WE with a three-bone chain) and a JSON string. From version 2: attachments (a 16-bit
+// count; each a name, a bone, a kind and a 64-byte transform), an optional block of transforms, then
+// the morph-target entries, which the animations' version 2 block follows in count.
+function readSkeleton(r, v) {
+  const n = Math.min(r.u32(), 128), bones = [];
+  for (let i = 0; i < n; i++) {
+    const name = r.str(); r.u32();
+    const parent = r.u32(), m = asFloats(r.blob());
+    r.str();
+    bones.push({ name, parent: parent < i ? parent : -1, rest: m.length === 16 ? new Float32Array(m) : new Float32Array(IDENTITY) });
+  }
+  let attachments = 0, morphs = 0;
+  if (v >= 2) {
+    attachments = r.u16();
+    for (let i = 0; i < attachments; i++) { r.str(); r.u32(); r.u32(); r.skip(64); }
+    if (r.u8()) r.skip(64 * (n + attachments));
+    morphs = r.u32();
+    for (let i = 0; i < morphs; i++) { r.u32(); r.u32(); r.u32(); if (v >= 4 && r.u32() & 2) r.skip(8); }
+  }
+  return { bones, attachments, morphs };
+}
+
+// MDLA (0x140263970): the animation count, then each animation: an 8-byte id (the scene's layers name
+// it), name, play mode, frames a second, length in frames, a 32-bit word and the track count; each
+// track a 32-bit word and its frames, length + 1 of them, each 9 floats: position, angles (radians,
+// applied x, then y, then z: 0x140264188) and scale. Later versions add blocks after the tracks,
+// stepped over here in WE's order: per attachment and per morph target (2), extra tracks and per-bone
+// values (3), per-mesh values (4), six floats (5) and per-bone values again (6). Every animation ends
+// with its events.
+function readAnimations(r, v, mdl) {
+  const count = r.u32(), out = [], { attachments, morphs } = mdl.skeleton;
+  const skipTracks = n => { for (let i = 0; i < n; i++) { r.u32(); r.blob(); } };
+  for (let a = 0; a < count && r.p < r.length; a++) {
+    const lo = r.u32(), hi = r.u32();
+    const anim = { id: hi * 4294967296 + lo, name: r.str(), mode: r.str(), fps: r.f32(), length: r.u32(), tracks: [] };
+    const flags = r.u32(), tracks = r.u32();
+    for (let i = 0; i < tracks; i++) { r.u32(); anim.tracks.push(new Float32Array(asFloats(r.blob()))); }
+    if (v >= 2) { skipTracks(attachments); skipTracks(morphs); }
+    if (v >= 3) { skipTracks(r.u32()); if (r.u8()) skipTracks(tracks); }
+    if (v >= 4 && r.u8()) {
+      for (let m = 0; m < mdl.meshes.length; m++) if (r.u32() & 1) { r.f32(); const k = r.u16(); for (let i = 0; i < k; i++) { r.u16(); r.blob(); } }
+    }
+    if (v >= 5) r.skip(24);
+    if (v >= 6 && r.u8()) skipTracks(tracks);
+    if (flags & 1) { missing('puppet animation with flag 1'); break; }   // a block not read yet (0x140264FD6)
+    // Then, in every version, its events (0x14026536D): a count, then a frame time and a name each.
+    anim.events = [];
+    for (let i = r.u32(); i > 0 && r.p < r.length; i--) anim.events.push({ time: r.f32(), name: r.str() });
+    out.push(anim);
+  }
+  return out;
 }
 
 // One vertex array per mesh, with each part on the attribute its shaders read it from.
-function meshArrays(flags, stride, mesh) {
+function meshArrays(mesh) {
+  const { flags, stride } = mesh;
   const vao = gl.createVertexArray(), vbo = gl.createBuffer(), ibo = gl.createBuffer();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -59,13 +151,18 @@ function meshArrays(flags, stride, mesh) {
   const put = (name, n, off) => {
     const loc = ATTRIBS.indexOf(name);
     gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
+    if (name === 'a_BlendIndices') gl.vertexAttribIPointer(loc, n, gl.UNSIGNED_INT, stride, off);
+    else gl.vertexAttribPointer(loc, n, gl.FLOAT, false, stride, off);
   };
-  let off = 0;
-  for (const [bit, name, n] of MDL_PARTS) if (flags & bit) { put(name, n, off); off += n * 4; }
-  if (flags & (8 | 0x20)) {
-    put('a_TexCoord', 2, off);                          // shaders read the first texture position here,
-    put('a_TexCoordVec4', flags & 0x20 ? 4 : 2, off);   // and both (light-mapped ones) here
+  let off = 0, uv = false;
+  for (const [bit, bytes, name, n] of VERTEX_PARTS) {
+    if (!(flags & bit)) continue;
+    // Shaders read the first texture position from a_TexCoord, and both (light-mapped ones) from
+    // a_TexCoordVec4.
+    if (bit === 8) { put('a_TexCoord', 2, off); put('a_TexCoordVec4', 2, off); uv = true; }
+    else if (bit === 0x20) { if (!uv) put('a_TexCoord', 2, off); put('a_TexCoordVec4', 4, off); }
+    else if (name) put(name, n, off);
+    off += bytes;
   }
   gl.bindVertexArray(null);
   return { vao, count: mesh.idx.length, buffers: [vbo, ibo] };
@@ -87,7 +184,7 @@ async function loadModel(n) {
     });
     if (!mat) { report.skipped.push(n.name + ': shader ' + pass.shader); continue; }
     meshes.push({
-      mat, ...meshArrays(mdl.flags, mdl.stride, m),
+      mat, ...meshArrays(m),
       // Blended surfaces don't write depth (inferred from Neon Sunset's preview: the mountains behind
       // the sun's see-through square still show; see FINDINGS.md).
       depthTest: pass.depthtest !== 'disabled',
@@ -104,13 +201,127 @@ async function loadModel(n) {
 // cursor's hit test uses it (scripts.js).
 function modelBox(mdl) {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  if (!(mdl.flags & 1)) return null;
   for (const m of mdl.meshes) {
+    if (!(m.flags & 1)) continue;
     const f = new DataView(m.verts.buffer, m.verts.byteOffset, m.verts.byteLength);
-    for (let p = 0; p + 12 <= m.verts.byteLength; p += mdl.stride)
+    for (let p = 0; p + 12 <= m.verts.byteLength; p += m.stride)
       for (let i = 0; i < 3; i++) { const v = f.getFloat32(p + i * 4, true); if (v < lo[i]) lo[i] = v; if (v > hi[i]) hi[i] = v; }
   }
   return lo[0] <= hi[0] ? [lo, hi] : null;
+}
+
+// ---- puppets ------------------------------------------------------------------------------------
+// An image layer whose model names a "puppet" file is drawn as that file's mesh, its vertices moved by
+// the skeleton's bones (FINDINGS.md "Puppets"). The mesh is in the layer's own units, centred on it.
+
+async function loadPuppet(path, name) {
+  const b = await getFile(path);
+  if (!b) { report.skipped.push(name + ': puppet ' + path); return null; }
+  let mdl;
+  try { mdl = readMdl(b); } catch (e) { report.skipped.push(name + ': puppet ' + e.message); return null; }
+  const mesh = mdl.meshes[0];
+  if (!mesh || !mdl.skeleton || !mdl.skeleton.bones.length) { report.skipped.push(name + ': puppet without bones'); return null; }
+  if (mdl.meshes.length > 1) missing('puppet with several meshes');
+  const bones = mdl.skeleton.bones, restWorld = [];
+  bones.forEach((bn, i) => { restWorld[i] = bn.parent >= 0 ? mat4mul(restWorld[bn.parent], bn.rest) : bn.rest; });
+  return {
+    ...meshArrays(mesh), bones, anims: mdl.animations,
+    unrest: restWorld.map(invert4),                       // undoes each bone's rest place in the layer
+    world: bones.map(() => new Float32Array(16)), local: new Float32Array(16),
+    out: new Float32Array(12 * bones.length),             // g_Bones: 3 rows by 4 columns a bone
+    pose: new Float32Array(10), one: new Float32Array(10),
+    restPose: bones.map(bn => matrixPose(bn.rest)),
+  };
+}
+// A transform (column-major 4×4, no shear) as position, rotation quaternion (w x y z) and scale.
+function matrixPose(m) {
+  const sx = Math.hypot(m[0], m[1], m[2]) || 1, sy = Math.hypot(m[4], m[5], m[6]) || 1, sz = Math.hypot(m[8], m[9], m[10]) || 1;
+  const a = m[0] / sx, b = m[5] / sy, c = m[10] / sz, o = new Float32Array(10);
+  o[0] = m[12]; o[1] = m[13]; o[2] = m[14]; o[7] = sx; o[8] = sy; o[9] = sz;
+  const r = (i, s) => m[i] / s;                        // rotation entry, column-major
+  const tr = a + b + c;
+  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; o[3] = s / 4; o[4] = (r(6, sy) - r(9, sz)) / s; o[5] = (r(8, sz) - r(2, sx)) / s; o[6] = (r(1, sx) - r(4, sy)) / s; }
+  else if (a > b && a > c) { const s = Math.sqrt(1 + a - b - c) * 2; o[3] = (r(6, sy) - r(9, sz)) / s; o[4] = s / 4; o[5] = (r(4, sy) + r(1, sx)) / s; o[6] = (r(8, sz) + r(2, sx)) / s; }
+  else if (b > c) { const s = Math.sqrt(1 + b - a - c) * 2; o[3] = (r(8, sz) - r(2, sx)) / s; o[4] = (r(4, sy) + r(1, sx)) / s; o[5] = s / 4; o[6] = (r(9, sz) + r(6, sy)) / s; }
+  else { const s = Math.sqrt(1 + c - a - b) * 2; o[3] = (r(1, sx) - r(4, sy)) / s; o[4] = (r(8, sz) + r(2, sx)) / s; o[5] = (r(9, sz) + r(6, sy)) / s; o[6] = s / 4; }
+  return o;
+}
+
+// A bone's frame as position, rotation (a quaternion w x y z) and scale, from its 9 stored floats.
+// The angles turn x, then y, then z (WE builds the same quaternion when it loads: 0x140264188).
+function framePose(tr, k, o) {
+  const p = k * 9, hx = tr[p + 3] / 2, hy = tr[p + 4] / 2, hz = tr[p + 5] / 2;
+  const cx = Math.cos(hx), sx = Math.sin(hx), cy = Math.cos(hy), sy = Math.sin(hy), cz = Math.cos(hz), sz = Math.sin(hz);
+  o[0] = tr[p]; o[1] = tr[p + 1]; o[2] = tr[p + 2];
+  o[3] = cx * cy * cz + sx * sy * sz; o[4] = sx * cy * cz - cx * sy * sz;
+  o[5] = cx * sy * cz + sx * cy * sz; o[6] = cx * cy * sz - sx * sy * cz;
+  o[7] = tr[p + 6]; o[8] = tr[p + 7]; o[9] = tr[p + 8];
+  return o;
+}
+const poseA = new Float32Array(10), poseB = new Float32Array(10);
+// The pose of track tr at frame position f (a fraction between two stored frames). Rotations are
+// blended straight and then rescaled to unit length, not along the sphere: measured in WE on a part
+// turning 2 radians between frames (sh_pupt, FINDINGS.md "Puppets").
+function trackPose(tr, f, o) {
+  const last = tr.length / 9 - 1, a = Math.max(0, Math.min(last, Math.floor(f))), b = Math.min(last, a + 1), w = f - a;
+  framePose(tr, a, poseA); framePose(tr, b, poseB);
+  for (const i of [0, 1, 2, 7, 8, 9]) o[i] = poseA[i] + (poseB[i] - poseA[i]) * w;
+  // the shorter way round (usual practice; not yet checked in WE, as no test turns more than half a circle)
+  const s = poseA[3] * poseB[3] + poseA[4] * poseB[4] + poseA[5] * poseB[5] + poseA[6] * poseB[6] < 0 ? -1 : 1;
+  for (let i = 3; i < 7; i++) o[i] = poseA[i] * (1 - w) + poseB[i] * w * s;
+  const l = Math.hypot(o[3], o[4], o[5], o[6]) || 1;
+  for (let i = 3; i < 7; i++) o[i] /= l;
+  return o;
+}
+// Where an animation is, in frames, after t seconds: loops wrap, "mirror" goes back and forth and
+// "single" stops on its last frame.
+function animFrame(anim, t) {
+  const n = anim.length, f = Math.max(0, t * anim.fps);
+  if (n <= 0) return 0;
+  if (anim.mode === 'single') return Math.min(f, n);
+  if (anim.mode === 'mirror') { const g = f % (2 * n); return g > n ? 2 * n - g : g; }
+  return f % n;
+}
+// Position, rotation and scale as a column-major 4×4.
+function poseMatrix(q, o) {
+  const w = q[3], x = q[4], y = q[5], z = q[6];
+  o[0] = (1 - 2 * (y * y + z * z)) * q[7]; o[1] = 2 * (x * y + z * w) * q[7]; o[2] = 2 * (x * z - y * w) * q[7]; o[3] = 0;
+  o[4] = 2 * (x * y - z * w) * q[8]; o[5] = (1 - 2 * (x * x + z * z)) * q[8]; o[6] = 2 * (y * z + x * w) * q[8]; o[7] = 0;
+  o[8] = 2 * (x * z + y * w) * q[9]; o[9] = 2 * (y * z - x * w) * q[9]; o[10] = (1 - 2 * (x * x + y * y)) * q[9]; o[11] = 0;
+  o[12] = q[0]; o[13] = q[1]; o[14] = q[2]; o[15] = 1;
+  return o;
+}
+// The bones' matrices for the shaders' g_Bones at scene time t: each bone's animated place in the
+// layer (its parent's times its own) times the inverse of its rest place.
+// Animation layers, measured in Wallpaper Engine (FINDINGS.md "Puppets"): the pose starts at the rest
+// pose and each visible layer, in the file's order, moves it toward its own pose by its blend
+// (0..1), so later layers win. Blends 1 then 0.5 give half of each; 0.6 then 0.5 give 0.3, 0.5 and
+// 0.2 of the rest pose. Each step is an nlerp (normalised after every layer: 0.016 against 0.88
+// for normalising once at the end).
+function blendPose(sum, q, w) {
+  const s = sum[3] * q[3] + sum[4] * q[4] + sum[5] * q[5] + sum[6] * q[6] < 0 ? -w : w;
+  for (const k of [0, 1, 2, 7, 8, 9]) sum[k] += (q[k] - sum[k]) * w;
+  for (let k = 3; k < 7; k++) sum[k] = sum[k] * (1 - w) + q[k] * s;
+  const n = Math.hypot(sum[3], sum[4], sum[5], sum[6]) || 1;
+  for (let k = 3; k < 7; k++) sum[k] /= n;
+}
+function puppetBones(P, layers, t) {
+  const sum = P.pose, one = P.one;
+  P.bones.forEach((bn, i) => {
+    sum.set(P.restPose[i]);
+    let any = false;
+    for (const l of layers) {
+      const tr = l.visible && l.anim && l.anim.tracks[i], w = Math.min(1, Math.max(0, l.blend));
+      if (!(tr && tr.length >= 9) || w <= 0) continue;
+      blendPose(sum, trackPose(tr, animFrame(l.anim, t * l.rate), one), w); any = true;
+    }
+    const local = any ? poseMatrix(sum, P.local) : bn.rest;
+    const w = P.world[i];
+    w.set(bn.parent >= 0 ? mat4mul(P.world[bn.parent], local) : local);
+    const s = mat4mul(w, P.unrest[i]);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) P.out[i * 12 + c * 3 + r] = s[c * 4 + r];
+  });
+  return P.out;
 }
 
 // ---- the 3D camera -----------------------------------------------------------------------------
@@ -512,7 +723,7 @@ function sceneLights() {
       });
     }
     list.slice(0, count).forEach((n, i) => {
-      const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), at = i * 4;
+      const m = world3(n), c = n.color, s = n.intensity, at = i * 4;
       const p = [m[12], m[13], m[14]], x = [m[0], m[1], m[2]], e = num(n.o.exponent, 2);
       const rgb = [c[0] * s, c[1] * s, c[2] * s];
       if (kind === 'directional') { A.Color.set([...rgb, 1], at); A.Direction.set([-x[0], -x[1], -x[2], 0], at); return; }
@@ -537,7 +748,7 @@ function sceneLights() {
   // premultiplied: colour × intensity × radius², the fourth light's spread over the w parts (0x1400D99B1).
   const pre = new Float32Array(12);
   lightsOf('point').slice(0, 4).forEach((n, k) => {
-    const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), on = world(n).visible;
+    const m = world3(n), c = n.color, s = n.intensity, on = world(n).visible;
     pos.set([m[12], m[13], m[14]], k * 3);
     col.set(on ? [c[0] * s, c[1] * s, c[2] * s, num(n.o.radius, 1)] : [0, 0, 0, 1], k * 4);
   });

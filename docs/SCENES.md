@@ -318,7 +318,8 @@ Still open, none of it used by a test scene:
 - **Layer lighting** (`g_LightsColorPremultiplied`): reported when a shader reads it.
 - **Keyframe `zoom`:** changes nothing visible in Wallpaper Engine (checked 2026-12-10).
 - **Parallax in 3D scenes:** no test scene turns it on.
-- **Skinned and animated models (puppets).**
+- **Puppets:** with effects, or not centred on their origin; the mirror and single modes; morphs.
+- **The Knight demo's armour lighting:** shinier in the player than in WE (FINDINGS.md "Puppets: the file and the motion").
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
 
 Audio input and Ultra are below. Step 5 is not finished: see "Open before step 6".
@@ -389,7 +390,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Keyframe `zoom`: no visible effect in Wallpaper Engine (2026-12-10).
 - [x] 3D: cast shadows from spot, point and directional lights (2026-12-10; FINDINGS.md "Cast shadows"). Checked on edited copies of the pistols scene: within 0.03–0.07 of WE.
 - [x] 3D: fur shells and alpha-to-coverage (2026-12-10; FINDINGS.md "Fur shells and alpha-to-coverage"). Within 0.15 of WE on an edited copy.
-- [ ] 3D: puppets. The loader layout is read (FINDINGS.md "Puppets: what is known so far"), but a generated test puppet is not used by WE yet. None of the 19 default projects has a puppet, fur or cast shadows, so these are checked on generated test scenes.
+- [x] 3D: puppets (2026-12-10). The file, skinning, timing, frame mixing and animation layers read from the program and matched to WE on generated puppets and two Workshop puppets (FINDINGS.md "Puppets: the file and the motion, checked in WE"). Open: puppets with effects or off-centre, mirror and single modes, morphs.
 - [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects; bloom on by default; a texture-loading race; the flat camera's depth range (Shimmering Particles); 8× anisotropic texture filtering (Eagle Flag, Techno); particles in 3D scenes drawn through the 3D camera; see-through parts of a model drawn late (Fantastic Car's glass); particle control point angles (vortex orb); particle sizes in world-space systems ignore the layer's scale (vortex orb). Unsmoothed textures stay unsmoothed through effects, and the last effect pass works at the layer's size on screen (Dino Run). Text is placed as Wallpaper Engine places it, and "anchor" keeps a layer at its screen edge (Dino Run). Next: the scenes scoring 3–5 (Dino Run, Neon Sunset, Razer Bedroom). (Checked: particles in 3D scenes stay in file order, as livewall draws them.)
 
 ## Accuracy: how close to Wallpaper Engine

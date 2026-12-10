@@ -660,6 +660,7 @@ function setUniform(u, v) {
     case gl.INT: case gl.BOOL: gl.uniform1iv(u.loc, pad(v, u.size).map(Math.round)); break;
     case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.loc, false, pad(v, 9 * u.size)); break;
     case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.loc, false, pad(v, 16 * u.size)); break;
+    case gl.FLOAT_MAT4x3: gl.uniformMatrix4x3fv(u.loc, false, pad(v, 12 * u.size)); break;   // g_Bones
   }
 }
 function pad(v, n) {
@@ -1072,6 +1073,7 @@ function makeNode(o) {
     id: o.id != null ? o.id : nextId++, name: o.name || '', o, parent: null, L: null, dead: false, t0: time,
     origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
     own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
+    intensity: num(o.intensity, 1),                     // lights; scripts may change it
     text: o.text != null ? String(val(o.text)) : null, solid: bool(o.solid, true), stop: bool(o.disablepropagation, false), alignment: val(o.alignment) || 'center',
     edge: edgeSigns(val(o.anchor)), depth: vec(o.parallaxDepth, [1, 1]).slice(0, 2), wf: -1, w: null,
   };
@@ -1149,7 +1151,8 @@ async function loadNode(n) {
   if (!shown && !keep && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
   const model = await getJson(o.image);
   if (!model) return;
-  if (model.puppet) missing('puppet animation');
+  // A puppet: the model's mesh, moved by its bones; the layer's shader then compiles with SKINNING.
+  const puppet = typeof model.puppet === 'string' ? await loadPuppet(model.puppet, o.name) : null;
   const mat = await getJson(model.material);
   const pass = mat && mat.passes && mat.passes[0];
   if (!pass) return;
@@ -1162,6 +1165,7 @@ async function loadNode(n) {
   const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
   const blendMode = num(o.colorBlendMode, 0);
   if (blendMode) combos.BLENDMODE = blendMode;
+  if (puppet) { combos.SKINNING = 1; combos.BONECOUNT = puppet.bones.length; }
   const base = await material(pass.shader, {
     combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
     textures, blending: pass.blending || 'translucent',
@@ -1174,7 +1178,12 @@ async function loadNode(n) {
   const tex0 = base.loaded[0];
   let size = vec(o.size, null);
   if (!size) size = model.width ? [model.width, model.height] : tex0 && tex0.sheet ? [tex0.sheet.w, tex0.sheet.h] : tex0 ? [tex0.w, tex0.h] : [1, 1];
-  n.L = { node: n, keep, base, effects, passthrough, fullscreen, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null };
+  if (puppet) {                             // the scene's animation layers, each naming an animation by id
+    puppet.layers = (o.animationlayers || []).map(l => ({
+      anim: puppet.anims.find(a => a.id === num(l.animation, 0)) || null,
+      blend: num(l.blend, 1), rate: num(l.rate, 1), visible: bool(l.visible, true), name: l.name || '' }));
+  }
+  n.L = { node: n, keep, base, effects, passthrough, fullscreen, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null, puppet };
 }
 async function loadEffects(n) {
   const effects = [];
@@ -1538,15 +1547,24 @@ function drawLayer(L, proj, cam) {
       setQuad(-iw / 2 + L.ax * iw, ih / 2 + L.ay * ih, iw / 2 + L.ax * iw, -ih / 2 + L.ay * ih, 0, 0, 1, 1);
       draw(L.background, screen.rt, { mvp, model, vp: proj, tex: [], color4: bg });
     }
+    const tex = texturesFor(L.base, L, null);
+    if (L.puppet) {
+      if (L.ax || L.ay) missing('puppet layer not centred on its origin');
+      const P = L.puppet;
+      draw(L.base, screen.rt, { mvp, model, vp: proj, tex, color4, over: { ...layerValues(n), g_Bones: puppetBones(P, P.layers, time) },
+        drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); } });
+      screen.copied = false;
+      return;
+    }
     const uv = frameUV(L.base.loaded[0], L);
     if (L.fullscreen) setQuad(-1, 1, 1, -1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
-    const tex = texturesFor(L.base, L, null);
     draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: L.textLayer ? { ...layerValues(n), ...L.vars } : layerValues(n) });
     screen.copied = false;
     return;
   }
   // With effects: the effects work on the layer's own picture in a target of its own; the layer's
   // material (colour, opacity, blend mode) then puts the result on the scene.
+  if (L.puppet) missing('puppet layer with effects');
   const t0 = L.base.loaded[0];
   let bw, bh;
   if (L.fullscreen) { bw = screen.w; bh = screen.h; }

@@ -773,7 +773,7 @@ Read from `wallpaper64.exe` 2.8.42 (each operator's step code and the code that 
 - 0x20000: the picture is read again every second (for moving layers);
 - 0x40000: the particle gets the speed of its pixel as the layer moves (place now minus place last frame, over the frame time), times speedmin..speedmax;
 - 0x80000: the start is moved by a random offset in offsetmin..offsetmax.
-For puppet layers each pixel also follows its bone; the player has no puppets yet.
+For puppet layers each pixel also follows its bone (see "Puppets: the file and the motion, checked in WE").
 
 **Particle file `flags` (top level):** bit 1 is world space. This is inferred: the editor's labels are "Worldspace", "No frame blending" and "Perspective", and the scenes that set bit 1 (firework hit bursts) are the ones that must stay where they were made.
 
@@ -883,7 +883,7 @@ Read from wallpaper64.exe and checked against Wallpaper Engine.
 
 ### Puppets: what is known so far (2026-12-10)
 
-No puppet file exists in Wallpaper Engine's install or in any test scene, so none of this has been checked against WE's output yet.
+Checked later the same day against WE on generated test puppets and on two Workshop puppets (see "Puppets: the file and the motion, checked in WE" below).
 - **Vertices** use the same flag-driven layout as 3D models, with two more parts: 0x800000 bone indices (4 × uint32) and 0x1000000 bone weights (4 × float), after position, normal and tangent and before the texture position. The common flags are 0x01800009 (52 bytes: position, indices, weights, UV) and 0x0180000F (80 bytes, with normal and tangent).
 - **Skeleton section** (`MDLS`, read at 0x1402624AF; only the first 4 letters are compared, and the version comes from the digits): a 32-bit bone count (at most 128). Each bone has a name string, a 32-bit flags word (bone +0x64), a 32-bit parent index (+0x60), a size-prefixed 64-byte rest matrix (+0x20) and a JSON string (physics settings, +0x68). Versions 2 and up add a block after the bones.
 - **Animation section** (`MDLA`, 0x140263970): an animation count. Each animation has an 8-byte id field, a name, a mode string (loop, mirror, single), fps (float), a length in frames, a 32-bit value, and one track per bone. A track is a 32-bit flags word, then a byte size, then frames of 9 floats (position, angles, scale). The program then bakes the frames into tables of (length + 1) entries per bone (from 0x140263F84). Versions 2 and up add per-bone data first.
@@ -896,7 +896,23 @@ No puppet file exists in Wallpaper Engine's install or in any test scene, so non
   - From version 13, tagged sections follow, of which only the first 4 letters are compared. `MDLS` and `MDLA` each start with a 32-bit end offset into the file (0x140261770).
   - Each animation: an 8-byte id, name, mode, fps, length, a 32-bit word and a track count. Each track: a 32-bit word, then a byte-size-prefixed run of 9-float frames. From `MDLA` version 2, a per-bone block follows.
   - The program's own tags are MDLV0023, MDLS0004, MDLA0006, MDAT0001, MDLE0002 and PUED0002 (editor data, used only in the editor).
-- **Test file not accepted yet (2026-12-10).** A generated MDLV0013/MDLS0001/MDLA0001 puppet (`sh_pup`: 8×8 grid, two bones, the upper half turned 0.5 rad) shows in WE as the plain, undeformed picture. A copy with half the mesh's width, and one with a quarter of the triangles removed, look exactly the same, so WE does not use this mesh at all. Not yet known why. A puppet saved by WE's own editor would show the layout it expects.
+- **Why the first test file was ignored (2026-12-10).** It was named `models/pup.mdl` beside the image's `models/pup.json`. When the scene is opened for editing, WE first looks for `<puppet path without its extension>.json` as the editor's own puppet data (PUED), and this found the image's model file instead. Renamed to `pupmesh.mdl`, the same file deforms. Probes with 200 bones, a missing file and a broken header all gave the same plain picture, which pointed to this.
+
+### Puppets: the file and the motion, checked in WE (2026-12-10)
+
+Read from WE's reader (0x140261880 and the section readers after it), then checked on generated puppets captured in WE 2.8.42 and on two Workshop puppets in WE 2.9.0.3 ("Puppet Warp Test" 2541606883 and "Knight (Puppet Warp PBR Demo)" 2515150033, both MDLV0013/MDLS0001/MDLA0001).
+- **Vertex parts,** in memory order, as mask:bytes (tables at 0x140484A20 and 0x1404849B0): 1:12, 0x10000:16, 0x2000000:12, 2:12, 4:16, 0x800000:16 (bone indices, 4 × uint32), 0x1000000:16 (weights), 8:8, 0x10:12, 0x20:16, 0x40:8, 0x80:12, 0x100:16, 0x200:8, 0x400:12, 0x800:16, 0x1000:8, 0x2000:12, 0x4000:16, 0x20000:8, 0x40000:12, 0x80000:16, 0x100000:8, 0x200000:12, 0x400000:16, 0x8000:16. Each mesh has its own flags from version 15.
+- **Each mesh:** skin strings; from version 4 a word (and another if its bit 2 is set); from 17 six floats; from 15 the mesh's flags; the vertex and index blocks; from 21 two optional blocks, each behind a flag byte; from 23 a morph count.
+- **Sections:** a tag string, then a 32-bit absolute end offset. WE continues from that end after each section, so unknown parts are skipped safely; an empty tag ends the list. Both Workshop files are padded to exactly 1 MiB (the knight with 0xCD fill bytes after the last section).
+- **Skeleton (`MDLS`):** per bone a name, a word, the parent (all ones for none), a 64-byte column-major rest matrix **relative to the parent**, and a JSON string. From version 2: attachments, an optional inverse-matrix block, and morph entries.
+- **Animation (`MDLA`):** id (8 bytes), name, mode, fps, length, flags, track count; each track a word and (length + 1) frames of 9 floats (position, angles in radians, scale). Versions 2 to 6 add blocks listed in the code. **Every version then ends each animation with its events: a count, then a time (float) and a name for each.** A generator that left this count out made WE read the second animation from the wrong place.
+- **Angles to rotation:** R = Rz·Ry·Rx (0x140263F84 bakes a quaternion per bone per frame).
+- **Skinning:** bone matrix = (parent's animated world × the frame's local pose) × inverse(rest world), where rest world = parent's rest world × rest. The frame holds the whole local pose, rest offset included (`sh_pupk`, a three-bone chain: difference 0).
+- **Timing:** frame = time × fps, wrapped by the length; frames floor(f) and floor(f) + 1 are mixed (frame "length" leads back to 0). Ten frames captured 2.4 s apart all fit (`sh_pupt`).
+- **Mixing two frames:** position and scale linearly; rotation as a straight mix of the quaternions, then normalised (nlerp). Mean difference 0.012 against 0.675 for slerp and about 2.2 unnormalised.
+- **Animation layers:** the pose starts at the rest pose; each visible layer, in the file's order, moves it toward its own pose by its blend (nlerp after each step). Blends 1 then 0.5: half and half (difference 0). 0.6 then 0.5: 0.3, 0.5 and 0.2 of the rest pose (0.016; normalising only once at the end gives 0.883; weighting the first layer first gives 2.9). One layer at 0.5: half way from the rest pose (0.033).
+- **Workshop puppets in the player:** the Puppet Warp Test matches WE within 1.3 (two moments). The knight's puppet bends the same; the rest of its difference (13.6, also with particles and scripts removed) is the armour's lighting, which is shinier in the player.
+- **Not checked yet:** the mirror and single modes, the flags-bit-1 animation block, puppets with effects, puppets not centred on their origin, and turning the shorter way when two frames' quaternions point apart.
 
 ### Cast shadows: spot, point and directional lights (2026-12-10)
 

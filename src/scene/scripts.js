@@ -281,6 +281,7 @@ function layerApi(n) {
     visible: { get: () => n.own, set: v => { n.own = !!v; }, enumerable: true },
     alpha: { get: () => n.alpha, set: v => { n.alpha = +v; }, enumerable: true },
     brightness: { get: () => n.brightness, set: v => { n.brightness = +v; }, enumerable: true },
+    intensity: { get: () => n.intensity, set: v => { n.intensity = +v; }, enumerable: true },   // lights
     color: v3('color'),
     text: { get: () => n.text == null ? undefined : n.text, set: v => { if (n.text != null) n.text = String(v); }, enumerable: true },
     size: { get: () => { const s = n.L && n.L.size; return s ? new Vec2(s[0], s[1]) : new Vec2(0, 0); }, enumerable: true },
@@ -476,7 +477,7 @@ function nodeOf(x) {
 
 // ---- finding the scripts in the scene ----------------------------------------------------------
 
-const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text'];
+const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'intensity'];
 function findScripts() {
   const out = [];
   const add = (holder, where, b) => {

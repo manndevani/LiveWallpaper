@@ -1264,7 +1264,8 @@ function inherit(c, p, birth) {
 // ---- drawing -----------------------------------------------------------------------------------
 
 const ATTRIBS = ['a_Position', 'a_TexCoord', 'a_TexCoordVec4', 'a_Color', 'a_TexCoordVec4C1', 'a_TexCoordC2',
-  'a_PositionVec4', 'a_TexCoordVec4C2', 'a_TexCoordVec4C3', 'a_TexCoordC4', 'a_Normal', 'a_Tangent4'];   // the last two: models.js
+  'a_PositionVec4', 'a_TexCoordVec4C2', 'a_TexCoordVec4C3', 'a_TexCoordC4',
+  'a_Normal', 'a_Tangent4', 'a_BlendIndices', 'a_BlendWeights'];   // these four: models.js
 const SPRITE_FLOATS = 17, ROPE_FLOATS = 26;
 let pgl = null;                                         // the particle vertex arrays, made on first use
 function particleGL() {
