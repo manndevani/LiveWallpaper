@@ -1421,6 +1421,10 @@ function frameCopy() {
   }
   return screen.copy;
 }
+// Whether a pass writes depth (FINDINGS.md "Depth comes from the material and the blending"): the material's
+// depthwrite, but Wallpaper Engine's renderer picks its no-write depth state for every translucent or additive
+// draw (0x140099F84), whatever the material asks. normal and alphatocoverage follow the material.
+function writesDepth(depthwrite, blending) { return depthwrite !== 'disabled' && blending !== 'translucent' && blending !== 'additive'; }
 const FRAME_COPIES = new Set(['_rt_FullFrameBuffer', '_rt_MipMappedFrameBuffer']);   // copies of the screen so far
 const composites = new Map();               // layer id -> its finished picture, for other layers to read
 function named(name, layer, prev, input) {

@@ -291,7 +291,7 @@ async function particleDef(path) {
     const rope = /^rope/.test(def.renderer.name), trail = /trail$/.test(def.renderer.name);
     def.rope = rope;
     def.depthTest = pass.depthtest !== 'disabled';              // used in 3D scenes, as for models
-    def.depthWrite = pass.depthwrite !== 'disabled';
+    def.depthWrite = writesDepth(pass.depthwrite, pass.blending || 'translucent');
     // Rope renderers keep "genericparticle" in their material: the rope shader is chosen here.
     const shader = rope && pass.shader === 'genericparticle' ? 'genericropeparticle' : pass.shader;
     def.mat = await material(shader, {

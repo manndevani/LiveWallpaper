@@ -92,7 +92,7 @@ async function loadModel(n) {
       // the sun's see-through square still show; see FINDINGS.md).
       depthTest: pass.depthtest !== 'disabled',
       // A missing key means enabled, whatever the blending (read from the program).
-      depthWrite: pass.depthwrite !== 'disabled',
+      depthWrite: writesDepth(pass.depthwrite, pass.blending || 'normal'),
       cull: pass.cullmode || 'normal',
     });
   }
@@ -230,7 +230,7 @@ function drawReflection(list, cam) {
 
 // Draw order of 3D objects (FINDINGS.md "Draw order of 3D objects", measured 2026-12-10): the scene's
 // objects in file order; each model draws its solid parts first and its blended (not "normal") parts
-// after them, and blended parts don't write depth, whatever their material asks. Checked against
+// after them (translucent and additive parts write no depth: writesDepth). Checked against
 // Wallpaper Engine on Neon Sunset (the sun, first in the file, is hidden by the far mountains), Ricepod,
 // DNA Fragment, a reordered DNA Fragment and Fantastic Car (its glass is a part of the car, drawn after
 // the seats). Returns the list with each model as two entries { node, part }: part false = its solid
@@ -330,7 +330,7 @@ function drawModel(L, cam, part) {
   for (const m of L.model) {
     if (part != null && blendedPart(m) !== part) continue;
     if (cam.depth && m.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(cam.depth && m.depthWrite && !blendedPart(m));   // blended parts never write depth (modelOrder)
+    gl.depthMask(cam.depth && m.depthWrite);
     if (m.cull === "nocull") gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(cam.front || FRONT_FACE); }
     draw(m.mat, cam.rt || screen.rt, {
       mvp: mat4mul(cam.vp, model), model, vp: cam.vp, eye: cam.eye, tex: modelTextures(m.mat), over: cam.over,
