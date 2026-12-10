@@ -1,6 +1,6 @@
 # Plan: playing Wallpaper Engine scenes
 
-Status (2026-12-08): step 0 done in part; steps 1, 2 and 3 have a first version in `src/scene/` (a test page, not yet in livewall.exe).
+Status (2026-12-10): step 0 done in part (17 real scenes); steps 1 to 4 done and step 5 nearly done in `src/scene/` (a test page, not yet in livewall.exe). Now: the side-by-side check with Wallpaper Engine ("Accuracy"). Step 6 comes last.
 
 ## Why
 
@@ -87,6 +87,8 @@ What this changes in the plan:
 - 3D (step 5) needs `.mdl` read from the files alone. Until a bigger Workshop sample shows how many scenes use it, it stays last.
 
 ## Step 1 results (2026-12-08)
+
+**Tested again 2026-12-10** (FINDINGS.md, "Step 1 tested again"): DXT1 and DXT3 checked against Wallpaper Engine with generated textures, a generated `scene.pkg` draws the same as its loose folder, all 440 textures in the install load except the 28 colour lookup tables (not scene content), and the sRGB flag is shown to change nothing. Every layer of all 17 test scenes is now drawn; the table below is the first day's state.
 
 The player is `src/scene/player.html` and `player.js` (about 330 lines). It is not yet built into livewall.exe or the web helper. It runs as a plain page: `player.html?scene=<folder>/&assets=<assets folder>/`, and `window.sceneReport` lists what it drew and every feature it skipped. Tested in the WebView2-based browser pane, served from 127.0.0.1 by a test-only script.
 

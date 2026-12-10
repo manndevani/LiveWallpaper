@@ -389,10 +389,20 @@ One real scene package (a 4K space scene with a clock and an app dock), read wit
 No public document describes `.tex`, so this is read from the 440 textures in a Wallpaper Engine 2.8.42 install, cross-checked against the `.tex-json` files beside some of them. livewall's reader (`src/scene/player.js`) reads all 440 with the right byte counts.
 
 - Little-endian. `TEXV0005\0`, `TEXI0001\0`, then int32s: format, flags, texture width, texture height, picture width, picture height, one unknown. The picture can sit in the top-left of a bigger texture (3840×2160 in 4096×4096).
-- Formats seen: 0 RGBA8 (also used for files marked `rgb888`), 4 DXT5, 8 RG88, 9 R8. None of DXT1 or DXT3 in this install.
+- Formats seen: 0 RGBA8 (also used for files marked `rgb888`), 4 DXT5, 8 RG88, 9 R8. None of DXT1 or DXT3 in this install; generated test files (2026-12-10, below) show 6 is DXT3 and 7 is DXT1.
 - Flags: 0x40 marks colour lookup tables (`materials/lut`). They carry one more int32 after the texture height and one more per mipmap.
+- The other flag bits, matched against the `.tex-json` settings files beside most of the textures (2026-12-10): 1 `nointerpolation`, 2 `clampuvs`, 4 a sprite sheet or image sequence, 0x10 `srgb`, 0x80000 `alphachannelpriority`. Settings with no bit of their own (`nomip`, `nonpoweroftwo`, `bleedtransparentcolors`) show only in how the file was made.
 - Then `TEXB000n\0` and the number of pictures (more than one: an animated texture). From version 3, an int32 that is -1 for raw pixels or a FreeImage file type (13 PNG, 2 JPEG) when each mipmap is a whole picture file. From version 4, an int32 that marks a video (none in this install).
 - Per picture: the number of mipmaps; per mipmap: width, height, then (from version 2) "packed" and the unpacked size, then the byte count and the bytes. Packed means an LZ4 block.
+
+### Step 1 tested again (2026-12-10)
+
+- **DXT1 and DXT3.** A generated test picture (two-colour blocks, smooth ramps, see-through holes, an alpha ramp) saved as RGBA, DXT5, DXT3 (format 6) and DXT1 (format 7), drawn unsmoothed at 4 screen pixels per texel and smoothed at 2.5. Wallpaper Engine shows DXT3's 16 alpha steps and DXT1's see-through-or-solid alpha, so the format numbers are right. livewall's colours match to the value in every format.
+- **`scene.pkg`.** The same 25 files packed as a `PKGV0023` package: Wallpaper Engine and livewall both draw it exactly as the loose folder. Stellar Silence is the one real package in the test set.
+- **All 440 textures in the install.** 412 load with no error; the other 28 are the colour lookup tables, which only Wallpaper Engine's own colour-correction setting (`ccsimple`) uses, not scenes. None has more than one picture (animation comes as sprite sheets: 61, all loading). 37 hold a PNG or JPEG.
+- **The sRGB flag (0x10) changes nothing.** The same textures with and without it are identical to the pixel in Wallpaper Engine, in a plain scene and in an HDR scene. Razer Bedroom and Razer Vortex carry it; livewall ignores it, which is right.
+- **Open: Wallpaper Engine's texel edges are not evenly spaced in captures.** At exactly 4 screen pixels per texel, livewall's edges fall every 4 pixels; Wallpaper Engine's are mostly 4 apart but some 3 or 5 (x 376, 379, 383 … 395, 400; y 111, 126, 143), the same in all four formats. Colours are exact, only edges move, so it looks like Wallpaper Engine's picture being resampled slightly on its way to the window. It costs 0.3 to 0.6 in every comparison (the test scenes: 0.34 to 0.62) and was not traced further.
+- Not covered: a texture with several pictures that is not a sprite sheet (none exist here; livewall shows the first and reports it), video textures inside `.tex` (none here; checked earlier on a generated MP4), and other real packages (this PC has no Workshop folder).
 
 ## Wallpaper Engine shaders in WebGL 2 (2026-12-08)
 
