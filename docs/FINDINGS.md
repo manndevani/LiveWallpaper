@@ -873,6 +873,14 @@ Read from wallpaper64.exe and checked against Wallpaper Engine on edited copies 
 - **Checked against WE** (edited copies of the lit test scene): two spot lights with different cones 0.03, two tubes at different angles 0.05, one directional light 0.14.
 - **Not done:** shadows and cookies (the `…shadow` and `…cookie` counts). The sort order is not matched: the player keeps file order. That only matters when a scene has more lights of a kind than its light config allows.
 
+### Layer lighting and the older four-light values (2026-12-10)
+
+Read from wallpaper64.exe and checked against Wallpaper Engine.
+- **Slots:** each `point` light has a slot 0..3 (+0x2C8). Every frame it writes its slot (0x14025D1F0): colour × intensity and radius into `g_LightsColorRadius`, and its position into `g_LightsPosition`. A hidden light writes colour 0 and radius 1 and keeps its slot (0x14025D288). livewall gives the slots to the first four `point` lights in file order; how the program hands out slots was not traced.
+- **`g_LightsColorPremultiplied`** (`genericimage2` with `LIGHTING`, a lit picture layer) is built from those slots (0x1400D99B1): entry k = colour k × radius k², for k = 0..2. The fourth light's colour × radius² goes into the w parts of the three entries (red, green, blue), which is how the shader reads it. The shader has no falloff of its own (`ComputePBRLight` in `common_pbr.h`), so the radius² is the only size term.
+- livewall now gives these values to picture layers as well as to models.
+- **Checked:** a flat preview scene with its picture's material switched to `genericimage2` with `LIGHTING` 1 and four `point` lights of different colours and sizes: livewall 0.4 against WE, all four lights showing.
+
 ### Text: outline, blur, drop shadow and background (2026-12-09)
 
 Read from WE's program (the text object's property table, its constructor, the style builder and the font material setup). The font shader itself is `assets/shaders/font.frag`.

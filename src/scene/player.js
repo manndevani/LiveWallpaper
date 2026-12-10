@@ -819,6 +819,8 @@ function engineValue(name, ctx) {
     case 'g_Color': return ctx.color4 ? ctx.color4.slice(0, 3) : [1, 1, 1];
     case 'g_Alpha': return [ctx.color4 ? ctx.color4[3] : 1];
     case 'g_LightAmbientColor': return vec(scene.general.ambientcolor, [0.3, 0.3, 0.3]);
+    // The older four-light values, for layers as for models (models.js sceneLights).
+    case 'g_LightsPosition': case 'g_LightsColorRadius': case 'g_LightsColorPremultiplied': return frameLights()[name];
     case 'g_LightSkylightColor': return vec(scene.general.skylightcolor, [0.3, 0.3, 0.3]);
     case 'g_Texture3MipMapInfo': return [ctx.tex[3] ? ctx.tex[3].mips : 1];
   }
@@ -832,9 +834,13 @@ function engineValue(name, ctx) {
 }
 
 // Engine inputs a shader may read that the player does not fill yet: named once per shader.
-// g_LightsColorPremultiplied (layer lighting, genericimage2) holds four light colours; what it is
-// multiplied by is not known (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights").
-const UNFILLED = { g_LightsColorPremultiplied: 'layer lighting' };
+const UNFILLED = {};
+// The scene's light values, worked out once a frame.
+let lightsFrame = -1, lightsNow = null;
+function frameLights() {
+  if (lightsFrame !== frameNo) { lightsNow = sceneLights(); lightsFrame = frameNo; }
+  return lightsNow;
+}
 
 const BLANK = { tex: null, res: [1, 1, 1, 1], mips: 1 };
 let blankTex = null;

@@ -311,10 +311,20 @@ function sceneLights() {
     const K = kind[0].toUpperCase() + kind.slice(1);
     for (const f of LIGHT_UNIFORMS[kind]) out['g_L' + K + '_' + f] = A[f];
   });
-  lightsOf('point').filter(n => world(n).visible).slice(0, 4).forEach((n, k) => {
-    const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1);
-    pos.set([m[12], m[13], m[14]], k * 3); col.set([c[0] * s, c[1] * s, c[2] * s, num(n.o.radius, 1)], k * 4);
+  // The older arrays: four slots, one per "point" light (file order); a hidden light keeps its slot
+  // with colour 0 and radius 1 (0x14025D288). Layer lighting (genericimage2) reads the colours
+  // premultiplied: colour × intensity × radius², the fourth light's spread over the w parts (0x1400D99B1).
+  const pre = new Float32Array(12);
+  lightsOf('point').slice(0, 4).forEach((n, k) => {
+    const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), on = world(n).visible;
+    pos.set([m[12], m[13], m[14]], k * 3);
+    col.set(on ? [c[0] * s, c[1] * s, c[2] * s, num(n.o.radius, 1)] : [0, 0, 0, 1], k * 4);
   });
+  for (let k = 0; k < 4; k++) {
+    const r2 = col[k * 4 + 3] * col[k * 4 + 3];
+    for (let j = 0; j < 3; j++) { if (k < 3) pre[k * 4 + j] = col[k * 4 + j] * r2; else pre[j * 4 + 3] = col[12 + j] * r2; }
+  }
+  out.g_LightsColorPremultiplied = pre;
   return out;
 }
 const LIGHT_UNIFORMS = { point: ['Color', 'Origin'], spot: ['Color', 'Origin', 'Direction', 'Exponent'], tube: ['Color', 'OriginA', 'OriginB'], directional: ['Color', 'Direction'] };
