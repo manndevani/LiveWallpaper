@@ -881,6 +881,16 @@ Read from wallpaper64.exe and checked against Wallpaper Engine.
 - livewall now gives these values to picture layers as well as to models.
 - **Checked:** a flat preview scene with its picture's material switched to `genericimage2` with `LIGHTING` 1 and four `point` lights of different colours and sizes: livewall 0.4 against WE, all four lights showing.
 
+### Puppets: what is known so far (2026-12-10)
+
+No puppet file exists in Wallpaper Engine's install or in any test scene, so none of this has been checked against WE's output yet.
+- **Vertices** use the same flag-driven layout as 3D models, with two more parts: 0x800000 bone indices (4 × uint32) and 0x1000000 bone weights (4 × float), after position, normal and tangent and before the texture position. The common flags are 0x01800009 (52 bytes: position, indices, weights, UV) and 0x0180000F (80 bytes, with normal and tangent).
+- **Skeleton section** (`MDLS`, read at 0x1402624AF; only the first 4 letters are compared, and the version comes from the digits): a 32-bit bone count (at most 128). Each bone has a name string, a 32-bit flags word (bone +0x64), a 32-bit parent index (+0x60), a size-prefixed 64-byte rest matrix (+0x20) and a JSON string (physics settings, +0x68). Versions 2 and up add a block after the bones.
+- **Animation section** (`MDLA`, 0x140263970): an animation count. Each animation has an 8-byte id field, a name, a mode string (loop, mirror, single), fps (float), a length in frames, a 32-bit value, and one track per bone. A track is a 32-bit flags word, then a byte size, then frames of 9 floats (position, angles, scale). The program then bakes the frames into tables of (length + 1) entries per bone (from 0x140263F84). Versions 2 and up add per-bone data first.
+- **Shader side:** `genericimage2` with `SKINNING` and `BONECOUNT` reads `g_Bones[BONECOUNT]` (one 4×3 matrix per bone) and blends four bones per vertex. `SKINNING_ALPHA` adds `g_BonesAlpha`, and `MORPHING` adds blend shapes.
+- **Scene side:** the image's model file names the puppet (`"puppet"`), and the layer lists its playing animations in `animationlayers`. The program also has an editor-data section `PUED0002` and `morph_` names.
+- Read for ideas only (GPL-2.0, not copied): catsout's wallpaper-scene-renderer reads versions up to these. It leaves the version-2+ blocks unexplained, and in it rotations are slerped and position and scale are blended linearly.
+
 ### Text: outline, blur, drop shadow and background (2026-12-09)
 
 Read from WE's program (the text object's property table, its constructor, the style builder and the font material setup). The font shader itself is `assets/shaders/font.frag`.
