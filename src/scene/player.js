@@ -238,7 +238,7 @@ async function loadTexture(name, clamp) {
   // 0x140099980 called from the texture loader; FINDINGS.md). Render targets stay trilinear.
   if (!nearest && anisotropic) gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT, ANISOTROPY);
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
-  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null };
+  return { tex, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest: !!nearest };
 }
 
 // A video texture: the MP4 plays muted and looping in a video element, and each new frame is copied
@@ -307,6 +307,13 @@ const pool = new Map();
 function takeTemp(w, h, format = 'rgba8888') {
   const key = Math.round(w) + 'x' + Math.round(h) + format, list = pool.get(key);
   return list && list.length ? list.pop() : Object.assign(makeTarget(w, h, format), { key });
+}
+// Point or smooth sampling for a target (pooled targets are shared, so this is set on every use).
+function setFilter(t, point) {
+  const f = point ? gl.NEAREST : gl.LINEAR;
+  gl.bindTexture(gl.TEXTURE_2D, t.tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
 }
 function giveTemp(t) { if (t && t.key) { if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); } }
 
@@ -1444,7 +1451,11 @@ function drawLayer(L, proj, cam) {
   else { bw = t0.w; bh = t0.h; }
   const k = Math.min(1, 4096 / Math.max(bw, bh));
   bw = Math.max(1, Math.round(bw * k)); bh = Math.max(1, Math.round(bh * k));
+  // A layer whose texture is marked "no smoothing" keeps that through its effect pictures: Wallpaper Engine
+  // draws it sharp when stretched (checked on Dino Run with the scroll effect; FINDINGS.md).
+  const point = !!(t0 && t0.nearest);
   let prev = takeTemp(bw, bh);
+  setFilter(prev, point);
   gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   if (L.fullscreen) {
@@ -1463,6 +1474,20 @@ function drawLayer(L, proj, cam) {
     draw(copyMat, prev, { mvp: IDENTITY, tex: [t0], blend: 'normal' });
   }
   const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, 2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  // Wallpaper Engine draws the last effect pass straight onto the screen, so it reads its input at the
+  // layer's size on screen, not at the picture's (checked on Dino Run's grass: one scroll effect keeps
+  // every texel of a 32-pixel tile repeated 14 times; a second effect after it makes the first one
+  // blocky; FINDINGS.md). The last pass here goes into a picture of the layer's size on screen. Layers
+  // that others read keep the picture size, as that path was not checked.
+  let lastPass = null, sw = bw, sh = bh;
+  if (visible && !L.keep && !L.fullscreen && !mvp[3] && !mvp[7]) {
+    for (const fx of effects) for (const p of fx.passes) if (!p.command && !p.target) lastPass = p;
+    const ux = Math.hypot(mvp[0] * screen.w / 2, mvp[1] * screen.h / 2), uy = Math.hypot(mvp[4] * screen.w / 2, mvp[5] * screen.h / 2);
+    const k2 = Math.min(1, 4096 / Math.max(Math.abs(x1 - x0) * ux, Math.abs(y1 - y0) * uy, 1));
+    // Only where the layer is stretched: a shrunk layer keeps the picture size (WE reads its texture with
+    // mipmaps there, which a picture of the screen size without them would not match).
+    sw = Math.max(bw, Math.round(Math.abs(x1 - x0) * ux * k2)); sh = Math.max(bh, Math.round(Math.abs(y1 - y0) * uy * k2));
+  }
   for (const fx of effects) {
     for (const f of fx.fbos) {
       if (L.fbos.has(f.name)) continue;
@@ -1480,8 +1505,9 @@ function drawLayer(L, proj, cam) {
         gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
         continue;
       }
-      const target = p.target ? L.fbos.get(p.target) : takeTemp(bw, bh);
+      const target = p.target ? L.fbos.get(p.target) : p === lastPass ? takeTemp(sw, sh) : takeTemp(bw, bh);
       if (!target) continue;
+      if (!p.target) setFilter(target, point);
       // A shader that uses the matrix gets a quad in pixels (skew and perspective move its corners by
       // the picture size); one that writes a_Position straight out needs the quad in -1..1.
       const px = p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
