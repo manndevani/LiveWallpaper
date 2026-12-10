@@ -1213,6 +1213,19 @@ async function loadNode(n) {
   }
   n.L = { node: n, keep, base, effects, passthrough, fullscreen, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null, puppet };
 }
+// The mesh is in the layer's units around its centre; an anchor other than the centre moves it as it
+// moves an image's quad (checked in WE with a top-left anchor: difference 0).
+function puppetPlace(L, ctx) {
+  const [iw, ih] = L.inner || L.size;
+  const shift = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, L.ax * iw, L.ay * ih, 0, 1]);
+  return { ...ctx, mvp: mat4mul(ctx.mvp, shift), model: mat4mul(ctx.model, shift) };
+}
+// A puppet layer's mesh, posed for the scene time (models.js puppetBones).
+function drawPuppet(L, target, ctx) {
+  const P = L.puppet;
+  draw(L.base, target, { ...ctx, over: { ...ctx.over, g_Bones: puppetBones(P, P.layers, time) },
+    drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); } });
+}
 async function loadEffects(n) {
   const effects = [];
   for (const [i, e] of (n.o.effects || []).entries()) {
@@ -1610,10 +1623,7 @@ function drawLayer(L, proj, cam) {
     }
     const tex = texturesFor(L.base, L, null);
     if (L.puppet) {
-      if (L.ax || L.ay) missing('puppet layer not centred on its origin');
-      const P = L.puppet;
-      draw(L.base, screen.rt, { mvp, model, vp: proj, tex, color4, over: { ...layerValues(n), g_Bones: puppetBones(P, P.layers, time) },
-        drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); } });
+      drawPuppet(L, screen.rt, puppetPlace(L, { mvp, model, vp: proj, tex, color4, over: layerValues(n) }));
       screen.copied = false;
       return;
     }
@@ -1625,7 +1635,6 @@ function drawLayer(L, proj, cam) {
   }
   // With effects: the effects work on the layer's own picture in a target of its own; the layer's
   // material (colour, opacity, blend mode) then puts the result on the scene.
-  if (L.puppet) missing('puppet layer with effects');
   const t0 = L.base.loaded[0];
   let bw, bh;
   if (L.fullscreen) { bw = screen.w; bh = screen.h; }
@@ -1733,7 +1742,12 @@ function drawLayer(L, proj, cam) {
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: 'translucent' });
     } else {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
-      draw(L.base, screen.rt, { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [over, over, over, 1], over: { ...layerValues(n), g_UserAlpha: null } });
+      const ctx = { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [over, over, over, 1], over: { ...layerValues(n), g_UserAlpha: null } };
+      // A puppet's effects work on its texture; the posed mesh then shows their result (checked in WE
+      // with a tint and a skew effect: parts bent outside the layer's rectangle stay, and overlapping
+      // parts blend as without effects; FINDINGS.md "Puppets").
+      if (L.puppet) drawPuppet(L, screen.rt, puppetPlace(L, ctx));
+      else draw(L.base, screen.rt, ctx);
     }
     screen.copied = false;
   }

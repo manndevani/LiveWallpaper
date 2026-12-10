@@ -924,7 +924,15 @@ Read from WE's reader (0x140261880 and the section readers after it), then check
 - **Mixing two frames:** position and scale linearly; rotation as a straight mix of the quaternions, then normalised (nlerp). Mean difference 0.012 against 0.675 for slerp and about 2.2 unnormalised.
 - **Animation layers:** the pose starts at the rest pose; each visible layer, in the file's order, moves it toward its own pose by its blend (nlerp after each step). Blends 1 then 0.5: half and half (difference 0). 0.6 then 0.5: 0.3, 0.5 and 0.2 of the rest pose (0.016; normalising only once at the end gives 0.883; weighting the first layer first gives 2.9). One layer at 0.5: half way from the rest pose (0.033).
 - **Workshop puppets in the player:** the Puppet Warp Test matches WE within 1.3 (two moments). The knight's puppet bends the same. Its armour lighting differed (13.6) until the painted mask parts and the mip-mapped copy were fixed (2026-12-11): now 2.8 and 4.7 at two moments, the rest being random particles.
-- **Not checked yet:** the mirror and single modes, the flags-bit-1 animation block, puppets with effects, puppets not centred on their origin, and turning the shorter way when two frames' quaternions point apart.
+- **Play modes, checked in WE 2.9 (2026-12-11).** The mode string sets bits of the animation's flags (0x14029C221): "mirror" 1, "single" 2. Generated puppets at 0.2 frames a second, 24 captures 2.9 s apart, each fitted to a frame number:
+  - **mirror** runs from frame 0 to frame "length" and back (a period of 2 × length frames); one start time fits all 24 captures within 0.004 of a frame. Bouncing at length − 1 is off by 2 frames.
+  - **single** runs once and stays on frame "length" (difference 0 from then on).
+- **Turning the shorter way (2026-12-11):** a bone turning 0 → 3.6 rad between two frames goes through −1.34 rad half way (the shorter way, by flipping the second quaternion when their dot product is negative), not +1.8; five captures fit within 0.07.
+- **Effects on a puppet (2026-12-11):** the effects work on the puppet's texture, and the posed mesh then shows the result with the layer's material. A tint and a skew effect matched WE exactly (difference 0). Drawing the posed mesh into the layer's picture first was wrong: parts bent outside the layer's rectangle were cut off, and overlapping parts lost their blending (5.9 and 13.5).
+- **Off-centre puppets (2026-12-11):** an anchor other than the centre moves the mesh as it moves an image's quad (top-left: difference 0).
+- **WE 2.9 crashes on a puppet file that ends right after its last section** (fast fail at 0x1402BE58E: it reads one more tag string and finds no end). 2.8.42 read them. The program's own files are padded to 1 MiB; generated test files now end with an empty tag.
+- **An effect whose material and shaders aren't in the project** (WE 2.9 keeps them in the effect's own folder under assets, and the editor copies them into the project) is silently left out by WE. The player still finds them under assets.
+- **Not checked yet:** the flags-bit-1 animation block and morphs.
 
 ### Cast shadows: spot, point and directional lights (2026-12-10)
 

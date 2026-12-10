@@ -274,7 +274,7 @@ function trackPose(tr, f, o) {
   return o;
 }
 // Where an animation is, in frames, after t seconds: loops wrap, "mirror" goes back and forth and
-// "single" stops on its last frame.
+// "single" stops on its last frame (all three checked in WE 2.9, FINDINGS.md "Puppets").
 function animFrame(anim, t) {
   const n = anim.length, f = Math.max(0, t * anim.fps);
   if (n <= 0) return 0;
