@@ -900,4 +900,16 @@ Read from WE's program (the text object's property table, its constructor, the s
   - Not where the layer is shrunk on screen: doing it there too made Razer Vortex (a 3840×2160 picture shrunk to the window) 0.20 → 1.04 and Stellar 1.53 → 2.54, because Wallpaper Engine likely reads the texture itself with its mipmaps there, which a screen-sized picture without them does not match. Not done for layers other layers read (`_rt_imageLayerComposite`), nor for 3D layers; not checked.
   - Results: Dino Run 4.25 → 2.67; the sky copy 0.54; the grass copies 0.31 to 3.86 (the rest is how far the scroll has moved at the matched time; the texels match). The other 16 scenes are unchanged.
   - Still different in Dino Run: the score text sits further right and is cut off at the window's edge; the god rays over the moon are stronger; the coin is missing.
+- **Open (2026-12-10): where Wallpaper Engine puts a text layer's text.** Dino Run's "HI 00000" label alone at the centre of the scene, scale 0.2 (1 text pixel = 0.79 screen pixels), measured by the box round its yellow pixels in a 1296 × 759 capture (origin at x 648, y 380). The size of the text matches livewall's (295 pixels wide); its place does not.
+
+  | anchor, horizontal, vertical | Wallpaper Engine x, y | livewall x, y |
+  |---|---|---|
+  | topright, right, center (as in the file) | 325–620, 339–421 | 346–641, 382–463 |
+  | center, right, center | 352–647, 339–421 | 499–795, 329–410 |
+  | topright, left, center | 626–922, 339–421 | 346–641, 382–463 |
+  | center, right, top | 352–647, 381–463 | 499–795, 329–410 |
+
+  - So in Wallpaper Engine the alignment works from the origin itself: right-aligned text ends at it, left-aligned text starts at it, top-aligned text starts at it and centred text is centred on it. The layer's `size` box (390 × 145 here) does not move it.
+  - The `topright` anchor moves the text about 34 text pixels left and not at all up or down. Where that amount comes from is not known yet; the other anchors were not tried.
+  - livewall instead centres its own measured box on the origin and moves that box by the anchor, and its `horizontalalign` and `verticalalign` do not move the box. This is what still puts Dino Run's score off the right edge of the window.
 - **Snapshot limit (2026-12-09):** `sceneAt(t)` sets each keyframed value straight to its value at t, and particles then run the whole time with that one value. For a keyframed particle override (like the orb's spinning angle) the still differs from live play, which changes the value every frame. Comparisons of such scenes must step from 0 in frame steps.
