@@ -246,6 +246,20 @@ function turnByAngles(v, a) {
 
 // HSV to RGB as WE does it: hue × 6 wrapped to 0..6 picks the sector; anything else (a negative or
 // invalid hue) gives grey.
+// RGB to HSV as WE does it (0x1401D16B9): grey (or black) gives hue and saturation 0; hue 0..1.
+function rgbToHsv(c) {
+  const mx = Math.max(c[0], c[1], c[2]), d = mx - Math.min(c[0], c[1], c[2]);
+  if (d < 1e-5 || mx <= 0) return [0, 0, mx];
+  let h = c[0] >= mx ? (c[1] - c[2]) / d : c[1] >= mx ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+  h /= 6; if (h < 0) h += 1;
+  return [h, d / mx, mx];
+}
+// A colour moved in HSV by the difference between two colours (the re-tint step, 0x1401D1A71).
+function retint(c, by) {
+  const h = rgbToHsv(c), cl = x => Math.min(1, Math.max(0, x)), hh = h[0] + by[0];
+  return hsvToRgb(hh - Math.floor(hh), cl(h[1] + by[1]), cl(h[2] + by[2]));
+}
+
 function hsvToRgb(h, s, v) {
   const hh = (h * 6) % 6, c = v * s, x = c * (1 - Math.abs((hh % 2) - 1)), m = v - c;
   const t = hh >= 0 && hh < 1 ? [c, x, 0] : hh >= 1 && hh < 2 ? [x, c, 0] : hh >= 2 && hh < 3 ? [0, c, x] :
@@ -272,6 +286,8 @@ async function particleDef(path) {
       path, maxcount: num(j.maxcount, 100), starttime: num(j.starttime, 0),
       animation: val(j.animationmode) || 'sequence', sequence: num(j.sequencemultiplier, 1),
       world: !!(num(j.flags, 0) & 1),                  // "worldspace" (inferred: FINDINGS.md)
+      // A system with its own colour (hascolor) is re-tinted by a set colour instead of multiplied (FINDINGS.md).
+      base: val(j.hascolor) === true ? vecOf(j.colorn, [1, 1, 1]) : null,
       emitters: (j.emitter || []).map(comp), initializers: (j.initializer || []).map(comp),
       operators: (j.operator || []).map(comp), renderer: comp((j.renderer || [])[0] || { name: 'sprite' }),
       controlpoints: [], children: [], mat: null,
@@ -338,6 +354,7 @@ function overrides(io) {
     count: num(io.count, 1), rate: num(io.rate, 1), size: num(io.size, 1), speed: num(io.speed, 1),
     lifetime: num(io.lifetime, 1), alpha: num(io.alpha, 1), brightness: num(io.brightness, 1),
     color: io.colorn != null ? vecOf(io.colorn, [1, 1, 1]) : io.color != null ? vecOf(io.color, [255, 255, 255]).map(x => x / 255) : [1, 1, 1],
+    colorSet: io.colorn != null || io.color != null,
     cp: [],
   };
   for (let i = 0; i < 8; i++) if (io['controlpoint' + i] != null) o.cp[i] = vecOf(io['controlpoint' + i], [0, 0, 0]);
@@ -558,11 +575,13 @@ class ParticleSystem {
       }
     }
     const x = this.context(b, 0);
+    // The re-tint: only for a system with its own colour, once a colour is set (the scene's or a script's).
+    x.tint = io && def.base && io.colorSet ? { hsv: rgbToHsv(io.color), by: rgbToHsv(io.color).map((v, i) => v - rgbToHsv(def.base)[i]) } : null;
     for (const c of def.initializers) { const f = INIT[c.name]; if (f) f(c, p, R, this, def, x); }
     if (io) {
       p.life *= io.lifetime; p.size0 *= io.size; p.a0 *= io.alpha;
       const bright = hdrOn() ? io.brightness : 1;     // WE uses the brightness override only in HDR scenes
-      for (let i = 0; i < 3; i++) { p.vel[i] *= io.speed; p.col0[i] *= io.color[i] * bright; }
+      for (let i = 0; i < 3; i++) { p.vel[i] *= io.speed; p.col0[i] *= (def.base ? 1 : io.color[i]) * bright; }
     }
     if (tint !== true && tint) for (let i = 0; i < 3; i++) p.col0[i] *= tint[i];
     p.size = p.size0; p.a = p.a0; p.col = p.col0.slice();
@@ -669,19 +688,29 @@ const INIT = {
   // A new particle starts at size 0.5 and alpha 1 (the program's birth values); these multiply them.
   sizerandom: (c, p, R) => { p.size0 *= ranged(num(c.min, 5), num(c.max, 50), R(), num(c.exponent, 1)); },
   alpharandom: (c, p, R) => { p.a0 *= ranged(num(c.min, 0.05), num(c.max, 1), R(), num(c.exponent, 1)); },
-  colorrandom: (c, p, R) => {
-    const lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]), r = R(), e = num(c.exponent, 1);
+  colorrandom: (c, p, R, sys, def, x) => {
+    let lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]); const r = R(), e = num(c.exponent, 1);
+    if (x && x.tint) { lo = retint(lo.map(v => v / 255), x.tint.by).map(v => v * 255); hi = retint(hi.map(v => v / 255), x.tint.by).map(v => v * 255); }
     for (let i = 0; i < 3; i++) p.col0[i] *= ranged(lo[i], hi[i], r, e) / 255;      // WE multiplies (all colour initializers do)
   },
   // Hue in whole steps (read from WE's program): a random step 0..huesteps of (huemax - huemin) / (huesteps - 1),
   // or / huesteps when the range is whole turns; so with the default 6 steps the last step can pass huemax.
   // Multiplies the colour.
-  hsvcolorrandom: (c, p, R) => {
-    const steps = Math.max(0, Math.trunc(num(c.huesteps, 6))), lo = num(c.huemin, 0), range = num(c.huemax, 1) - lo;
+  // A re-tint centres the three ranges on the set colour (0x1401D212B): the hue is not wrapped, saturation
+  // and value start inside 0..1 and their range is cut at 1.
+  hsvcolorrandom: (c, p, R, sys, def, x) => {
+    const steps = Math.max(0, Math.trunc(num(c.huesteps, 6))), range = num(c.huemax, 1) - num(c.huemin, 0);
+    let lo = num(c.huemin, 0), smin = num(c.saturationmin, 0.5), vmin = num(c.valuemin, 0.5);
+    let srange = num(c.saturationmax, 1) - smin, vrange = num(c.valuemax, 1) - vmin;
+    if (x && x.tint) {
+      const t = x.tint.hsv, cl = v => Math.min(1, Math.max(0, v));
+      lo = t[0] - range * 0.5;
+      smin = cl(t[1] - srange * 0.5); if (smin + srange > 1) srange = 1 - smin;
+      vmin = cl(t[2] - vrange * 0.5); if (vmin + vrange > 1) vrange = 1 - vmin;
+    }
     const div = steps - 1 + (Math.abs(range % 1) < 1 / 360 ? 1 : 0), step = steps > 0 && range ? range / div : 0;
-    const smin = num(c.saturationmin, 0.5), vmin = num(c.valuemin, 0.5);
     const h = lo + Math.min(steps, Math.floor(R() * (steps + 1))) * step;
-    const sat = smin + R() * (num(c.saturationmax, 1) - smin), v = vmin + R() * (num(c.valuemax, 1) - vmin);
+    const sat = smin + R() * srange, v = vmin + R() * vrange;
     const rgb = hsvToRgb(h, sat, v);
     for (let i = 0; i < 3; i++) p.col0[i] *= rgb[i];
   },

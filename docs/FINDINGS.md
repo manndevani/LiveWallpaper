@@ -641,7 +641,7 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
 - **The file** holds shots (`paths`). Each shot has a `duration` and keyframes (`transforms`: `eye`, `center`, `up`, `timestamp`, `zoom`).
   - Shots and keyframes with `"disabled": true` are left out.
   - A keyframe without a timestamp gets index ÷ (count − 1) × duration.
-  - Keyframe `zoom` defaults to 1. Every test keyframe that has it says 1; what it changes was not traced.
+  - Keyframe `zoom` defaults to 1 (0x14019937C). The program blends it between keyframes and stores it on the scene (+0x114, 0x140189A4E), but it changes nothing visible: two copies of the lit test scene with every keyframe at zoom 2 and at 0.5 came out the same in Wallpaper Engine (0.08 apart, noise level) (2026-12-10). The player ignores it.
 - **Playback:** the camera keeps a shot, a keyframe k and a time T in the shot.
   - While T is before keyframe k, the camera holds k; that step ends at tₖ + tₖ₊₁ (tₖ when k is the last).
   - While k has a next keyframe, the camera moves from k to k + 1 on a curve; the step ends at tₖ₊₁.
@@ -908,6 +908,16 @@ Read from WE's program (the text object's property table, its constructor, the s
   - The colour step re-tints the `colorrandom` and `hsvcolorrandom` colours in HSV: hue + (new hue − the system's base hue), wrapped; saturation and value shifted the same way and kept in 0..1.
   - This runs only when the system has a colour set while the scene runs that differs from the instance colour by more than 0.0035 in a channel (for example, from a script). Static scenes never take it, so livewall's plain multiply by the instance colour matches them.
   - The system's base colour is `colorn` in the particle file (and `hascolor`); neither appears in any of WE's own particle files.
+- **The re-tint, read in full (2026-12-10, 0x1401D15A0):** the step's colour mode depends on whether the particle file sets `hascolor`. Without it (every one of WE's own files) the system gets flag 0x200000 (0x1401C5AF9) and particles are **multiplied** by the set colour × brightness, as livewall did. With it, the multiplier is the brightness alone and the set colour **re-tints** the colour initializers instead:
+  - `colorrandom` (0x1401D1A71): min and max are turned into HSV (grey or black gives hue and saturation 0), moved by (set colour − the file's `colorn`) in HSV, the hue wrapped with floor and saturation and value clamped to 0..1, and turned back.
+  - `hsvcolorrandom` (0x1401D212B): the three ranges are centred on the set colour: hue min = set hue − range/2 (not wrapped); saturation and value start at set − range/2 clamped to 0..1, and their range is cut so it ends at 1.
+  - livewall now does both. No test scene has `hascolor`, so nothing here was compared with WE.
+
+### Animation `random` and timeline events (2026-12-10)
+
+- **`random`** (in an animation's `options`) sets flag 4 on the animation (0x1401A8CA5); nothing that reads it was found. In WE, two layers with the same 100-second slide, one with `random`, stayed exactly in step, in two separate runs. It changes nothing visible for a keyframe animation; livewall ignores it.
+- **Events** are stored in the animation's `options` as `events: [{ frame, name }]` (WE's editor, `EditorAnimationEventsModalCtrl`); the player had looked one level up. WE's script runtime (`scenescript64.dll`) has the callback `animationEvent`, and WE's docs say it goes to the scripts on the same layer as the animation, with the script's own value, for timeline, puppet, model and camera-path animations. What it returns is written back as from `update()`.
+  - livewall fires an event when the animation's time passes its frame (going forwards or, in mirror mode, backwards) and calls `animationEvent({ name, frame }, value)` on every script of that layer. Checked on a generated scene: two events reached the layer's script in order.
 
 ## Step 5: animations, video textures, playback control (2026-12-09)
 

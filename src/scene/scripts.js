@@ -376,7 +376,7 @@ function particleInstanceApi(sys) {
   if (sys.api) return sys.api;
   const api = {}, io = sys.io;
   for (const k of INSTANCE_NUMBERS) Object.defineProperty(api, k, { get: () => io[k], set: v => { io[k] = +v; }, enumerable: true });
-  Object.defineProperty(api, 'colorn', { get: () => new Vec3(io.color[0], io.color[1], io.color[2]), set: v => { const a = arr(v, 3); if (a) { io.color = a; noteOnce('script: particle colour changed (the program re-tints random colours in HSV; livewall multiplies)'); } }, enumerable: true });
+  Object.defineProperty(api, 'colorn', { get: () => new Vec3(io.color[0], io.color[1], io.color[2]), set: v => { const a = arr(v, 3); if (a) { io.color = a; io.colorSet = true; } }, enumerable: true });
   for (let i = 0; i < 8; i++) {
     Object.defineProperty(api, 'controlpoint' + i, { get: () => { const c = sys.controlPoint(sys.def, i); return new Vec3(c[0], c[1], c[2]); }, set: v => { const a = arr(v, 3); if (a) io.cp[i] = a; }, enumerable: true });
     Object.defineProperty(api, 'controlpointangle' + i, { get: () => { const a = io.cpAngle[i] || [0, 0, 0]; return new Vec3(a[0], a[1], a[2]); }, set: v => { const a = arr(v, 3); if (a) io.cpAngle[i] = a; }, enumerable: true });
@@ -629,6 +629,15 @@ function hitsModel(n, box) {
     if (t0 > t1) return false;
   }
   return true;
+}
+// An animation event goes to every script on the animation's layer, with that script's own value; what
+// it returns is written back, as from update() (docs.wallpaperengine.io, scenescript event animationEvent).
+function animationEvent(n, e) {
+  if (!scripts.started) return;
+  for (const b of scripts.bindings) if (b.node === n) {
+    const r = call(b, 'animationEvent', { name: e.name, frame: e.frame }, getValue(b));
+    if (r !== undefined) setValue(b, r);
+  }
 }
 function sendCursor(n, fn) {
   if (!n || !scripts.started) return;

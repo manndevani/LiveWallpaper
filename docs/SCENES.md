@@ -316,7 +316,7 @@ Still open, none of it used by a test scene:
 - **Light kinds other than point.** Any other kind is reported as missing.
 - **Light order when a scene has more than four lights** (the program sorts them first).
 - **Layer lighting** (`g_LightsColorPremultiplied`): reported when a shader reads it.
-- **Keyframe `zoom`:** every test keyframe says 1.
+- **Keyframe `zoom`:** changes nothing visible in Wallpaper Engine (checked 2026-12-10).
 - **Parallax in 3D scenes:** no test scene turns it on.
 - **Skinned and animated models (puppets).**
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
@@ -380,13 +380,14 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Text: outlines, drop shadows, blur, background, distance-field fonts (2026-12-09; FINDINGS.md, "Text: outline, blur, drop shadow and background"). livewall uses a single-channel field, 4 times finer than WE's atlas.
 - [x] Particles: the instance colour override's HSV step is traced (FINDINGS.md). It runs only when a script changes a system's colour, so it is part of script particle control below.
 - [x] Layer animations (keyframes on any value, read from the program; `animation.js`), video textures (TEXB0004 MP4), script playback control for animations, sprite sheets, videos and particle systems (play, pause, stop, `emitParticles`, the `instance` values), and the particle instance `rate` as the system's speed (2026-12-09; FINDINGS.md, "Step 5"). Checked on a generated video scene and WE's particle previews.
-- [ ] Still open from this item, none used by any test scene: the colour step in HSV when a script changes a particle system's colour (livewall multiplies), animation `random` and timeline `events`. Each is reported as missing.
+- [x] Script details (2026-12-10; FINDINGS.md): the particle colour re-tint in HSV for systems with their own colour, animation `random` (no visible effect in WE), timeline `events` sent to the layer's scripts as `animationEvent`.
 - Not scene content: WE's per-wallpaper colour adjustment (`wec_*`, `wcc_*`, shader `ccsimple`) comes from WE's own settings screen. livewall would need its own setting (FINDINGS.md).
 - **Order (user's decision, 2026-12-09):** the goal is Wallpaper Engine scene zips. The player is made solid and accurate first, checked side by side with WE on real scene zips; wiring it into livewall (step 6 above) comes last.
 - [x] Mouse: camera shake in 3D was already done (FINDINGS.md "Camera shake", read from the program). (Hit test done 2026-12-10, read from the program: solid layers by default, rectangles and model boxes, no transparency test, events go on to the layers below unless one stops them; FINDINGS.md "Cursor hit test".) (Camera parallax done 2026-12-10, read from the program and checked on two edited copies: FINDINGS.md "Camera parallax". It moves layers only in 2D scenes.)
 - [x] 3D lights: spot, tube and directional, and the scene's light config, read from the program and checked on edited copies (2026-12-10; FINDINGS.md "Light kinds and the light config").
 - [x] Layer lighting (`g_LightsColorPremultiplied`): read from the program, checked on an edited copy (2026-12-10; FINDINGS.md "Layer lighting and the older four-light values").
-- [ ] 3D: shadows, keyframe zoom, puppets, fur shells (`gl_InstanceID` with `INSTANCECOUNT`). Eagle Flag's movement checked.
+- [x] Keyframe `zoom`: no visible effect in Wallpaper Engine (2026-12-10).
+- [ ] 3D: shadows, puppets, fur shells (`gl_InstanceID` with `INSTANCECOUNT`). Eagle Flag's movement checked.
 - [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects; bloom on by default; a texture-loading race; the flat camera's depth range (Shimmering Particles); 8× anisotropic texture filtering (Eagle Flag, Techno); particles in 3D scenes drawn through the 3D camera; see-through parts of a model drawn late (Fantastic Car's glass); particle control point angles (vortex orb); particle sizes in world-space systems ignore the layer's scale (vortex orb). Unsmoothed textures stay unsmoothed through effects, and the last effect pass works at the layer's size on screen (Dino Run). Text is placed as Wallpaper Engine places it, and "anchor" keeps a layer at its screen edge (Dino Run). Next: the scenes scoring 3–5 (Dino Run, Neon Sunset, Razer Bedroom). (Checked: particles in 3D scenes stay in file order, as livewall draws them.)
 
 ## Accuracy: how close to Wallpaper Engine

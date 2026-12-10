@@ -64,27 +64,47 @@ function parseAnimation(a, base) {
   }
   if (!channels.length) return null;
   return { fps, length, duration: length / fps, mode, name: typeof o.name === 'string' ? o.name : '', random: o.random === true,
-    channels, events: Array.isArray(a.events) && a.events.length > 0, startPaused: o.startpaused === true,
+    channels, events: animationEvents(o.events || a.events), fired: [], startPaused: o.startpaused === true,
     time: 0, rate: 1, playing: o.startpaused !== true, back: false, done: false };
 }
 
 // One step of dt seconds (times the animation's rate), as the program moves its time: "single"
 // stops at the end, a loop wraps round, "mirror" turns at each end.
+// The step also lists the events (options.events: [{ frame, name }], set in the editor's timeline)
+// whose frame the time passed, in an.fired, for the layer's scripts (scripts.js animationEvent).
 function stepAnimation(an, dt) {
+  an.fired.length = 0;
   if (!an.playing || an.done) return;
-  const d = an.duration;
+  const d = an.duration, t0 = an.time;
   dt *= an.rate;
-  if (an.mode === 'single') { an.time += dt; if (an.time >= d) { an.time = d; an.done = true; } return; }
+  if (an.mode === 'single') { an.time += dt; if (an.time >= d) { an.time = d; an.done = true; } passEvents(an, t0, an.time); return; }
   if (an.mode === 'mirror') {
-    if (an.back) { an.time -= dt; if (an.time <= 0) { an.time = -(an.time % d); an.back = false; } }
-    else { an.time += dt; if (an.time >= d) { an.time = d - an.time % d; an.back = true; } }
+    if (an.back) {
+      an.time -= dt;
+      if (an.time <= 0) { passEvents(an, 0, t0); an.time = -(an.time % d); an.back = false; passEvents(an, 0, an.time); }
+      else passEvents(an, an.time, t0);
+    } else {
+      an.time += dt;
+      if (an.time >= d) { passEvents(an, t0, d); an.time = d - an.time % d; an.back = true; passEvents(an, an.time, d); }
+      else passEvents(an, t0, an.time);
+    }
     return;
   }
   an.time += dt;
   if (an.time < 0) an.time = (an.time + d) % d;
-  if (an.time >= d) an.time %= d;
+  if (an.time >= d) { an.time %= d; passEvents(an, t0, d); passEvents(an, -1, an.time); }
+  else if (an.time >= t0) passEvents(an, t0, an.time);
 }
-function resetAnimation(an) { an.time = 0; an.back = false; an.done = false; an.playing = !an.startPaused; }
+// Events whose time lies in (from, to].
+function passEvents(an, from, to) {
+  for (const e of an.events) { const t = e.frame / an.fps; if (t > from && t <= to) an.fired.push(e); }
+}
+function animationEvents(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(e => e && typeof e.name === 'string' && e.name.trim())
+    .map(e => ({ name: e.name.trim(), frame: Number(e.frame) || 0 })).sort((x, y) => x.frame - y.frame);
+}
+function resetAnimation(an) { an.fired.length = 0; an.time = 0; an.back = false; an.done = false; an.playing = !an.startPaused; }
 
 // Channel values now, into out (an array as long as the channels).
 function sampleAnimation(an, out) {

@@ -977,8 +977,6 @@ function findAnimations() {
     const base = typeof x.value === 'number' ? [x.value] : String(x.value == null ? '' : x.value).trim().split(/\s+/).map(Number);
     const an = parseAnimation(x.animation, base);
     if (!an) return;
-    if (an.events) missing('animation events');
-    if (an.random) missing('animation option: random');
     if (!target) { missing('animated value: ' + where); return; }
     animated.push({ x, an, base, number: typeof x.value === 'number', out: [], target, where, mats: [] });
   };
@@ -1021,6 +1019,7 @@ function updateAnimations(dt) {
     if (a.target.node && n) n[a.target.key] = NODE_VALUES[a.target.key](a.x);
     else if (a.target.override && n && n.L && n.L.particle) Object.assign(n.L.particle.io, overrides(n.o.instanceoverride));
     for (const [m, u] of a.mats) { const v = vec(a.x, null); if (v) m.fixed.set(u, v); }
+    if (n) for (const e of a.an.fired) animationEvent(n, e);
   }
 }
 
