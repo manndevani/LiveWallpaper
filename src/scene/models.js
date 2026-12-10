@@ -228,14 +228,17 @@ function drawReflection(list, cam) {
   }
 }
 
-// Draw order of 3D objects (FINDINGS.md "Draw order of 3D objects", measured 2026-12-10): the scene's
-// objects in file order; each model draws its solid parts first and its blended (not "normal") parts
-// after them (translucent and additive parts write no depth: writesDepth). Checked against
-// Wallpaper Engine on Neon Sunset (the sun, first in the file, is hidden by the far mountains), Ricepod,
-// DNA Fragment, a reordered DNA Fragment and Fantastic Car (its glass is a part of the car, drawn after
-// the seats). Returns the list with each model as two entries { node, part }: part false = its solid
-// parts, true = its blended parts (null = all of it, for flat scenes). 2D layers keep their place.
-function blendedPart(m) { return !!(m.mat && m.mat.blending && m.mat.blending !== 'normal'); }
+// Draw order of 3D objects (FINDINGS.md "Draw order of 3D objects", 2026-12-10):
+// - Models keep their place in the file. The scene puts an object in its sorted second list only if its
+//   flag 0x100 is set when it is added (0x140190952); a model's setup sets that flag for models with no
+//   solid mesh (0x140225231), but Wallpaper Engine still draws such models in file order (Ricepod's orbit
+//   effect, Neon Sunset's sun and grid), so the setup runs after the add.
+// - Inside a model the meshes are sorted solid before see-through (compare 0x14021A620: blending normal
+//   or alphatocoverage before translucent or additive). Under 32 meshes the sort is an insertion sort,
+//   so each group keeps file order.
+// Returns the list with each model as { node, part }: part false = its solid meshes, true = its
+// see-through meshes, null = all of it (flat scenes keep file order).
+function blendedPart(m) { return !!(m.mat && (m.mat.blending === 'translucent' || m.mat.blending === 'additive')); }
 function modelOrder(list, cam) {
   const live = n => n.L && !n.dead && n.L.model;
   if (!cam || !cam.ahead) return list.map(n => (live(n) ? { node: n, part: null } : n));
