@@ -857,6 +857,22 @@ Read from WE's program:
   - The player compiled this already, but never passed the light values to particle draws. It does now.
   - The collision-model preview (the only asset with lit particles) shows its orange halos lit by its one `lpoint` light over a black ambient; before, they drew black.
 
+### Light kinds and the light config (2026-12-10)
+
+Read from wallpaper64.exe and checked against Wallpaper Engine on edited copies of the lit test scene.
+- **How many lights the "4" shaders get comes from the scene file**, `general.lightconfig`: `point`, `spot`, `tube`, `directional` (and `pointshadow`, `spotshadow`, `spotcookie`, `spotshadowcookie`, `directionalshadow`). The values are packed 4 bits each (0x140187B7A onwards), so 15 per kind at most. The editor writes the number of lights; WE's model editor scene has `{"point": 2}`.
+  - **Without it there are no lights at all** in `PerformLighting_V1`: the lit test scene (two `lpoint` lights, no light config) captured in WE comes out almost black (mean brightness about 1, against 17 with `{"point": 2}`). livewall now does the same: 0.02 and 0.10 against WE.
+- **Packing** (0x140190C80, a switch on the kind at 0x1401910F2): the scene's light list is sorted (0x140186990: kind, then the light's shadow and cookie flags, then origin · a camera vector), hidden lights are skipped (0x1401910D6), and each kind fills its slots in that order:
+  - point: `Color` = (colour × intensity, radius), `Origin` = (position, exponent).
+  - spot: `Color` as point; `Origin` = (position, cos inner cone); `Direction` = (the light's x axis, cos outer cone); `Exponent.x` = exponent. The cones are in degrees, 20 and 30 when not given.
+  - tube: `Color` as point; `OriginA` = (position, exponent); `OriginB` = the light's transform applied to (2, 0, 0): **the tube runs 2 units along the light's x axis**. That vector is set when the light is made (0x140190474) and no scene key changes it.
+  - directional: `Color` = (colour × intensity, 1); `Direction` = minus the light's x axis.
+  - Defaults when the file has none: radius 1, exponent 2.
+- **The shader text** (strings in the program) has one loop per kind. Spot: `spotCookie = smoothstep(cos outer, cos inner, −dot(normalize(lightDelta), Direction))`, multiplied into the colour. Tube: `lightDelta = PointSegmentDelta(worldPos, A, B)`. Directional: `ComputePBRLightShadowInfinite`. Both functions are in `common_pbr_2.h`.
+  - The player put its generated function right after `ComputePBRLightShadow`, before the directional helper in that file, so directional lights failed to compile. It now goes after the last helper.
+- **Checked against WE** (edited copies of the lit test scene): two spot lights with different cones 0.03, two tubes at different angles 0.05, one directional light 0.14.
+- **Not done:** shadows and cookies (the `…shadow` and `…cookie` counts). The sort order is not matched: the player keeps file order. That only matters when a scene has more lights of a kind than its light config allows.
+
 ### Text: outline, blur, drop shadow and background (2026-12-09)
 
 Read from WE's program (the text object's property table, its constructor, the style builder and the font material setup). The font shader itself is `assets/shaders/font.frag`.

@@ -562,9 +562,9 @@ function hoistUniforms(src) {
 const programs = new Map();
 const LIT = /\bPerformLighting_V1\s*\(/;
 function program(sh, combos) {
-  // A shader that calls PerformLighting_V1 gets it written in (models.js), sized to the scene's point lights.
-  const points = LIT.test(sh.vs + sh.fs) ? pointLights().length : -1;
-  const key = sh.name + JSON.stringify(Object.entries(combos).sort()) + (points >= 0 ? '|lights' + points : '');
+  // A shader that calls PerformLighting_V1 gets it written in (models.js), sized by the scene's light config.
+  const slots = LIT.test(sh.vs + sh.fs) ? lightSlots() : null;
+  const key = sh.name + JSON.stringify(Object.entries(combos).sort()) + (slots ? '|lights' + slots.join(',') : '');
   if (programs.has(key)) return programs.get(key);
   const defs = Object.entries(combos).map(([k, v]) => `#define ${k} ${v | 0}\n`).join('');
   const known = new Set([...PRELUDE_NAMES, ...Object.keys(combos)]);
@@ -578,14 +578,15 @@ function program(sh, combos) {
   const tf = types(sh.fs);                    // same name, different type in the two halves: allowed by Direct3D
   for (const [n, t] of types(vsBody)) if (tf.has(n) && tf.get(n) !== t) vsBody = vsBody.replace(new RegExp('\\b' + n + '\\b', 'g'), n + '_wlv');
   let fsBody = prepare(sh.fs, known);
-  // It goes right after ComputePBRLightShadow (common_pbr_2.h), so it is there exactly when that is:
-  // shaders include the file only with LIGHTING on.
+  // It goes right after the light functions of common_pbr_2.h (ComputePBRLightShadowInfinite, the
+  // last one, which directional lights call), so it is there exactly when they are: shaders include
+  // the file only with LIGHTING on.
   const addLighting = src => {
-    const def = LIT.test(src) && functionDefs(src, 'ComputePBRLightShadow')[0];
+    const def = LIT.test(src) && (functionDefs(src, 'ComputePBRLightShadowInfinite')[0] || functionDefs(src, 'ComputePBRLightShadow')[0]);
     if (!def) return src;
     let depth = 0, i = def.index + def[0].length - 1;
     for (; i < src.length; i++) if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break;
-    return src.slice(0, i + 1) + '\n' + lightingSource(points) + src.slice(i + 1);
+    return src.slice(0, i + 1) + '\n' + lightingSource(slots) + src.slice(i + 1);
   };
   vsBody = addLighting(vsBody); fsBody = addLighting(fsBody);
   // A value passed from one half to the other, declared with different sizes: Direct3D matches the

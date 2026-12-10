@@ -260,59 +260,91 @@ function modelOrder(list, cam) {
 }
 
 // ---- lights -----------------------------------------------------------------------------------
-// Two sets of values, both read from wallpaper64.exe (FINDINGS.md "Wallpaper Engine lights"):
-// - older shaders read up to four point lights: g_LightsPosition and g_LightsColorRadius;
-// - the "4" shaders call PerformLighting_V1, which Wallpaper Engine writes into the shader itself,
-//   with one array entry per light: g_LPoint_Color = (colour × intensity, radius) and
-//   g_LPoint_Origin = (position, exponent).
-// Wallpaper Engine sorts its lights by a key of kind and origin before taking them; that order is
-// not matched yet (no test scene has more than three lights).
-
-// The two sets take different lights (WE's program: "lpoint", "lspot", "ltube" and "ldirectional" are
-// kinds 0..3, which its PerformLighting_V1 packing reads; "point" is kind 5, which that packing skips):
-// - "point" lights: the older four-light arrays;
-// - "lpoint" lights: PerformLighting_V1. Its arrays are sized by this count when a shader is built;
-//   a light that is hidden gets colour 0 and adds nothing.
+// Two sets of values, both read from wallpaper64.exe (FINDINGS.md "Wallpaper Engine lights" and
+// "Light kinds and the light config"):
+// - older shaders read up to four "point" lights: g_LightsPosition and g_LightsColorRadius;
+// - the "4" shaders call PerformLighting_V1, which Wallpaper Engine writes into the shader itself from
+//   pieces of text, one loop per light kind. How many lights of each kind it takes comes from the
+//   scene's general.lightconfig (point, spot, tube, directional; 4 bits each, so 15 at most), not
+//   from counting lights: a scene without it gets no lights in these shaders (checked in WE).
+// Only visible lights take slots (0x1401910D6). The program sorts its light list first (0x140186990:
+// kind, then shadow and cookie flags, then origin · a camera vector); the player keeps file order,
+// which differs only when a scene has more lights of a kind than its light config allows.
+const LIGHT_KINDS = ['point', 'spot', 'tube', 'directional'];
 const lightsOf = kind => nodes.filter(n => !n.dead && n.o.light && val(n.o.light) === kind);
-function pointLights() { return lightsOf('lpoint'); }
+// The slots per kind, from the scene file.
+function lightSlots() {
+  const c = (scene && val(scene.general.lightconfig)) || {};
+  return LIGHT_KINDS.map(k => Math.max(0, Math.min(15, num(c[k], 0) | 0)));
+}
 
 function sceneLights() {
   const pos = new Float32Array(12), col = new Float32Array(16);
-  const all = pointLights(), pc = new Float32Array(Math.max(1, all.length) * 4), po = new Float32Array(pc.length);
   for (const n of nodes) {
     if (n.dead || !n.o.light || !world(n).visible) continue;
-    if (!/^l?point$/.test(val(n.o.light))) noteLight(val(n.o.light));
+    if (!/^(point|lpoint|lspot|ltube|ldirectional)$/.test(val(n.o.light))) noteLight(val(n.o.light));
   }
-  const light = n => {
-    const p = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1);
-    return { p: [p[12], p[13], p[14]], c: [c[0] * s, c[1] * s, c[2] * s, num(n.o.radius, 1)] };
-  };
-  all.forEach((n, i) => {
-    pc[i * 4 + 3] = 1;                                   // a hidden light: no colour, radius 1
-    if (!world(n).visible) return;
-    const l = light(n);
-    pc.set(l.c, i * 4);
-    po.set([...l.p, num(n.o.exponent, 2)], i * 4);
+  const out = { g_LightsPosition: pos, g_LightsColorRadius: col };
+  const slots = lightSlots();
+  LIGHT_KINDS.forEach((kind, k) => {
+    const count = slots[k];
+    if (!count) return;
+    const arr = () => new Float32Array(count * 4), A = { Color: arr(), Origin: arr(), Direction: arr(), Exponent: arr(), OriginA: arr(), OriginB: arr() };
+    lightsOf('l' + kind).filter(n => world(n).visible).slice(0, count).forEach((n, i) => {
+      const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), at = i * 4;
+      const p = [m[12], m[13], m[14]], x = [m[0], m[1], m[2]], e = num(n.o.exponent, 2);
+      const rgb = [c[0] * s, c[1] * s, c[2] * s];
+      if (kind === 'directional') { A.Color.set([...rgb, 1], at); A.Direction.set([-x[0], -x[1], -x[2], 0], at); return; }
+      A.Color.set([...rgb, num(n.o.radius, 1)], at);
+      if (kind === 'point') A.Origin.set([...p, e], at);
+      if (kind === 'spot') {
+        const rad = Math.PI / 180;
+        A.Origin.set([...p, Math.cos(num(n.o.innercone, 20) * rad)], at);
+        A.Direction.set([...x, Math.cos(num(n.o.outercone, 30) * rad)], at);
+        A.Exponent.set([e, 0, 0, 0], at);
+      }
+      if (kind === 'tube') {                                  // the far end is 2 units along the light's x axis
+        A.OriginA.set([...p, e], at);
+        A.OriginB.set([2 * m[0] + m[12], 2 * m[1] + m[13], 2 * m[2] + m[14], 0], at);
+      }
+    });
+    const K = kind[0].toUpperCase() + kind.slice(1);
+    for (const f of LIGHT_UNIFORMS[kind]) out['g_L' + K + '_' + f] = A[f];
   });
   lightsOf('point').filter(n => world(n).visible).slice(0, 4).forEach((n, k) => {
-    const l = light(n);
-    pos.set(l.p, k * 3); col.set(l.c, k * 4);
+    const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1);
+    pos.set([m[12], m[13], m[14]], k * 3); col.set([c[0] * s, c[1] * s, c[2] * s, num(n.o.radius, 1)], k * 4);
   });
-  return { g_LightsPosition: pos, g_LightsColorRadius: col, g_LPoint_Color: pc, g_LPoint_Origin: po };
+  return out;
 }
-
-// PerformLighting_V1 as Wallpaper Engine generates it for point lights (the strings in the program):
-// each light adds ComputePBRLightShadow (common_pbr_2.h) with no shadow.
-function lightingSource(points) {
-  if (!points) return 'vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) { return vec3(0.0); }\n';
-  return `uniform vec4 g_LPoint_Color[${points}];
-uniform vec4 g_LPoint_Origin[${points}];
-vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) {
+const LIGHT_UNIFORMS = { point: ['Color', 'Origin'], spot: ['Color', 'Origin', 'Direction', 'Exponent'], tube: ['Color', 'OriginA', 'OriginB'], directional: ['Color', 'Direction'] };
+// One loop per kind, as Wallpaper Engine writes them (the program's strings; no shadows or cookies).
+const LIGHT_LOOPS = {
+  point: `vec3 lightDelta = g_LPoint_Origin[i].xyz - worldPos;
+    light += ComputePBRLightShadow(normal, lightDelta, viewVector, color, g_LPoint_Color[i].rgb, g_LPoint_Color[i].w, g_LPoint_Origin[i].w, specularTint, ambient, roughness, metallic, 1.0);`,
+  spot: `vec3 lightDelta = g_LSpot_Origin[i].xyz - worldPos;
+    float spotCookie = -dot(normalize(lightDelta), g_LSpot_Direction[i].xyz);
+    spotCookie = smoothstep(g_LSpot_Direction[i].w, g_LSpot_Origin[i].w, spotCookie);
+    light += ComputePBRLightShadow(normal, lightDelta, viewVector, color, g_LSpot_Color[i].rgb * spotCookie, g_LSpot_Color[i].w, g_LSpot_Exponent[i].x, specularTint, ambient, roughness, metallic, 1.0);`,
+  tube: `vec3 lightDelta = PointSegmentDelta(worldPos, g_LTube_OriginA[i].xyz, g_LTube_OriginB[i].xyz);
+    light += ComputePBRLightShadow(normal, lightDelta, viewVector, color, g_LTube_Color[i].rgb, g_LTube_Color[i].w, g_LTube_OriginA[i].w, specularTint, ambient, roughness, metallic, 1.0);`,
+  directional: `light += ComputePBRLightShadowInfinite(normal, g_LDirectional_Direction[i].xyz, viewVector, color, g_LDirectional_Color[i].rgb, specularTint, ambient, roughness, metallic, 1.0);`,
+};
+function lightingSource(slots) {
+  let decl = '', body = '';
+  LIGHT_KINDS.forEach((kind, k) => {
+    const count = slots[k], K = kind[0].toUpperCase() + kind.slice(1);
+    if (!count) return;
+    for (const f of LIGHT_UNIFORMS[kind]) decl += `uniform vec4 g_L${K}_${f}[${count}];
+`;
+    body += `  for (int i = 0; i < ${count}; i++) {
+    ${LIGHT_LOOPS[kind]}
+  }
+`;
+  });
+  return `${decl}vec3 PerformLighting_V1(vec3 worldPos, vec3 color, vec3 normal, vec3 viewVector, vec3 specularTint, vec3 ambient, float roughness, float metallic) {
   vec3 light = vec3(0.0);
-  for (int i = 0; i < ${points}; i++)
-    light += ComputePBRLightShadow(normal, g_LPoint_Origin[i].xyz - worldPos, viewVector, color, g_LPoint_Color[i].rgb,
-      g_LPoint_Color[i].w, g_LPoint_Origin[i].w, specularTint, ambient, roughness, metallic, 1.0);
-  return light;
+${body}  return light;
 }
 `;
 }
