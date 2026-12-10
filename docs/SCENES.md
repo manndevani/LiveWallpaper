@@ -403,6 +403,15 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 
 The results go into a table in this file (scene, features, score, verdict), kept up to date at each step. The point to stop below uses it.
 
+**How to find the cause of a difference (learned 2026-12-10, from the vortex orb):**
+- Reading Wallpaper Engine's program for the parts you suspect can show they match and still miss the cause: the orb's two suspect operators matched step for step, and the cause was elsewhere. Read the program to learn *how* something works once the test has said *where* the difference is.
+- Ask Wallpaper Engine directly: make small edited copies of the scene, each with one thing removed or changed, capture each in Wallpaper Engine and in livewall, and see which change makes the gap go away or stay. Five or six captures found what a day of reading did not.
+- Make the copies split questions in two. Plain sprites instead of trails separate "wrong place" from "wrong size"; turning a feature off shows whether it is involved at all.
+- Measure the one property in question, not the whole-frame score: ring brightness against distance from the centre, or the width of a line in pixels. A whole-frame score mixes everything and random particles add noise to it.
+- Change one value over a range (scale 0.3 and 0.557, size 0.1, 0.36 and 1) to get the rule (1 ÷ scale), not just "bigger".
+- Look for a case where the rule does not hold. The trail test at scale 0.102 kept its sizes scaled, which pointed to the one setting that differed (the world-space flag).
+- Check the fix on every edited copy and on all test scenes, then write the steps, the numbers and what was not checked in FINDINGS.md.
+
 ## When to stop
 
 After step 2, count how many scenes in the test set pass (see Accuracy). If it is under half, or the player uses much more than a web page wallpaper does, stop and keep scenes refused as today. Write down why in FINDINGS.md either way.
