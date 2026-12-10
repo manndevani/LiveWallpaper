@@ -242,6 +242,94 @@ function drawReflection(list, cam) {
   }
 }
 
+// The shadow pass, before the scene: every visible model that casts shadows (castshadow, on unless
+// set off) is drawn into each shadow light's square of the atlas, depth only. Wallpaper Engine draws
+// it with materials/util/shadowcaster.json: no cull mode of its own, so back faces are dropped; a
+// material with alpha-to-coverage blending keeps its albedo's alpha test (0x1401564A4).
+function drawShadows(list, cam) {
+  const casters = cam.over.shadowCasters, L = cam.over.shadowAtlas;
+  if (!casters || !casters.length || !L) return;
+  const t = shadowAtlas(L.w, L.h), P = shadowCaster();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+  gl.viewport(0, 0, t.w, t.h);
+  gl.depthMask(true);
+  gl.clearDepth(1);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.useProgram(P.p);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(P.albedo, 0);
+  gl.enable(gl.POLYGON_OFFSET_FILL);
+  gl.polygonOffset(SHADOW_SLOPE_BIAS, 0);
+  for (const c of casters) {
+    gl.viewport(c.x, c.y, c.w, c.h);
+    for (const e of list) {
+      const n = e.node;
+      if (!n || e.part === true || !world(n).visible || !bool(n.o.castshadow, true)) continue;
+      gl.uniformMatrix4fv(P.mvp, false, mat4mul(c.vp, world3(n)));
+      for (const m of n.L.model) {
+        if (m.cull === 'nocull') gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(FRONT_FACE); }
+        const masked = m.mat.blending === 'alphatocoverage' && !UNMASKED_CASTERS.has(m.mat.name);
+        gl.uniform1i(P.masked, masked ? 1 : 0);
+        gl.bindTexture(gl.TEXTURE_2D, (masked && m.mat.loaded[0] && m.mat.loaded[0].tex) || blankTex);
+        gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+      }
+    }
+  }
+  gl.bindVertexArray(null);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.CULL_FACE);
+}
+// The atlas: a depth texture read with comparison (texSample2DCompare), smooth between texels.
+function shadowAtlas(w, h) {
+  let t = screen.shadow;
+  if (t && t.w === w && t.h === h) return t;
+  if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+  gl.drawBuffers([gl.NONE]);
+  return (screen.shadow = { tex, fb, w, h, res: [w, h, w, h], u: 1, v: 1, fmt: 0, mips: 1, target: true });
+}
+// shadowcaster.vert/.frag as WebGL needs them: Direct3D depth (0..w) is turned into GL's (−w..w), and
+// y is turned over as in every vertex shader here (player.js program()).
+let casterProgram = null;
+function shadowCaster() {
+  if (casterProgram) return casterProgram;
+  const vs = `#version 300 es
+layout(location = ${ATTRIBS.indexOf('a_Position')}) in vec3 a_Position;
+layout(location = ${ATTRIBS.indexOf('a_TexCoord')}) in vec2 a_TexCoord;
+uniform mat4 u_mvp;
+out vec2 v_TexCoord;
+void main() { v_TexCoord = a_TexCoord; vec4 p = u_mvp * vec4(a_Position, 1.0); p.y = -p.y; p.z = 2.0 * p.z - p.w; gl_Position = p; }`;
+  const fs = `#version 300 es
+precision highp float;
+uniform sampler2D u_albedo;
+uniform int u_masked;
+in vec2 v_TexCoord;
+void main() {
+  if (u_masked == 1) { float a = texture(u_albedo, v_TexCoord).a; a = (a - 0.5) / max(fwidth(a), 0.0001) + 0.5; if (a < 0.5) discard; }
+}`;
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) report.shaderErrors.push('shadow caster\n' + gl.getProgramInfoLog(p));
+  return (casterProgram = { p, mvp: gl.getUniformLocation(p, 'u_mvp'), albedo: gl.getUniformLocation(p, 'u_albedo'), masked: gl.getUniformLocation(p, 'u_masked') });
+}
+
 // Draw order of 3D objects (FINDINGS.md "Draw order of 3D objects", 2026-12-10):
 // - Models keep their place in the file. The scene puts an object in its sorted second list only if its
 //   flag 0x100 is set when it is added (0x140190952); a model's setup sets that flag for models with no
@@ -272,10 +360,111 @@ function modelOrder(list, cam) {
 // which differs only when a scene has more lights of a kind than its light config allows.
 const LIGHT_KINDS = ['point', 'spot', 'tube', 'directional'];
 const lightsOf = kind => nodes.filter(n => !n.dead && n.o.light && val(n.o.light) === kind);
-// The slots per kind, from the scene file.
+// The slots per kind, from the scene file, then the slots that cast shadows (SHADOW_KINDS): lightconfig's
+// spotshadow and pointshadow, 2 bits each (0x140187C39), read only while shadows are on. They are the
+// first slots of their kind: the program's loop runs the shadow ones first and the rest up to the
+// kind's count (0x140169140).
+// squares: atlas squares per light (a directional light has three cascades). In the atlas they follow the
+// program's light order (kind: point, spot, tube, directional; 0x140190C80).
+const SHADOW_KINDS = [{ kind: 'spot', key: 'spotshadow', squares: 1 }, { kind: 'point', key: 'pointshadow', squares: 1 },
+  { kind: 'directional', key: 'directionalshadow', squares: 3 }];   // slots 4, 5, 6
 function lightSlots() {
   const c = (scene && val(scene.general.lightconfig)) || {};
-  return LIGHT_KINDS.map(k => Math.max(0, Math.min(15, num(c[k], 0) | 0)));
+  const s = LIGHT_KINDS.map(k => Math.max(0, Math.min(15, num(c[k], 0) | 0)));
+  for (const d of SHADOW_KINDS) s.push(shadowQuality ? Math.min(s[LIGHT_KINDS.indexOf(d.kind)], (num(c[d.key], 0) | 0) & 3) : 0);
+  return s;
+}
+const shadowSlots = (slots, kind) => slots[4 + SHADOW_KINDS.findIndex(d => d.kind === kind)] || 0;
+
+// ---- shadows (FINDINGS.md "Shadows", read from wallpaper64.exe 2026-12-10) ----------------------
+// Wallpaper Engine's own "shadows" setting: 0 off, 1 low, 2 medium, 3 high, 4 ultra. It sets
+// LIGHTS_SHADOW_MAPPING_QUALITY in the shaders (one sample at 1, nine above: common_pbr_2.h) and each
+// light's square in the shadow atlas (0x14025D3E0).
+let shadowQuality = 4;
+const SHADOW_SIZE = { 1: 256, 2: 256, 3: 512, 4: 1024 };
+// Depth bias, in the light's clip z: Wallpaper Engine lowers the caster matrix's z offset by 0.0005 for
+// spot lights and directional cascades (0x14019632A) and by 0.00333 for point lights (0x140193B4C). Its
+// shadow depth runs from 1 near to 0 far, so lowering the caster passes the test; here depth runs 0..1
+// and the same test comes from lowering the receiver's z by as much (both divide by the same w).
+const SHADOW_BIAS = { spot: -0.0005, point: -0.00333 };
+// The shadow pass draws with a slope-scaled depth bias of 4 (WE's shadow rasterizer states, 0x1400991BD,
+// hold −4 for its depth direction; +4 here matched WE in all four shadow test scenes, −4 self-shadows).
+const SHADOW_SLOPE_BIAS = 4;
+// The near and far planes of a light's shadow camera (0x14025D420; 0x14025D9C1 for point lights).
+function shadowRange(n, kind) {
+  const near = scene.general.orthogonalprojection ? 1 : kind === 'point' ? Math.max(0.05, num(n.o.lightsourcesize, 0)) : 0.05;
+  return [near, Math.max(num(n.o.radius, 1), near + 0.01)];
+}
+// A square perspective, depth 0..1 as Direct3D keeps it (f = 1 / tan(half the field of view)).
+function shadowPerspective(f, near, far) {
+  const nf = 1 / (near - far);
+  return new Float32Array([f, 0, 0, 0, 0, f, 0, 0, 0, 0, far * nf, -1, 0, 0, near * far * nf, 0]);
+}
+// A spot light's shadow camera (0x14025D420): it looks along the light's x axis, with the light's z
+// and y as its x and y; a perspective of 2 × the outer cone, square, from 0.05 (1 in a scene with a
+// flat projection) to the radius, depth 0..1 as Direct3D keeps it.
+function spotShadowMatrix(n) {
+  const m = world3(n), X = norm3([m[0], m[1], m[2]]), Y = norm3([m[4], m[5], m[6]]), Z = norm3([m[8], m[9], m[10]]);
+  const t = [m[12], m[13], m[14]];
+  const view = new Float32Array([Z[0], Y[0], -X[0], 0, Z[1], Y[1], -X[1], 0, Z[2], Y[2], -X[2], 0,
+    -dot3(Z, t), -dot3(Y, t), dot3(X, t), 1]);
+  const [near, far] = shadowRange(n, 'spot');
+  return mat4mul(shadowPerspective(1 / Math.tan(num(n.o.outercone, 30) * Math.PI / 180), near, far), view);
+}
+// A point light's six shadow cameras, one per cube face, 91.2° wide at ultra (92 high, 94 below:
+// 0x14025D9C1), so that the lookup's 0.49 (0.48, 0.47) of a face stays inside it. Each face is half the
+// light's square wide and a third high, in whole pixels, in this order (0x140196130); the views are
+// CalculateProjectedCoordsPoint's (common_pbr_2.h). The lookup gets the projection's z terms.
+const POINT_FOV = { 1: 94, 2: 94, 3: 92, 4: 91.2 };
+const POINT_FACES = [   // view matrix of a light at o, and the face's column and row
+  [o => [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, -o[2], -o[1], o[0], 1], 0, 0],
+  [o => [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, o[2], -o[1], -o[0], 1], 1, 0],
+  [o => [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, -o[0], -o[2], o[1], 1], 0, 1],
+  [o => [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, -o[0], o[2], -o[1], 1], 1, 1],
+  [o => [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, o[0], -o[1], o[2], 1], 0, 2],
+  [o => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -o[0], -o[1], -o[2], 1], 1, 2],
+];
+function pointShadow(n, x, y, s) {
+  const m = world3(n), o = [m[12], m[13], m[14]], [near, far] = shadowRange(n, 'point');
+  const proj = shadowPerspective(1 / Math.tan((POINT_FOV[shadowQuality] || 94) * Math.PI / 360), near, far);
+  const fw = s >> 1, fh = Math.floor(s / 3);
+  return {
+    info: [proj[10], proj[14] + SHADOW_BIAS.point, proj[11], proj[15]],
+    casters: POINT_FACES.map(([view, c, r]) => ({ vp: mat4mul(proj, new Float32Array(view(o))), x: x + c * fw, y: y + r * fh, w: fw, h: fh })),
+  };
+}
+// The atlas holds one square per shadow light. Wallpaper Engine packs them in rows up to 8192 wide
+// (0x140193700); for the squares of one size used here that is side by side.
+function shadowLayout(count) {
+  const s = SHADOW_SIZE[shadowQuality] || 256, row = Math.max(1, Math.floor(8192 / s));
+  const L = { s, w: Math.max(2, s * Math.min(count, row)), h: Math.max(2, s * Math.ceil(count / row)) };
+  // Square j: its corner in pixels and its place in the atlas (x, y, width, height from 0 to 1).
+  L.square = j => { const x = (j % row) * s, y = Math.floor(j / row) * s; return [x, y, [x / L.w, y / L.h, s / L.w, s / L.h]]; };
+  return L;
+}
+// A directional light's three cascades (0x14019111D). Cascade k covers a square box d wide and e deep
+// (cascadedistance0..2 = c0, c1, c2: d, e = c0, 4·c1 / c1, 4·c1 / c2, max(1.5·c2, 4·c1); 0x14025D370),
+// centred d/2 ahead of the camera along its forward direction f made partly flat to the light
+// (f − ½(f·L)L, L the light's x axis; 0 in z with a flat projection), then moved back to whole texels
+// along the light's y and z axes. It looks along L like a spot light's camera; an orthographic box
+// from −e/2 to e/2 deep.
+function cascadeMatrices(n, size) {
+  const m = world3(n), L = norm3([m[0], m[1], m[2]]), Y = norm3([m[4], m[5], m[6]]), Z = norm3([m[8], m[9], m[10]]);
+  const c = [num(n.o.cascadedistance0, 0), num(n.o.cascadedistance1, 0), num(n.o.cascadedistance2, 0)];
+  const pairs = [[c[0], 4 * c[1]], [c[1], 4 * c[1]], [c[2], Math.max(1.5 * c[2], 4 * c[1])]];
+  const cam = cameraNow(), flat = !!scene.general.orthogonalprojection;
+  const f = norm3(sub3(cam.center, cam.eye)), fl = dot3(f, L) * 0.5, dir = [f[0] - fl * L[0], f[1] - fl * L[1], f[2] - fl * L[2]];
+  return pairs.map(([d, e]) => {
+    const h = d / 2, texel = d / size;
+    const p = [cam.eye[0] + dir[0] * h, cam.eye[1] + dir[1] * h, flat ? 0 : cam.eye[2] + dir[2] * h];
+    const ry = dot3(Y, p) % texel, rz = dot3(Z, p) % texel;
+    for (let i = 0; i < 3; i++) p[i] -= Y[i] * ry + Z[i] * rz;
+    const view = new Float32Array([Z[0], Y[0], -L[0], 0, Z[1], Y[1], -L[1], 0, Z[2], Y[2], -L[2], 0,
+      -dot3(Z, p), -dot3(Y, p), dot3(L, p), 1]);
+    const q = e / 2, s = 1 / h;   // depth 0..1 from q behind the centre to q ahead
+    const proj = new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, -1 / (2 * q), 0, 0, 0, 0.5, 1]);
+    return mat4mul(proj, view);
+  });
 }
 
 function sceneLights() {
@@ -284,13 +473,45 @@ function sceneLights() {
     if (n.dead || !n.o.light || !world(n).visible) continue;
     if (!/^(point|lpoint|lspot|ltube|ldirectional)$/.test(val(n.o.light))) noteLight(val(n.o.light));
   }
-  const out = { g_LightsPosition: pos, g_LightsColorRadius: col };
-  const slots = lightSlots();
+  const out = { g_LightsPosition: pos, g_LightsColorRadius: col, shadowCasters: [] };
+  const slots = lightSlots(), spotShadows = shadowSlots(slots, 'spot'), pointShadows = shadowSlots(slots, 'point');
+  const dirShadows = shadowSlots(slots, 'directional');
+  // The atlas squares: point lights, spot lights, then three per directional light. Spot lights and
+  // cascades share g_LFeature_ShadowProjection, spot lights first (the shader's p1, p2, p3).
+  const L = shadowLayout(pointShadows + spotShadows + 3 * dirShadows), firstSquare = { point: 0, spot: pointShadows, directional: pointShadows + spotShadows };
+  if (pointShadows + spotShadows + dirShadows) out.shadowAtlas = L;
+  const projSlots = spotShadows + 3 * dirShadows, firstProj = { spot: 0, directional: spotShadows };
+  if (projSlots) { out.g_LFeature_ShadowProjection = new Float32Array(16 * projSlots); out.g_LFeature_ShadowProjectionTransform = new Float32Array(4 * projSlots); }
+  if (pointShadows) { out.g_LFeature_ShadowPointProjection = new Float32Array(4 * pointShadows); out.g_LFeature_ShadowPointProjectionTransform = new Float32Array(4 * pointShadows); }
   LIGHT_KINDS.forEach((kind, k) => {
     const count = slots[k];
     if (!count) return;
     const arr = () => new Float32Array(count * 4), A = { Color: arr(), Origin: arr(), Direction: arr(), Exponent: arr(), OriginA: arr(), OriginB: arr() };
-    lightsOf('l' + kind).filter(n => world(n).visible).slice(0, count).forEach((n, i) => {
+    let list = lightsOf('l' + kind).filter(n => world(n).visible);
+    // Lights that cast shadows sort first in their kind (0x140186990), so they take the shadow slots.
+    const shadows = shadowSlots(slots, kind);
+    if (shadows) {
+      list = [...list.filter(n => bool(n.o.castshadow, false)), ...list.filter(n => !bool(n.o.castshadow, false))];
+      list.slice(0, shadows).forEach((n, i) => {
+        if (!bool(n.o.castshadow, false)) return;
+        if (kind === 'point') {
+          const [x, y, t] = L.square(firstSquare.point + i), P = pointShadow(n, x, y, L.s);
+          out.g_LFeature_ShadowPointProjection.set(P.info, i * 4);
+          out.g_LFeature_ShadowPointProjectionTransform.set(t, i * 4);
+          out.shadowCasters.push(...P.casters);
+          return;
+        }
+        const vps = kind === 'spot' ? [spotShadowMatrix(n)] : cascadeMatrices(n, L.s);
+        vps.forEach((vp, k) => {
+          const j = vps.length * i + k, [x, y, t] = L.square(firstSquare[kind] + j), look = vp.slice();
+          look[14] += SHADOW_BIAS.spot;
+          out.g_LFeature_ShadowProjection.set(look, (firstProj[kind] + j) * 16);
+          out.g_LFeature_ShadowProjectionTransform.set(t, (firstProj[kind] + j) * 4);
+          out.shadowCasters.push({ vp, x, y, w: L.s, h: L.s });
+        });
+      });
+    }
+    list.slice(0, count).forEach((n, i) => {
       const m = world3(n), c = vec(n.o.color, [1, 1, 1]), s = num(n.o.intensity, 1), at = i * 4;
       const p = [m[12], m[13], m[14]], x = [m[0], m[1], m[2]], e = num(n.o.exponent, 2);
       const rgb = [c[0] * s, c[1] * s, c[2] * s];
@@ -340,14 +561,51 @@ const LIGHT_LOOPS = {
     light += ComputePBRLightShadow(normal, lightDelta, viewVector, color, g_LTube_Color[i].rgb, g_LTube_Color[i].w, g_LTube_OriginA[i].w, specularTint, ambient, roughness, metallic, 1.0);`,
   directional: `light += ComputePBRLightShadowInfinite(normal, g_LDirectional_Direction[i].xyz, viewVector, color, g_LDirectional_Color[i].rgb, specularTint, ambient, roughness, metallic, 1.0);`,
 };
+// A spot light with a shadow (the program's strings, in its order: 0x14016A24A).
+const SPOT_SHADOW_LOOP = `vec3 lightDelta = g_LSpot_Origin[i].xyz - worldPos;
+    float spotCookie = -dot(normalize(lightDelta), g_LSpot_Direction[i].xyz);
+    spotCookie = smoothstep(g_LSpot_Direction[i].w, g_LSpot_Origin[i].w, spotCookie);
+    vec3 projectedCoords = CalculateProjectedCoords(worldPos, g_LFeature_ShadowProjection[i]);
+    float shadowFactor = PerformShadowMapping(projectedCoords, g_LFeature_ShadowProjectionTransform[i]);
+    light += ComputePBRLightShadow(normal, lightDelta, viewVector, color, g_LSpot_Color[i].rgb * spotCookie, g_LSpot_Color[i].w, g_LSpot_Exponent[i].x, specularTint, ambient, roughness, metallic, shadowFactor);`;
+// A point light with a shadow (0x140169CBE).
+const POINT_SHADOW_LOOP = `vec3 lightDelta = g_LPoint_Origin[i].xyz - worldPos;
+    vec4 projectedCoords = CalculateProjectedCoordsPoint(worldPos, g_LPoint_Origin[i].xyz, g_LFeature_ShadowPointProjection[i], g_LFeature_ShadowPointProjectionTransform[i]);
+    float shadowFactor = PerformPointShadowMapping(projectedCoords);
+    light += ComputePBRLightShadow(normal, lightDelta, viewVector, color, g_LPoint_Color[i].rgb, g_LPoint_Color[i].w, g_LPoint_Origin[i].w, specularTint, ambient, roughness, metallic, shadowFactor);`;
+// A directional light with a shadow: three cascades, the first that holds the point (0x14016AD63).
+// FIRST is the index of its first cascade, after the spot lights' matrices.
+const DIRECTIONAL_SHADOW_LOOP = `int p1 = FIRST + 3 * i, p2 = p1 + 1, p3 = p1 + 2;
+    vec4 projectedCoords1 = CalculateProjectedCoordsCascades(worldPos, g_LFeature_ShadowProjection[p1]);
+    vec4 projectedCoords2 = CalculateProjectedCoordsCascades(worldPos, g_LFeature_ShadowProjection[p2]);
+    vec4 projectedCoords3 = CalculateProjectedCoordsCascades(worldPos, g_LFeature_ShadowProjection[p3]);
+    projectedCoords1.xyz = mix(projectedCoords1.xyz, projectedCoords2.xyz, projectedCoords1.w);
+    projectedCoords1.xyz = mix(projectedCoords1.xyz, projectedCoords3.xyz, projectedCoords2.w);
+    vec4 uvTransforms = mix(g_LFeature_ShadowProjectionTransform[p1], g_LFeature_ShadowProjectionTransform[p2], projectedCoords1.w);
+    uvTransforms = mix(uvTransforms, g_LFeature_ShadowProjectionTransform[p3], projectedCoords2.w);
+    float shadowFactor = max(projectedCoords3.w, PerformShadowMapping(projectedCoords1.xyz, uvTransforms));
+    light += ComputePBRLightShadowInfinite(normal, g_LDirectional_Direction[i].xyz, viewVector, color, g_LDirectional_Color[i].rgb, specularTint, ambient, roughness, metallic, shadowFactor);`;
+const SHADOW_LOOPS = { spot: SPOT_SHADOW_LOOP, point: POINT_SHADOW_LOOP, directional: DIRECTIONAL_SHADOW_LOOP };
 function lightingSource(slots) {
   let decl = '', body = '';
+  const spots = shadowSlots(slots, 'spot'), points = shadowSlots(slots, 'point'), dirs = shadowSlots(slots, 'directional');
+  if (spots + dirs) decl += `uniform mat4 g_LFeature_ShadowProjection[${spots + 3 * dirs}];
+uniform vec4 g_LFeature_ShadowProjectionTransform[${spots + 3 * dirs}];
+`;
+  if (points) decl += `uniform vec4 g_LFeature_ShadowPointProjection[${points}];
+uniform vec4 g_LFeature_ShadowPointProjectionTransform[${points}];
+`;
   LIGHT_KINDS.forEach((kind, k) => {
     const count = slots[k], K = kind[0].toUpperCase() + kind.slice(1);
     if (!count) return;
     for (const f of LIGHT_UNIFORMS[kind]) decl += `uniform vec4 g_L${K}_${f}[${count}];
 `;
-    body += `  for (int i = 0; i < ${count}; i++) {
+    const first = shadowSlots(slots, kind);
+    if (first) body += `  for (int i = 0; i < ${first}; i++) {
+    ${SHADOW_LOOPS[kind].replace('FIRST', spots)}
+  }
+`;
+    if (count > first) body += `  for (int i = ${first}; i < ${count}; i++) {
     ${LIGHT_LOOPS[kind]}
   }
 `;
@@ -383,6 +641,16 @@ function modelTextures(mat) {
   const used = usedUnits(mat);              // only slots the shader samples (player.js texturesFor)
   return mat.loaded.map((t, i) => (used.has(i) && mat.units[i] && mat.units[i].startsWith('_rt_') ? named(mat.units[i]) : t));
 }
+// A shader with an INSTANCECOUNT combo is drawn that many times (fur4's shells, each pushed further
+// along the normals by gl_InstanceID); WE keeps the combo's value with the compiled shader (0x1400D5A52).
+function drawMesh(m) {
+  const n = (m.mat.combos && m.mat.combos.INSTANCECOUNT) | 0;
+  if (n > 0) gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, n);
+  else gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+}
+// Shaders whose shadow caster (WE: "shadowcaster" + the shader's suffix) never cuts by alpha:
+// shadowcasterfur4.frag is empty, so fur casts its whole base mesh.
+const UNMASKED_CASTERS = new Set(['fur4']);
 // part: draw only the solid (false) or blended (true) parts; null draws all (see modelOrder).
 function drawModel(L, cam, part) {
   const model = world3(L.node);
@@ -394,7 +662,7 @@ function drawModel(L, cam, part) {
     draw(m.mat, cam.rt || screen.rt, {
       mvp: mat4mul(cam.vp, model), model, vp: cam.vp, eye: cam.eye, tex: modelTextures(m.mat), over: cam.over,
       color4: [L.node.color[0], L.node.color[1], L.node.color[2], L.node.alpha],
-      drawCall: () => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); },
+      drawCall: () => { gl.bindVertexArray(m.vao); drawMesh(m); gl.bindVertexArray(null); },
     });
   }
   gl.disable(gl.DEPTH_TEST);

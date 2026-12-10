@@ -890,6 +890,32 @@ No puppet file exists in Wallpaper Engine's install or in any test scene, so non
 - **Shader side:** `genericimage2` with `SKINNING` and `BONECOUNT` reads `g_Bones[BONECOUNT]` (one 4×3 matrix per bone) and blends four bones per vertex. `SKINNING_ALPHA` adds `g_BonesAlpha`, and `MORPHING` adds blend shapes.
 - **Scene side:** the image's model file names the puppet (`"puppet"`), and the layer lists its playing animations in `animationlayers`. The program also has an editor-data section `PUED0002` and `morph_` names.
 - Read for ideas only (GPL-2.0, not copied): catsout's wallpaper-scene-renderer reads versions up to these. It leaves the version-2+ blocks unexplained, and in it rotations are slerped and position and scale are blended linearly.
+- **Loader read further (2026-12-10).** An image model's `puppet` must be a string. It is skipped on `fullscreen` (layer flag 2) and `passthrough` (0x20) layers (0x1401FBB91). The file goes to its own loader (0x140261880), not the 3D one. In order:
+  - Header: `MDLV` with the version digits, vertex flags, skin count, mesh count.
+  - Each mesh: the skins' material strings; from version 4, a 32-bit word (another one if its bit 2 is set); from 15, the mesh's own flags; from 17, floats; then the vertex and index blocks, each prefixed with its byte size. Version 23 adds a further per-mesh block (0x140261BD7).
+  - From version 13, tagged sections follow, of which only the first 4 letters are compared. `MDLS` and `MDLA` each start with a 32-bit end offset into the file (0x140261770).
+  - Each animation: an 8-byte id, name, mode, fps, length, a 32-bit word and a track count. Each track: a 32-bit word, then a byte-size-prefixed run of 9-float frames. From `MDLA` version 2, a per-bone block follows.
+  - The program's own tags are MDLV0023, MDLS0004, MDLA0006, MDAT0001, MDLE0002 and PUED0002 (editor data, used only in the editor).
+- **Test file not accepted yet (2026-12-10).** A generated MDLV0013/MDLS0001/MDLA0001 puppet (`sh_pup`: 8×8 grid, two bones, the upper half turned 0.5 rad) shows in WE as the plain, undeformed picture. A copy with half the mesh's width, and one with a quarter of the triangles removed, look exactly the same, so WE does not use this mesh at all. Not yet known why. A puppet saved by WE's own editor would show the layout it expects.
+
+### Cast shadows: spot, point and directional lights (2026-12-10)
+
+None of the 19 default projects casts shadows, so this was checked on edited copies of the pistols preview scene (`sh_spot`, `sh_point`, `sh_dir`, each with a copy that has no shadow), captured in WE at 1296×759.
+- **Which lights:** `lightconfig` keys `spotshadow`, `pointshadow` and `directionalshadow` (2 bits each, at most the kind's own count) give the shadow slots. A light needs `castshadow: true` (default false). Lights that cast shadows sort first in their kind (0x140186990), and the shader's loops run the shadow slots first. A model casts unless `castshadow` is false; see-through (`alphatocoverage`) parts are cut by their albedo.
+- **The atlas** `_rt_shadowAtlas` is one depth texture packed in rows up to 8192 wide (0x14019371B). A square is 256 (quality 1–2), 512 (3) or 1024 (4) pixels (0x14025D3E0). Order: point lights, spot lights, then three squares per directional light. Read with comparison and linear filtering; `PerformShadowMapping` takes 9 samples about one texel apart.
+- **Drawing it:** the shadow rasterizer states (made at 0x1400991BD) carry a slope-scaled depth bias of −4 for WE's depth direction. In ours +4 matches WE in all four test scenes; −4 or none leaves dotted self-shadow on the floor.
+- **Spot:** the light's camera looks along its x axis with a 1/tan(outer cone) perspective, from 0.05 to its radius. The look-up matrix has −0.0005 added to its z offset.
+- **Point:** six faces packed 2 × 3 in its square, field of view 94° (quality 1–2), 92° (3) or 91.2° (4) (0x140193344). The look-up values are the projection's depth terms, with −0.00333 on the offset.
+- **Directional: three cascades** (0x1401912A0). From `cascadedistance0..2` (c0, c1, c2) each cascade gets a width d and depth e (0x14025D370): (c0, 4·c1), (c1, 4·c1), (c2, max(1.5·c2, 4·c1)). The box is centred d/2 ahead of the camera, along its forward direction with half its part along the light removed. It is moved back to whole texels (d / square size) along the light's y and z axes, and is orthographic: ±d/2 wide, ±e/2 deep. The shader picks the first cascade that holds the point (`CalculateProjectedCoordsCascades`); outside all three is lit.
+- **Result:** mean difference against WE is spot 0.030, point 0.041, directional 0.069; the same scenes without shadows differ by 0.03–0.05. Switching the shadow on or off in WE changes the picture by 0.11 (point) to 1.05 (directional).
+
+### Fur shells and alpha-to-coverage (2026-12-10)
+
+Checked on an edited copy of the pistols scene (`sh_fur`: one pistol part switched to `fur4`, 9 shells), captured in WE.
+- **Shells:** a shader with an `INSTANCECOUNT` combo is drawn that many times in one instanced draw. WE keeps the combo's value with the compiled shader (0x1400D5A52). `fur4.vert` pushes shell `gl_InstanceID` out along the normal by `id / (INSTANCECOUNT − 1) × furdistance × albedo alpha`. The material's fur-quality choices are 5, 9, 13 and 21 shells.
+- **Alpha-to-coverage:** a pass whose blending is `alphatocoverage` (blend value 3) is compiled with `ALPHATOCOVERAGE=1` (0x140154BC1). With `GLSL` set, `ApplyAlphaToCoverage` drops pixels under half alpha. The player did not set the combo before, so fur shells (and any other alpha-to-coverage material) were drawn solid.
+- **Shadows:** fur casts through `shadowcasterfur4`, whose pixel shader is empty, so the whole base mesh casts with no alpha cut.
+- **Result:** mean difference 0.15 against WE (0.05 for the same scene without fur); the rest is along single hair edges.
 
 ### Text: outline, blur, drop shadow and background (2026-12-09)
 

@@ -327,6 +327,8 @@ const PRELUDE = `
 #define texSample2D texture
 #define texSample2DLod textureLod
 #define texSample3D texture
+#define sampler2DComparison sampler2DShadow
+#define texSample2DCompare(s, uv, z) vec4(texture(s, vec3(uv, z)))
 #define CAST2(x) vec2(x)
 #define CAST3(x) vec3(x)
 #define CAST4(x) vec4(x)
@@ -564,6 +566,8 @@ const LIT = /\bPerformLighting_V1\s*\(/;
 function program(sh, combos) {
   // A shader that calls PerformLighting_V1 gets it written in (models.js), sized by the scene's light config.
   const slots = LIT.test(sh.vs + sh.fs) ? lightSlots() : null;
+  // With shadow slots the program defines these for its shaders (0x1401983C8; models.js shadows).
+  if (slots && slots.slice(4).some(Boolean)) combos = { ...combos, LIGHTS_SHADOW_MAPPING: 1, LIGHTS_SHADOW_MAPPING_QUALITY: shadowQuality };
   const key = sh.name + JSON.stringify(Object.entries(combos).sort()) + (slots ? '|lights' + slots.join(',') : '');
   if (programs.has(key)) return programs.get(key);
   const defs = Object.entries(combos).map(([k, v]) => `#define ${k} ${v | 0}\n`).join('');
@@ -572,7 +576,7 @@ function program(sh, combos) {
   // Wallpaper Engine compiles every shader for Direct3D 11 with these two defined (its program holds
   // "#define HLSL 1" and "#define HLSL_SM40 1"). Their branches turn y over for screen positions and
   // normal maps; our layout matches Direct3D's (see the end of this function), so they apply as is.
-  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\n#define HLSL 1\n#define HLSL_SM40 1\n' + defs + PRELUDE;
+  const head = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler3D;\nprecision highp sampler2DShadow;\n#define HLSL 1\n#define HLSL_SM40 1\n' + defs + PRELUDE;
   let vsBody = prepare(sh.vs, known);
   const types = src => new Map([...src.matchAll(/\buniform\s+(\w+)\s+(\w+)/g)].map(m => [m[2], m[1]]));
   const tf = types(sh.fs);                    // same name, different type in the two halves: allowed by Direct3D
@@ -636,7 +640,7 @@ function program(sh, combos) {
     let unit = 0;
     for (const u of uniforms) {
       const m = /^g_Texture(\d+)$/.exec(u.name);
-      if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_3D) u.unit = m ? +m[1] : 8 + unit++;
+      if (u.type === gl.SAMPLER_2D || u.type === gl.SAMPLER_3D || u.type === gl.SAMPLER_2D_SHADOW) u.unit = m ? +m[1] : 8 + unit++;
     }
     result = { p, uniforms };
   }
@@ -654,8 +658,8 @@ function setUniform(u, v) {
     case gl.FLOAT_VEC3: gl.uniform3fv(u.loc, pad(v, 3 * u.size)); break;
     case gl.FLOAT_VEC4: gl.uniform4fv(u.loc, pad(v, 4 * u.size)); break;
     case gl.INT: case gl.BOOL: gl.uniform1iv(u.loc, pad(v, u.size).map(Math.round)); break;
-    case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.loc, false, pad(v, 9)); break;
-    case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.loc, false, pad(v, 16)); break;
+    case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.loc, false, pad(v, 9 * u.size)); break;
+    case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.loc, false, pad(v, 16 * u.size)); break;
   }
 }
 function pad(v, n) {
@@ -685,6 +689,9 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
   const loaded = await Promise.all(units.map(t => t && !ENGINE_TEXTURE.test(t) && t !== 'previous' ? texture(t, false) : null));
   loaded.forEach((t, i) => { if (t) all['TEX' + i + 'FORMAT'] = t.fmt; });
   Object.assign(all, typeof engineCombos === 'function' ? engineCombos(loaded) : engineCombos);
+  // An "alphatocoverage" pass compiles with ALPHATOCOVERAGE (0x140154BC1); with GLSL set, the shaders'
+  // ApplyAlphaToCoverage then drops pixels under half alpha.
+  if (blending === 'alphatocoverage') all.ALPHATOCOVERAGE = 1;
   const prog = program(sh, all);
   if (!prog) return null;
   // An engine alias the shader really samples (unused samplers are dropped when it is compiled).
@@ -1460,6 +1467,7 @@ function named(name, layer, prev, input) {
   if (name === 'previous' || name === 'prev') return input || prev;
   if (FRAME_COPIES.has(name)) return frameCopy();
   if (name === '_rt_Reflection' && screen.refl) return screen.refl;
+  if (name === '_rt_shadowAtlas') return screen.shadow || null;
   const m = /^_rt_imageLayerComposite_(\d+)_/.exec(name);
   if (m) return composites.get(+m[1]) || null;
   // Buffers an effect keeps between frames are named "<buffer>_<layer id>_<effect id>" in the scene.
@@ -1749,6 +1757,7 @@ function render() {
   const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
   screen.cam = cam;                                             // the cursor's hit test reads it (scripts.js)
   const order = modelOrder(nodes, cam);       // particles keep their place in the file, also in 3D scenes
+  if (cam && cam.depth) drawShadows(order, cam);
   if (screen.refl && cam && cam.mirror) drawReflection(order, cam);
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);
   gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
