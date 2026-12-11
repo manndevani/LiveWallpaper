@@ -430,15 +430,21 @@ function cameraMatrices(flat) {
 
 const MIRROR_Y = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-// A scene needs the reflection target when a model is reflected or a model material samples it.
-// With nothing reflected it holds only the clear colour (Arsenal's floor asks for it; its clear
-// colour is black, so it adds nothing, as in Wallpaper Engine).
+// A scene needs the reflection target when a model material samples it. Every drawn object is
+// reflected unless it says "reflected": false (a missing key counts as true, 0x140184BE0) or it
+// carries flag 8 (0x140184BEF), which fits "a material of its own samples the mirror": Tank's floor
+// mirrors its tank, which sets nothing (6.8 → 2.2 against WE), and Arsenal's pistols, in the same
+// model as the floor that samples it, stay out (0.50 against 0.93 with them).
+// Only a slot the compiled shader samples counts: generic2 lists _rt_Reflection as a default slot even
+// with its REFLECTION option off (Tank's own parts).
+const readsMirror = n => n.L.model.some(mesh => mesh.mat && mesh.mat.prog &&
+  mesh.mat.prog.uniforms.some(u => u.unit >= 0 && mesh.mat.units[u.unit] === '_rt_Reflection'));
 function needsReflection() {
-  return nodes.some(n => n.L && n.L.model && (bool(n.o.reflected, false) ||
-    n.L.model.some(mesh => mesh.mat && mesh.mat.units.includes('_rt_Reflection'))));
+  return nodes.some(n => n.L && n.L.model && readsMirror(n));
 }
+const reflected = n => bool(n.o.reflected, true) && !readsMirror(n);
 
-// The reflection pass, before the scene: models marked "reflected" are drawn through the mirrored
+// The reflection pass, before the scene: reflected models are drawn through the mirrored
 // camera into _rt_Reflection, cleared first to the scene's clear colour. It shares the depth buffer,
 // which the scene clears again after it.
 function drawReflection(list, cam) {
@@ -449,7 +455,7 @@ function drawReflection(list, cam) {
   const rc = { ...cam, vp: cam.mirror, rt: screen.refl, front: FRONT_FACE };   // mirror and y turn: winding as normal
   for (const e of list) {
     const n = e.node;
-    if (n && bool(n.o.reflected, false) && world(n).visible) drawModel(n.L, rc, e.part);
+    if (n && reflected(n) && world(n).visible) drawModel(n.L, rc, e.part);
   }
 }
 

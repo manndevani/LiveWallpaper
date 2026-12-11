@@ -575,8 +575,15 @@ class ParticleSystem {
       }
     }
     const x = this.context(b, 0);
-    // The re-tint: only for a system with its own colour, once a colour is set (the scene's or a script's).
-    x.tint = io && def.base && io.colorSet ? { hsv: rgbToHsv(io.color), by: rgbToHsv(io.color).map((v, i) => v - rgbToHsv(def.base)[i]) } : null;
+    // The re-tint, once a colour is set (the scene's instance override or a script's). A system with its own
+    // colour (hascolor) is moved from that colour. One without is moved from the middle of each colour
+    // initializer's own range, and then multiplied by the set colour as before. Measured in WE on Shadows'
+    // light shafts: yellow (110..170, 92..110, 20..40) shafts with the override 0.6 0.73 0.77 came out at
+    // 0.60 : 0.90 : 1, red ones (200..220, 20..40, 20..40) at 0.61 : 0.93 : 1, and 0.57 : 0.88 : 1 is the
+    // override squared; without the override they stay yellow. A white set colour changes nothing (the step
+    // runs only when the colour differs from white by more than 0.0035).
+    const setOn = io && io.colorSet && io.color.some(v => Math.abs(v - 1) > 0.0035);
+    x.tint = setOn ? { hsv: rgbToHsv(io.color), by: def.base ? rgbToHsv(io.color).map((v, i) => v - rgbToHsv(def.base)[i]) : null } : null;
     for (const c of def.initializers) { const f = INIT[c.name]; if (f) f(c, p, R, this, def, x); }
     if (io) {
       p.life *= io.lifetime; p.size0 *= io.size; p.a0 *= io.alpha;
@@ -690,7 +697,10 @@ const INIT = {
   alpharandom: (c, p, R) => { p.a0 *= ranged(num(c.min, 0.05), num(c.max, 1), R(), num(c.exponent, 1)); },
   colorrandom: (c, p, R, sys, def, x) => {
     let lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]); const r = R(), e = num(c.exponent, 1);
-    if (x && x.tint) { lo = retint(lo.map(v => v / 255), x.tint.by).map(v => v * 255); hi = retint(hi.map(v => v / 255), x.tint.by).map(v => v * 255); }
+    if (x && x.tint) {
+      const by = x.tint.by || x.tint.hsv.map((v, i) => v - rgbToHsv(lo.map((l, k) => (l + hi[k]) / 510))[i]);
+      lo = retint(lo.map(v => v / 255), by).map(v => v * 255); hi = retint(hi.map(v => v / 255), by).map(v => v * 255);
+    }
     for (let i = 0; i < 3; i++) p.col0[i] *= ranged(lo[i], hi[i], r, e) / 255;      // WE multiplies (all colour initializers do)
   },
   // Hue in whole steps (read from WE's program): a random step 0..huesteps of (huemax - huemin) / (huesteps - 1),
@@ -1417,7 +1427,9 @@ function drawParticles(L, proj, pointerScene, cam) {
     const floats = n * 4 * (rope ? ROPE_FLOATS : SPRITE_FLOATS);
     if (cam) { if (def.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST); gl.depthMask(def.depthWrite); }
     draw(def.mat, screen.rt, {
-      mvp, model, vp: proj, view: cam, tex: def.mat.loaded.slice(),
+      // Named targets too: a refracting particle (REFRACT) multiplies by the screen copy (_rt_FullFrameBuffer);
+      // left empty it drew black drops in the Workshop scene rain.
+      mvp, model, vp: proj, view: cam, tex: texturesFor(def.mat, null, null),
       over: { ...(def.mat.combos.LIGHTING ? lights || (lights = sceneLights()) : null),
         g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(model), g_EyePosition: cam ? cam.eye : [0, 0, 1e5] },
       drawCall: () => {

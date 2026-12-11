@@ -111,6 +111,15 @@ const q = new URLSearchParams(location.search);
 const sceneUrl = q.get('scene') || './', assetsUrl = q.get('assets') || '';
 // Where the system's font files are (Windows' Fonts folder), for text layers set to a system font.
 const fontsUrl = q.get('fonts') || '';
+// clock=<ms since 1970>: the page's clock starts at that moment, so scenes that follow the time of day
+// (day and night pictures, clocks, "time adaptive" colours) can be shown, and compared, as at that time.
+{
+  const at = +q.get('clock');
+  if (at) {
+    const D = Date, off = at - D.now();
+    window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + off); } static now() { return D.now() + off; } };
+  }
+}
 let pkg = null;
 
 async function fetchBytes(url) {
@@ -1871,6 +1880,7 @@ function drawLayer(L, proj, cam) {
   } else if (L.passthrough) {
     setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp, model, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
+    groupEnd(L);                                          // a group: its children are taken in, the screen comes back
   } else if (L.solid) {                                   // a solid layer's colour is what the effects work on
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: [], color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
@@ -2067,12 +2077,58 @@ function drawBloom() {
   return full;
 }
 
+// The drawing order: the file's, except for a composition layer (passthrough) with effects and children.
+// Its children are drawn first into a clear picture, which is what its effects work on; the screen behind
+// is put back before its result goes on top. In Wallpaper Engine effects on a composition layer move a
+// group of child pictures (Workshop authors use an "Adjustable Composition Layer" for that), and Lofi's
+// sign shows only its own pictures, small and corner-pinned by the composition's perspective effect.
+// A { group } entry marks where a group's children start.
+const drawList = { src: null, len: 0, list: null };
+function drawOrder() {
+  if (drawList.src === nodes && drawList.len === nodes.length) return drawList.list;
+  const list = nodes.slice(), under = (n, top) => { for (let q = n.parent; q; q = q.parent) if (q === top) return true; return false; };
+  for (const top of nodes) {
+    if (!top.L || !top.L.passthrough || top.L.fullscreen || !top.L.effects || !top.L.effects.length) continue;
+    const at = list.indexOf(top);
+    let last = at;
+    for (let i = at + 1; i < list.length; i++) if (under(list[i], top)) last = i;
+    if (last === at) continue;
+    list.splice(at, 1); list.splice(last, 0, top);
+    list.splice(at, 0, { group: top });
+  }
+  drawList.src = nodes; drawList.len = nodes.length; drawList.list = list;
+  return list;
+}
+// The screens put aside while a group's children are drawn (a stack, for groups inside groups).
+const groupSaves = [], groupPool = [];
+function groupStart(top) {
+  // Hidden, or every effect off: the children are drawn on the screen as usual.
+  if (!world(top).visible || !top.L.effects.some(f => f.visible !== false)) { groupSaves.push({ top, t: null }); return; }
+  let t = groupPool.pop();
+  if (!t || t.w !== screen.w || t.h !== screen.h) { freeTarget(t); t = makeTarget(screen.w, screen.h, screen.hdr ? 'rgba16161616f' : 'rgba8888'); }
+  blitTarget(screen.rt, t);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, screen.rt.fb);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  groupSaves.push({ top, t }); screen.copied = false;
+}
+// After the group's layer has taken its children in: the screen behind comes back.
+function groupEnd(L) {
+  const g = groupSaves[groupSaves.length - 1];
+  if (!g || g.top.L !== L) return;
+  groupSaves.pop();
+  if (g.t) { blitTarget(g.t, screen.rt); groupPool.push(g.t); screen.copied = false; }
+}
+function blitTarget(a, b) {
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, a.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b.fb);
+  gl.blitFramebuffer(0, 0, screen.w, screen.h, 0, 0, screen.w, screen.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+}
+
 function render() {
   resize();
   const proj = sceneProjection();
   const cam = screen.depth ? cameraMatrices(proj) : null;      // only scenes with models need it
   screen.cam = cam;                                             // the cursor's hit test reads it (scripts.js)
-  const order = modelOrder(nodes, cam);       // particles keep their place in the file, also in 3D scenes
+  const order = modelOrder(drawOrder(), cam);       // particles keep their place in the file, also in 3D scenes
   if (cam && cam.depth) drawShadows(order, cam);
   if (screen.refl && cam && cam.mirror) drawReflection(order, cam);
   const cc = vec(scene.general.clearcolor, [0, 0, 0]);
@@ -2082,12 +2138,15 @@ function render() {
   gl.clear(gl.COLOR_BUFFER_BIT | (screen.depth ? gl.DEPTH_BUFFER_BIT : 0));
   screen.copied = false;
   for (const e of order) {
+    if (e.group) { groupStart(e.group); continue; }
     if (e.node) { if (world(e.node).visible) { drawModel(e.node.L, cam, e.part); screen.copied = false; } continue; }
     const n = e;
-    if (!n.L || n.dead || n.L.model) continue;
+    if (!n.L || n.dead || n.L.model) { if (groupSaves.length && groupSaves[groupSaves.length - 1].top === n) groupEnd(n.L); continue; }
     if (n.L.particle && cam && cam.depth) drawLayer(n.L, cam.vp, cam);   // 3D particles: through the 3D camera
     else drawLayer(n.L, proj);
+    if (groupSaves.length && groupSaves[groupSaves.length - 1].top === n) groupEnd(n.L);   // hidden or drawn nothing
   }
+  while (groupSaves.length) groupEnd(groupSaves[groupSaves.length - 1].top.L);
   if (screen.mipUsed) { fillMipCopy(); screen.mipUsed = false; }
   const out = drawBloom();
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, out.fb);

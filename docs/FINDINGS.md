@@ -662,6 +662,7 @@ Read from the eight test scenes that have models (Arsenal, Audiophile, Demon Cor
 - **Who reads it:** materials list `_rt_Reflection` as a texture and sample it at the pixel's own screen position: Fantastic Car's and Audiophile's floors (`grid`), and `generic2` with `REFLECTION`.
 - **In our player:** the reflection camera is built as WE builds it (y scale negated), and with the y turn at the end of every vertex shader (below) its triangles keep the normal winding. Checked on Fantastic Car (1.73 against WE): the car and its wheel show in the floor under it.
 
+- **Corrected 2026-12-11** (see "Twenty-two Workshop scenes"): a missing `reflected` counts as true, and the flag-8 objects left out are those whose own material samples `_rt_Reflection`. The note below is the first reading.
 - **When the pass runs:** the program reads `"reflected"` per object and keeps those objects in a list. The pass (clear, then draw) is guarded by a scene flag that is set when any object reports a certain flag bit (8), which was not identified. A material may sample `_rt_Reflection` with nothing reflected: Arsenal's floor (`generic` with `REFLECTION`) adds the target × 0.35. With nothing drawn into it, the target can only hold the clear colour, black in Arsenal, so it adds nothing. The player makes the target whenever a model material samples it, and clears it every frame.
 
 **Tilted layers in flat scenes.** Any object, not only a model, keeps x, y and z angles and gets the same Rz · Ry · Rx rotation. Under the flat camera depth is dropped, so a flat layer tilted in x or y looks squeezed, and particles' own z movement shows on screen. Shimmering Particles tilts three particle systems by about 23°, −17° and 3° around y. The player now builds every layer's full 3D transform. For flat layers it keeps only the x, y and translation columns, which equals the old 2D matrix when nothing is tilted (checked on 1000 random parent and child pairs, difference 4e-7).
@@ -988,7 +989,7 @@ Read from WE's program (the text object's property table, its constructor, the s
   - Test (a generated scene with WE's NotoSans): outline, drop shadow, blur, background and `msdf` alone all draw.
 - **Particle instance colour at run time (2026-12-09):** WE applies an instance's overrides through a small per-system list of steps (14 kinds) that rescale the initializers' values (counts, sizes, lifetimes, speeds, colours).
   - The colour step re-tints the `colorrandom` and `hsvcolorrandom` colours in HSV: hue + (new hue − the system's base hue), wrapped; saturation and value shifted the same way and kept in 0..1.
-  - This runs only when the system has a colour set while the scene runs that differs from the instance colour by more than 0.0035 in a channel (for example, from a script). Static scenes never take it, so livewall's plain multiply by the instance colour matches them.
+  - This runs only when the system has a colour set while the scene runs that differs from the instance colour by more than 0.0035 in a channel (for example, from a script). Static scenes never take it, so livewall's plain multiply by the instance colour matches them. **Wrong, corrected 2026-12-11:** an `instanceoverride` colour does re-tint ("Twenty-two Workshop scenes", Shadows' light shafts).
   - The system's base colour is `colorn` in the particle file (and `hascolor`); neither appears in any of WE's own particle files.
 - **The re-tint, read in full (2026-12-10, 0x1401D15A0):** the step's colour mode depends on whether the particle file sets `hascolor`. Without it (every one of WE's own files) the system gets flag 0x200000 (0x1401C5AF9) and particles are **multiplied** by the set colour × brightness, as livewall did. With it, the multiplier is the brightness alone and the set colour **re-tints** the colour initializers instead:
   - `colorrandom` (0x1401D1A71): min and max are turned into HSV (grey or black gives hue and saturation 0), moved by (set colour − the file's `colorn`) in HSV, the hue wrapped with floor and saturation and value clamped to 0..1, and turned back.
@@ -1020,6 +1021,22 @@ Eighteen scenes were added to the four already tested, all subscribed from the W
   - `texSample2D` with 3 or 4 coordinates uses `.xy`;
   - the HLSL names `float2`…`float4x4`, `int2`…, `uint2`… and `bool2`… exist.
 - **Blend modes** 26 = Hue and 30 = Tint (max(base) × blend).
+
+- **Reflections, corrected.** A missing `reflected` key counts as true (0x140184BE0); lights and sounds are never drawn. The program leaves out objects with flag 8 (0x140184BEF). That fits "a material of this object samples `_rt_Reflection`", which the program also uses to decide whether the pass runs:
+  - Tank's floor (its own object) mirrors the tank, which sets nothing: 6.8 → 2.2.
+  - Arsenal's pistols share a model with the floor that samples the mirror and stay out: 0.50, against 0.93 when mirrored.
+  - Only a slot the compiled shader samples counts: `generic2` lists `_rt_Reflection` as a default slot even with REFLECTION off.
+  - Fantastic Car went 1.61 → 0.46 with the same rule.
+- **Instance colour on particles, corrected.** An `instanceoverride` colour does re-tint, also in scenes that never change it. Measured on edited copies of Shadows' light shafts (additive, override 0.6 0.73 0.77):
+  - without the override the shafts are yellow, like the file (29.6, 23.4, 6.8 added);
+  - with it they are blue at the override's own hue, 0.60 : 0.90 : 1;
+  - red shafts (200..220, 20..40, 20..40) with the same override come out at 0.61 : 0.93 : 1.
+  - The rule that fits both: each colour initializer's range is moved in HSV by (set colour − the middle of its own range), then multiplied by the set colour as before. That gives about the override squared (0.60 : 0.90 : 1), and 1.9× the old brightness against 2.06× measured. A white override changes nothing. Shadows 4.06 → 3.13, Angel 16.9 → 12.8. Not checked: `hsvcolorrandom` and colour operators (`colorchange`) under an override.
+- **Refracting particles** (`REFRACT` 1, `genericparticle`) multiply by `g_Texture3`, whose default is `_rt_FullFrameBuffer`, the screen so far. Particles must get named targets like layers do. Left empty, they drew black drops in rain.
+- **Composition layers with children.** A passthrough layer with effects takes in its children: they are drawn into a clear picture, which its effects work on, and the screen behind is kept. Workshop authors use an "Adjustable Composition Layer" this way to move a group with one effect. Lofi's sign is small and corner-pinned by its composition's `perspective` effect. Drawn the other way it was large and showed the background inside the warp. Lofi 5.9 → 0.75. With every effect off, or hidden, the children draw as usual.
+- **Scenes that follow the clock.** Day and night pictures (Bunk), "time adaptive" colours (Balatro) and clocks (Godzilla) depend on the time of day. A comparison must run the scene at the moment WE was captured. The capture tool saves it (`we_ref_time.txt`), and the test player now takes `clock=<ms>`. Run at noon against night captures, Bunk scored 27.2 and Balatro 31.1; at the capture's time, 1.39 and 0.95.
+- **How close WE is to itself.** A second capture of the same scene sets the floor for scenes with random particles or motion (no time alignment): rain 9.3, Jinx 12.5, Angel 18.8, Godzilla 18.9, Tank 9.9, Pixels 5.4, Shadows 4.1, Lofi 2.6, Gaze 2.2. Our rain (10.0), Jinx (5.5), Pixels (5.7) and Shadows (3.1) are within it.
+- **Angel, still open.** Its fire (two `wildfire` systems, red override, colour from a `colorchange` operator) adds about +22 red left of the figure in WE and +10 in livewall. With both fires removed, WE and livewall agree (97 against 93). The figure shakes, so captures can't isolate the fire further.
 
 ### Animation `random` and timeline events (2026-12-10)
 
