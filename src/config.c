@@ -58,6 +58,8 @@ BOOL config_load(Config *c)
     GetPrivateProfileStringW(L"lockscreen", L"grace_before", L"", c->grace_before, 16, path);
     c->update_check = get_uint(path, L"update", L"check", 1, 0, 1);
     c->web_internet = get_uint(path, L"web", L"internet", 0, 0, 1);
+    c->scene_ultra = get_uint(path, L"scene", L"ultra", 0, 0, 1);
+    c->scene_sound = get_uint(path, L"scene", L"sound", 0, 0, 1);
 
     n = get_uint(path, L"pause_apps", L"count", 0, 0, PAUSE_APP_MAX);
     c->pause_app_count = 0;
@@ -143,6 +145,8 @@ void config_save(const Config *c)
     WritePrivateProfileStringW(L"lockscreen", L"grace_before", c->grace_before[0] ? c->grace_before : NULL, path);
     put_uint(path, L"update", L"check", c->update_check ? 1 : 0);
     put_uint(path, L"web", L"internet", c->web_internet ? 1 : 0);
+    put_uint(path, L"scene", L"ultra", c->scene_ultra ? 1 : 0);
+    put_uint(path, L"scene", L"sound", c->scene_sound ? 1 : 0);
 
     WritePrivateProfileStringW(L"pause_apps", NULL, NULL, path);
     if (c->pause_app_count) {
@@ -205,6 +209,8 @@ Kind kind_of(const WCHAR *id)
         return KIND_GIF;
     if (str_ieq(e, L".html") || str_ieq(e, L".htm"))
         return KIND_WEB;
+    if (str_ieq(path_file(id), L"project.json"))
+        return KIND_SCENE;
     for (i = 0; i < sizeof video / sizeof video[0]; i++)
         if (str_ieq(e, video[i]))
             return KIND_VIDEO;
@@ -223,6 +229,7 @@ const WCHAR *kind_label(Kind k)
     case KIND_GIF: return L"GIF";
     case KIND_IMAGE: return L"Image";
     case KIND_WEB: return L"Web page";
+    case KIND_SCENE: return L"Scene";
     default: return L"File";
     }
 }

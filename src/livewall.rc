@@ -7,6 +7,10 @@
 // (which draws the tray and window icons at runtime).
 1 ICON "livewall.ico"
 
+// The scene player's files, LZMS-compressed by tools\pack.c (build.bat). The web
+// helper unpacks them (web.c, scene mode).
+PLAYER RCDATA "player.bin"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    LW_VERSION_MAJOR, LW_VERSION_MINOR, LW_VERSION_PATCH, 0
  PRODUCTVERSION LW_VERSION_MAJOR, LW_VERSION_MINOR, LW_VERSION_PATCH, 0

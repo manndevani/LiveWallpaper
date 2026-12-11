@@ -63,6 +63,8 @@ void preview_end(void)
     own_device = FALSE;
 }
 
+static const WCHAR *g_delete_after; /* a scene's snapshot, read by preview_render */
+
 BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
 {
     D3D11_TEXTURE2D_DESC d;
@@ -111,9 +113,21 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     else
         fake_mouse(&f, w, h, at);
 
-    /* A web page has no frame of its own here (web.h): its package's preview
-       picture stands in for it. */
-    if (kind_of(id) == KIND_WEB) {
+    /* A scene is drawn by the scene player in the web helper's view, which
+       saves its frame at "at" as a PNG (web_snapshot); that picture is then
+       drawn like any other. A web page has no frame of its own here (web.h):
+       its package's preview picture stands in for it. */
+    if (kind_of(id) == KIND_SCENE) {
+        static WCHAR pic[MAX_PATH + 40];
+        DWORD n = GetTempPathW(MAX_PATH, pic);
+        if (!n || n >= MAX_PATH)
+            goto done;
+        wsprintfW(pic + n, L"livewall-scene-%u.png", GetCurrentProcessId());
+        if (web_snapshot(id, pic, at, w, h) != WEB_EXIT_OK)
+            goto done;
+        id = pic;
+        g_delete_after = pic;
+    } else if (KIND_IN_HELPER(kind_of(id))) {
         static WCHAR pic[MAX_PATH];
         if (!web_preview_image(id, pic))
             goto done;
@@ -163,6 +177,10 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     }
 
 done:
+    if (g_delete_after) { /* the scene's picture has been read */
+        DeleteFileW(g_delete_after);
+        g_delete_after = NULL;
+    }
     gfx_unbind();
     gfx.backbuf = NULL;
     gfx.rtv = NULL;
@@ -211,7 +229,7 @@ BOOL preview_save_png(const WCHAR *path, UINT w, UINT h, const BYTE *bgra)
    Compiler errors go to the log as usual. Exit code 0 only if ok=1. */
 int check_run(const WCHAR *file, const WCHAR *out)
 {
-    static const char *kinds[] = {"shader", "shader", "video", "gif", "image", "web", "unknown"};
+    static const char *kinds[] = {"shader", "shader", "video", "gif", "image", "web", "scene", "unknown"};
     const UINT w = 960, h = 540;
     static WCHAR txt[MAX_PATH + 8];
     static char line[200];
@@ -302,7 +320,7 @@ int bootstill_run(void)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     config_load(&cfg);
     k = kind_of(cfg.current);
-    if (!cfg.autostart || k == KIND_IMAGE || k == KIND_WEB || k == KIND_UNKNOWN || deskwall_spotlight())
+    if (!cfg.autostart || k == KIND_IMAGE || KIND_IN_HELPER(k) || k == KIND_UNKNOWN || deskwall_spotlight())
         goto done;
     w = (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN);
     h = (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN);

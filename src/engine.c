@@ -615,7 +615,7 @@ static void load_source(BOOL fallback)
        engine's, behind every screen. */
     if (!fallback && k == KIND_IMAGE && !e.screen[0] && go_still())
         return;
-    if (!fallback && k == KIND_WEB && go_web())
+    if (!fallback && KIND_IN_HELPER(k) && go_web())
         return;
     e.still = FALSE;
     if (!gfx.dev && !gfx_init(cfg.low_power)) {
@@ -623,7 +623,7 @@ static void load_source(BOOL fallback)
         return;
     }
 
-    if (!fallback && k != KIND_UNKNOWN && k != KIND_WEB) {
+    if (!fallback && k != KIND_UNKNOWN && !KIND_IN_HELPER(k)) {
         s = source_for(k);
         if (!s->open(id, &e.info))
             s = NULL;

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-06
+Last updated: 2026-12-11
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -161,6 +161,16 @@ Last updated: 2026-12-06
   - Not checked: per-screen wallpapers through an Undo (the test copy's two halves weren't given their own), a picture as the removed one (a test engine can't show a picture without it becoming the Windows wallpaper).
 - [x] Version number in Settings (2026-12-06): *v0.6.0* in the status bar beside Open folder, from `LW_VERSION_STR`; a click opens that version's release notes on GitHub (a fixed address). A screen reader reads *livewall version 0.6.0, what's new*. Checked in a picture and through UI Automation; the click itself wasn't pressed in a test (it would open the browser).
 
+- [x] **Wallpaper Engine scenes in livewall** (SCENES.md step 6, 2026-12-11):
+  - Import takes a scene folder or a scene `.zip` (the zip is unpacked whole only when the scene can be shown) when Wallpaper Engine is installed, and refuses it with a plain reason when it isn't. The library item is the scene's `project.json` (kind "Scene").
+  - Wallpaper Engine is found at run time (`wefind.c`): Steam's uninstall entry for app 431960, then Steam's `libraryfolders.vdf`; the folder must hold `assets\shaders\common.h`.
+  - The player (`src/scene/*.html`, `*.js`) is packed with LZMS into livewall.exe (about 108 KB, `tools/pack.c`, `scenepack.c`) and written to `%LOCALAPPDATA%\livewall\player` by the web helper, only where a file changed.
+  - The web helper's scene mode: the scene folder, the player, Wallpaper Engine's assets and Windows' fonts are separate virtual hosts; a scene is always offline. Pause, brightness and the frame cap work as for web pages. The player reports its load (layers, time, errors, whether the scene uses sound) to the log.
+  - `-snapshot` and `-check` take scenes (an off-screen helper window, CapturePreview). All 22 Workshop test scenes snapshot in 1–3 s with no errors and match Wallpaper Engine's captures, apart from clocks and day/night.
+  - Settings: a SCENE badge, the scene's own settings in *Customize*, and *Ultra and sound*, a panel with two switches, both off by default: Ultra glow, and React to sound on this PC (WASAPI loopback in the helper, `audiocap.c`, only while a sound-reactive scene shows and isn't paused). Both apply live, without restarting the scene. Checked on a test engine with its own APPDATA: the switch writes config.ini and the helper logs "listening".
+  - Measured at 1920×1080, 30 fps (FINDINGS.md "Scenes in livewall: cost"): 102–341 MB private memory on six Workshop scenes; the CI size limit is now 428 KB (exe 427 KB).
+  - Not done: a way to point at a Wallpaper Engine folder Steam doesn't know about; matching Wallpaper Engine's exact sound bands; a 4K measurement (no 4K screen here); checking it on the user's own engine by eye.
+
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
 - [x] `livewall.exe /s` draws the lock wallpaper full screen over every monitor, animates (~1% of one core for Aurora), hides the cursor, and closes on a key press or mouse movement. Memory drops from 35 MB to 2.5 MB after 5 s.
@@ -235,7 +245,7 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 - Video `Stretch` is applied by the video processor's destination rect. Some codecs may still letterbox.
 - Video is the most expensive type (~14 MB and ~140 ms/s GPU for a small 640×360 clip). Larger 4K files will cost more.
 - No audio, by design. Web page wallpapers are muted too.
-- Wallpaper Engine scene and application wallpapers can't be shown (they need that app's own engine); only its video, GIF, picture and web page wallpapers can.
+- Wallpaper Engine application wallpapers can't be shown (they are programs). Scenes can (2026-12-11), but only on a PC with Wallpaper Engine installed, because they are built from its files.
 - A web page wallpaper costs much more than livewall's own kinds (about 100 MB of memory for a simple page, against about 3 MB), because it runs in a browser.
 - Windows Spotlight as the desktop background is never replaced by the sign-in picture (it can't be put back), so Spotlight users see Spotlight for the few seconds before livewall starts. Choosing a still picture does replace it, and Exit can't bring Spotlight back.
 - Settings for a still picture (fit and brightness) are applied by Windows. The cover/contain/stretch modes map to Fill/Fit/Stretch.

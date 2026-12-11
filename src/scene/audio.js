@@ -70,5 +70,6 @@ function updateAudio(dt) {
 // The shader inputs: g_AudioSpectrum<16|32|64><Left|Right>.
 function audioUniform(name) {
   const m = /^g_AudioSpectrum(16|32|64)(Left|Right)$/.exec(name);
+  if (m) report.audio = true;            // livewall listens only while a scene uses sound
   return m ? audio.sets[m[1]][m[2] === 'Left' ? 'left' : 'right'] : undefined;
 }

@@ -141,6 +141,27 @@ static void log_bytes(const char *s, int n)
     CloseHandle(f);
 }
 
+BOOL file_read(const WCHAR *path, DWORD max, char **text, int *len)
+{
+    LARGE_INTEGER size;
+    DWORD got = 0;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    *text = NULL;
+    *len = 0;
+    if (f == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= max) {
+        *text = (char *)mem_alloc((SIZE_T)size.QuadPart + 1);
+        if (*text && !ReadFile(f, *text, (DWORD)size.QuadPart, &got, NULL)) {
+            mem_free(*text);
+            *text = NULL;
+        }
+    }
+    CloseHandle(f);
+    *len = (int)got;
+    return *text != NULL;
+}
+
 void log_line(const WCHAR *fmt, ...)
 {
     static WCHAR msg[1025], line[1100];

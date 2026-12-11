@@ -1140,3 +1140,34 @@ Eighteen scenes were added to the four already tested, all subscribed from the W
   - The god rays: the script sets their threshold and strength from the "level" setting when the scene starts (0.52 and 0.4 for the mountains). livewall does too. With the scene file's own values (0.72 and 0.67) instead, the difference doubles, to 4.46.
   - Comparing these needs stills that run the scripts frame by frame from the start (see "Snapshot limit"), with the mouse placed where it was in Wallpaper Engine.
 - **Snapshot limit (2026-12-09):** `sceneAt(t)` sets each keyframed value straight to its value at t, and particles then run the whole time with that one value. For a keyframed particle override (like the orb's spinning angle) the still differs from live play, which changes the value every frame. Comparisons of such scenes must step from 0 in frame steps.
+
+## Scenes in livewall: finding Wallpaper Engine, the helper, sound and cost (2026-12-11)
+
+**Finding Wallpaper Engine's folder** (`wefind.c`):
+- Steam writes an uninstall entry for every game: `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 431960`, value `InstallLocation` (431960 is Wallpaper Engine's Steam app id). On this PC it points at `C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine`.
+- When that is missing: `HKCU\Software\Valve\Steam` `SteamPath`, then `steamapps\libraryfolders.vdf`, whose `"path"` entries (backslashes doubled) are the libraries; the game is in `<library>\steamapps\common\wallpaper_engine`.
+- A folder counts only if it holds `assets\shaders\common.h`, the file every scene shader includes.
+
+**WebView2 virtual hosts:**
+- A page on one virtual host can `fetch()` files from another when that host is mapped with `COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW` (checked: the player on `player.livewall` reads the scene on `wallpaper.livewall` and the assets on `assets.livewall`). With `DENY_CORS` (what web page wallpapers get) the same fetch fails.
+- `CapturePreview` in a window that is off the screen returns a picture only with the browser switch `--disable-features=CalculateNativeWinOcclusion`; without it the browser thinks the window is covered and stops drawing. The snapshot helper uses its own profile folder (`web-snapshot`), so it can run while the live helper holds `web`.
+
+**Wallpaper Engine's sound capture** (WE 2.9.0.3, read from the program; not copied):
+- It runs on its own thread and needs 32-bit samples (the error text "WASAPI processor requires 32 bit per sample.").
+- Its constructor sets four floats: 0.25, 0.501, 30.0 and 10.0. The device set-up computes two sizes from them, `int(64 × max(rate / 44100, 1) × 0.25)` and `int(64 × 0.501)`. What those sizes mean for the band layout is not settled; livewall's own capture (`audiocap.c`) uses a 1024-point FFT (2048 at 48 kHz), a Hann window and 64 bands spaced by the square root of the frequency up to about 11 kHz. Checked with pure tones: 50 Hz lands in band 1, 1 kHz in band 19, 10 kHz in band 61, each about 0.47 for a half-scale sine. Matching Wallpaper Engine's bands exactly is still open.
+- Its settings keys: `audioinputdevice`, `audioinputvolume` (50 means ×1, the value × 0.02), `audioinputthreshold`, `audioprocessing*`.
+
+**Scenes in livewall: cost** (1920×1080, 30 fps, NVIDIA RTX A3000, the web helper and its browser processes together, 10 s after a 12 s settle; private working set):
+
+| Scene | Memory | CPU (of the whole PC) | 3D engine busy |
+|---|---|---|---|
+| Puppet Warp Test | 102 MB | 0.40% | 19% |
+| SouredAppleClouds | 126 MB | 0.54% | 20% |
+| Aesthetic City | 140 MB | 0.41% | 7% |
+| Gaze | 189 MB | 0.69% | 18% |
+| Pixels | 291 MB | 1.36% | 20% |
+| Jimbo's (Balatro) | 341 MB | 0.95% | 18% |
+
+- Ultra on a scene made for it (Razer Bedroom): the 3D engine went from 22% to 28% busy, memory unchanged (122 MB). On scenes not made for it (Gaze, Razer Vortex) nothing changes.
+- A 4K screen was not available, so the 4K cost is not measured.
+- The player adds about 125 KB to livewall.exe (295 → 427 KB): 108 KB of packed player and the helper's scene, sound and unpacking code.

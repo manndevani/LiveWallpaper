@@ -9,7 +9,7 @@
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
-const report = { ready: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0 };
+const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0 };
 window.sceneReport = report;
 function missing(what) { report.missing[what] = (report.missing[what] || 0) + 1; }
 
@@ -1146,7 +1146,9 @@ async function loadEffect(e, layerName) {
 async function load() {
   const t0 = performance.now();
   const project = await getJson('project.json');
+  const early = props;                       // values livewall handed over before the file was read
   props = (project && project.general && project.general.properties) || {};
+  for (const [k, c] of Object.entries(early)) (props[k] || (props[k] = {})).value = c.value;
   // The package is named after the project's scene file with ".pkg" for its extension (0x14012A5C0):
   // "gifscene.json" comes in "gifscene.pkg".
   const file = (project && project.file) || 'scene.json';
@@ -2185,6 +2187,10 @@ function init() {
 }
 init();
 load().then(() => {
+  if (q.has('at')) {                         // ?at=<seconds>: play up to then and stop (livewall -snapshot)
+    paused = true;
+    window.runTo(+q.get('at') || 0);
+  } else if (paused) window.sceneAt(+q.get('still') || 0);
   report.ready = true;
-  if (paused) window.sceneAt(+q.get('still') || 0); else requestAnimationFrame(frame);
+  if (!paused) requestAnimationFrame(frame);
 }, e => { report.error = String(e && e.stack || e); report.ready = true; });

@@ -60,6 +60,8 @@ const WCHAR *path_ext(const WCHAR *path); /* includes the dot, "" if none */
 void app_dir(WCHAR *out); /* %APPDATA%\livewall, created if missing */
 void log_line(const WCHAR *fmt, ...);
 void log_text(const char *text, int len);
+/* Reads a whole file of at most max bytes, with a 0 after it. The caller frees *text. */
+BOOL file_read(const WCHAR *path, DWORD max, char **text, int *len);
 
 HICON make_app_icon(int size);
 void allow_dark_menus(void); /* popup menus follow the system dark mode */

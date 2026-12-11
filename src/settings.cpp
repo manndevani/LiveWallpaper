@@ -82,6 +82,7 @@ enum {
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
+    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, /* the "Scenes" panel: switches for every scene */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -216,6 +217,7 @@ struct State {
 
     bool apps;           /* the "Pause for apps" panel is open */
     bool rot;            /* the "Change wallpaper" panel is open: a card click adds or removes it */
+    bool scenes;         /* the "Scenes" panel is open */
 
     /* The Customise panel: a web page's own settings (props.h). */
     bool custom;         /* the panel is open */
@@ -378,6 +380,7 @@ const WCHAR *type_label(UINT i)
     case KIND_GIF: return L"GIF";
     case KIND_IMAGE: return L"IMAGE";
     case KIND_WEB: return L"WEB";
+    case KIND_SCENE: return L"SCENE";
     case KIND_CUSTOM_SHADER: return L"CUSTOM";
     default: return L"SHADER";
     }
@@ -392,6 +395,7 @@ const WCHAR *kind_glyph(UINT i)
     case KIND_GIF:
     case KIND_IMAGE: return L"\xEB9F";
     case KIND_WEB: return L"\xE774"; /* globe */
+    case KIND_SCENE: return L"\xE81E"; /* layers */
     case KIND_CUSTOM_SHADER: return L"\xE943";
     default: return L"\xE790";
     }
@@ -979,7 +983,7 @@ void build_next_thumb()
             continue;
         t->tried = true;
         Kind k = kind_of(t->id);
-        if (k == KIND_WEB) { /* the package's preview picture, if it has one */
+        if (KIND_IN_HELPER(k)) { /* the package's preview picture, if it has one */
             static WCHAR pic[MAX_PATH];
             t->bmp = shell_thumb(web_preview_image(t->id, pic) ? pic : t->id);
         } else {
@@ -2176,6 +2180,34 @@ const WCHAR *rot_summary()
     return b;
 }
 
+/* Switches that apply to every scene (config.ini [scene]); the web helper
+   reads them (web.c). Each says what it costs, so neither needs a question. */
+void draw_scenes(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_SBACK, false);
+    y += 38;
+    text(L"Scenes", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 28;
+    para(L"For every Wallpaper Engine scene.", R(x, y, x + w, y + 20), s.th.sub);
+    y += 30;
+    toggle(x, y, w, L"Ultra glow for scenes made for it", cfg.scene_ultra != 0, ID_SULTRA);
+    y += 28;
+    para(L"Uses noticeably more graphics power and battery. Only changes scenes their authors made for Ultra.",
+         R(x, y, x + w, y + 52), s.th.sub);
+    y += 58;
+    toggle(x, y, w, L"React to sound on this PC", cfg.scene_sound != 0, ID_SSOUND);
+    y += 28;
+    para(L"For scenes that move with music. livewall listens only while such a scene is on screen, and the "
+         L"sound never leaves this PC.",
+         R(x, y, x + w, y + 72), s.th.sub);
+}
+
+const WCHAR *scenes_summary()
+{
+    static const WCHAR *const v[] = {L"Off \x203A", L"Ultra \x203A", L"Sound \x203A", L"Ultra, sound \x203A"};
+    return v[(cfg.scene_ultra ? 1 : 0) + (cfg.scene_sound ? 2 : 0)];
+}
+
 void draw_rot(float x, float y, float w)
 {
     button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_RBACK, false);
@@ -2249,8 +2281,12 @@ void draw_inspector()
         draw_rot(x, 14 + TABS, w);
         return;
     }
+    if (s.scenes) {
+        draw_scenes(x, 14 + TABS, w);
+        return;
+    }
     if (s.custom) {
-        if (kind_of(desk_wall()) == KIND_WEB && props_ready(desk_wall())) {
+        if (KIND_IN_HELPER(kind_of(desk_wall())) && props_ready(desk_wall())) {
             draw_custom(x, 14 + TABS, w);
             return;
         }
@@ -2350,12 +2386,12 @@ void draw_inspector()
         text(L"fit to screen", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         y += 20;
         segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
-    } else if (k != KIND_WEB) { /* a web page draws itself at the screen's size */
+    } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
         text(L"shader resolution", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         y += 20;
         segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
     } else {
-        text(L"web page", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+        text(k == KIND_SCENE ? L"scene" : L"web page", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
         if (props_ready(desk_wall())) { /* it came with settings of its own */
             const WCHAR *label = L"Customize \x203A";
             float lw = text_width(label, s.f_small);
@@ -2364,10 +2400,14 @@ void draw_inspector()
                 fill(r, s.th.hover, 4);
             text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
             hit(r, ID_CUSTOM);
-            hit_label(RB_BUTTON, L"Customize the web page");
+            hit_label(RB_BUTTON, k == KIND_SCENE ? L"Customize the scene" : L"Customize the web page");
         }
         y += 22;
-        toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
+        if (k == KIND_SCENE) { /* a scene never goes online (web.c) */
+            link_row(x, y, w, L"Ultra and sound", scenes_summary(), ID_SCENES);
+        } else {
+            toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
+        }
     }
 }
 
@@ -2662,12 +2702,15 @@ struct AddReport {
     WCHAR why[200];  /* the first reason */
     WCHAR what[MAX_PATH]; /* the package it was about */
     bool web_asked, web_ok; /* asked once per batch: add web pages? */
+    bool scene_asked, scene_ok; /* and scenes */
 };
 
 /* Measured on a 1080p desktop (docs/FINDINGS.md, 2026-11-23): what a web
    page wallpaper costs next to livewall's own kinds. */
 #define WEB_MEMORY_TEXT L"about 100 MB of memory, and more for a busy page,"
 #define NATIVE_MEMORY_TEXT L"about 3 MB (a video, about 14 MB)"
+/* Measured 2026-12-11 at 1920x1080 on six Workshop scenes: 102 to 341 MB (docs/FINDINGS.md). */
+#define SCENE_MEMORY_TEXT L"about 100 to 350 MB of memory,"
 
 /* Web pages aren't made for livewall: they run in Microsoft Edge's
    built-in browser, which costs far more. Say so first, once per batch. */
@@ -2675,11 +2718,30 @@ bool web_allowed(const WCHAR *path, AddReport &r)
 {
     if (!web_runtime_present()) {
         if (!r.skipped++) {
-            str_copy(r.why, L"it is a web page, and Microsoft Edge WebView2 Runtime (which shows web pages) "
-                            L"isn't installed on this PC", 200);
+            str_copy(r.why, kind_of(path) == KIND_SCENE
+                                ? L"it is a scene, and Microsoft Edge WebView2 Runtime (which draws scenes) "
+                                  L"isn't installed on this PC"
+                                : L"it is a web page, and Microsoft Edge WebView2 Runtime (which shows web pages) "
+                                  L"isn't installed on this PC",
+                     200);
             str_copy(r.what, path, MAX_PATH);
         }
         return false;
+    }
+    if (kind_of(path) == KIND_SCENE) { /* our own player draws it: no code of the scene's runs outside it */
+        if (!r.scene_asked) {
+            static WCHAR msg[1024];
+            r.scene_asked = true;
+            wsprintfW(msg,
+                      L"%s is a Wallpaper Engine scene.\n\n"
+                      L"livewall draws scenes with Microsoft Edge's built-in browser, which uses " SCENE_MEMORY_TEXT
+                      L" while it is on screen. livewall's own wallpapers use " NATIVE_MEMORY_TEXT L".\n\n"
+                      L"Most scenes look as they do in Wallpaper Engine; a few may differ. It stays offline.\n\n"
+                      L"You can see what the wallpaper uses at the bottom of this window. Add it anyway?",
+                      wall_name(path));
+            r.scene_ok = MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES;
+        }
+        return r.scene_ok;
     }
     if (!r.web_asked) {
         static WCHAR msg[1024];
@@ -2736,7 +2798,7 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
         mem_free(pat);
         return;
     }
-    if (kind_of(path) == KIND_WEB && !web_allowed(path, r))
+    if (KIND_IN_HELPER(kind_of(path)) && !web_allowed(path, r))
         return;
     if (lib_add(&cfg, path) && !r.added++)
         set_desk_wall(path); /* show the first one right away */
@@ -3307,6 +3369,19 @@ void activate(int id)
     } else if (id == ID_ABACK) {
         s.apps = false;
         invalidate();
+    } else if (id == ID_SCENES) {
+        s.scenes = true;
+        s.custom = false;
+        invalidate();
+    } else if (id == ID_SBACK) {
+        s.scenes = false;
+        invalidate();
+    } else if (id == ID_SULTRA) {
+        cfg.scene_ultra = !cfg.scene_ultra;
+        apply(false); /* the scene picks it up without starting again (web.c) */
+    } else if (id == ID_SSOUND) {
+        cfg.scene_sound = !cfg.scene_sound;
+        apply(false);
     } else if (id == ID_ROT) {
         s.rot = true;
         s.custom = false;
@@ -3472,7 +3547,7 @@ void slider_key(int id, UINT vk)
 /* Opening a panel moves focus into it; Back returns it to the row that opened it. */
 void press(int id)
 {
-    static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_CUSTOM, ID_CBACK}};
+    static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_SCENES, ID_SBACK}, {ID_CUSTOM, ID_CBACK}};
     activate(id);
     for (UINT i = 0; i < sizeof pair / sizeof pair[0]; i++) {
         if (id == pair[i][0])

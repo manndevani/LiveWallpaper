@@ -1,6 +1,6 @@
 # Plan: playing Wallpaper Engine scenes
 
-Status (2026-12-10): step 0 done in part (17 real scenes); steps 1 to 4 done and step 5 nearly done in `src/scene/` (a test page, not yet in livewall.exe). Now: the side-by-side check with Wallpaper Engine ("Accuracy"). Step 6 comes last.
+Status (2026-12-11): steps 0 to 5 done in `src/scene/`, and step 6 done: livewall imports and plays scenes (see "Step 6 results"). Still open: the items under "Step 6 results" and "Accuracy".
 
 ## Why
 
@@ -391,6 +391,24 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] 3D: fur shells and alpha-to-coverage (2026-12-10; FINDINGS.md "Fur shells and alpha-to-coverage"). Within 0.15 of WE on an edited copy.
 - [x] 3D: puppets (2026-12-10). The file, skinning, timing, frame mixing and animation layers read from the program and matched to WE on generated puppets and two Workshop puppets (FINDINGS.md "Puppets: the file and the motion, checked in WE"). Effects, off-centre anchors, the mirror and single modes and the shorter-way turn checked in WE 2.9 (2026-12-11). Open: morphs.
 - [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects; bloom on by default; a texture-loading race; the flat camera's depth range (Shimmering Particles); 8× anisotropic texture filtering (Eagle Flag, Techno); particles in 3D scenes drawn through the 3D camera; see-through parts of a model drawn late (Fantastic Car's glass); particle control point angles (vortex orb); particle sizes in world-space systems ignore the layer's scale (vortex orb). Unsmoothed textures stay unsmoothed through effects, and the last effect pass works at the layer's size on screen (Dino Run). Text is placed as Wallpaper Engine places it, and "anchor" keeps a layer at its screen edge (Dino Run). Next: the scenes scoring 3–5 (Dino Run, Neon Sunset, Razer Bedroom). Twenty-two Workshop scenes compared with WE 2.9 (2026-12-11; table in "Accuracy" below, facts in FINDINGS.md): 17 within 2.6, and the other 5 at or below WE's own capture-to-capture spread. (Checked: particles in 3D scenes stay in file order, as livewall draws them.)
+
+## Step 6 results (2026-12-11)
+
+livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewall" has the facts and the cost).
+
+- **Import:** a scene folder or `.zip` becomes a library item (its `project.json`). Without Wallpaper Engine installed it is refused: "it is a Wallpaper Engine scene, and scenes are drawn with files that come with Wallpaper Engine, which isn't installed on this PC". Checked with the real import code on a Workshop folder and a 67 MB zip.
+- **The helper:** the engine starts the web helper for a scene as for a web page; the helper unpacks the player from livewall.exe and opens it with the scene, the assets and the fonts on their own virtual hosts. Checked on a test engine beside the user's: Lonely Cat loads 271 layers in about 0.6 s.
+- **`-snapshot`, `-check`:** all 22 Workshop test scenes, 1–3 s each, no shader, script or load errors; the pictures match Wallpaper Engine's captures apart from what follows the clock.
+- **Settings:** *Customize* shows the scene's own settings; *Ultra and sound* opens a panel with the two switches, each with its cost written under it. Both reach the running scene without a restart.
+- **Sound:** WASAPI loopback of the default output, in the helper, only while a scene that uses sound is showing and not paused; it reopens after the device changes.
+- **Cost:** 102–341 MB on six Workshop scenes at 1080p; Ultra adds about 6 points of 3D-engine use on a scene made for it.
+
+Still open:
+- A way to point livewall at a Wallpaper Engine folder that Steam doesn't know about.
+- Sound bands exactly as Wallpaper Engine makes them (read part-way, FINDINGS.md), then a side-by-side with the same music.
+- Cost at 4K (no 4K screen here) and graphics memory per scene.
+- Puppet morphs and the rest of the "Accuracy" list.
+- Seen by eye on the user's own engine.
 
 ## Accuracy: how close to Wallpaper Engine
 

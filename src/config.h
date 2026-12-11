@@ -14,8 +14,11 @@ extern "C" {
 #define PAUSE_APP_NAME 64
 #define ROT_MAX 32 /* wallpapers in the rotation */
 
-/* KIND_WEB pages are shown by a helper process (web.h), never by a Source. */
-typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_UNKNOWN } Kind;
+/* KIND_WEB pages and KIND_SCENE scenes (a Wallpaper Engine project's
+   project.json; the scene player, docs/SCENES.md) are shown by a helper
+   process (web.h), never by a Source. */
+typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_SCENE, KIND_UNKNOWN } Kind;
+#define KIND_IN_HELPER(k) ((k) == KIND_WEB || (k) == KIND_SCENE)
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 
 typedef struct {
@@ -40,6 +43,8 @@ typedef struct {
     BOOL lock_hotkey;        /* Ctrl+Alt+L starts the screen saver (and so the lock) */
     BOOL update_check;       /* look for a new version of livewall once a day (update.h) */
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
+    BOOL scene_ultra;        /* scenes made for Wallpaper Engine's Ultra get its glow (docs/SCENES.md) */
+    BOOL scene_sound;        /* sound-reactive scenes hear what this PC plays (web.c, audio capture) */
     WCHAR grace_before[16];  /* Windows' grace period before livewall set it to 0, put back on
                                 Exit. "" = livewall didn't change it, "-" = it was not set */
     UINT pause_app_count;    /* the wallpaper pauses while one of these is the window in front */

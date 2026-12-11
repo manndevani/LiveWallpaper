@@ -21,7 +21,7 @@
 
 | The numbers | What they mean |
 |---|---|
-| 🪶 **~295 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added the rest.) |
+| 🪶 **~420 KB** | The whole app is one small file. It sets itself up with no installer and no admin rights. Nothing extra to download, no account. (It was 174 KB in version 0.4.0; web page wallpapers, Wallpaper Engine and Lively imports, a wallpaper per screen, the uninstaller, Pause for apps and Change wallpaper added up to 295 KB, and the player for Wallpaper Engine scenes about 125 KB more.) |
 | 🧠 **~3 MB** | Memory while an animated wallpaper is playing. |
 | 💤 **0% GPU** | When a window covers the desktop, it stops completely and uses no graphics power. |
 | ⚡ **~0.1% CPU** | Barely touches your processor. The graphics card does the work. |
@@ -51,7 +51,11 @@ Five animated wallpapers come built in, and they repeat smoothly with no visible
 
 ### Wallpapers from Wallpaper Engine and Lively
 
-Already have wallpapers from **Wallpaper Engine** (Steam) or **Lively Wallpaper**? Drag the wallpaper's folder or its `.zip` (as Lively exports it, or as wallpaper sites hand out Wallpaper Engine wallpapers) onto the Settings window. You can even drop Steam's whole Workshop folder (*Add wallpaper* has a shortcut to it) to bring in all of them at once. livewall takes the video, GIF, picture or web page inside and adds it to your library. Web page wallpapers keep the settings they came with (colors, speed and so on), and you can change them with *Customize* in Settings. Wallpaper Engine's *scene* and *application* wallpapers need that app's own engine, so livewall skips them and tells you so.
+Already have wallpapers from **Wallpaper Engine** (Steam) or **Lively Wallpaper**? Drag the wallpaper's folder or its `.zip` (as Lively exports it, or as wallpaper sites hand out Wallpaper Engine wallpapers) onto the Settings window. You can even drop Steam's whole Workshop folder (*Add wallpaper* has a shortcut to it) to bring in all of them at once. livewall takes the video, GIF, picture, web page or scene inside and adds it to your library. Web pages and scenes keep the settings they came with (colors, speed and so on), and you can change them with *Customize* in Settings. Wallpaper Engine's *application* wallpapers are programs, so livewall skips them and tells you so.
+
+**Scenes** (Wallpaper Engine's own kind, most of the Workshop) are drawn by livewall's own scene player. It needs Wallpaper Engine installed on the same PC, because scenes are built from files that come with it; livewall finds it through Steam and reads those files from there, and changes nothing in it. What works: picture layers with their effects, particles, 3D models, puppets, text and clocks, scripts, sound layers (kept silent, like every livewall wallpaper), the scene's camera and bloom. Compared with Wallpaper Engine's own output on 22 Workshop scenes, all of them look the same, apart from clocks and day/night that follow the time. Two switches, under *Ultra and sound* in Settings while a scene is chosen:
+- **Ultra glow for scenes made for it**: Wallpaper Engine's Ultra setting. Off by default; it uses more graphics power and only changes scenes made for it.
+- **React to sound on this PC**: for scenes that move with music. Off by default. When on, livewall listens to what the PC plays only while such a scene is on screen; the sound never leaves the PC.
 
 ### What each kind of wallpaper costs
 
@@ -65,9 +69,10 @@ Measured on a 1920×1080 laptop screen with an NVIDIA graphics card, while the w
 | 🎬 Video, 1080p | about 12 MB | about 45 + 70 MB |
 | 🎬 Video, 4K | about 25 MB | about 45 + 190 to 250 MB |
 | 🌐 Web page (a simple animated page) | **about 95 MB** | about 90 MB |
+| 🎨 Wallpaper Engine scene | **about 100 to 340 MB** (six Workshop scenes) | not measured yet |
 | 💤 Paused, while a window covers the desktop | 0.3 to 1.2 MB (a web page: 45 to 80 MB) | the card does no work; a video's decoder is closed |
 
-A web page runs inside a browser (Microsoft Edge's built-in one), which is why it costs about 30 times more than livewall's own kinds. Busier pages cost more. livewall asks before you add one. Paused, a web page is hidden and suspended, and the browser gives back part of its memory.
+A web page runs inside a browser (Microsoft Edge's built-in one), which is why it costs about 30 times more than livewall's own kinds. A scene is drawn in the same browser, by livewall's scene player. Busier pages cost more. livewall asks before you add one. Paused, a web page is hidden and suspended, and the browser gives back part of its memory.
 
 ## Settings
 
@@ -138,7 +143,7 @@ After a moment paused, it gives its memory back to Windows (0.3 MB). Still pictu
 
 **Is there sound?** No. Video and web page wallpapers are always muted.
 
-**Is it safe?** livewall never runs a program that comes with a wallpaper, including ones from Wallpaper Engine or Lively. Pictures, GIFs, videos and shaders are only drawn. It uses Windows' own decoders, which Windows Update keeps fixed, and videos are opened in a locked-down helper that can't read your files or use the internet. A **web page** wallpaper is different: it runs its own code, inside Microsoft Edge's browser sandbox, so livewall asks before adding one, stops it from leaving for other websites or downloading files, and keeps it offline unless you turn on *Let it use the internet*. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
+**Is it safe?** livewall never runs a program that comes with a wallpaper, including ones from Wallpaper Engine or Lively. Pictures, GIFs, videos and shaders are only drawn. It uses Windows' own decoders, which Windows Update keeps fixed, and videos are opened in a locked-down helper that can't read your files or use the internet. A **web page** wallpaper is different: it runs its own code, inside Microsoft Edge's browser sandbox, so livewall asks before adding one, stops it from leaving for other websites or downloading files, and keeps it offline unless you turn on *Let it use the internet*. A **scene** is drawn by livewall's own player in the same sandbox; a scene's scripts run there too, and a scene is always offline. livewall never sees your password. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
 **Does it send my data anywhere?** No. livewall goes online for two things only: once a day it asks GitHub whether a new version is out (you can turn this off), and when you open the **Community** tab it downloads the gallery list and the wallpapers you pick. It sends nothing about you; if livewall stops unexpectedly, the report stays on your PC unless you choose **Report it** and send it yourself. A web page wallpaper you add yourself may go online on its own, like any web page.
 

@@ -2,9 +2,10 @@
  *
  * Wallpaper Engine: <folder or .zip>\project.json, e.g.
  *     { "type": "video", "file": "clip.mp4", "title": "...", "general": {...} }
- *   Types are "video", "scene", "web" and "application" (any case). Video
- *   and web are taken (web pages are shown by the web helper, web.h); a
- *   scene needs Wallpaper Engine's own renderer, and programs aren't run.
+ *   Types are "video", "scene", "web" and "application" (any case). Video,
+ *   web and scene are taken (pages and scenes are shown by the web helper,
+ *   web.h; a scene only when Wallpaper Engine is installed, see we_scene),
+ *   and programs aren't run.
  * Lively: <folder or .zip>\LivelyInfo.json, e.g.
  *     { "Title": "...", "Type": 7, "FileName": "clip.mp4", "IsAbsolutePath": false }
  *   Type is Lively's WallpaperType: 0 app, 1 web, 2 webaudio, 3 url,
@@ -16,6 +17,7 @@
 #include "common.h"
 #include "config.h"
 #include "import.h"
+#include "wefind.h"
 
 /* ---- a small JSON reader: top-level keys only -------------------------- */
 
@@ -194,26 +196,7 @@ static BOOL j_get(const char *text, int len, const char *key, WCHAR *out, int ca
 
 #define JSON_MAX (256 * 1024)
 
-/* Reads a whole small file. The caller frees *text. */
-static BOOL read_small(const WCHAR *path, char **text, int *len)
-{
-    LARGE_INTEGER size;
-    DWORD got = 0;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    *text = NULL;
-    if (f == INVALID_HANDLE_VALUE)
-        return FALSE;
-    if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= JSON_MAX) {
-        *text = (char *)mem_alloc((SIZE_T)size.QuadPart + 1);
-        if (*text && !ReadFile(f, *text, (DWORD)size.QuadPart, &got, NULL)) {
-            mem_free(*text);
-            *text = NULL;
-        }
-    }
-    CloseHandle(f);
-    *len = (int)got;
-    return *text != NULL;
-}
+static BOOL read_small(const WCHAR *path, char **text, int *len) { return file_read(path, JSON_MAX, text, len); }
 
 static BOOL is_dir(const WCHAR *p)
 {
@@ -259,6 +242,35 @@ static void say(WCHAR *why, int max, const WCHAR *text) { str_copy(why, text, ma
 
 /* ---- Wallpaper Engine ---------------------------------------------------- */
 
+/* A scene: its scene file (project.json's "file", e.g. scene.json) is either
+   loose in the folder or inside a package of the same name, scene.pkg. The
+   scene player (docs/SCENES.md) also needs Wallpaper Engine's own assets
+   folder, which only an installed Wallpaper Engine has (wefind.h). The
+   wallpaper is then the project.json itself (KIND_SCENE). */
+static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WCHAR *why, int max)
+{
+    static WCHAR path[MAX_PATH], pkg[MAX_PATH], assets[MAX_PATH];
+    int dot;
+    join(path, dir, file);
+    str_copy(pkg, path, MAX_PATH);
+    dot = (int)(path_ext(pkg) - pkg);
+    if (dot < MAX_PATH - 5) {
+        pkg[dot] = 0;
+        str_cat(pkg, L".pkg", MAX_PATH);
+    }
+    if (!file[0] || !safe_relative(file) || (!exists(path) && !exists(pkg))) {
+        say(why, max, L"the scene its project.json names isn't there");
+        return IMPORT_BROKEN;
+    }
+    if (!we_assets_dir(assets)) {
+        say(why, max, L"it is a Wallpaper Engine scene, and scenes are drawn with files that come with "
+                      L"Wallpaper Engine, which isn't installed on this PC");
+        return IMPORT_UNSUPPORTED;
+    }
+    join(out, dir, L"project.json");
+    return IMPORT_OK;
+}
+
 static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *why, int max)
 {
     static WCHAR path[MAX_PATH], type[32], file[MAX_PATH];
@@ -276,11 +288,11 @@ static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *w
     j_get(text, len, "file", file, MAX_PATH);
     mem_free(text);
 
+    if (ieq_ascii(type, "scene"))
+        return we_scene(dir, file, out, why, max);
     if (!ieq_ascii(type, "video") && !ieq_ascii(type, "web")) {
         r = IMPORT_UNSUPPORTED;
-        if (ieq_ascii(type, "scene"))
-            say(why, max, L"it is a Wallpaper Engine scene, which only Wallpaper Engine can draw");
-        else if (ieq_ascii(type, "application"))
+        if (ieq_ascii(type, "application"))
             say(why, max, L"it is a program, and livewall doesn't run programs as wallpapers");
         else {
             say(why, max, L"its project.json doesn't say what kind of wallpaper it is");
@@ -466,9 +478,9 @@ static BOOL zip_package(const WCHAR *dir, WCHAR *pkg, WCHAR *prefix, BOOL *livel
 
 /* A Lively or Wallpaper Engine package in a .zip. Windows' own tar.exe
    takes out only the description first, so a package livewall can't show
-   (a Wallpaper Engine scene can be hundreds of MB) is never unpacked; then
-   the one file it names, or all of it for a web page, which needs the
-   files beside it. */
+   (a Wallpaper Engine scene, which can be hundreds of MB, on a PC without
+   Wallpaper Engine) is never unpacked; then the one file it names, or all
+   of it for a web page or scene, which need the files beside them. */
 static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
 {
     static WCHAR dir[MAX_PATH], pkg[MAX_PATH], prefix[MAX_PATH], file[MAX_PATH], member[MAX_PATH],
@@ -519,13 +531,15 @@ static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
             j_get(text, len, "file", file, MAX_PATH);
             mem_free(text);
         }
-        if (!ieq_ascii(type, "video") && !ieq_ascii(type, "web"))
+        /* A scene is taken out only when it can be shown (we_scene). */
+        if ((!ieq_ascii(type, "video") && !ieq_ascii(type, "web") && !ieq_ascii(type, "scene")) ||
+            (ieq_ascii(type, "scene") && !we_assets_dir(path)))
             return from_wallpaper_engine(pkg, out, why, max); /* says why it can't be shown */
         if (!safe_relative(file)) {
             say(why, max, L"the file its project.json names isn't inside the package");
             return IMPORT_BROKEN;
         }
-        web = ieq_ascii(type, "web");
+        web = !ieq_ascii(type, "video"); /* a page or a scene needs every file in it */
     }
 
     join(path, pkg, file);

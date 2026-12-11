@@ -11,15 +11,30 @@
  * window, in this process. The page's folder is served as
  * https://wallpaper.livewall/ so pages that load their own files work, while
  * it can't read anything outside that folder. Sound is off; new windows and
- * pop-ups are refused. */
+ * pop-ups are refused.
+ *
+ * A scene (KIND_SCENE, the project.json of a Wallpaper Engine scene) is shown
+ * by the scene player (src\scene, docs/SCENES.md), a page of our own: it is
+ * unpacked from livewall.exe (scenepack.h) and served as https://player.livewall/.
+ * It reads the scene's folder (wallpaper.livewall), Wallpaper Engine's assets
+ * folder (assets.livewall, wefind.h) and Windows' fonts (fonts.livewall),
+ * read-only; nothing else, and never the internet. */
 #include "common.h"
 #include "desktop.h"
+#include "audiocap.h"
+#include "config.h"
 #include "props.h"
+#include "scenepack.h"
 #include "web.h"
+#include "wefind.h"
 #include <objbase.h> /* "interface", which WebView2.h uses */
 #include "../third_party/webview2/WebView2.h"
 
 #define HOST L"wallpaper.livewall"
+/* Scenes only: the player, Wallpaper Engine's assets and Windows' fonts. */
+#define HOST_PLAYER L"player.livewall"
+#define HOST_ASSETS L"assets.livewall"
+#define HOST_FONTS L"fonts.livewall"
 
 static const IID kEnvDone = {0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
 static const IID kCtlDone = {0x6c4819f3, 0xc9b7, 0x4260, {0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c}};
@@ -35,6 +50,8 @@ static const IID kWv4 = {0x20d02d59, 0x6df2, 0x42dc, {0xbd, 0x06, 0xf9, 0x8a, 0x
 static const IID kDownload = {0xefedc989, 0xc396, 0x41ca, {0x83, 0xf7, 0x07, 0xf8, 0x45, 0xa5, 0x57, 0x24}};
 static const IID kProcFailed ={0x79e0aea4, 0x990b, 0x42d9, {0x9a, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1}};
 static const IID kResReq = {0xab00b74c, 0x15f1, 0x4646, {0x80, 0xe8, 0xe7, 0x63, 0x41, 0xd2, 0x5d, 0x71}};
+static const IID kScriptDone = {0x49511172, 0xcc67, 0x4bca, {0x99, 0x23, 0x13, 0x71, 0x12, 0xf4, 0xc4, 0xcc}};
+static const IID kCaptureDone = {0x697e05e9, 0x3d8f, 0x45fa, {0x96, 0xf4, 0x8f, 0xfe, 0x1e, 0xde, 0xda, 0xf5}};
 static const IID kUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 
 typedef HRESULT(STDMETHODCALLTYPE *CreateEnvFn)(BOOL, int, PCWSTR, IUnknown *,
@@ -55,6 +72,18 @@ static struct {
     BOOL paused, loaded;
     BOOL props;    /* the page has its own settings (page_properties) */
     UINT fps;      /* frame cap for the page's requestAnimationFrame; 0 = none */
+    BOOL scene;    /* w.file is a scene's project.json: the scene player shows it */
+    BOOL ultra;    /* [scene] ultra, handed to the player */
+    BOOL sound;    /* [scene] sound: the user lets scenes hear what the PC plays */
+    BOOL hears;    /* the scene uses sound (its report says so) */
+    BOOL listening; /* audiocap is running and feeding the player */
+    WCHAR player[MAX_PATH], assets[MAX_PATH], fonts[MAX_PATH];
+    UINT polls;    /* REPORT_TIMER ticks since the page loaded */
+    BOOL reported; /* the report is in the log */
+    const WCHAR *cap_out; /* web_snapshot: the PNG to write; NULL when on the desktop */
+    double cap_at;
+    UINT cap_w, cap_h;
+    IStream *cap_stream;
     int exit_code;
 } w;
 
@@ -157,6 +186,159 @@ HANDLER(on_crash, ICoreWebView2ProcessFailedEventHandler, kProcFailed, ICoreWebV
 HANDLER(on_request, ICoreWebView2WebResourceRequestedEventHandler, kResReq, ICoreWebView2 *sender,
         ICoreWebView2WebResourceRequestedEventArgs *args)
 HANDLER(on_suspend, ICoreWebView2TrySuspendCompletedHandler, kSuspendDone, HRESULT hr, BOOL ok)
+HANDLER(on_report, ICoreWebView2ExecuteScriptCompletedHandler, kScriptDone, HRESULT hr, LPCWSTR json)
+HANDLER(on_capture, ICoreWebView2CapturePreviewCompletedHandler, kCaptureDone, HRESULT hr)
+
+/* After a scene loads, the player's report (window.sceneReport) is asked for
+   every REPORT_MS until it says it is ready, and written to the log once:
+   what was drawn, and what the player couldn't show and why. A snapshot is
+   taken then. A web page has no report: its snapshot is taken cap_at
+   seconds after it loaded. */
+#define REPORT_TIMER 2
+#define REPORT_MS 250
+#define REPORT_GIVE_UP (120 * 1000 / REPORT_MS)
+#define CAPTURE_TIMER 3 /* a snapshot that takes longer than this gives up */
+#define AUDIO_TIMER 4   /* hands the newest sound spectrum to the player */
+#define CAPTURE_GIVE_UP_MS (150 * 1000)
+
+static BOOL find_text(const WCHAR *s, const WCHAR *what)
+{
+    int n = str_len(what);
+    for (; *s; s++)
+        if (CompareStringOrdinal(s, n, what, n, FALSE) == CSTR_EQUAL)
+            return TRUE;
+    return FALSE;
+}
+
+static UINT screen_hz(void);
+static WCHAR *cat(WCHAR *o, const WCHAR *s);
+
+/* The PC's sound goes to the player only while it can make a difference:
+   the user allowed it, the scene uses it, and it is on screen. Stopping hands
+   the player silence, so nothing stays raised. */
+static void sound_update(void)
+{
+    BOOL want = w.scene && w.sound && w.hears && !w.paused && w.wv && !w.cap_out;
+    if (want == w.listening)
+        return;
+    if (want && !audiocap_start())
+        return;
+    w.listening = want;
+    if (want) {
+        UINT hz = w.fps && w.fps < screen_hz() ? w.fps : screen_hz(); /* as often as the scene draws */
+        SetTimer(w.wnd, AUDIO_TIMER, 1000 / (hz ? hz : 60), NULL);
+        log_line(L"web: listening to the sound this PC plays");
+    } else {
+        audiocap_stop();
+        KillTimer(w.wnd, AUDIO_TIMER);
+        ICoreWebView2_ExecuteScript(w.wv, L"window.livewallAudio&&livewallAudio([])", NULL);
+    }
+}
+
+/* Values go in as whole millionths, so they need no float formatting. */
+static void sound_tick(void)
+{
+    static float v[AUDIOCAP_VALUES];
+    static WCHAR js[AUDIOCAP_VALUES * 12 + 96];
+    WCHAR *o;
+    int i;
+    if (!w.listening || !audiocap_read(v))
+        return;
+    o = js + wsprintfW(js, L"window.livewallAudio&&livewallAudio([");
+    for (i = 0; i < AUDIOCAP_VALUES; i++) {
+        float x = v[i] > 0.0f ? v[i] : 0.0f;
+        o += wsprintfW(o, i ? L",%u" : L"%u", x < 1000.0f ? (UINT)(x * 1.0e6f + 0.5f) : 1000000000u);
+    }
+    cat(o, L"].map(function(x){return x/1e6;}))");
+    ICoreWebView2_ExecuteScript(w.wv, js, NULL);
+}
+
+static void capture(void)
+{
+    KillTimer(w.wnd, REPORT_TIMER);
+    if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &w.cap_stream)) ||
+        FAILED(ICoreWebView2_CapturePreview(w.wv, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, w.cap_stream,
+                                            &on_capture))) {
+        log_line(L"web: the snapshot could not be started");
+        quit(WEB_EXIT_FAILED);
+    }
+}
+
+/* The PNG WebView2 wrote into the memory stream, saved to cap_out. */
+static BOOL save_capture(void)
+{
+    HGLOBAL g = NULL;
+    STATSTG st;
+    const void *bytes;
+    DWORD wrote = 0;
+    HANDLE f;
+    if (FAILED(GetHGlobalFromStream(w.cap_stream, &g)) || FAILED(IStream_Stat(w.cap_stream, &st, STATFLAG_NONAME)) ||
+        !st.cbSize.QuadPart)
+        return FALSE;
+    bytes = GlobalLock(g);
+    if (!bytes)
+        return FALSE;
+    f = CreateFileW(w.cap_out, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        WriteFile(f, bytes, (DWORD)st.cbSize.QuadPart, &wrote, NULL);
+        CloseHandle(f);
+    }
+    GlobalUnlock(g);
+    return wrote == (DWORD)st.cbSize.QuadPart;
+}
+
+static void report_tick(void)
+{
+    if (!w.wv)
+        return;
+    if (++w.polls > REPORT_GIVE_UP) {
+        KillTimer(w.wnd, REPORT_TIMER);
+        log_line(L"web: the scene was not ready after %u s", REPORT_GIVE_UP * REPORT_MS / 1000);
+        if (w.cap_out)
+            quit(WEB_EXIT_FAILED);
+        return;
+    }
+    if (w.scene)
+        ICoreWebView2_ExecuteScript(w.wv,
+                                    L"(function(r){if(!r||!r.ready)return'';var o={layers:r.layers,drawn:r.drawn,"
+                                    L"ms:r.ms,audio:r.audio};['error','missing','skipped','shaderErrors','scriptErrors'].forEach("
+                                    L"function(k){var v=r[k];if(v&&(typeof v!=='object'||Object.keys(v).length))"
+                                    L"o[k]=v;});return JSON.stringify(o);})(window.sceneReport)",
+                                    &on_report);
+    else if (w.cap_out && w.polls * REPORT_MS >= (UINT)(w.cap_at * 1000))
+        capture();
+}
+
+static HRESULT STDMETHODCALLTYPE on_report_invoke(ICoreWebView2ExecuteScriptCompletedHandler *self, HRESULT hr,
+                                                  LPCWSTR json)
+{
+    static WCHAR line[900];
+    (void)self;
+    /* json is the report as a JSON string ("\"{...}\""), or "\"\"" while not ready. */
+    if (FAILED(hr) || !json || str_len(json) < 4 || w.reported)
+        return S_OK;
+    w.reported = TRUE;
+    KillTimer(w.wnd, REPORT_TIMER);
+    str_copy(line, json, 900);
+    log_line(L"web: the scene player's report: %s", line);
+    w.hears = find_text(json, L"audio\\\":true");
+    sound_update();
+    if (w.cap_out)
+        capture();
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE on_capture_invoke(ICoreWebView2CapturePreviewCompletedHandler *self, HRESULT hr)
+{
+    BOOL ok;
+    (void)self;
+    ok = SUCCEEDED(hr) && save_capture();
+    RELEASE(w.cap_stream);
+    if (!ok)
+        log_line(L"web: the snapshot could not be written to %s (0x%08X)", w.cap_out, (UINT)hr);
+    quit(ok ? WEB_EXIT_OK : WEB_EXIT_FAILED);
+    return S_OK;
+}
 
 static HRESULT STDMETHODCALLTYPE on_env_invoke(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *self,
                                                HRESULT hr, ICoreWebView2Environment *env)
@@ -226,6 +408,11 @@ static HRESULT STDMETHODCALLTYPE on_nav_invoke(ICoreWebView2NavigationCompletedE
     }
     w.loaded = TRUE;
     apply_brightness();
+    if (w.scene || w.cap_out) {
+        w.polls = 0;
+        w.reported = FALSE;
+        SetTimer(w.wnd, REPORT_TIMER, REPORT_MS, NULL);
+    }
     return S_OK;
 }
 
@@ -238,7 +425,8 @@ static HRESULT STDMETHODCALLTYPE on_popup_invoke(ICoreWebView2NewWindowRequested
     return S_OK;
 }
 
-/* The wallpaper stays its own page: it may not take itself to a website. */
+/* The wallpaper stays its own page (for a scene, the player's): it may not
+   take itself to a website. */
 static HRESULT STDMETHODCALLTYPE on_go_invoke(ICoreWebView2NavigationStartingEventHandler *self,
                                               ICoreWebView2 *sender, ICoreWebView2NavigationStartingEventArgs *args)
 {
@@ -246,7 +434,7 @@ static HRESULT STDMETHODCALLTYPE on_go_invoke(ICoreWebView2NavigationStartingEve
     (void)self;
     (void)sender;
     if (FAILED(ICoreWebView2NavigationStartingEventArgs_get_Uri(args, &uri)) || !uri ||
-        !str_starts(uri, L"https://" HOST L"/")) {
+        !str_starts(uri, w.scene ? L"https://" HOST_PLAYER L"/" : L"https://" HOST L"/")) {
         ICoreWebView2NavigationStartingEventArgs_put_Cancel(args, TRUE);
         static BOOL said;
         if (!said++)
@@ -285,6 +473,14 @@ static HRESULT STDMETHODCALLTYPE on_crash_invoke(ICoreWebView2ProcessFailedEvent
     return S_OK;
 }
 
+/* The page's own folder, and for a scene the player's other hosts. */
+static BOOL ours(const WCHAR *uri)
+{
+    return str_starts(uri, L"https://" HOST L"/") ||
+           (w.scene && (str_starts(uri, L"https://" HOST_PLAYER L"/") || str_starts(uri, L"https://" HOST_ASSETS L"/") ||
+                        str_starts(uri, L"https://" HOST_FONTS L"/")));
+}
+
 /* Offline: anything but the page's own folder gets "403 Blocked". The
    browser's traffic also goes to a proxy that isn't there (web_run), which
    covers what this event doesn't see, such as WebSockets. */
@@ -297,7 +493,7 @@ static HRESULT STDMETHODCALLTYPE on_request_invoke(ICoreWebView2WebResourceReque
     (void)self;
     (void)sender;
     if (SUCCEEDED(ICoreWebView2WebResourceRequestedEventArgs_get_Request(args, &req)) &&
-        SUCCEEDED(ICoreWebView2WebResourceRequest_get_Uri(req, &uri)) && uri && !str_starts(uri, L"https://" HOST L"/") &&
+        SUCCEEDED(ICoreWebView2WebResourceRequest_get_Uri(req, &uri)) && uri && !ours(uri) &&
         SUCCEEDED(ICoreWebView2Environment_CreateWebResourceResponse(w.env, NULL, 403, L"Blocked", L"", &resp))) {
         static BOOL said;
         ICoreWebView2WebResourceRequestedEventArgs_put_Response(args, resp);
@@ -579,17 +775,37 @@ static void configure(void)
     frame_cap();
     page_properties();
 
+    /* A scene's folders are read by the player's page, from another host: they
+       allow that (ALLOW); a web page's folder is its own (DENY_CORS). */
     if (FAILED(ICoreWebView2_QueryInterface(w.wv, &kWv3, (void **)&wv3)) ||
-        FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(wv3, HOST, w.dir,
-                                                                 COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS))) {
+        FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
+            wv3, HOST, w.dir,
+            w.scene ? COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW : COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS)) ||
+        (w.scene && (FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
+                         wv3, HOST_PLAYER, w.player, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS)) ||
+                     FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
+                         wv3, HOST_FONTS, w.fonts, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW)) ||
+                     (w.assets[0] && FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
+                                         wv3, HOST_ASSETS, w.assets, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW)))))) {
         log_line(L"web: this WebView2 is too old to show local pages");
         RELEASE(wv3);
         quit(WEB_EXIT_FAILED);
         return;
     }
     RELEASE(wv3);
-    url_path(path_file(w.file), rel, MAX_PATH * 3);
-    wsprintfW(url, L"https://" HOST L"/%s", rel);
+    if (w.scene) {
+        wsprintfW(url,
+                  L"https://" HOST_PLAYER L"/player.html?scene=https://" HOST L"/&fonts=https://" HOST_FONTS
+                  L"/&ultra=%u%s",
+                  w.ultra ? 1 : 0, w.assets[0] ? L"&assets=https://" HOST_ASSETS L"/" : L"");
+        if (w.cap_out) { /* play up to then and stop */
+            UINT ms = (UINT)(w.cap_at * 1000.0 + 0.5);
+            wsprintfW(url + str_len(url), L"&at=%u.%03u", ms / 1000, ms % 1000);
+        }
+    } else {
+        url_path(path_file(w.file), rel, MAX_PATH * 3);
+        wsprintfW(url, L"https://" HOST L"/%s", rel);
+    }
     ICoreWebView2_Navigate(w.wv, url);
 }
 
@@ -602,6 +818,7 @@ static void set_paused(BOOL paused)
     if (paused == w.paused || !w.ctl || !w.wv)
         return;
     w.paused = paused;
+    sound_update();
     if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv19, (void **)&wv19))) {
         ICoreWebView2_19_put_MemoryUsageTargetLevel(wv19, paused ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
                                                                  : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
@@ -618,6 +835,26 @@ static void set_paused(BOOL paused)
         ICoreWebView2Controller_put_IsVisible(w.ctl, TRUE);
     }
     RELEASE(wv3);
+}
+
+/* A scene's own switches in config.ini ([scene]), read at the start and again
+   when the engine says the settings changed (tell). */
+static void scene_settings(BOOL tell)
+{
+    static Config c;
+    BOOL ultra;
+    if (!w.scene)
+        return;
+    config_load(&c);
+    ultra = c.scene_ultra != 0;
+    w.sound = c.scene_sound != 0;
+    if (tell)
+        sound_update();
+    if (tell && ultra != w.ultra && w.wv)
+        ICoreWebView2_ExecuteScript(w.wv, ultra ? L"window.livewallUltra&&livewallUltra(true)"
+                                                : L"window.livewallUltra&&livewallUltra(false)",
+                                    NULL);
+    w.ultra = ultra;
 }
 
 /* ---- the window --------------------------------------------------------- */
@@ -662,6 +899,7 @@ static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     if (m && m == w.wm_props) {
         send_props();
+        scene_settings(TRUE);
         return 0;
     }
     if (m && m == w.wm_bright) {
@@ -674,7 +912,16 @@ static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         fit_view();
         return 0;
     case WM_TIMER:
-        check();
+        if (wp == AUDIO_TIMER) {
+            sound_tick();
+        } else if (wp == REPORT_TIMER) {
+            report_tick();
+        } else if (wp == CAPTURE_TIMER) {
+            log_line(L"web: no snapshot of %s after %u s", w.file, CAPTURE_GIVE_UP_MS / 1000);
+            quit(WEB_EXIT_FAILED);
+        } else {
+            check();
+        }
         return 0;
     case WM_NCHITTEST:
         return HTTRANSPARENT;
@@ -744,13 +991,9 @@ static void offline_profile(const WCHAR *data)
 
 /* ---- entry ------------------------------------------------------------- */
 
+static int run(void);
 int web_run(const WCHAR *args)
 {
-    static WCHAR dll[MAX_PATH], data[MAX_PATH];
-    WNDCLASSW wc;
-    CreateEnvFn create;
-    MSG msg;
-    DWORD n;
     int i;
 
     /* args: <brightness> <area> <internet> <fps> "<file>" (the file may contain
@@ -801,8 +1044,45 @@ int web_run(const WCHAR *args)
     str_copy(w.file, args, MAX_PATH);
     for (i = str_len(w.file); i > 0 && (w.file[i - 1] == '"' || w.file[i - 1] == ' '); i--)
         w.file[i - 1] = 0;
+    return run();
+}
+
+/* -snapshot and -check for a scene or page: the same view in a window of
+   its own off the screen, saved as a PNG once the scene is ready (the player
+   has played up to at seconds), or at seconds after a page loaded. */
+int web_snapshot(const WCHAR *file, const WCHAR *out, double at, UINT width, UINT height)
+{
+    str_copy(w.file, file, MAX_PATH);
+    w.cap_out = out;
+    w.cap_at = at;
+    w.cap_w = width;
+    w.cap_h = height;
+    w.bright = 100;
+    return run();
+}
+
+static int run(void)
+{
+    static WCHAR dll[MAX_PATH], data[MAX_PATH];
+    WNDCLASSW wc;
+    CreateEnvFn create;
+    MSG msg;
+    DWORD n;
+    int i;
+
     str_copy(w.dir, w.file, MAX_PATH);
     w.dir[path_file(w.dir) - w.dir] = 0;
+    w.scene = kind_of(w.file) == KIND_SCENE;
+    if (w.scene) {
+        w.online = FALSE; /* a scene never needs the internet */
+        scene_settings(FALSE);
+        if (!we_assets_dir(w.assets))
+            w.assets[0] = 0; /* the player says what it misses */
+        n = GetWindowsDirectoryW(w.fonts, MAX_PATH);
+        if (!n || n >= MAX_PATH - 8)
+            str_copy(w.fonts, L"C:\\Windows", MAX_PATH);
+        str_cat(w.fonts, L"\\Fonts", MAX_PATH);
+    }
     if (!file_exists(w.file)) {
         log_line(L"web: %s can't be found", w.file);
         return WEB_EXIT_FAILED;
@@ -825,14 +1105,21 @@ int web_run(const WCHAR *args)
     wc.hbrBackground = NULL;
     wc.lpszClassName = WEB_MSG_CLASS;
     RegisterClassW(&wc);
-    for (i = 0; i < 50 && !attach(); i++) /* the desktop may not be ready yet at sign-in */
-        Sleep(200);
+    if (w.cap_out) { /* off the screen, to the right of every monitor */
+        w.wnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WEB_CLASS, L"", WS_POPUP | WS_VISIBLE,
+                                GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64,
+                                GetSystemMetrics(SM_YVIRTUALSCREEN), (int)w.cap_w, (int)w.cap_h, NULL, NULL,
+                                wc.hInstance, NULL);
+    } else {
+        for (i = 0; i < 50 && !attach(); i++) /* the desktop may not be ready yet at sign-in */
+            Sleep(200);
+    }
     if (!w.wnd) {
         log_line(L"web: the desktop window was not found");
         CoUninitialize();
         return WEB_EXIT_FAILED;
     }
-    SetTimer(w.wnd, 1, 1000, NULL);
+    SetTimer(w.wnd, w.cap_out ? CAPTURE_TIMER : 1, w.cap_out ? CAPTURE_GIVE_UP_MS : 1000, NULL);
     w.msg = CreateWindowExW(0, WEB_MSG_CLASS, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
 
     /* WebView2's own files (cache, cookies) go in %LOCALAPPDATA%\livewall\web. */
@@ -843,9 +1130,13 @@ int web_run(const WCHAR *args)
         str_cat(data, L"\\livewall", MAX_PATH);
         CreateDirectoryW(data, NULL);
     }
+    if (w.scene && !scene_player_unpack(data, w.player)) {
+        CoUninitialize();
+        return WEB_EXIT_FAILED;
+    }
     /* Pages that may go online get their own folder, so the offline
        profile's WebRTC setting (offline_profile) never follows them. */
-    str_cat(data, w.online ? L"\\web-online" : L"\\web", MAX_PATH);
+    str_cat(data, w.cap_out ? L"\\web-snapshot" : w.online ? L"\\web-online" : L"\\web", MAX_PATH);
 
     /* The browser's switches, through a variable WebView2 reads even without
        its loader DLL (checked 2026-11-30). A value already set on the PC is
@@ -858,8 +1149,12 @@ int web_run(const WCHAR *args)
     if (w.online) {
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", NULL);
     } else {
+        /* A snapshot's window is off the screen: without the last switch the
+           browser sees it as covered and stops drawing. */
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                                L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback>");
+                                w.cap_out ? L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> "
+                                            L"--disable-features=CalculateNativeWinOcclusion"
+                                          : L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback>");
         offline_profile(data);
     }
 
@@ -877,6 +1172,7 @@ int web_run(const WCHAR *args)
         }
     }
 
+    audiocap_stop();
     if (w.ctl)
         ICoreWebView2Controller_Close(w.ctl);
     RELEASE(w.wv);
