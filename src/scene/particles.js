@@ -254,9 +254,11 @@ function rgbToHsv(c) {
   h /= 6; if (h < 0) h += 1;
   return [h, d / mx, mx];
 }
-// A colour moved in HSV by the difference between two colours (the re-tint step, 0x1401D1A71).
-function retint(c, by) {
-  const h = rgbToHsv(c), cl = x => Math.min(1, Math.max(0, x)), hh = h[0] + by[0];
+// A colour moved in HSV by the difference between the set colour and a reference (the re-tint, WE 2.9
+// 0x1401E764D): hue shifted and wrapped, saturation and value shifted and kept in 0..1. A grey end
+// (saturation under 0.01) has no hue of its own and takes the set hue as it is (0x1401E77B1).
+function retint(c, by, setHue) {
+  const h = rgbToHsv(c), cl = x => Math.min(1, Math.max(0, x)), hh = h[1] < 0.01 ? setHue : h[0] + by[0];
   return hsvToRgb(hh - Math.floor(hh), cl(h[1] + by[1]), cl(h[2] + by[2]));
 }
 
@@ -286,8 +288,10 @@ async function particleDef(path) {
       path, maxcount: num(j.maxcount, 100), starttime: num(j.starttime, 0),
       animation: val(j.animationmode) || 'sequence', sequence: num(j.sequencemultiplier, 1),
       world: !!(num(j.flags, 0) & 1),                  // "worldspace" (inferred: FINDINGS.md)
-      // A system with its own colour (hascolor) is re-tinted by a set colour instead of multiplied (FINDINGS.md).
-      base: val(j.hascolor) === true ? vecOf(j.colorn, [1, 1, 1]) : null,
+      // The system's own colour (`colorn`), which a set colour is compared with, and whether it says
+      // `hascolor`: without it (flag 0x200000, 0x1401DA068) a re-tinted particle is also multiplied by the
+      // set colour (0x1401E71A3).
+      colorn: vecOf(j.colorn, [1, 1, 1]), hascolor: val(j.hascolor) === true,
       emitters: (j.emitter || []).map(comp), initializers: (j.initializer || []).map(comp),
       operators: (j.operator || []).map(comp), renderer: comp((j.renderer || [])[0] || { name: 'sprite' }),
       controlpoints: [], children: [], mat: null,
@@ -575,20 +579,18 @@ class ParticleSystem {
       }
     }
     const x = this.context(b, 0);
-    // The re-tint, once a colour is set (the scene's instance override or a script's). A system with its own
-    // colour (hascolor) is moved from that colour. One without is moved from the middle of each colour
-    // initializer's own range, and then multiplied by the set colour as before. Measured in WE on Shadows'
-    // light shafts: yellow (110..170, 92..110, 20..40) shafts with the override 0.6 0.73 0.77 came out at
-    // 0.60 : 0.90 : 1, red ones (200..220, 20..40, 20..40) at 0.61 : 0.93 : 1, and 0.57 : 0.88 : 1 is the
-    // override squared; without the override they stay yellow. A white set colour changes nothing (the step
-    // runs only when the colour differs from white by more than 0.0035).
-    const setOn = io && io.colorSet && io.color.some(v => Math.abs(v - 1) > 0.0035);
-    x.tint = setOn ? { hsv: rgbToHsv(io.color), by: def.base ? rgbToHsv(io.color).map((v, i) => v - rgbToHsv(def.base)[i]) : null } : null;
+    // The re-tint (WE 2.9 0x1402060D4): it runs when a set colour (the instance override's or a script's)
+    // differs from the system's own colour by 0.0035 or more in a channel. Each colour initializer then moves
+    // its own range in HSV from the range's middle to the set colour, and a system without `hascolor` is
+    // multiplied by the set colour as well (0x1401E71A3). Checked in WE on Shadows' light shafts: yellow
+    // shafts with the override 0.6 0.73 0.77 come out at 0.60 : 0.90 : 1, red ones at 0.61 : 0.93 : 1.
+    const setOn = !!(io && io.colorSet && io.color.some((v, i) => Math.abs(v - def.colorn[i]) >= 0.0035));
+    x.tint = setOn ? { hsv: rgbToHsv(io.color) } : null;
     for (const c of def.initializers) { const f = INIT[c.name]; if (f) f(c, p, R, this, def, x); }
     if (io) {
       p.life *= io.lifetime; p.size0 *= io.size; p.a0 *= io.alpha;
       const bright = hdrOn() ? io.brightness : 1;     // WE uses the brightness override only in HDR scenes
-      for (let i = 0; i < 3; i++) { p.vel[i] *= io.speed; p.col0[i] *= (def.base ? 1 : io.color[i]) * bright; }
+      for (let i = 0; i < 3; i++) { p.vel[i] *= io.speed; p.col0[i] *= (setOn && !def.hascolor ? io.color[i] : 1) * bright; }
     }
     if (tint !== true && tint) for (let i = 0; i < 3; i++) p.col0[i] *= tint[i];
     p.size = p.size0; p.a = p.a0; p.col = p.col0.slice();
@@ -698,8 +700,9 @@ const INIT = {
   colorrandom: (c, p, R, sys, def, x) => {
     let lo = vecOf(c.min, [0, 0, 0]), hi = vecOf(c.max, [255, 255, 255]); const r = R(), e = num(c.exponent, 1);
     if (x && x.tint) {
-      const by = x.tint.by || x.tint.hsv.map((v, i) => v - rgbToHsv(lo.map((l, k) => (l + hi[k]) / 510))[i]);
-      lo = retint(lo.map(v => v / 255), by).map(v => v * 255); hi = retint(hi.map(v => v / 255), by).map(v => v * 255);
+      // The reference is the middle of the range (0x1401D8EF2), for every system.
+      const t = x.tint.hsv, by = t.map((v, i) => v - rgbToHsv(lo.map((l, k) => (l + hi[k]) / 510))[i]);
+      lo = retint(lo.map(v => v / 255), by, t[0]).map(v => v * 255); hi = retint(hi.map(v => v / 255), by, t[0]).map(v => v * 255);
     }
     for (let i = 0; i < 3; i++) p.col0[i] *= ranged(lo[i], hi[i], r, e) / 255;      // WE multiplies (all colour initializers do)
   },
