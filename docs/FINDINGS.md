@@ -1247,3 +1247,8 @@ How the player was tested against these files (all in the browser pane, `sound=0
   - **Parallax** is not applied to a camera layer: it moves layers as they are drawn, and a camera is not drawn. Applying it moved the view by up to half the scene.
   - **Not done:** a camera layer's own paths file (`path`; this scene's is empty).
 - **Puppet animation layers in scripts (2026-12-13).** A script on an animation layer's `visible` gets that layer as `thisObject` (IAnimationLayer: fps, frameCount, duration, rate, blend, visible, play, pause, stop, isPlaying, getFrame, setFrame, addEndedCallback). 3521337568 uses it to start each animation part-way. livewall gives each animation layer its own clock.
+- **Text width and row limits (2026-12-13),** measured in Wallpaper Engine with a silent copy of 2902406982: five text layers, 16 pt, left and top aligned, maxwidth 900.
+  - `limitwidth` wraps at `maxwidth` layer units (900 units = 316 pixels at that window's scale of 0.351). A line breaks at a space, or between any two characters of a wide script (Chinese), or inside a word too long for a line. Greedy: as many words as fit.
+  - `limitrows` keeps `maxrows` rows. The last row is filled from where it starts, character by character, as far as the width allows, so it may end inside a word ("…lazy dog, th").
+  - With `limituseellipsis` it holds as much as fits with "..." added; the "..." then ends it ("…lazy dog,...").
+  - livewall now matches every break and the line spacing (MAE 11.5 → 4.5). **Still open:** livewall's letters are about 1.4% wider than WE's (970 against 984 pixels for an 80-letter line), so a cut row can hold one letter fewer.

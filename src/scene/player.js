@@ -1936,6 +1936,45 @@ async function loadText(n) {
     solid: false, size: [1, 1], ax: 0, ay: 0, fbos: new Map(), composite: null };
   drawText(n);
 }
+// Line breaking with a text layer's limits, as Wallpaper Engine breaks lines (measured in WE with a
+// copy of 2902406982 holding long texts; FINDINGS.md "Text width and row limits"). "limitwidth" wraps
+// each line at "maxwidth" layer units: at a space, or between two characters of a wide script (Chinese,
+// Japanese, Korean), or inside a word too long for a line. "limitrows" keeps "maxrows" rows: the last
+// is filled from where it starts, character by character, as far as the width allows, and with
+// "limituseellipsis" so that it fits with "..." added, which then ends it.
+const WIDE_CHAR = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+function breakLine(para, fits) {
+  const rows = [];
+  let start = 0, brk = -1;                     // where the row starts in para; the last place it may break
+  const spaceOrWide = ch => /\s/.test(ch) || WIDE_CHAR.test(ch);
+  for (let i = 0; i < para.length; i++) {
+    const ch = para[i];
+    if (WIDE_CHAR.test(ch) && i > start) brk = i;
+    if (i > start && !/\s/.test(ch) && !fits(para.slice(start, i + 1))) {
+      const cut = brk > start ? brk : i;
+      rows.push({ text: para.slice(start, cut).trimEnd(), start });
+      start = cut;
+      while (start < para.length && /\s/.test(para[start])) start++;
+      brk = -1; i = start - 1;                  // look at the carried characters again
+      continue;
+    }
+    if (spaceOrWide(ch)) brk = i + 1;
+  }
+  if (start < para.length || !rows.length) rows.push({ text: para.slice(start), start });
+  return rows;
+}
+function textRows(text, o, ink) {
+  const maxW = bool(val(o.limitwidth), false) ? num(val(o.maxwidth), 0) : 0;
+  const fits = s => !(maxW > 0) || ink(s) <= maxW;
+  const rows = [];
+  for (const para of text.split('\n')) for (const r of breakLine(para, fits)) rows.push({ ...r, para });
+  const maxR = bool(val(o.limitrows), false) ? Math.max(1, Math.round(num(val(o.maxrows), 1))) : 0;
+  if (!maxR || rows.length <= maxR) return rows.map(r => r.text);
+  const last = rows[maxR - 1], rest = last.para.slice(last.start), dots = bool(val(o.limituseellipsis), false) ? '...' : '';
+  let k = 0;
+  while (k < rest.length && fits(rest.slice(0, k + 1) + dots)) k++;
+  return rows.slice(0, maxR - 1).map(r => r.text).concat([dots ? rest.slice(0, k).trimEnd() + dots : rest.slice(0, k)]);
+}
 // Point sizes are at 300 dots per inch: the size in pixels is points * 300 / 72.
 const textCanvas = document.createElement('canvas');
 function drawText(n) {
@@ -1956,8 +1995,9 @@ function drawText(n) {
   const fm = L.font || {}, m = c.measureText('Hg');
   const asc = fm.asc != null ? fm.asc * px : m.fontBoundingBoxAscent || px * 0.8;
   const desc = fm.desc != null ? fm.desc * px : m.fontBoundingBoxDescent || px * 0.25, lineH = asc + desc;
-  const lines = String(n.text).split('\n');
-  const widths = lines.map(l => { const t = c.measureText(l); return l.trim() ? Math.max(0, t.actualBoundingBoxRight) : t.width; });
+  const ink = l => { const t = c.measureText(l); return l.trim() ? Math.max(0, t.actualBoundingBoxRight) : t.width; };
+  const lines = textRows(String(n.text), o, ink);
+  const widths = lines.map(ink);
   const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
   // Distance-field text: the texture adds WE's margin round the box and is k texels per layer pixel.
   const M = st.sdf ? TEXT_ATLAS.margin * px / TEXT_ATLAS.em : 0, TW = W + 2 * M, TH = H + 2 * M;
