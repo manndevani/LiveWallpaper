@@ -405,7 +405,7 @@ livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewa
 
 Still open:
 - Sound bands exactly as Wallpaper Engine makes them: the method is read (FINDINGS.md "Wallpaper Engine's sound bands", 2026-12-13); the two running values (the curve's exponent and the weighting) and the FFT size can only be read while its capture runs, which needs a sound scene as Wallpaper Engine's desktop wallpaper.
-- Puppet morphs: no scene on this PC has them (FINDINGS.md, 2026-12-13); a Workshop scene with morphs is needed.
+- Puppet morphs: test scene found (3491889918, "puppet warps and blend shapes"); they are in the model's MDMP0001 section, not read yet (FINDINGS.md "Puppets").
 - Seen by eye on the user's own engine.
 - The rest of the "Accuracy" list.
 
