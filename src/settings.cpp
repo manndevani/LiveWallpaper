@@ -21,6 +21,7 @@
 #include "update.h"
 #include "props.h"
 #include "crash.h"
+#include "wefind.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -82,7 +83,7 @@ enum {
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
-    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, /* the "Scenes" panel: switches for every scene */
+    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SWE, /* the "Scenes" panel: switches for every scene */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -2200,6 +2201,15 @@ void draw_scenes(float x, float y, float w)
     para(L"For scenes that move with music. livewall listens only while such a scene is on screen, and the "
          L"sound never leaves this PC.",
          R(x, y, x + w, y + 72), s.th.sub);
+    y += 78;
+    static WCHAR assets[MAX_PATH];
+    link_row(x, y, w, L"Wallpaper Engine",
+             !we_assets_dir(assets) ? L"Not found \x203A" : cfg.we_folder[0] ? L"Chosen \x203A" : L"Found \x203A",
+             ID_SWE);
+    y += 28;
+    para(L"Scenes are drawn with files that come with Wallpaper Engine. livewall finds it through Steam; "
+         L"choose its folder here if it is somewhere else.",
+         R(x, y, x + w, y + 72), s.th.sub);
 }
 
 const WCHAR *scenes_summary()
@@ -2703,7 +2713,43 @@ struct AddReport {
     WCHAR what[MAX_PATH]; /* the package it was about */
     bool web_asked, web_ok; /* asked once per batch: add web pages? */
     bool scene_asked, scene_ok; /* and scenes */
+    bool needs_we; /* a scene was skipped because Wallpaper Engine wasn't found */
 };
+
+/* "Where is Wallpaper Engine?": a folder picker, for a copy Steam doesn't
+   list (wefind.h). Saved as [scene] we_folder; true if a usable one was chosen. */
+bool pick_we_folder()
+{
+    IFileOpenDialog *dlg = nullptr;
+    bool ok = false;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return false;
+    FILEOPENDIALOGOPTIONS o = 0;
+    dlg->GetOptions(&o);
+    dlg->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(L"Choose Wallpaper Engine's folder (wallpaper_engine)");
+    while (!ok && SUCCEEDED(dlg->Show(s.hwnd))) {
+        IShellItem *it = nullptr;
+        PWSTR path = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            if (str_len(path) < MAX_PATH && we_folder_ok(path)) {
+                str_copy(cfg.we_folder, path, MAX_PATH);
+                we_forget();
+                apply(false);
+                ok = true;
+            } else {
+                MessageBoxW(s.hwnd,
+                            L"That isn't Wallpaper Engine's folder. Choose the folder named wallpaper_engine, "
+                            L"the one that has an \"assets\" folder in it.",
+                            L"livewall", MB_ICONINFORMATION);
+            }
+            CoTaskMemFree(path);
+        }
+        RELEASE(it);
+    }
+    RELEASE(dlg);
+    return ok;
+}
 
 /* Measured on a 1080p desktop (docs/FINDINGS.md, 2026-11-23): what a web
    page wallpaper costs next to livewall's own kinds. */
@@ -2769,6 +2815,8 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
     if (ir == IMPORT_OK) {
         path = file;
     } else if (ir != IMPORT_NONE) {
+        if (ir == IMPORT_NEEDS_WE)
+            r.needs_we = true;
         if (!r.skipped++) {
             str_copy(r.why, why, 200);
             str_copy(r.what, path, MAX_PATH);
@@ -2825,7 +2873,18 @@ bool add_paths(const WCHAR *const *paths, UINT n)
             wsprintfW(msg, L"%u of these can't be shown. The first, %s:\n%s.", r.skipped, path_file(r.what), r.why);
         if (r.added)
             str_cat(msg, L"\n\nThe others were added.", MAX_PATH + 600);
-        str_cat(msg, L"\n\nlivewall shows video, GIF, picture and web page wallpapers from Wallpaper Engine and Lively.",
+        if (r.needs_we) { /* the one thing the user can fix here */
+            str_cat(msg,
+                    L"\n\nIf Wallpaper Engine is installed in a folder Steam doesn't list, you can show livewall "
+                    L"where it is. Choose its folder now?",
+                    MAX_PATH + 600);
+            if (MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION) == IDYES && pick_we_folder())
+                return add_paths(paths, n); /* again, now that scenes can be shown */
+            return true;
+        }
+        str_cat(msg,
+                L"\n\nlivewall shows video, GIF, picture, web page and scene wallpapers from Wallpaper Engine and "
+                L"Lively.",
                 MAX_PATH + 600);
         MessageBoxW(s.hwnd, msg, L"livewall", MB_ICONINFORMATION);
         return true; /* already explained */
@@ -3382,6 +3441,8 @@ void activate(int id)
     } else if (id == ID_SSOUND) {
         cfg.scene_sound = !cfg.scene_sound;
         apply(false);
+    } else if (id == ID_SWE) {
+        pick_we_folder();
     } else if (id == ID_ROT) {
         s.rot = true;
         s.custom = false;

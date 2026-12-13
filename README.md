@@ -69,7 +69,7 @@ Measured on a 1920×1080 laptop screen with an NVIDIA graphics card, while the w
 | 🎬 Video, 1080p | about 12 MB | about 45 + 70 MB |
 | 🎬 Video, 4K | about 25 MB | about 45 + 190 to 250 MB |
 | 🌐 Web page (a simple animated page) | **about 95 MB** | about 90 MB |
-| 🎨 Wallpaper Engine scene | **about 100 to 340 MB** (six Workshop scenes) | not measured yet |
+| 🎨 Wallpaper Engine scene | **about 100 to 340 MB** (six Workshop scenes) | about 90 to 390 MB; at 4K about 280 to 570 MB |
 | 💤 Paused, while a window covers the desktop | 0.3 to 1.2 MB (a web page: 45 to 80 MB) | the card does no work; a video's decoder is closed |
 
 A web page runs inside a browser (Microsoft Edge's built-in one), which is why it costs about 30 times more than livewall's own kinds. A scene is drawn in the same browser, by livewall's scene player. Busier pages cost more. livewall asks before you add one. Paused, a web page is hidden and suspended, and the browser gives back part of its memory.

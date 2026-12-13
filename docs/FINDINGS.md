@@ -1169,5 +1169,36 @@ Eighteen scenes were added to the four already tested, all subscribed from the W
 | Jimbo's (Balatro) | 341 MB | 0.95% | 18% |
 
 - Ultra on a scene made for it (Razer Bedroom): the 3D engine went from 22% to 28% busy, memory unchanged (122 MB). On scenes not made for it (Gaze, Razer Vortex) nothing changes.
-- A 4K screen was not available, so the 4K cost is not measured.
+- **4K and graphics memory (2026-12-13).** The helper was given a 3840×2160 window on the 1920×1080 screen (half of it off the screen; the browser still draws all of it, as the doubled graphics work shows). Graphics memory is the dedicated memory of the helper's processes (Windows' "GPU Process Memory" counter):
+
+  | Scene | 1080p: graphics memory, 3D busy | 4K: memory, graphics memory, 3D busy |
+  |---|---|---|
+  | Puppet Warp Test | 91 MB, 21% | 106 MB, 283 MB, 24% |
+  | SouredAppleClouds | 138 MB, 16% | 131 MB, 355 MB, 30% |
+  | Aesthetic City | 126 MB, 7% | 160 MB, 287 MB, 26% |
+  | Gaze | 388 MB, 13% | 196 MB, 572 MB, 41% |
+  | Pixels | 151 MB, 23% | 300 MB, 362 MB, 32% |
+  | Jimbo's (Balatro) | 131 MB, 18% | 355 MB, 465 MB, 36% |
+
+  Memory barely changes with the size; graphics memory grows by about 150–300 MB at 4K, and the 3D engine works about twice as hard. Ultra on Razer Bedroom at 4K: 3D busy 42% → 44%, graphics memory 416 → 531 MB.
 - The player adds about 125 KB to livewall.exe (295 → 427 KB): 108 KB of packed player and the helper's scene, sound and unpacking code.
+
+## Wallpaper Engine's sound bands, read from the program (2026-12-13)
+
+Read in WE 2.9.0.3 (`wallpaper64.exe`): the capture thread at 0x14010EEE0; the capture object is a global at 0x1405FC4E8, made at start-up (0x140067F57 → constructor 0x140100AA0).
+
+- **Input:** for each sample `s` of a channel the FFT gets the pair `127·(s + 1)` and `1 / (127·(s + 1))`. The bins are then checked for infinity, which this can produce. There is **no window** on the samples. Left and right go through the FFT separately (a plan whose size is the object's field 0xF4).
+- **Sizes:** when the device opens, field 0xF4 = `int(64 · max(rate / 44100, 1) · [0xEC])` and field 0xF8 = `int(64 · [0xF0])`; 0xEC is 0.25 and 0xF0 is 0.501 (read live from the running program as well as from its constructor). Field 0xE0 holds the channel count.
+- **Bands:** for each bin `b` from 1 to `N − 1` (N = field 0xF8), with `t = (b − 1) / (N − 1)`:
+  - power `re² + im²`, set to 0 when not finite;
+  - band = `int(64 · t^p)`, wrapped to 0..63, and never more than one past the previous bin's band (p is field 0xE4);
+  - value = `sqrt(power · (a − (1 − a) · cos(π · t)))`, a weighting across the spectrum (a is field 0xE8);
+  - a band keeps the largest value.
+- **Scale:** all 128 values are multiplied by `gain · 0.001 · N / (M · 0.5)`, where gain is the object's field 0x0C and M is field 0xF4.
+- **Not settled:** the values of p (0xE4) and a (0xE8) while capturing. In the idle program they read 0 and an integer 2, which can't be the running values (an exponent of 0 puts every bin in band 0), and the two sizes still held their starting values (30.0 and 10.0) because no device was open. Showing a sound scene in Wallpaper Engine's own preview window did not open the device. It seems to need a sound scene as Wallpaper Engine's desktop wallpaper.
+- The per-scene keys `audioprocessingmode`, `audioprocessingexponent` (default 2.0), `audioprocessingbounds` (default "0.8 1.0") and `audioprocessingfrequencystart` / `audioprocessingfrequencyend` (each at most 15) are read at 0x1401D5E00. They belong to the scene side (the player's per-group processing), not to this capture.
+- What livewall does differently (`audiocap.c`): a Hann window, FFT size 1024 (2048 at 48 kHz), bins up to about 11 kHz, p = 0.5, no weighting, and plain samples. The band rule (power-curve placement, never skipping a band, keeping the largest) is the same. The scene player scales each group of bands by its own peak, so only the spectrum's shape matters.
+
+## Puppet morphs: no test scene (2026-12-13)
+
+Morph targets exist only in model files of version 23 and later (`MDLV0023`). The 14 puppet models in the 24 Workshop items on this PC are versions 4 to 21, so none has morphs, and morphs can't be checked against Wallpaper Engine here.

@@ -264,8 +264,8 @@ static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WC
     }
     if (!we_assets_dir(assets)) {
         say(why, max, L"it is a Wallpaper Engine scene, and scenes are drawn with files that come with "
-                      L"Wallpaper Engine, which isn't installed on this PC");
-        return IMPORT_UNSUPPORTED;
+                      L"Wallpaper Engine, which livewall didn't find on this PC");
+        return IMPORT_NEEDS_WE;
     }
     join(out, dir, L"project.json");
     return IMPORT_OK;

@@ -404,11 +404,14 @@ livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewa
 - **Cost:** 102–341 MB on six Workshop scenes at 1080p; Ultra adds about 6 points of 3D-engine use on a scene made for it.
 
 Still open:
-- A way to point livewall at a Wallpaper Engine folder that Steam doesn't know about.
-- Sound bands exactly as Wallpaper Engine makes them (read part-way, FINDINGS.md), then a side-by-side with the same music.
-- Cost at 4K (no 4K screen here) and graphics memory per scene.
-- Puppet morphs and the rest of the "Accuracy" list.
+- Sound bands exactly as Wallpaper Engine makes them: the method is read (FINDINGS.md "Wallpaper Engine's sound bands", 2026-12-13); the two running values (the curve's exponent and the weighting) and the FFT size can only be read while its capture runs, which needs a sound scene as Wallpaper Engine's desktop wallpaper.
+- Puppet morphs: no scene on this PC has them (FINDINGS.md, 2026-12-13); a Workshop scene with morphs is needed.
 - Seen by eye on the user's own engine.
+- The rest of the "Accuracy" list.
+
+Closed (2026-12-13):
+- Wallpaper Engine in a folder Steam doesn't list: Settings, *Ultra and sound*, *Wallpaper Engine* (a folder picker; config.ini `[scene] we_folder`), and an import refused for that reason offers the same picker, then tries again.
+- Cost at 4K and graphics memory: FINDINGS.md "Scenes in livewall: cost".
 
 ## Accuracy: how close to Wallpaper Engine
 

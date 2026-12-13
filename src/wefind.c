@@ -7,8 +7,11 @@
  *   2. Steam's own list of library folders, <Steam>\steamapps\libraryfolders.vdf
  *      ("path" "D:\\SteamLibrary" per library), with <library>\steamapps\common\wallpaper_engine.
  *      Steam's folder is HKCU\Software\Valve\Steam SteamPath (written with '/').
- * Either way the folder counts only if assets\shaders\common.h is in it. */
+ * Either way the folder counts only if assets\shaders\common.h is in it.
+ * A folder the user chose in Settings (config.ini [scene] we_folder) is tried
+ * before both, for a copy Steam doesn't know about. */
 #include "common.h"
+#include "config.h"
 #include "wefind.h"
 
 #define UNINSTALL L"Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 431960"
@@ -33,6 +36,29 @@ static BOOL try_dir(const WCHAR *we, WCHAR *out)
     str_copy(probe, out, MAX_PATH);
     str_cat(probe, L"\\shaders\\common.h", MAX_PATH);
     return is_file(probe);
+}
+
+/* The folder the user chose may be Wallpaper Engine's own or its assets. */
+static BOOL try_chosen(const WCHAR *we, WCHAR *out)
+{
+    static WCHAR up[MAX_PATH];
+    int n;
+    if (try_dir(we, out))
+        return TRUE;
+    str_copy(up, we, MAX_PATH);
+    n = str_len(up);
+    while (n > 0 && (up[n - 1] == '\\' || up[n - 1] == '/'))
+        up[--n] = 0;
+    if (!str_ieq(path_file(up), L"assets"))
+        return FALSE;
+    up[path_file(up) - up] = 0;
+    return try_dir(up, out);
+}
+
+BOOL we_folder_ok(const WCHAR *dir)
+{
+    static WCHAR out[MAX_PATH];
+    return try_chosen(dir, out);
 }
 
 static BOOL reg_text(HKEY root, const WCHAR *key, const WCHAR *name, WCHAR *out)
@@ -89,14 +115,25 @@ static BOOL from_libraries(const WCHAR *steam, WCHAR *out)
     return found;
 }
 
+static int g_state; /* 0 not looked yet, 1 found, 2 not there */
+
+void we_forget(void)
+{
+    g_state = 0;
+}
+
 BOOL we_assets_dir(WCHAR *out)
 {
     static WCHAR found[MAX_PATH], dir[MAX_PATH];
-    static int state; /* 0 not looked yet, 1 found, 2 not there */
+    static Config c;
+    int state = g_state;
     if (!state) {
         WCHAR *p;
         state = 2;
-        if (reg_text(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\" UNINSTALL, L"InstallLocation", dir) && try_dir(dir, found))
+        config_load(&c);
+        if (c.we_folder[0] && try_chosen(c.we_folder, found))
+            state = 1;
+        else if (reg_text(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\" UNINSTALL, L"InstallLocation", dir) && try_dir(dir, found))
             state = 1;
         else if (reg_text(HKEY_LOCAL_MACHINE, L"SOFTWARE\\" UNINSTALL, L"InstallLocation", dir) && try_dir(dir, found))
             state = 1;
@@ -110,6 +147,7 @@ BOOL we_assets_dir(WCHAR *out)
         log_line(state == 1 ? L"Wallpaper Engine's assets: %s" : L"Wallpaper Engine is not installed%s",
                  state == 1 ? found : L"");
     }
+    g_state = state;
     if (state == 1)
         str_copy(out, found, MAX_PATH);
     return state == 1;

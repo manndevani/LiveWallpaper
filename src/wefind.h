@@ -13,6 +13,13 @@ extern "C" {
    hold shaders\common.h. FALSE if it isn't installed. Looked up once. */
 BOOL we_assets_dir(WCHAR *out);
 
+/* TRUE if dir is a Wallpaper Engine folder (or its assets folder), for the
+   folder the user chooses in Settings. */
+BOOL we_folder_ok(const WCHAR *dir);
+
+/* Look again on the next we_assets_dir, after the chosen folder changed. */
+void we_forget(void);
+
 #ifdef __cplusplus
 }
 #endif

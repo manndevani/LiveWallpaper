@@ -169,7 +169,9 @@ Last updated: 2026-12-11
   - `-snapshot` and `-check` take scenes (an off-screen helper window, CapturePreview). All 22 Workshop test scenes snapshot in 1–3 s with no errors and match Wallpaper Engine's captures, apart from clocks and day/night.
   - Settings: a SCENE badge, the scene's own settings in *Customize*, and *Ultra and sound*, a panel with two switches, both off by default: Ultra glow, and React to sound on this PC (WASAPI loopback in the helper, `audiocap.c`, only while a sound-reactive scene shows and isn't paused). Both apply live, without restarting the scene. Checked on a test engine with its own APPDATA: the switch writes config.ini and the helper logs "listening".
   - Measured at 1920×1080, 30 fps (FINDINGS.md "Scenes in livewall: cost"): 102–341 MB private memory on six Workshop scenes; the CI size limit is now 428 KB (exe 427 KB).
-  - Not done: a way to point at a Wallpaper Engine folder Steam doesn't know about; matching Wallpaper Engine's exact sound bands; a 4K measurement (no 4K screen here); checking it on the user's own engine by eye.
+  - Wallpaper Engine in a folder Steam doesn't list (2026-12-13): *Ultra and sound* has a *Wallpaper Engine* row with a folder picker (config.ini `[scene] we_folder`), and an import refused because Wallpaper Engine wasn't found offers it, then tries again. Checked with the real code: the folder or its assets folder is accepted, others refused, a wrong saved folder falls back to Steam's.
+  - 4K and graphics memory measured (2026-12-13, FINDINGS.md).
+  - Not done: Wallpaper Engine's exact sound bands (method read, two running values missing); puppet morphs (no test scene); checking it on the user's own engine by eye.
 
 ## Lock screen on Windows (screen saver, 2026-11-20)
 
