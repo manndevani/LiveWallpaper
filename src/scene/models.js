@@ -220,9 +220,11 @@ async function loadPuppet(path, name) {
   let mdl;
   try { mdl = readMdl(b); } catch (e) { report.skipped.push(name + ': puppet ' + e.message); return null; }
   const mesh = mdl.meshes[0];
-  if (!mesh || !mdl.skeleton || !mdl.skeleton.bones.length) { report.skipped.push(name + ': puppet without bones'); return null; }
+  if (!mesh) { report.skipped.push(name + ': puppet without a mesh'); return null; }
   if (mdl.meshes.length > 1) missing('puppet with several meshes');
-  const bones = mdl.skeleton.bones, restWorld = [];
+  // A puppet file with a mesh but no skeleton (3711598323's back15): the mesh is drawn as it is, with
+  // no bones (the layer's shader then compiles without SKINNING).
+  const bones = mdl.skeleton ? mdl.skeleton.bones : [], restWorld = [];
   bones.forEach((bn, i) => { restWorld[i] = bn.parent >= 0 ? mat4mul(restWorld[bn.parent], bn.rest) : bn.rest; });
   return {
     ...meshArrays(mesh), bones, anims: mdl.animations,

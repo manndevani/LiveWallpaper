@@ -33,10 +33,10 @@ function vecClass(K) {
   const each = f => function (...args) { const bs = args.map(parts); return make(K.map((k, i) => f(this[k], ...bs.map(b => b[i])))); };
   Object.assign(P, {
     add: each((a, b) => a + b), subtract: each((a, b) => a - b), multiply: each((a, b) => a * b), divide: each((a, b) => a / b),
-    min: each(Math.min), max: each(Math.max), abs: each(Math.abs), sign: each(Math.sign), round: each(Math.round),
+    min: each((a, b) => Math.min(a, b)), max: each((a, b) => Math.max(a, b)), abs: each(Math.abs), sign: each(Math.sign), round: each(Math.round),
     floor: each(Math.floor), ceil: each(Math.ceil), fract: each(a => a - Math.floor(a)), negate: each(a => -a),
     mod: each((a, b) => a - b * Math.floor(a / b)), step: each((a, e) => a < e ? 0 : 1),
-    clamp: each((a, lo, hi) => Math.min(hi, Math.max(lo, a))),
+    clamp: each((a, lo, hi) => Math.max(lo, Math.min(hi, a))),   // lo wins when lo > hi, as in WE
     mix: each((a, b, t) => a + (b - a) * t),
     smoothStep: each((a, lo, hi) => { const t = Math.min(1, Math.max(0, (a - lo) / (hi - lo))); return t * t * (3 - 2 * t); }),
     dot(o) { const b = parts(o); return K.reduce((s, k, i) => s + this[k] * b[i], 0); },
@@ -51,12 +51,13 @@ function vecClass(K) {
     reflect(n) { return this.subtract(make(parts(n)).multiply(2 * this.dot(n))); },
     project(o) { const b = make(parts(o)); return b.multiply(this.dot(b) / b.dot(b)); },
     toString() { return K.map(k => this[k]).join(' '); },
+    toConfigString() { return this.toString(); },
   });
   return C;
 }
 const Vec2 = vecClass(['x', 'y']), Vec3 = vecClass(['x', 'y', 'z']), Vec4 = vecClass(['x', 'y', 'z', 'w']);
 Object.assign(Vec2.prototype, {
-  perpendicular() { return new Vec2(-this.y, this.x); },
+  perpendicular() { return new Vec2(this.y, -this.x); },
   angle() { return Math.atan2(this.y, this.x) * DEG; },
   angleBetween(o) { return Math.atan2(this.x * o.y - this.y * o.x, this.x * o.x + this.y * o.y) * DEG; },
   rotate(deg) { const a = deg / DEG, c = Math.cos(a), s = Math.sin(a); return new Vec2(this.x * c - this.y * s, this.x * s + this.y * c); },
@@ -68,11 +69,13 @@ Object.assign(Vec3.prototype, {
     const d = this.dot(n), k = 1 - eta * eta * (1 - d * d);
     return k < 0 ? new Vec3(0) : this.multiply(eta).subtract(new Vec3(n).multiply(eta * d + Math.sqrt(k)));
   },
-  toSpherical() { const r = this.length(); return new Vec3(r, r ? Math.acos(this.z / r) * DEG : 0, Math.atan2(this.y, this.x) * DEG); },
+  // y is up: theta is measured from the y axis and phi turns in the x-z plane (as Wallpaper Engine's
+  // own assets/scripts/jsclasses/baseclasses.js does it, compared on random vectors 2026-12-13)
+  toSpherical() { const r = this.length(); return r ? new Vec3(r, Math.acos(this.y / r) * DEG, Math.atan2(this.z, this.x) * DEG) : new Vec3(0, 0, 0); },
 });
 Vec3.fromSpherical = (r, theta, phi) => {
   const t = theta / DEG, p = phi / DEG;
-  return new Vec3(r * Math.sin(t) * Math.cos(p), r * Math.sin(t) * Math.sin(p), r * Math.cos(t));
+  return new Vec3(r * Math.sin(t) * Math.cos(p), r * Math.cos(t), r * Math.sin(t) * Math.sin(p));
 };
 
 // Plain numbers for our own state, from a vector, an {x,y,z} object, a "x y z" string or a number.
@@ -106,7 +109,48 @@ const WEColor = Object.freeze({
   normalizeColor(c) { return new Vec3(c).divide(255); },
   expandColor(c) { return new Vec3(c).multiply(255); },
 });
-const MODULES = { WEMath, WEColor };
+const WEVector = Object.freeze({
+  angleVector2(deg) { const a = deg / DEG; return new Vec2(Math.cos(a), Math.sin(a)); },
+  vectorAngle2(v) { return Math.atan2(v.y, v.x) * DEG; },
+});
+const MODULES = { WEMath, WEColor, WEVector };   // used when Wallpaper Engine's own copies are not found
+
+// ---- Wallpaper Engine's own script library, read from its assets folder ------------------------
+// assets/scripts/jsclasses/baseclasses.js holds Mat3, Mat4, the event classes (MediaPlaybackEvent...)
+// and the constant tables (IMaterial, ITextLayer...); assets/scripts/jsmodules/<name>.js holds the
+// modules a script imports (wemath, wecolor, wevector, quickeffects). Like the shaders, they are the
+// user's installed copy, read at run time; nothing of them is kept in livewall. The vector classes
+// stay ours (they give WE's results: compared on random vectors, 2026-12-13), and they are what the
+// borrowed classes see as Vec2, Vec3 and Vec4.
+const library = { globals: {}, modules: {}, made: {} };
+const importsOf = src => [...src.matchAll(/\bfrom\s*['"]([\w.-]+)['"]/g)].map(m => m[1]);
+async function prepareScripts() {
+  const srcs = [];
+  JSON.stringify(scene, (k, v) => { if (k === 'script' && typeof v === 'string') srcs.push(v); return v; });
+  if (!srcs.length) return;
+  const base = await getText('scripts/jsclasses/baseclasses.js');
+  if (base) {
+    const part = (from, to) => { const a = base.search(from), b = base.search(to); return a >= 0 && b > a ? base.slice(a, b) : ''; };
+    const run = code => {
+      const names = [...code.matchAll(/^ ?(?:class|const)\s+(\w+)/gm)].map(m => m[1]);
+      if (!names.length) return;
+      try {
+        Object.assign(library.globals, new Function('Vec2', 'Vec3', 'Vec4', '_Epsilon', 'deg2rad', 'rad2deg',
+          code + '\nreturn {' + names.join(', ') + '};')(Vec2, Vec3, Vec4, 1e-5, 1 / DEG, DEG));
+      } catch (e) { noteOnce('script library: ' + e.message); }
+    };
+    run(part(/^class Mat3\b/m, /^class AnimationEvent\b/m));                // Mat3, Mat4
+    run(part(/^class AnimationEvent\b/m, /^function stringifyAdapter\b/m));   // events and constants
+    for (const k of Object.keys(library.globals)) if (API.includes(k) || !/^[A-Z]\w*$/.test(k)) delete library.globals[k];
+  }
+  const queue = srcs.flatMap(importsOf);
+  while (queue.length) {
+    const name = queue.shift();
+    if (name in library.modules) continue;
+    library.modules[name] = await getText('scripts/jsmodules/' + name.toLowerCase() + '.js');
+    if (library.modules[name]) queue.push(...importsOf(library.modules[name]));
+  }
+}
 
 // ---- script properties: createScriptProperties().addSlider({...})...finish() -------------------
 
@@ -151,12 +195,14 @@ function compile(src) {
   if (compiled.has(src)) return compiled.get(src);
   const names = new Set();
   let body = src
-    .replace(/^[ \t]*import\s+\*\s+as\s+(\w+)\s+from\s+['"]([^'"]+)['"];?/gm, (m, id, mod) => `const ${id} = __module(${JSON.stringify(mod)});`)
-    .replace(/^[ \t]*import\s+\{([^}]*)\}\s+from\s+['"]([^'"]+)['"];?/gm, (m, list, mod) => `const {${list.replace(/\bas\b/g, ':')}} = __module(${JSON.stringify(mod)});`)
+    // Also minified ("import*as m from'WEMath'") and after other code on the same line.
+    .replace(/(^|[;}\s])import\s*\*\s*as\s+([\w$]+)\s*from\s*['"]([^'"]+)['"];?/g, (m, pre, id, mod) => `${pre}const ${id} = __module(${JSON.stringify(mod)});`)
+    .replace(/(^|[;}\s])import\s*\{([^}]*)\}\s*from\s*['"]([^'"]+)['"];?/g, (m, pre, list, mod) => `${pre}const {${list.replace(/\bas\b/g, ':')}} = __module(${JSON.stringify(mod)});`)
     .replace(/\bexport\s+(?:default\s+)?(async\s+function\*?|function\*?|class|let|var|const)\s+(\w+)/g, (m, kw, id) => { names.add(id); return kw + ' ' + id; });
-  body += '\nreturn {' + [...names].map(n => `get ${n}() { return ${n}; }`).join(', ') + '};';
+  // An export found inside a comment or a string names nothing: typeof keeps its getter from throwing.
+  body += '\nreturn {' + [...names].map(n => `get ${n}() { return typeof ${n} === 'undefined' ? undefined : ${n}; }`).join(', ') + '};';
   let f = null;
-  try { f = new Function(...API, body); } catch (e) { f = e; }
+  try { f = new Function(...API, ...Object.keys(library.globals), body); } catch (e) { f = e; }
   compiled.set(src, f);
   return f;
 }
@@ -171,9 +217,11 @@ function scriptError(b, what, e) {
   if (report.scriptErrors.length < 30 && !report.scriptErrors.includes(msg)) report.scriptErrors.push(msg);
 }
 function call(b, fn, ...args) {
-  const f = b.mod && b.mod[fn];
-  if (typeof f !== 'function' || b.off.has(fn)) return undefined;
-  try { return f(...args); } catch (e) { b.off.add(fn); scriptError(b, fn, e); return undefined; }
+  if (!b.mod || b.off.has(fn)) return undefined;
+  try {
+    const f = b.mod[fn];
+    return typeof f === 'function' ? f(...args) : undefined;
+  } catch (e) { b.off.add(fn); scriptError(b, fn, e); return undefined; }
 }
 
 const storage = {
@@ -202,10 +250,12 @@ const scriptStorage = Object.freeze({
   get: (k, loc) => storage.get(k, loc), set: (k, v, loc) => storage.set(k, v, loc),
   delete: (k, loc) => storage.delete(k, loc), clear: loc => storage.clear(loc),
 });
-const scriptConsole = Object.freeze({
+// An ordinary object, shared by all scripts as in Wallpaper Engine: scripts may replace its functions
+// (Lucy (3521337568) sets console.log to do nothing).
+const scriptConsole = {
   log: (...a) => console.log('[scene script]', ...a), info: (...a) => console.info('[scene script]', ...a),
   warn: (...a) => console.warn('[scene script]', ...a), error: (...a) => console.error('[scene script]', ...a),
-});
+};
 
 // The scene's settings, as a script sees them: colours as vectors, the rest as stored.
 function userProperties(only) {
@@ -285,6 +335,9 @@ function layerApi(n) {
     volume: { get: () => n.volume != null ? n.volume : num(n.o.volume, 1), set: v => { n.volume = +v; }, enumerable: true },   // sound layers
     color: v3('color'),
     text: { get: () => n.text == null ? undefined : n.text, set: v => { if (n.text != null) n.text = String(v); }, enumerable: true },
+    // text layers: the size in points (ITextLayer.pointsize); the text is drawn again when it changes
+    pointsize: { get: () => n.text == null ? undefined : n.pointsize != null ? n.pointsize : num(n.o.pointsize, 32),
+      set: v => { if (n.text != null && +v > 0) n.pointsize = +v; }, enumerable: true },
     size: { get: () => { const s = n.L && n.L.size; return s ? new Vec2(s[0], s[1]) : new Vec2(0, 0); }, enumerable: true },
     solid: { get: () => !!n.solid, set: v => { n.solid = !!v; }, enumerable: true },
     alignment: { get: () => n.alignment, set: v => { n.alignment = v; }, enumerable: true },
@@ -455,6 +508,20 @@ const sceneApi = new Proxy({
   getInitialLayerConfig(x) { const n = nodeOf(x); return n ? JSON.parse(JSON.stringify(n.o)) : null; },
   getAnimation(name) { const a = animated.find(a => a.an.name === name || (a.target.general && a.where === 'scene.' + name)); return a ? animationApi(a.an) : null; },
   getActiveCamera: () => null, setActiveCamera: () => false,
+  // The camera a scene has when no camera layer moves it: eye, center and up from "camera", zoom from
+  // its settings (CameraTransforms in Wallpaper Engine's lib.sceneScript.d.ts). Members left out of the
+  // object given to setCameraTransforms keep their values.
+  getCameraTransforms() {
+    const c = scene.camera || {};
+    return { eye: new Vec3(c.eye || '0 0 0'), center: new Vec3(c.center || '0 0 -1'), up: new Vec3(c.up || '0 1 0'), zoom: num(val(scene.general.zoom), 1) };
+  },
+  setCameraTransforms(t) {
+    if (!t || typeof t !== 'object') return false;
+    const c = scene.camera || (scene.camera = {}), str = v => [v.x, v.y, v.z].map(Number).join(' ');
+    for (const k of ['eye', 'center', 'up']) if (t[k] && typeof t[k] === 'object') c[k] = str(t[k]);
+    if (typeof t.zoom === 'number' && isFinite(t.zoom)) scene.general.zoom = t.zoom;
+    return true;
+  },
 }, {
   get(t, k) {
     if (k in t) return t[k];
@@ -478,7 +545,7 @@ function nodeOf(x) {
 
 // ---- finding the scripts in the scene ----------------------------------------------------------
 
-const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'intensity', 'volume'];
+const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'pointsize', 'intensity', 'volume'];
 function findScripts() {
   const out = [];
   const add = (holder, where, b) => {
@@ -546,13 +613,24 @@ function thisObjectOf(b) {
 function startScripts() {
   scripts.bindings = findScripts();
   report.scripts = scripts.bindings.length;
-  const imp = name => { if (MODULES[name]) return MODULES[name]; noteOnce('script module ' + name); return {}; };
+  const libValues = Object.values(library.globals);
+  // A module: Wallpaper Engine's own file when there is one, run once and shared by every script.
+  const imp = name => {
+    if (name in library.made) return library.made[name];
+    library.made[name] = MODULES[name] || {};           // also what a module importing itself gets
+    const f = library.modules[name] ? compile(library.modules[name]) : null;
+    if (typeof f === 'function') {
+      try { library.made[name] = f(engine, sceneApi, null, null, input, scripts.shared, scriptStorage, scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, imp, ...libValues); }
+      catch (e) { noteOnce('script module ' + name + ': ' + (e && e.message || e)); }
+    } else if (!MODULES[name]) noteOnce('script module ' + name);
+    return library.made[name];
+  };
   for (const b of scripts.bindings) {
     const f = compile(b.src);
     if (typeof f !== 'function') { scriptError(b, 'compile', f); continue; }
     try {
       b.mod = f(engine, sceneApi, b.node ? layerApi(b.node) : null, thisObjectOf(b), input, scripts.shared, scriptStorage,
-        scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, imp);
+        scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, imp, ...libValues);
       applySaved(b.mod.scriptProperties, b.saved);
     } catch (e) { scriptError(b, 'load', e); }
   }

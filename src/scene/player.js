@@ -130,13 +130,25 @@ let pkg = null;
 async function fetchBytes(url) {
   try { const r = await fetch(url); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch { return null; }
 }
+// A file's path as part of an address: each part escaped whole, so "#", "?", "%" and "&" in names
+// ("Material #55.json") stay part of the name.
+const urlPath = path => path.split('/').map(encodeURIComponent).join('/');
 const fileCache = new Map();
+// Wallpaper Engine keeps each of its own effects in a folder of its own (assets/effects/pulse holds
+// materials/effects/pulse.json and shaders/effects/pulse.*). A published scene carries copies at its
+// root (all 1078 uses in 65 Workshop scenes do), so these folders are only looked in last: the
+// folders of the effects the scene uses, added as their effect.json files are read.
+const effectFolders = [];
 function getFile(path) {
   path = path.replace(/\\/g, '/');
   if (!fileCache.has(path)) fileCache.set(path, (async () => {
     if (pkg && pkg.has(path)) return pkg.get(path);
-    let b = await fetchBytes(sceneUrl + encodeURI(path));
-    if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + encodeURI(path)); if (b) report.fromAssets.push(path); }
+    let b = await fetchBytes(sceneUrl + urlPath(path));
+    if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + urlPath(path)); if (b) report.fromAssets.push(path); }
+    for (let i = 0; !b && assetsUrl && i < effectFolders.length; i++) {
+      b = await fetchBytes(assetsUrl + urlPath(effectFolders[i] + path));
+      if (b) report.fromAssets.push(effectFolders[i] + path);
+    }
     return b;
   })());
   return fileCache.get(path);
@@ -219,7 +231,7 @@ function texture(name, clamp) {
 }
 async function loadTexture(name, clamp) {
   const b = await getFile('materials/' + name + '.tex');
-  if (!b) { missing('texture not found: ' + name); return null; }
+  if (!b) return sourceTexture(name, clamp);
   const t = readTex(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   if (t.video) return videoTexture(t, clamp);
   if (t.flags & 0x40) { missing('colour lookup table texture'); return null; }
@@ -232,6 +244,22 @@ async function loadTexture(name, clamp) {
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
   return { tex, texs: pics.length > 1 ? pics.map(u => u.tex) : null, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest, flags: t.flags };
 }
+// A texture Wallpaper Engine has not compiled: its source picture with the settings for it
+// ("<name>.tex-json": clampuvs, nomip, nointerpolation). 33 of the 312 in WE's assets come only so,
+// such as the refraction effect's default normal map.
+async function sourceTexture(name, clamp) {
+  for (const ext of ['png', 'jpg', 'jpeg']) {
+    const b = await getFile('materials/' + name + '.' + ext);
+    if (!b) continue;
+    const j = parseLoose((await getText('materials/' + name + '.tex-json')) || '{}') || {};
+    const t = { file: 0, format: 0, nomip: !!j.nomip, flags: (j.nointerpolation ? 1 : 0) | (j.clampuvs ? 2 : 0) };
+    const u = await uploadMips(t, [{ data: b }], clamp);
+    if (!u) return null;
+    return { tex: u.tex, texs: null, fmt: u.fmt, res: [u.w, u.h, u.w, u.h], u: 1, v: 1, w: u.w, h: u.h, mips: u.levels, sheet: null, nearest: u.nearest, flags: t.flags };
+  }
+  missing('texture not found: ' + name);
+  return null;
+}
 async function uploadMips(t, mips, clamp) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -243,9 +271,9 @@ async function uploadMips(t, mips, clamp) {
     // picture lands in whichever texture was bound last.
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    w = bmp.width; h = bmp.height; fmt = 0; levels = 2;
+    w = bmp.width; h = bmp.height; fmt = 0; levels = t.nomip ? 1 : 2;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    if (!t.nomip) gl.generateMipmap(gl.TEXTURE_2D);
     bmp.close();
   } else if (fmt === 4 || fmt === 6 || fmt === 7) {
     const f = { 4: 'COMPRESSED_RGBA_S3TC_DXT5_EXT', 6: 'COMPRESSED_RGBA_S3TC_DXT3_EXT', 7: 'COMPRESSED_RGBA_S3TC_DXT1_EXT' }[fmt];
@@ -466,11 +494,23 @@ function loadShader(name) {
   if (!shaderSources.has(name)) shaderSources.set(name, (async () => {
     const vs = await getText('shaders/' + name + '.vert'), fs = await getText('shaders/' + name + '.frag');
     if (vs == null || fs == null) { missing('shader not found: ' + name); return null; }
-    const v = await withIncludes(vs), f = await withIncludes(fs);
+    const v = balanceIfs(await withIncludes(vs)), f = balanceIfs(await withIncludes(fs));
     const iv = shaderInfo(v), iff = shaderInfo(f);
     return { name, vs: v, fs: f, combos: { ...iv.combos, ...iff.combos }, uniforms: { ...iv.uniforms, ...iff.uniforms } };
   })());
   return shaderSources.get(name);
+}
+
+// Wallpaper Engine's preprocessor passes over an #endif that closes nothing (Simple Audio Bars,
+// workshop 3082978660, has one after its last #if block) and closes blocks left open at the end.
+function balanceIfs(src) {
+  let depth = 0;
+  const lines = src.split('\n').map(l => {
+    if (/^[ \t]*#[ \t]*if(n?def)?\b/.test(l)) depth++;
+    else if (/^[ \t]*#[ \t]*endif\b/.test(l)) { if (!depth) return ''; depth--; }
+    return l;
+  });
+  return lines.join('\n') + '\n#endif'.repeat(depth);
 }
 
 // GLSL ES errors on an unknown name in #if; Wallpaper Engine treats it as 0.
@@ -495,20 +535,61 @@ function compileFixing(type, src) {
     const key = errs.map(e => e.join()).join('|');
     if (!errs.length || key === last) return s;
     last = key;
-    const lines = src.split('\n'), noMatch = new Set();
-    const intNames = new Set([...src.matchAll(/\bint\s+(\w+)/g)].map(m => m[1]));
+    const lines = src.split('\n'), noMatch = new Set(), noMatchBuiltin = new Set(), written = new Set();
+    // (our own wl_ helpers are left alone by these rules)
+    const intNames = new Set([...src.matchAll(/\bint\s+(\w+)/g)].map(m => m[1]).filter(n => !n.startsWith('wl_')));
     for (const [i, msg] of errs) {
       if (lines[i] == null || /^\s*#/.test(lines[i])) continue;
       if (/boolean expression expected/.test(msg)) { lines[i] = boolIfs(lines[i]); continue; }   // if (x) with a number x
+      // const float x = pow(u_value, 2.0): Direct3D allows a const set from a uniform. Inside a function
+      // the const goes; at the top of the shader it becomes a #define (a global's starting value must be
+      // a constant in GLSL ES).
+      if (/assigning non-constant to 'const/.test(msg)) { lines[i] = lines[i].replace(/\bconst\s+/, ''); continue; }
+      const global = /^\s*(?:(?:lowp|mediump|highp)\s+)?\w+\s+(\w+)\s*=\s*(.+?);\s*(\/\/.*)?$/.exec(lines[i]);
+      if (/global variable initializers must be constant/.test(msg) && global) { lines[i] = '#define ' + global[1] + ' (' + global[2] + ')'; continue; }
+      // float log10(float x) { ... }: the shader's own function with the name of one of our macros.
+      const own = /^\s*\w+\s+(\w+)\s*\(/.exec(lines[i]);
+      if (/syntax error/.test(msg) && own && PRELUDE_NAMES.has(own[1])) { lines[i] = '#undef ' + own[1] + '\n' + lines[i]; continue; }
+      // v_TexCoord.y = ...: Direct3D lets a pixel shader change its inputs (writableInput).
+      const input = /can't modify an input "(\w+)"/.exec(msg);
+      if (input) { written.add(input[1]); continue; }
+      // max(0.0, someVec3), mix(vec4, vec3, t): Direct3D widens the number and cuts the longer vector.
+      const builtin = /'(\w+)' : no matching overloaded function found/.exec(msg);
+      if (builtin && MIXED_BUILTINS[builtin[1]] && !overloaded.has(builtin[1])) { noMatchBuiltin.add(builtin[1]); continue; }
       const nm = /'(\w+)' : no matching overloaded function found/.exec(msg);
       // f(someVec4) where the shader's own f takes a vec2 (built-ins such as clamp(x, 0, 1) go on below)
-      if (nm && !overloaded.has(nm[1]) && functionDefs(src, nm[1]).length) { noMatch.add(nm[1]); continue; }
+      if (nm && !nm[1].startsWith('wl_') && !overloaded.has(nm[1]) && functionDefs(src, nm[1]).length) { noMatch.add(nm[1]); continue; }
       // A value of one number type met with another (2.0 * RESOLUTION, uint + 1, vec3 - vec2): Direct3D
       // converts it (mixOperands).
       const op = /wrong operand types - no operation '([^']+)' exists that takes a left-hand operand of type '([^']*)' and a right operand of type '([^']*)'/.exec(msg);
+      // A longer vector variable in arithmetic with a shorter one (v_TexCoord, a vec4, in vec2 maths):
+      // Direct3D works on its first parts, which for part-by-part maths is the same as using
+      // v_TexCoord.xy where it stands. Variables of the longer type not already followed by . or [ are cut.
+      if (op && !/^[^=!<>]?=$/.test(op[1])) {
+        const lt = typeOf(op[2]), rt = typeOf(op[3]);
+        if (lt && rt && lt.base === 'float' && rt.base === 'float' && lt.n > 1 && rt.n > 1 && lt.n !== rt.n) {
+          const long = 'vec' + Math.max(lt.n, rt.n), n = Math.min(lt.n, rt.n);
+          const cut = lines[i].replace(/(?<![.\w])([A-Za-z_]\w*)\b(?!\s*[.([])/g, (m, id) => declType(src, id) === long ? id + '.' + 'xyzw'.slice(0, n) : m);
+          if (cut !== lines[i]) { lines[i] = cut; continue; }
+        }
+      }
       if (op) {
         const r = mixOperands(lines[i], op[1], typeOf(op[2]), typeOf(op[3]), src);
         if (r !== lines[i]) { lines[i] = r; continue; }
+      }
+      // 1 / 360.0 inside a #define used on the line (#define DEG2PCT 1 / 360.0): its whole numbers become
+      // decimals, on the #define line itself.
+      if (op && /int/.test(op[2] + op[3]) && /float/.test(op[2] + op[3])) {
+        let changed = false;
+        for (const id of new Set(lines[i].match(/\b[A-Za-z_]\w*\b/g) || [])) {
+          const k = lines.findIndex(l => new RegExp('^[ \\t]*#[ \\t]*define[ \\t]+' + id + '[ \\t]+\\S').test(l));
+          if (k < 0) continue;
+          const m = new RegExp('^([ \\t]*#[ \\t]*define[ \\t]+' + id + '[ \\t]+)(.*?)([ \\t]*\\/\\/.*)?$').exec(lines[k]);
+          if (!m || !/[-+*/]/.test(m[2])) continue;
+          const body = m[2].replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0');
+          if (body !== m[2]) { lines[k] = m[1] + body + (m[3] || ''); changed = true; }
+        }
+        if (changed) continue;
       }
       // A scalar read as a vector (x.r on a float): Direct3D allows it.
       const field = /'(\w+)' :\s+field selection requires structure, vector, or interface block/.exec(msg);
@@ -543,9 +624,75 @@ function compileFixing(type, src) {
               (m, decl, id, after) => decl || after || !intNames.has(id) ? m : 'float(' + id + ')')).join('');
     }
     src = lines.join('\n');
+    for (const name of written) src = writableInput(src, name);
     for (const name of noMatch) { overloaded.add(name); src = addOverloads(src, name); }
+    for (const name of noMatchBuiltin) { overloaded.add(name); src = addBuiltinOverloads(src, name); }
   }
   return s;
+}
+
+// An input the shader writes to: the shader's uses of it go to an ordinary variable, wl_w_<name>, filled
+// from the input at the start of main (the input keeps its name, which links it to the vertex shader).
+function writableInput(src, name) {
+  const declRe = new RegExp('^[ \\t]*(?:varying|in)\\s+(?:(?:lowp|mediump|highp)\\s+)?(\\w+)\\s+' + name + '\\s*;', 'm');
+  const decl = declRe.exec(src);
+  if (!decl || !/\bvoid\s+main\s*\(/.test(src)) return src;
+  const mine = 'wl_w_' + name, use = new RegExp('\\b' + name + '\\b', 'g');
+  const head = src.slice(0, decl.index + decl[0].length) + ' ' + decl[1] + ' ' + mine + ';';
+  const rest = src.slice(decl.index + decl[0].length).split('\n')
+    .map(l => /^[ \t]*(?:varying|in)\b/.test(l) ? l : l.replace(use, mine)).join('\n');
+  src = head + rest;
+  const main = /\bvoid\s+main\s*\(\s*(?:void)?\s*\)\s*\{/.exec(src);
+  if (!main) return src;
+  const at = main.index + main[0].length;
+  return src.slice(0, at) + ' ' + mine + ' = ' + name + ';' + src.slice(at);
+}
+
+// float name[N] passed between the shaders, as vec4 wl_pk_name[(N + 3) / 4]: name[i] is read and
+// written as wl_pk_name[(i) / 4][(i) % 4].
+function packVarying(src, name) {
+  const decl = new RegExp('^([ \\t]*varying\\s+(?:(?:lowp|mediump|highp)\\s+)?)float\\s+' + name + '\\s*\\[([^\\]]+)\\]\\s*;', 'm');
+  if (!decl.test(src)) return src;
+  src = src.replace(new RegExp(decl.source, 'gm'), (m, head, n) => head + 'vec4 wl_pk_' + name + '[((' + n + ') + 3) / 4];');
+  let out = '', i = 0;
+  for (let m; (m = new RegExp('\\b' + name + '\\s*\\[').exec(src.slice(i))) !== null;) {
+    const open = i + m.index + m[0].length;
+    let depth = 1, j = open;
+    while (j < src.length && depth) { if (src[j] === '[') depth++; else if (src[j] === ']') depth--; j++; }
+    const idx = src.slice(open, j - 1);
+    out += src.slice(i, i + m.index) + 'wl_pk_' + name + '[int(' + idx + ') / 4][int(' + idx + ') % 4]';
+    i = j;
+  }
+  return out + src.slice(i);
+}
+
+// Built-ins that Direct3D takes with arguments of different sizes: each argument count. Called with a
+// mix GLSL ES has no version for, the shader gets wl_<name> for every mix of sizes (one family at a time:
+// float and vec2-4, and for max, min and clamp also int and ivec2-4): a single number is widened, a longer
+// vector cut to the shortest.
+const MIXED_BUILTINS = { max: 2, min: 2, step: 2, mix: 3, clamp: 3, smoothstep: 3 };
+function addBuiltinOverloads(src, name) {
+  const arity = MIXED_BUILTINS[name], out = [];
+  for (const [one, vec] of [['float', 'vec'], ['int', 'ivec']]) {
+    if (one === 'int' && !/^(max|min|clamp)$/.test(name)) continue;   // GLSL has these three for whole numbers
+    const types = [one, vec + 2, vec + 3, vec + 4], dim = t => t === one ? 1 : +t.slice(-1);
+    let combos = [[]];
+    for (let k = 0; k < arity; k++) combos = combos.flatMap(c => types.map(t => [...c, t]));
+    for (const c of combos) {
+      // mix's weight may stay a single number; otherwise everything takes the shortest vector's size.
+      const vecs = c.map(dim).filter(d => d > 1), n = vecs.length ? Math.min(...vecs) : 1, rt = n === 1 ? one : vec + n;
+      const args = c.map((t, k) => {
+        const d = dim(t), id = 'wl_a' + k;
+        if (name === 'mix' && k === 2 && d === 1) return id;
+        return d === n ? id : d === 1 ? rt + '(' + id + ')' : id + '.' + 'xyzw'.slice(0, n);
+      });
+      out.push(rt + ' wl_' + name + '(' + c.map((t, k) => t + ' wl_a' + k).join(', ') + ') { return ' + name + '(' + args.join(', ') + '); }');
+    }
+  }
+  out.push('#define ' + name + ' wl_' + name);
+  const mark = src.indexOf('vec4 wl_tex2D(sampler2D s, vec4 uv)');
+  const at = mark < 0 ? 0 : src.indexOf('\n', mark) + 1;
+  return src.slice(0, at) + out.join('\n') + '\n' + src.slice(at);
 }
 
 // Direct3D cuts a longer vector down when a function takes a shorter one (and a vector given for a
@@ -690,12 +837,16 @@ function mixOperands(line, op, lt, rt, src) {
   }
   // Neighbouring uses share an operand (1 - y - z): each stretch of the line is changed once. From the
   // end back; at one place a change goes in before an insertion.
-  const seen = new Set();
+  // An edit that would reach into a stretch already changed is left for the next try (its place in the
+  // line has moved): applying both at once cut words in two ("u_SegmentC" + "ount").
+  const seen = new Set(), done = [];
   edits.sort((x, y) => y.s - x.s || (y.e - y.s) - (x.e - x.s));
   for (const d of edits) {
     const k = d.s + ':' + d.e;
     if (d.e > d.s && seen.has(k)) continue;
+    if (done.some(a => d.s < a.e && d.e > a.s && !(d.e === d.s && (d.s === a.s || d.s === a.e)))) continue;
     seen.add(k);
+    done.push(d);
     line = line.slice(0, d.s) + d.text + line.slice(d.e);
   }
   return line;
@@ -818,6 +969,15 @@ function program(sh, combos) {
   });
   ATTRIBS.forEach((name, i) => gl.bindAttribLocation(p, i, name));
   gl.linkProgram(p);
+  // "Could not pack varying audioValue": a float array passed between the shaders takes a whole slot
+  // per element here and runs out of them; packed four to a vec4 it fits. Linked again once.
+  const pack = /Could not pack varying (\w+)/.exec(gl.getProgramParameter(p, gl.LINK_STATUS) ? '' : gl.getProgramInfoLog(p) || '');
+  if (pack) for (const s of parts) {
+    const src = packVarying(s.src, pack[1]);
+    if (src === s.src) continue;
+    gl.shaderSource(s, src); gl.compileShader(s); s.src = src;
+    if (s === parts[1]) gl.linkProgram(p);
+  }
   let result = null;
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
     const log = parts.map(s => {
@@ -826,6 +986,9 @@ function program(sh, combos) {
     }).join('') + gl.getProgramInfoLog(p);
     missing('shader failed: ' + sh.name);
     report.shaderErrors.push(sh.name + ' ' + JSON.stringify(combos) + '\n' + log.slice(0, 600));
+    // The sources as compiled, for finding why (kept only for shaders that fail; the first 10).
+    window.shaderFailures = window.shaderFailures || [];
+    if (window.shaderFailures.length < 10) window.shaderFailures.push({ name: sh.name, vs: parts[0].src, fs: parts[1].src, log });
   } else {
     const uniforms = [];
     const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
@@ -1131,6 +1294,8 @@ function userShaderValues(pass) {
 async function loadEffect(e, layerName) {
   const def = await getJson(e.file);
   if (!def) return null;
+  const folder = String(e.file).replace(/\\/g, '/').replace(/[^/]*$/, '');
+  if (/^effects\/[^/]+\/$/.test(folder) && !effectFolders.includes(folder)) effectFolders.push(folder);
   const passes = [];
   for (let i = 0; i < (def.passes || []).length; i++) {
     const p = def.passes[i];
@@ -1151,6 +1316,15 @@ async function loadEffect(e, layerName) {
   return { file: e.file, id: e.id, passes, fbos: def.fbos || [] };
 }
 
+const LAYER_LOAD_MS = 20000;
+// Runs one part of loading or of a frame; an error is reported (once) and the rest goes on.
+function guarded(what, f, ...args) {
+  try { return f(...args); } catch (e) {
+    const msg = what + ': ' + (e && e.message || e);
+    report.frameErrors = report.frameErrors || [];
+    if (report.frameErrors.length < 20 && !report.frameErrors.includes(msg)) report.frameErrors.push(msg);
+  }
+}
 async function load() {
   const t0 = performance.now();
   const project = await getJson('project.json');
@@ -1160,7 +1334,7 @@ async function load() {
   // The package is named after the project's scene file with ".pkg" for its extension (0x14012A5C0):
   // "gifscene.json" comes in "gifscene.pkg".
   const file = (project && project.file) || 'scene.json';
-  const pb = await fetchBytes(sceneUrl + file.replace(/\.[^./]*$/, '') + '.pkg');
+  const pb = await fetchBytes(sceneUrl + urlPath(file.replace(/\.[^./]*$/, '') + '.pkg'));
   if (pb) pkg = readPkg(pb.buffer);
   scene = await getJson(file);
   if (!scene) throw new Error('no scene.json');
@@ -1184,14 +1358,25 @@ async function load() {
     n.parent = n.o.parent != null ? nodes.find(p => p.id === n.o.parent) || null : null;
     nextId = Math.max(nextId, (+n.id || 0) + 1);
   }
+  // Each layer on its own: one that fails or never finishes loading is left out, not the scene.
   for (const n of nodes) {
     report.layers++;
-    await loadNode(n);
+    report.loading = n.o.name;
+    let timer;
+    try {
+      await Promise.race([loadNode(n), new Promise((_, no) => { timer = setTimeout(() => no(new Error('still loading after 20 s')), LAYER_LOAD_MS); })]);
+    } catch (e) {
+      n.L = null;
+      report.skipped.push(n.o.name + ': ' + (e && e.message || e));
+    }
+    clearTimeout(timer);
     if (n.L && world(n).visible) report.drawn++;
   }
-  autoProjection();
-  linkAnimations();
-  if (typeof startScripts === 'function') startScripts();
+  delete report.loading;
+  guarded('layout', autoProjection);
+  guarded('animations', linkAnimations);
+  if (typeof prepareScripts === 'function') try { await prepareScripts(); } catch (e) { guarded('scripts', () => { throw e; }); }
+  if (typeof startScripts === 'function') guarded('scripts', startScripts);
   report.ms = Math.round(performance.now() - t0);
 }
 
@@ -1280,6 +1465,7 @@ const NODE_VALUES = {
   origin: x => vec(x, [0, 0, 0]).slice(0, 3), scale: x => vec(x, [1, 1, 1]).slice(0, 3),
   angles: x => vec(x, [0, 0, 0]).slice(0, 3), alpha: x => num(x, 1), color: x => vec(x, [1, 1, 1]).slice(0, 3),
   brightness: x => num(x, 1), own: x => bool(x, true), text: x => String(val(x)),
+  volume: x => num(x, 1),                     // sound layers (sounds.js reads n.volume)
 };
 const NODE_KEYS = { own: 'visible' };          // our name -> the scene file's name, where they differ
 function applySettings(changes) {
@@ -1338,11 +1524,18 @@ function edgeSigns(a) {
   if (!a || a === 'none' || a === 'center') return null;
   return [/right/.test(a) ? -1 : /left/.test(a) ? 1 : 0, /top/.test(a) ? -1 : /bottom/.test(a) ? 1 : 0];
 }
+// Screen pixels per scene unit for a flat scene: the scene covers the screen, times the scene's own zoom
+// ("zoom" in its settings, 1 if not set; scripts change it through thisScene.setCameraTransforms, and
+// Persona 3 Reload (3151551777) sets 1.01 while its train shakes so no edge shows).
+function fitScale(op) {
+  const z = num(val(scene.general.zoom), 1);
+  return Math.max(screen.w / op.width, screen.h / op.height) * (z > 0 ? z : 1);
+}
 // How much of the scene the screen crops on each side, in scene units (2D scenes only).
 function cropMargin() {
   const op = scene && val(scene.general.orthogonalprojection);
   if (!op) return [0, 0];
-  const s = Math.max(screen.w / op.width, screen.h / op.height);
+  const s = fitScale(op);
   return [(op.width - screen.w / s) / 2, (op.height - screen.h / s) / 2];
 }
 
@@ -1404,7 +1597,7 @@ async function loadNode(n) {
   const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
   const blendMode = num(o.colorBlendMode, 0);
   if (blendMode) combos.BLENDMODE = blendMode;
-  if (puppet) { combos.SKINNING = 1; combos.BONECOUNT = puppet.bones.length; }
+  if (puppet && puppet.bones.length) { combos.SKINNING = 1; combos.BONECOUNT = puppet.bones.length; }
   const base = await material(pass.shader, {
     combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
     textures, blending: pass.blending || 'translucent',
@@ -1412,8 +1605,9 @@ async function loadNode(n) {
   if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); return; }
   const effects = await loadEffects(n);
   // A passthrough layer without effects only copies what is under it; a full-screen one may have a
-  // shader of its own (Neon Sunset's sky), so it is drawn.
-  if (passthrough && !fullscreen && !effects.length) return;
+  // shader of its own (Neon Sunset's sky), so it is drawn. One another layer reads as its texture is
+  // kept: its picture is the copy (the Day/Night Switcher (2983846453) masks with it).
+  if (passthrough && !fullscreen && !effects.length && !keep) return;
   const tex0 = base.loaded[0];
   let size = vec(o.size, null);
   if (!size) size = model.width ? [model.width, model.height] : tex0 && tex0.sheet ? [tex0.sheet.w, tex0.sheet.h] : tex0 ? [tex0.w, tex0.h] : [1, 1];
@@ -1439,7 +1633,7 @@ function puppetPlace(L, ctx) {
 // A puppet layer's mesh, posed for the scene time (models.js puppetBones).
 function drawPuppet(L, target, ctx) {
   const P = L.puppet;
-  draw(L.base, target, { ...ctx, over: { ...ctx.over, g_Bones: puppetBones(P, P.layers, time) },
+  draw(L.base, target, { ...ctx, over: P.bones.length ? { ...ctx.over, g_Bones: puppetBones(P, P.layers, time) } : ctx.over,
     drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); } });
 }
 async function loadEffects(n) {
@@ -1557,15 +1751,132 @@ function loadFont(path) {
   if (!fonts.has(path)) fonts.set(path, (async () => {
     const b = await fontFile(path);
     if (!b) { missing('font not found: ' + path); return plain; }
-    try {
-      const family = 'lwfont' + fonts.size;
-      const face = new FontFace(family, b);
-      await face.load();
-      document.fonts.add(face);
-      return { family, ...fontMetrics(b) };
-    } catch { missing('font failed: ' + path); return plain; }
+    const family = 'lwfont' + fonts.size;
+    for (const bytes of [b, null]) {
+      try {
+        // The browser checks fonts more strictly than Wallpaper Engine's FreeType does: a font it refuses
+        // is rebuilt once (repairFont) and tried again.
+        const face = new FontFace(family, bytes ? bytes.slice(0) : repairFont(b));   // a copy: a refused buffer may be detached
+        await face.load();
+        document.fonts.add(face);
+        if (!bytes) missing('font repaired: ' + path);
+        return { family, ...fontMetrics(b) };
+      } catch { /* try the repaired copy, then give up */ }
+    }
+    missing('font failed: ' + path);
+    return plain;
   })());
   return fonts.get(path);
+}
+// A font file rebuilt so the browser's font checker (OTS) takes it. Faults seen in Workshop fonts that
+// Wallpaper Engine accepts: a table not on a 4-byte boundary ("misaligned table"), tables running into
+// each other ("overlapping tables"), and character map ranges repeated or out of order ("Out of order end
+// range"). Each table is copied to a 4-byte boundary, cut at the next table or the end of the file, and
+// the character map is written again from every range that can be read (first mapping of a code wins).
+function repairFont(src) {
+  const u = src instanceof ArrayBuffer ? new Uint8Array(src) : src, d = new DataView(u.buffer, u.byteOffset, u.byteLength);
+  const n = d.getUint16(4), tables = [];
+  for (let i = 0; i < n; i++) {
+    const o = 12 + i * 16;
+    tables.push({ tag: String.fromCharCode(u[o], u[o + 1], u[o + 2], u[o + 3]), off: d.getUint32(o + 8), len: d.getUint32(o + 12) });
+  }
+  const byOff = [...tables].sort((a, b) => a.off - b.off);
+  byOff.forEach((t, i) => {
+    const end = Math.min(u.length, i + 1 < byOff.length && byOff[i + 1].off > t.off ? byOff[i + 1].off : u.length);
+    t.data = u.subarray(Math.min(t.off, u.length), Math.min(t.off + t.len, end));
+  });
+  const cmap = tables.find(t => t.tag === 'cmap');
+  if (cmap) { const rebuilt = rebuildCmap(cmap.data); if (rebuilt) cmap.data = rebuilt; }
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+  let size = 12 + 16 * n;
+  for (const t of tables) size += (t.data.length + 3) & ~3;
+  const out = new Uint8Array(size), w = new DataView(out.buffer);
+  w.setUint32(0, d.getUint32(0));
+  const p2 = 2 ** Math.floor(Math.log2(n));
+  w.setUint16(4, n); w.setUint16(6, p2 * 16); w.setUint16(8, Math.log2(p2)); w.setUint16(10, n * 16 - p2 * 16);
+  let at = 12 + 16 * n;
+  tables.forEach((t, i) => {
+    const o = 12 + i * 16;
+    for (let k = 0; k < 4; k++) out[o + k] = t.tag.charCodeAt(k);
+    let sum = 0;
+    for (let k = 0; k < t.data.length; k += 4) sum = (sum + ((t.data[k] << 24) | (t.data[k + 1] << 16) | (t.data[k + 2] << 8) | (t.data[k + 3] | 0))) >>> 0;
+    w.setUint32(o + 4, sum); w.setUint32(o + 8, at); w.setUint32(o + 12, t.data.length);
+    out.set(t.data, at);
+    at += (t.data.length + 3) & ~3;
+  });
+  return out.buffer;
+}
+// Every code → glyph mapping a character map's Windows subtables (formats 4 and 12) give, read leniently;
+// written back as one format 4 (codes up to U+FFFF) and, when needed, one format 12 subtable.
+function rebuildCmap(c) {
+  const d = new DataView(c.buffer, c.byteOffset, c.byteLength), map = new Map();
+  let symbol = false;
+  try {
+    for (let i = 0, n = d.getUint16(2); i < n; i++) {
+      const pid = d.getUint16(4 + i * 8), eid = d.getUint16(6 + i * 8), off = d.getUint32(8 + i * 8);
+      if (pid !== 3 && pid !== 0) continue;
+      if (pid === 3 && eid === 0) symbol = true;
+      const fmt = d.getUint16(off);
+      if (fmt === 4) {
+        const segs = d.getUint16(off + 6) / 2, ends = off + 14, starts = ends + segs * 2 + 2, deltas = starts + segs * 2, ranges = deltas + segs * 2;
+        for (let s = 0; s < segs; s++) {
+          const end = d.getUint16(ends + s * 2), start = d.getUint16(starts + s * 2), delta = d.getInt16(deltas + s * 2), ro = d.getUint16(ranges + s * 2);
+          for (let ch = start; ch <= end && ch !== 0xFFFF; ch++) {
+            if (map.has(ch)) continue;
+            let g;
+            if (!ro) g = (ch + delta) & 0xFFFF;
+            else {
+              const at = ranges + s * 2 + ro + (ch - start) * 2;
+              if (at + 2 > c.length) continue;
+              g = d.getUint16(at); if (g) g = (g + delta) & 0xFFFF;
+            }
+            if (g) map.set(ch, g);
+          }
+        }
+      } else if (fmt === 12) {
+        for (let k = 0, groups = d.getUint32(off + 12); k < groups; k++) {
+          const o = off + 16 + k * 12, start = d.getUint32(o), end = Math.min(d.getUint32(o + 4), start + 0x10FFFF), g0 = d.getUint32(o + 8);
+          for (let ch = start; ch <= end; ch++) if (!map.has(ch)) map.set(ch, g0 + ch - start);
+        }
+      }
+    }
+  } catch { /* use what was read */ }
+  if (!map.size) return null;
+  const codes = [...map.keys()].sort((a, b) => a - b);
+  // Format 4: runs of codes whose glyphs follow on, each with an idDelta.
+  const segs = [];
+  for (const ch of codes) {
+    if (ch > 0xFFFE) break;
+    const last = segs[segs.length - 1];
+    if (last && ch === last.end + 1 && map.get(ch) === map.get(last.start) + (ch - last.start)) last.end = ch;
+    else segs.push({ start: ch, end: ch });
+  }
+  segs.push({ start: 0xFFFF, end: 0xFFFF, delta: 1 });
+  const f4len = 16 + segs.length * 8, wide = codes[codes.length - 1] > 0xFFFF;
+  const groups = [];
+  if (wide) for (const ch of codes) {
+    const last = groups[groups.length - 1];
+    if (last && ch === last.end + 1 && map.get(ch) === last.g + (ch - last.start)) last.end = ch;
+    else groups.push({ start: ch, end: ch, g: map.get(ch) });
+  }
+  const subs = wide ? 2 : 1, f4at = 4 + subs * 8, f12at = f4at + f4len, total = f12at + (wide ? 16 + groups.length * 12 : 0);
+  const out = new Uint8Array(total), w = new DataView(out.buffer);
+  w.setUint16(2, subs);
+  w.setUint16(4, 3); w.setUint16(6, symbol ? 0 : 1); w.setUint32(8, f4at);
+  if (wide) { w.setUint16(12, 3); w.setUint16(14, 10); w.setUint32(16, f12at); }
+  const n = segs.length, p2 = 2 ** Math.floor(Math.log2(n));
+  w.setUint16(f4at, 4); w.setUint16(f4at + 2, f4len);
+  w.setUint16(f4at + 6, n * 2); w.setUint16(f4at + 8, p2 * 2); w.setUint16(f4at + 10, Math.log2(p2)); w.setUint16(f4at + 12, n * 2 - p2 * 2);
+  segs.forEach((s, i) => {
+    w.setUint16(f4at + 14 + i * 2, s.end);
+    w.setUint16(f4at + 16 + n * 2 + i * 2, s.start);
+    w.setUint16(f4at + 16 + n * 4 + i * 2, s.delta != null ? s.delta : (map.get(s.start) - s.start) & 0xFFFF);
+  });
+  if (wide) {
+    w.setUint16(f12at, 12); w.setUint32(f12at + 4, 16 + groups.length * 12); w.setUint32(f12at + 12, groups.length);
+    groups.forEach((g, i) => { const o = f12at + 16 + i * 12; w.setUint32(o, g.start); w.setUint32(o + 4, g.end); w.setUint32(o + 8, g.g); });
+  }
+  return out;
 }
 function fontMetrics(b) {
   try {
@@ -1599,9 +1910,10 @@ async function loadText(n) {
 const textCanvas = document.createElement('canvas');
 function drawText(n) {
   const L = n.L, o = n.o;
-  if (L.drawn === n.text) return;
-  L.drawn = n.text;
-  const px = num(o.pointsize, 32) * 300 / 72, st = L.style, pad = st.pad;
+  const pt = n.pointsize != null ? n.pointsize : num(o.pointsize, 32);
+  if (L.drawn === n.text && L.drawnPt === pt) return;
+  L.drawn = n.text; L.drawnPt = pt;
+  const px = pt * 300 / 72, st = L.style, pad = st.pad;
   const c = textCanvas.getContext('2d', { willReadFrequently: true });
   const font = px + 'px "' + L.family + '"';
   c.font = font;
@@ -1708,7 +2020,7 @@ function cameraShake(flatHeight) {
 const FLAT_DEPTH = 2000;                   // the flat camera's near and far distance, -2000 and 2000
 function sceneProjection() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
-  const s = Math.max(screen.w / op.width, screen.h / op.height);
+  const s = fitScale(op);
   const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op.height) || [0, 0];
   // Depth: Wallpaper Engine's flat camera keeps only what lies within FLAT_DEPTH in front of or behind
   // the camera (FINDINGS.md "The 3D camera"; checked: a particle at z ±1990 shows, at ±2010 not).
@@ -1720,7 +2032,7 @@ function sceneProjection() {
 // The mouse in scene units (y up), from the same fit and camera as sceneProjection.
 function pointerScene() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
-  const s = Math.max(screen.w / op.width, screen.h / op.height), [cx, cy] = cameraShake(op.height) || [0, 0];
+  const s = fitScale(op), [cx, cy] = cameraShake(op.height) || [0, 0];
   return [(pointer[0] * screen.w - screen.w / 2) / s + op.width / 2 + cx, op.height / 2 - (pointer[1] * screen.h - screen.h / 2) / s + cy];
 }
 
@@ -2165,17 +2477,19 @@ function render() {
   report.frames++;
 }
 // One frame: the clock moves to t, dt seconds after the last frame.
+// Each part is guarded: a part that fails is reported and the frame is still drawn.
 function step(t, dt) {
-  time = t; frameDt = dt; updateParallax(dt);
+  time = t; frameDt = dt;
+  guarded('parallax', updateParallax, dt);
   frameNo++;
-  updateAudio(dt);
-  updateAnimations(dt);
-  updateVideos();
-  runScripts(dt);
-  updateSounds();
+  guarded('audio', updateAudio, dt);
+  guarded('animations', updateAnimations, dt);
+  guarded('videos', updateVideos);
+  guarded('scripts', runScripts, dt);
+  guarded('sounds', updateSounds);
   frameNo++;                                 // scripts may have moved layers
-  render();
-  advanceCamera(dt);
+  guarded('drawing', render);
+  guarded('camera', advanceCamera, dt);
 }
 function frame() {
   const t = (performance.now() - start) / 1000;
@@ -2209,11 +2523,13 @@ function seekVideos(t) {
   })));
 }
 load().then(async () => {
-  if (q.has('at')) {                         // ?at=<seconds>: play up to then and stop (livewall -snapshot)
-    paused = true;
-    await seekVideos(+q.get('at') || 0);
-    window.runTo(+q.get('at') || 0);
-  } else if (paused) window.sceneAt(+q.get('still') || 0);
+  try {
+    if (q.has('at')) {                       // ?at=<seconds>: play up to then and stop (livewall -snapshot)
+      paused = true;
+      await seekVideos(+q.get('at') || 0);
+      window.runTo(+q.get('at') || 0);
+    } else if (paused) window.sceneAt(+q.get('still') || 0);
+  } catch (e) { report.error = String(e && e.stack || e); }
   report.ready = true;
   if (!paused) requestAnimationFrame(frame);
 }, e => { report.error = String(e && e.stack || e); report.ready = true; });

@@ -1211,3 +1211,29 @@ Morph targets exist only in model files of version 23 and later (`MDLV0023`). Th
 - **A Wallpaper Engine capture can be torn.** One Angel capture had a straight horizontal seam across the figure: PrintWindow caught parts of two frames.
 - **Snapshot fixes in the player, found by the test:** with `at=`, the page clock follows scene time and reads `clock=` at the frame drawn (scripts that wait for `Date.now()` to move on, such as Pixels' log and number panels, did nothing before); and each video texture is sought to its frame for that time before the frame is drawn (they were blank).
 - **The metrics checked on known pictures:** a picture against itself gives MAE 0, SSIM 1. The same picture +5 on every channel gives MAE 4.971 (44,461 of 2,764,800 values were already over 250 and clip), RMSE 4.977 and PSNR 34.19 dB, as 20·log10(255 / 4.977) gives.
+
+## Wallpaper Engine's own files, read to break the scene player (2026-12-13)
+
+Source: Wallpaper Engine 2.9's install folder, read only. Nothing from it is copied into the repo; where the player now uses one of its files, it reads the user's installed copy at run time, as it does with the shaders.
+
+- **The script library ships as plain JavaScript.**
+  - `assets/scripts/jsclasses/baseclasses.js` holds Vec2, Vec3, Vec4, Mat3, Mat4, the event classes (`MediaPlaybackEvent`, `CameraEvent`, `AnimationEvent`, `MediaPropertiesEvent`), the constant tables (`IMaterial`, `ITextLayer`, `IImageLayer`, `ISoundLayer`, `ICamera`, `ILightLayer`, `IScene`, `IAnimationLayer`, `IEngineAnimationOptions`) and `createScriptProperties`.
+  - `assets/scripts/jsmodules/` holds the importable modules: `wemath.js`, `wecolor.js`, `wevector.js` and `quickeffects.js` (the weather "quick effects").
+  - `ui/dist/monaco/autocomplete/lib.sceneScript.d.ts` is the full type list of the script API, newer than the online docs. `CameraTransforms` is `{eye, center, up: Vec3, zoom: Number}`.
+- **The vectors, compared on random inputs** (40 random vectors and numbers per method, every method, both sets of classes run in node). After the fixes below, every method gives the same result.
+  - `perpendicular()` is (y, −x); the player had (−y, x).
+  - Spherical coordinates have y up: `toSpherical()` is (r, the angle from +y, atan2(z, x)) in degrees, and `fromSpherical(r, θ, φ)` is (r·sinθ·cosφ, r·cosθ, r·sinθ·sinφ). The player had z up.
+  - `min`, `max` take one argument; `clamp(lo, hi)` is max(lo, min(hi, v)), so lo wins when lo > hi.
+  - A vector string with too few parts gives NaN in Wallpaper Engine; the player keeps 0 (safer, and no scene was seen relying on NaN).
+- **Script settings:** `addCombo` starts at its first option whatever `value` says; `addColor` keeps the value as given; when the scene's saved values are applied, a colour becomes a Vec3 only if the default already was one. Scene settings handed to `applyUserProperties` turn colours into Vec3 and user shortcuts into `{isbound, commandtype, file}`.
+- **The script callbacks the program knows** (scenescript64.dll's name list): init, update, destroy, resizeScreen, applyUserProperties, applyGeneralSettings, animationEvent, cursorHitTest, cursorEnter, cursorLeave, cursorMove, cursorClick, cursorDown, cursorUp, mediaStatusChanged, mediaPlaybackChanged, mediaPropertiesChanged, mediaThumbnailChanged, mediaTimelineChanged.
+- **What 65 Workshop scenes' scripts use** (counted over every script in them): update 25 scenes, engine.frametime 15, init 14, registerAudioBuffers 12, the cursor callbacks 9–11, the media callbacks 7–9, WEMath 11, WEColor 2, WEVector 2, Mat3/Mat4 none.
+- **Built-in effects live in folders of their own.** `assets/effects/pulse/` holds `effect.json`, `materials/effects/pulse.json` and `shaders/effects/pulse.*`; there is no `assets/materials/effects/`. A published scene carries copies at its own root: all 1078 uses of built-in effects in the 65 test scenes do.
+- **Some textures come only as source pictures.** Of the 312 `.tex-json` files in the assets, 279 have a compiled `.tex` beside them; 33 have only a `.png` (the refraction, water flow and water ripple effects' default maps among them). The `.tex-json` keys seen: format (rgba8888, r8, rg88, rgba8888n, rgb888, dxt5, dxt5n), nomip, clampuvs, nonpoweroftwo, nointerpolation, alphachannelpriority, bleedtransparentcolors, halfmip and sprite sheet sequences.
+- **Text layer values in the program** (property table at 0x14028AAA4 onwards; layout set-up at 0x140288535): a flags word at +0x664. The layout takes `maxwidth` (a float at +0x5D8) only when flag 0x4 (`limitwidth`) is set, and `maxrows` (a whole number at +0x5E0) only when flag 0x8 (`limitrows`) is set; flags 0x10 and 0x20 go along with them (not yet matched to names; `limituseellipsis` and `blockalign` are the likely two). The text is laid out again when any of them changes (0x140288040 compares each with its last value), by the text builder at 0x1401BC2D0. How it breaks lines was not read yet.
+- **A compose layer another layer reads is kept even with no effects.** The Day/Night Switcher (2983846453) masks its switch with `_rt_imageLayerComposite_<id>_a` of a compose layer that has no effects: its picture is the screen under it (the plain background), which covers the clouds outside the switch. The player had dropped the layer, and the mask drew black.
+
+How the player was tested against these files (all in the browser pane, `sound=0`):
+- every built-in effect with its default switches and with each other value of each switch its shaders declare: 286 layers, 0 shader errors, nothing missing;
+- every particle system in the assets and in the presets: 120 layers, 0 errors;
+- the 16 scene wallpapers that come with Wallpaper Engine (`projects/defaultprojects`): all load, 0 shader, script or frame errors.

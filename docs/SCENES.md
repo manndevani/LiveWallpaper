@@ -504,6 +504,22 @@ Found by this test and fixed in the player (2026-12-13):
 - **Scripts that wait on the clock did nothing in a snapshot.** Pixels' log and number panels write text only once `Date.now()` has moved on by 1000 ms, but `at=` steps the scene in an instant. With `at=` the page clock now follows scene time and reads `clock=` at the frame drawn. This also fixed its clocks being a second ahead. Pixels went from 6.4 to 5.9.
 - **Video textures were blank in a snapshot.** A video plays in real time, so stepping the scene at once drew it before its first frame. With `at=` each video now waits at its frame for that time (or 5 s at most).
 
+**Stress test (2026-12-13): 30 more Workshop scenes and Wallpaper Engine's own files.** Chosen to break the player: big script scenes (Solar System, 847 layers), puppets, media widgets, packed scripts, Chinese fonts, workshop shaders. First load (`livewall -scenetest`, each scene alone): 3 hung, 1 came out blank, 7 shaders failed to build, and fonts, scripts and puppets failed in others. Now: none hang, none are blank, every shader builds. What was fixed:
+- **Fail-safe loading:** each layer loads with a 20 s limit and is skipped with its reason if it fails or hangs; each stage of a frame runs guarded and reports its error once (`frameErrors`); the page always reports ready.
+- **Files:** names with `#` and other address characters ("Material #55.json"); fonts that Chrome's font checker refuses but Wallpaper Engine accepts are rebuilt (tables realigned, the character map rewritten) and then load; a texture that only exists as a source picture loads from it; a built-in effect is also looked for in its own assets folder.
+- **Shaders written for Direct3D:** built-ins called with mixed sizes (`max(0.0, v3)`, `smoothstep(f, f, v2)`, `mix(v4, v3, t)`) get wrappers for every size mix; a pixel shader that writes to its input gets a copy; whole numbers inside a `#define` used in decimal maths become decimals; a longer vector in maths with a shorter one is cut to the shorter; `const` set from a non-constant drops `const`; a global set from a non-constant becomes a `#define`; an unmatched `#endif` is dropped; a float array passed between the shaders is packed four to a vec4.
+- **Scripts:** `export` inside a comment; packed `import*as m from'WEMath'`; scripts that replace `console.log`; `thisScene.getCameraTransforms`/`setCameraTransforms` and the scene's `zoom`; a text layer's `pointsize`; the WEVector module; and Wallpaper Engine's own Mat3, Mat4, event classes and constant tables, read from its assets at run time. Six vector methods now give Wallpaper Engine's results (FINDINGS.md).
+- **Layers:** a puppet file with a mesh and no skeleton is drawn unmoved; an animated sound volume; a compose layer that another layer reads is kept (the Day/Night Switcher's black box).
+
+Wallpaper Engine's own files as tests (FINDINGS.md has the details): all 48 built-in effects with every switch value (286 layers), all 120 particle systems in its assets and presets, and its 16 bundled scene wallpapers load with no errors.
+
+Still open from this test:
+- Text width and row limits (`limitwidth`, `maxwidth`, `limitrows`): where the program keeps them is read, how it breaks lines is not. Used by one scene (2902406982).
+- Camera layers (`getActiveCamera`, camera paths) and an animated camera `zoom` (3521337568).
+- The media callbacks (now playing, cover colours) never fire: the scenes show their text for "nothing playing".
+- The Day/Night Switcher's sound bars follow its own song in Wallpaper Engine (it hears its own output); a silent test can't match them.
+- A second particle renderer on one system (spritetrail with sprite, 2406282996): only the first is drawn.
+
 **How to find the cause of a difference (learned 2026-12-10, from the vortex orb):**
 - Reading Wallpaper Engine's program for the parts you suspect can show they match and still miss the cause: the orb's two suspect operators matched step for step, and the cause was elsewhere. Read the program to learn *how* something works once the test has said *where* the difference is.
 - Ask Wallpaper Engine directly: make small edited copies of the scene, each with one thing removed or changed, capture each in Wallpaper Engine and in livewall, and see which change makes the gap go away or stay. Five or six captures found what a day of reading did not.
