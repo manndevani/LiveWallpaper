@@ -277,6 +277,11 @@ function trackPose(tr, f, o) {
 }
 // Where an animation is, in frames, after t seconds: loops wrap, "mirror" goes back and forth and
 // "single" stops on its last frame (all three checked in WE 2.9, FINDINGS.md "Puppets").
+// An animation layer's own clock, in seconds of its animation: scripts play, pause, stop and move it
+// (scripts.js animationLayerApi); otherwise it runs from when the layer was made, at its rate.
+function layerSeconds(l, t) {
+  return l.paused != null ? l.paused : (t - (l.start || 0)) * l.rate;
+}
 function animFrame(anim, t) {
   const n = anim.length, f = Math.max(0, t * anim.fps);
   if (n <= 0) return 0;
@@ -315,7 +320,7 @@ function puppetBones(P, layers, t) {
     for (const l of layers) {
       const tr = l.visible && l.anim && l.anim.tracks[i], w = Math.min(1, Math.max(0, l.blend));
       if (!(tr && tr.length >= 9) || w <= 0) continue;
-      blendPose(sum, trackPose(tr, animFrame(l.anim, t * l.rate), one), w); any = true;
+      blendPose(sum, trackPose(tr, animFrame(l.anim, layerSeconds(l, t)), one), w); any = true;
     }
     const local = any ? poseMatrix(sum, P.local) : bn.rest;
     const w = P.world[i];
@@ -376,6 +381,11 @@ function cameraCurve(a, b, s) {
   const s2 = s * s, s3 = s2 * s, h00 = 2 * s3 - 3 * s2 + 1, h01 = 3 * s2 - 2 * s3, hm = (s3 - 2 * s2 + s) + (s3 - s2);
   return a.map((v, i) => h00 * v + hm * 0.5 * (b[i] - v) + h01 * b[i]);
 }
+// A camera layer's view (player.js activeCamera): eye at its origin, looking down its -z axis, y up.
+function layerCamera(n) {
+  const m = world(n).m4, eye = [m[12], m[13], m[14]];
+  return { eye, center: [eye[0] - m[8], eye[1] - m[9], eye[2] - m[10]], up: [m[4], m[5], m[6]] };
+}
 function cameraNow() {
   const P = cameraPath, shot = P.shots[P.shot];
   if (!shot || !shot.keys.length) {
@@ -415,11 +425,11 @@ function advanceCamera(dt) {
 function cameraMatrices(flat) {
   const g = scene.general, over = { ...sceneLights(), g_TexelSize: [1 / screen.w, 1 / screen.h] };
   if (g.orthogonalprojection) return { vp: flat, eye: [0, 0, 1], over, depth: false };
-  const c = cameraNow(), shake = cameraShake();
+  const cam = activeCamera(), c = cam ? layerCamera(cam) : cameraNow(), shake = cameraShake();
   if (shake) { c.eye = c.eye.map((v, i) => v + shake[i]); c.center = c.center.map((v, i) => v + shake[i]); }
   const view = lookAt(c.eye, c.center, c.up);
   // Vertical fov, clamped as Wallpaper Engine clamps it; its defaults (FINDINGS.md).
-  const fov = Math.min(179.9, Math.max(0.1, num(g.fov, 50)));
+  const fov = Math.min(179.9, Math.max(0.1, cam ? cam.fov : num(g.fov, 50)));
   const proj = perspective(fov, screen.w / screen.h, num(g.nearz, 0.1), num(g.farz, 10000));
   // The reflection camera, as Wallpaper Engine makes it: the world turned over in the plane y = 0
   // (FINDINGS.md "Wallpaper Engine 3D models, cameras and lights"), with the projection's y scale

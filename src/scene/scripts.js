@@ -354,6 +354,13 @@ function layerApi(n) {
       const e = typeof x === 'number' ? fx.find(f => f.index === x) : fx.find(f => f.name === x);
       return e ? effectApi(e) : null;
     },
+    // A puppet's animation layers, by name or index (IAnimationLayer).
+    getAnimationLayerCount() { const P = n.L && n.L.puppet; return P && P.layers ? P.layers.length : 0; },
+    getAnimationLayer(x) {
+      const P = n.L && n.L.puppet, all = (P && P.layers) || [];
+      const l = typeof x === 'number' ? all[x] : all.find(l => l.name === x);
+      return l ? animationLayerApi(l) : null;
+    },
     // A keyframed value of this layer, by its animation's name or the value's name ("origin").
     getAnimation(name) {
       if (name == null) { noteOnce('script: getAnimation() without a name'); return null; }
@@ -558,6 +565,8 @@ function findScripts() {
     for (const k of LAYER_KEYS) add(o[k], n.name + '.' + k, { kind: 'layer', node: n, key: k });
     // A particle system's override values ("instanceoverride": rate, count, size and the others).
     for (const [k, v] of Object.entries(o.instanceoverride || {})) add(v, n.name + '.instance.' + k, { kind: 'override', node: n, key: k });
+    // A puppet's animation layers: a script on "visible" gets the animation layer as thisObject.
+    (o.animationlayers || []).forEach((l, i) => add(l.visible, n.name + '.animation' + i + '.visible', { kind: 'animlayer', node: n, index: i }));
     (o.effects || []).forEach((e, i) => {
       add(e.visible, n.name + '.effect' + i + '.visible', { kind: 'effect', node: n, index: i });
       (e.passes || []).forEach((p, j) => {
@@ -577,6 +586,7 @@ function getValue(b) {
     case 'layer': return layerApi(b.node)[b.key];
     case 'override': { const p = b.node.L && b.node.L.particle; return p ? particleInstanceApi(p)[b.key] : val(b.value); }
     case 'general': return sceneApi[b.key];
+    case 'animlayer': { const l = animationLayerOf(b.node, b.index); return l ? l.visible : !!val(b.value); }
     case 'effect': { const fx = effectOf(b); return fx ? fx.visible : !!val(b.value); }
     case 'constant': {
       if (b.cur === undefined) { const v = val(b.value); b.cur = typeof v === 'string' && /\s/.test(v.trim()) ? toVec(arr(v, v.trim().split(/\s+/).length)) : typeof v === 'string' ? +v : v; }
@@ -590,6 +600,7 @@ function setValue(b, v) {
     case 'layer': layerApi(b.node)[b.key] = v; break;
     case 'override': { const p = b.node.L && b.node.L.particle; if (p) particleInstanceApi(p)[b.key] = v; break; }
     case 'general': sceneApi[b.key] = v; break;
+    case 'animlayer': { const l = animationLayerOf(b.node, b.index); if (l) l.visible = !!v; break; }
     case 'effect': { const fx = effectOf(b); if (fx) fx.visible = !!v; break; }
     case 'constant': {
       b.cur = v;
@@ -599,10 +610,59 @@ function setValue(b, v) {
     }
   }
 }
+// ---- puppet animation layers (IAnimationLayer) ----------------------------------------------------
+function animationLayerOf(n, i) {
+  const P = n && n.L && n.L.puppet;
+  return P && P.layers ? P.layers[i] || null : null;
+}
+const animationLayerApis = new WeakMap();
+function animationLayerApi(l) {
+  if (animationLayerApis.has(l)) return animationLayerApis.get(l);
+  const a = l.anim || { fps: 30, length: 0, mode: 'loop' };
+  const seconds = () => layerSeconds(l, time);
+  const moveTo = s => { if (l.paused != null) l.paused = s; else l.start = time - s / (l.rate || 1); };
+  const api = {
+    get fps() { return a.fps; }, get frameCount() { return a.length; },
+    get duration() { return a.fps > 0 ? a.length / a.fps : 0; },
+    get name() { return l.name; }, set name(v) { l.name = String(v); },
+    get rate() { return l.rate; }, set rate(v) { const s = seconds(); l.rate = num(v, 1); moveTo(s); },
+    get blend() { return l.blend; }, set blend(v) { l.blend = num(v, 1); },
+    get visible() { return l.visible; }, set visible(v) { l.visible = !!v; },
+    get additive() { return l.additive; }, set additive(v) { l.additive = !!v; },
+    play() { if (l.paused != null) { const s = l.paused; l.paused = null; moveTo(s); } },
+    pause() { if (l.paused == null) l.paused = seconds(); },
+    stop() { l.paused = 0; },
+    isPlaying() { return l.paused == null; },
+    getFrame() { return a.fps > 0 ? animFrame(a, seconds()) : 0; },
+    setFrame(f) { moveTo(a.fps > 0 ? num(f, 0) / a.fps : 0); },
+    // Called each time the layer reaches its end (animationLayerEnds).
+    addEndedCallback(fn) { if (typeof fn === 'function') { l.ended.push(fn); withEndCallbacks.add(l); l.laps = laps(l); } },
+    getAnimation() { return api; },
+  };
+  animationLayerApis.set(l, api);
+  return api;
+}
+// How many times a layer has reached its end: a single animation once, a looping one once a lap, a
+// mirrored one at each turn.
+function laps(l) {
+  const a = l.anim, d = a && a.fps > 0 ? a.length / a.fps : 0;
+  if (!(d > 0)) return 0;
+  const s = layerSeconds(l, time) / d;
+  return a.mode === 'single' ? (s >= 1 ? 1 : 0) : Math.floor(Math.max(0, s));
+}
+const withEndCallbacks = new Set();
+function animationLayerEnds() {
+  for (const l of withEndCallbacks) {
+    const k = laps(l);
+    if (k > l.laps) for (const fn of l.ended) try { fn(); } catch (e) { scriptError(null, 'animation layer ended callback', e); }
+    l.laps = k;
+  }
+}
 function thisObjectOf(b) {
   if (b.kind === 'layer') return layerApi(b.node);
   if (b.kind === 'override') return b.node.L && b.node.L.particle ? particleInstanceApi(b.node.L.particle) : {};
   if (b.kind === 'general') return sceneApi;
+  if (b.kind === 'animlayer') { const l = animationLayerOf(b.node, b.index); return l ? animationLayerApi(l) : {}; }
   const fx = effectOf(b);
   if (b.kind === 'effect') return fx ? effectApi(fx) : {};
   const p = fx && fx.passes[b.pass];
@@ -649,6 +709,7 @@ function runScripts(dt) {
   scripts.dt = dt; scripts.t += dt;
   for (const t of scripts.tasks) if (!t.done) t.step(dt);
   scripts.tasks = scripts.tasks.filter(t => !t.done);
+  animationLayerEnds();
   for (const b of scripts.bindings) {
     if (b.node && b.node.dead) continue;
     const r = call(b, 'update', getValue(b));

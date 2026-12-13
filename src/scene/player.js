@@ -1466,6 +1466,7 @@ const NODE_VALUES = {
   angles: x => vec(x, [0, 0, 0]).slice(0, 3), alpha: x => num(x, 1), color: x => vec(x, [1, 1, 1]).slice(0, 3),
   brightness: x => num(x, 1), own: x => bool(x, true), text: x => String(val(x)),
   volume: x => num(x, 1),                     // sound layers (sounds.js reads n.volume)
+  zoom: x => num(x, 1), fov: x => num(x, 50), // camera layers (activeCamera)
 };
 const NODE_KEYS = { own: 'visible' };          // our name -> the scene file's name, where they differ
 function applySettings(changes) {
@@ -1499,6 +1500,7 @@ function makeNode(o) {
     origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
     own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
     intensity: num(o.intensity, 1),                     // lights; scripts may change it
+    zoom: num(val(o.zoom), 1), fov: num(val(o.fov), 50),  // camera layers; the program's defaults
     text: o.text != null ? String(val(o.text)) : null, solid: bool(o.solid, true), stop: bool(o.disablepropagation, false), alignment: val(o.alignment) || 'center',
     edge: edgeSigns(val(o.anchor)), depth: vec(o.parallaxDepth, [1, 1]).slice(0, 2), wf: -1, w: null,
   };
@@ -1524,11 +1526,32 @@ function edgeSigns(a) {
   if (!a || a === 'none' || a === 'center') return null;
   return [/right/.test(a) ? -1 : /left/.test(a) ? 1 : 0, /top/.test(a) ? -1 : /bottom/.test(a) ? 1 : 0];
 }
+// The camera layer that sets the view: Wallpaper Engine looks through its camera layers from the last
+// one back and takes the first that shows (0x1401701B3); with none, the scene's own camera and zoom
+// are used. An active camera's zoom (or its playing path's) replaces the scene's zoom (0x1401703C7).
+// In a 3D scene its own transform is the view: eye at its origin, looking down its -z axis, its y axis
+// up (0x14017B81B). In a flat scene its origin moves the view from the scene's middle: checked in
+// Wallpaper Engine on 3521337568 with still copies (origin 0 0 = no camera; 600 300 moves the picture
+// left and down by 600 and 300 units; zoom 2 shows half, around the screen's middle). FINDINGS.md.
+function activeCamera() {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i];
+    if (n.o.camera !== undefined && !n.dead && world(n).visible) return n;
+  }
+  return null;
+}
+// Where a flat scene's view is moved to, in scene units: camera shake, plus the camera layer's place.
+function flatShift(op) {
+  const [cx, cy] = cameraShake(op.height) || [0, 0], cam = activeCamera();
+  if (!cam) return [cx, cy];
+  const m = world(cam).m4;
+  return [cx + m[12], cy + m[13]];
+}
 // Screen pixels per scene unit for a flat scene: the scene covers the screen, times the scene's own zoom
 // ("zoom" in its settings, 1 if not set; scripts change it through thisScene.setCameraTransforms, and
 // Persona 3 Reload (3151551777) sets 1.01 while its train shakes so no edge shows).
 function fitScale(op) {
-  const z = num(val(scene.general.zoom), 1);
+  const cam = activeCamera(), z = cam ? cam.zoom : num(val(scene.general.zoom), 1);
   return Math.max(screen.w / op.width, screen.h / op.height) * (z > 0 ? z : 1);
 }
 // How much of the scene the screen crops on each side, in scene units (2D scenes only).
@@ -1545,7 +1568,8 @@ function world(n) {
   // Checked only on layers without a parent; a child is moved the same, in its parent's units.
   let origin = n.origin;
   if (n.edge) { const c = cropMargin(); origin = [origin[0] + n.edge[0] * c[0], origin[1] + n.edge[1] * c[1], origin[2]]; }
-  if (parallax.on && p === ROOT) origin = parallaxShift(n, origin);
+  // Parallax moves a layer as it is drawn (FINDINGS.md "Camera parallax"): a camera layer is never drawn.
+  if (parallax.on && p === ROOT && n.o.camera === undefined) origin = parallaxShift(n, origin);
   const m4 = mat4mul(p.m4, trs3(origin, n.angles, n.scale));
   n.w = { m4, m: [m4[0], m4[1], 0, m4[4], m4[5], 0, m4[12], m4[13], 1], visible: p.visible && n.own };
   n.wf = frameNo;
@@ -1572,6 +1596,11 @@ async function loadNode(n) {
   if (o.text != null) { if (shown || mayShow(n)) await loadText(n); return; }
   if (o.sound) { n.sound = await loadSound(n); return; }
   if (o.light) return;                     // lights are read while drawing (models.js sceneLights)
+  if (o.camera !== undefined) {            // read every frame (activeCamera)
+    const file = val(o.path) && await getJson(val(o.path));
+    if (file && (file.paths || []).length) missing('camera layer paths');   // its own shots: not played yet
+    return;
+  }
   if (o.model) {
     if (!shown && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
     const model = await loadModel(n);
@@ -1614,7 +1643,8 @@ async function loadNode(n) {
   if (puppet) {                             // the scene's animation layers, each naming an animation by id
     puppet.layers = (o.animationlayers || []).map(l => ({
       anim: puppet.anims.find(a => a.id === num(l.animation, 0)) || null,
-      blend: num(l.blend, 1), rate: num(l.rate, 1), visible: bool(l.visible, true), name: l.name || '' }));
+      blend: num(l.blend, 1), rate: num(l.rate, 1), visible: bool(l.visible, true), name: l.name || '',
+      additive: bool(l.additive, false), start: time, paused: null, ended: [] }));
   }
   // A passthrough layer's effect result goes onto the scene through Wallpaper Engine's
   // materials/util/effectpassthrough (shader genericimage3, blending "normal"), which takes the layer's
@@ -2021,7 +2051,7 @@ const FLAT_DEPTH = 2000;                   // the flat camera's near and far dis
 function sceneProjection() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
   const s = fitScale(op);
-  const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = cameraShake(op.height) || [0, 0];
+  const sx = 2 * s / screen.w, sy = 2 * s / screen.h, [cx, cy] = flatShift(op);
   // Depth: Wallpaper Engine's flat camera keeps only what lies within FLAT_DEPTH in front of or behind
   // the camera (FINDINGS.md "The 3D camera"; checked: a particle at z ±1990 shows, at ±2010 not).
   const cam = scene.camera || {}, eye = vec(cam.eye, [0, 0, 0]), ahead = norm3(sub3(vec(cam.center, [0, 0, -1]), eye));
@@ -2032,7 +2062,7 @@ function sceneProjection() {
 // The mouse in scene units (y up), from the same fit and camera as sceneProjection.
 function pointerScene() {
   const op = val(scene.general.orthogonalprojection) || { width: screen.w, height: screen.h };
-  const s = fitScale(op), [cx, cy] = cameraShake(op.height) || [0, 0];
+  const s = fitScale(op), [cx, cy] = flatShift(op);
   return [(pointer[0] * screen.w - screen.w / 2) / s + op.width / 2 + cx, op.height / 2 - (pointer[1] * screen.h - screen.h / 2) / s + cy];
 }
 
