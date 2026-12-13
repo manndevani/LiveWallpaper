@@ -701,7 +701,110 @@ function startScripts() {
   const all = userProperties();
   for (const b of scripts.bindings) call(b, 'applyUserProperties', all);
   scripts.started = true;
+  // livewall asks Windows what is playing only for a scene that wants to know (web.c, nowplaying.c).
+  if (scripts.bindings.some(b => b.mod && MEDIA_CALLBACKS.some(k => typeof b.mod[k] === 'function'))) report.media = true;
+  if (media.last) for (const m of media.last) livewallMedia(m);
 }
+
+// ---- what is playing on this PC (the media callbacks) -----------------------------------------
+// livewall's web helper reads Windows' media session (nowplaying.c) while the "Show what's playing"
+// switch is on and sends each change here as { kind, ... }. Without it, scenes hear once that media
+// integration is off, as in Wallpaper Engine with its own switch off.
+const MEDIA_CALLBACKS = ['mediaStatusChanged', 'mediaPlaybackChanged', 'mediaPropertiesChanged', 'mediaThumbnailChanged', 'mediaTimelineChanged'];
+const MEDIA_EVENTS = {
+  status: ['mediaStatusChanged', 'MediaStatusEvent', m => ({ enabled: !!m.enabled })],
+  playback: ['mediaPlaybackChanged', 'MediaPlaybackEvent', m => ({ state: num(m.state, 0) })],
+  properties: ['mediaPropertiesChanged', 'MediaPropertiesEvent', m => ({
+    title: m.title || '', artist: m.artist || '', subTitle: m.subTitle || '', albumTitle: m.albumTitle || '',
+    albumArtist: m.albumArtist || '', genres: m.genres || '', contentType: m.contentType || '' })],
+  thumbnail: ['mediaThumbnailChanged', 'MediaThumbnailEvent', m => {
+    const c = k => new Vec3(...(Array.isArray(m[k]) ? m[k] : [0, 0, 0]).map(x => num(x, 0) / 255));
+    return { hasThumbnail: !!m.hasThumbnail, primaryColor: c('primary'), secondaryColor: c('secondary'), tertiaryColor: c('tertiary'),
+      textColor: c('text'), highContrastColor: c('highContrast') };
+  }],
+  timeline: ['mediaTimelineChanged', 'MediaTimelineEvent', m => ({ position: num(m.position, 0), duration: num(m.duration, 0) })],
+};
+// A cover's colours, as Wallpaper Engine works them out (its winrtutil64.exe, read 2026-12-13;
+// FINDINGS.md "Media integration"). Every pixel with alpha 16 or more and some colour adds to one of
+// 360 hue bins: its saturation, its value, a score of whole (saturation x value x 100), and one to a
+// count. Primary: the bin with the highest score. Secondary: highest score x hue distance from the
+// primary / 180. Tertiary: highest score x (distance from both / 180^2)^2. Each is that bin's hue with
+// the bin's mean saturation and value. Text: the secondary if its contrast with the primary is 2.5 or
+// more and above the tertiary's, else the tertiary if it reaches 2.5, else the high-contrast colour:
+// black when the primary's contrast with black is 2.5 or more, else white.
+function hsvToRgb(h, s, v) {
+  const f = Math.fround, c = f(v * s), k = f(h * 6) % 6, x = f(c * (1 - Math.abs(k % 2 - 1))), m = f(v - c);   // in 32-bit floats, as WE
+  const [r, g, b] = k < 1 ? [c, x, 0] : k < 2 ? [x, c, 0] : k < 3 ? [0, c, x] : k < 4 ? [0, x, c] : k < 5 ? [x, 0, c] : [c, 0, x];
+  return [r + m, g + m, b + m].map(t => Math.max(0, Math.min(255, Math.trunc(f(f(t) * 255)))));
+}
+function contrast(a, b) {
+  const lum = c => {
+    const l = c.map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+  };
+  const p = lum(a), q = lum(b);
+  return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05);
+}
+function coverColours(px) {
+  const sumS = new Float32Array(360), sumV = new Float32Array(360), score = new Float64Array(360), count = new Float64Array(360);
+  for (let i = 0; i + 3 < px.length; i += 4) {
+    if (px[i + 3] < 16) continue;
+    const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    if (d < 1e-5 || mx <= 0) continue;
+    const s = d / mx;
+    let h = r >= mx ? (g - b) / d : g >= mx ? (b - r) / d + 2 : (r - g) / d + 4;
+    h /= 6;
+    if (h < 0) h += 1;
+    const bin = Math.max(0, Math.min(359, Math.trunc(h * 360)));
+    sumS[bin] += s; sumV[bin] += mx; score[bin] += Math.trunc(s * mx * 100); count[bin]++;
+  }
+  const dist = (a, b) => { const d = Math.abs(a - b); return d > 180 ? 360 - d : d; };
+  const pick = weight => {
+    let best = 0, at = -1;
+    for (let i = 0; i < 360; i++) { const w = weight(i); if (w > best) { best = Math.trunc(w); at = i; } }
+    return at;
+  };
+  const colour = i => i < 0 ? [0, 0, 0] : hsvToRgb(Math.fround(i / 360), Math.fround(sumS[i] / count[i]), Math.fround(sumV[i] / count[i]));
+  const p1 = pick(i => score[i]), p2 = pick(i => score[i] * dist(p1, i) / 180);
+  const p3 = pick(i => score[i] * Math.pow(dist(p1, i) / 180 * dist(p2, i) / 180, 2));
+  const primary = colour(p1), secondary = colour(p2), tertiary = colour(p3);
+  const highContrast = contrast(primary, [0, 0, 0]) >= 2.5 ? [0, 0, 0] : [255, 255, 255];
+  const c2 = contrast(primary, secondary), c3 = contrast(primary, tertiary);
+  const text = c2 >= 2.5 && c2 > c3 ? secondary : c3 >= 2.5 ? tertiary : highContrast;
+  return { primary, secondary, tertiary, text, highContrast };
+}
+// The helper sends the cover's file bytes (base64); the page decodes them as they are.
+async function coverEvent(data) {
+  try {
+    const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const cv = new OffscreenCanvas(bmp.width, bmp.height), cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(bmp, 0, 0);
+    bmp.close();
+    return { kind: 'thumbnail', hasThumbnail: true, ...coverColours(cx.getImageData(0, 0, cv.width, cv.height).data) };
+  } catch (e) {
+    noteOnce('media cover: ' + (e && e.message || e));
+    return { kind: 'thumbnail', hasThumbnail: false };
+  }
+}
+const media = { last: null, cover: 0 };
+window.livewallMedia = function (m) {
+  const e = m && MEDIA_EVENTS[m.kind];
+  if (!e) return;
+  if (m.kind === 'thumbnail' && m.data) {          // decoded first; a newer cover wins over a slower older one
+    const n = ++media.cover;
+    coverEvent(m.data).then(c => { if (n === media.cover) livewallMedia(c); });
+    return;
+  }
+  if (m.kind === 'thumbnail') media.cover++;
+  // Kept per kind, so a scene that starts later still hears the current state.
+  const kept = (media.last || []).filter(x => x.kind !== m.kind);
+  media.last = m.kind === 'status' && !m.enabled ? [m] : kept.concat([m]);
+  if (!scripts.started) return;
+  const Made = library.globals[e[1]], ev = Object.assign(typeof Made === 'function' ? new Made() : {}, e[2](m));
+  for (const b of scripts.bindings) call(b, e[0], ev);
+};
 
 // One frame: timers and animations, then every update() in scene order, then removed layers.
 function runScripts(dt) {

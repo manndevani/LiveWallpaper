@@ -45,6 +45,7 @@ typedef struct {
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
     BOOL scene_ultra;        /* scenes made for Wallpaper Engine's Ultra get its glow (docs/SCENES.md) */
     BOOL scene_sound;        /* sound-reactive scenes hear what this PC plays (web.c, audio capture) */
+    BOOL scene_media;        /* scenes may show what another app is playing (web.c, nowplaying.c) */
     WCHAR we_folder[MAX_PATH]; /* Wallpaper Engine's folder chosen by the user, tried before Steam's (wefind.c) */
     WCHAR grace_before[16];  /* Windows' grace period before livewall set it to 0, put back on
                                 Exit. "" = livewall didn't change it, "-" = it was not set */

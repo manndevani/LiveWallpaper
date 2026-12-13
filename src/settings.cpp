@@ -83,7 +83,7 @@ enum {
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
-    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SWE, /* the "Scenes" panel: switches for every scene */
+    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SWE, /* the "Scenes" panel: switches for every scene */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -2202,6 +2202,12 @@ void draw_scenes(float x, float y, float w)
          L"sound never leaves this PC.",
          R(x, y, x + w, y + 72), s.th.sub);
     y += 78;
+    toggle(x, y, w, L"Show what's playing", cfg.scene_media != 0, ID_SMEDIA);
+    y += 28;
+    para(L"For scenes that show the song another app plays. livewall asks Windows only while such a scene "
+         L"is on screen, and nothing leaves this PC.",
+         R(x, y, x + w, y + 72), s.th.sub);
+    y += 78;
     static WCHAR assets[MAX_PATH];
     link_row(x, y, w, L"Wallpaper Engine",
              !we_assets_dir(assets) ? L"Not found \x203A" : cfg.we_folder[0] ? L"Chosen \x203A" : L"Found \x203A",
@@ -2212,10 +2218,24 @@ void draw_scenes(float x, float y, float w)
          R(x, y, x + w, y + 72), s.th.sub);
 }
 
+/* The switches that are on, in panel order: "Ultra, sound, playing", or "Off". */
 const WCHAR *scenes_summary()
 {
-    static const WCHAR *const v[] = {L"Off \x203A", L"Ultra \x203A", L"Sound \x203A", L"Ultra, sound \x203A"};
-    return v[(cfg.scene_ultra ? 1 : 0) + (cfg.scene_sound ? 2 : 0)];
+    static WCHAR b[64];
+    const struct { BOOL on; const WCHAR *name; } v[] = {
+        {cfg.scene_ultra, L"Ultra"}, {cfg.scene_sound, L"sound"}, {cfg.scene_media, L"playing"}};
+    b[0] = 0;
+    for (const auto &e : v)
+        if (e.on) {
+            str_cat(b, b[0] ? L", " : L"", 64);
+            str_cat(b, e.name, 64);
+        }
+    if (!b[0])
+        str_copy(b, L"Off", 64);
+    if (b[0] >= L'a' && b[0] <= L'z')
+        b[0] = (WCHAR)(b[0] - L'a' + L'A');
+    str_cat(b, L" \x203A", 64);
+    return b;
 }
 
 void draw_rot(float x, float y, float w)
@@ -2414,7 +2434,7 @@ void draw_inspector()
         }
         y += 22;
         if (k == KIND_SCENE) { /* a scene never goes online (web.c) */
-            link_row(x, y, w, L"Ultra and sound", scenes_summary(), ID_SCENES);
+            link_row(x, y, w, L"Scene options", scenes_summary(), ID_SCENES);
         } else {
             toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
         }
@@ -3440,6 +3460,9 @@ void activate(int id)
         apply(false); /* the scene picks it up without starting again (web.c) */
     } else if (id == ID_SSOUND) {
         cfg.scene_sound = !cfg.scene_sound;
+        apply(false);
+    } else if (id == ID_SMEDIA) {
+        cfg.scene_media = !cfg.scene_media;
         apply(false);
     } else if (id == ID_SWE) {
         pick_we_folder();

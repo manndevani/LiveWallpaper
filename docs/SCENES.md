@@ -399,7 +399,7 @@ livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewa
 - **Import:** a scene folder or `.zip` becomes a library item (its `project.json`). Without Wallpaper Engine installed it is refused: "it is a Wallpaper Engine scene, and scenes are drawn with files that come with Wallpaper Engine, which isn't installed on this PC". Checked with the real import code on a Workshop folder and a 67 MB zip.
 - **The helper:** the engine starts the web helper for a scene as for a web page; the helper unpacks the player from livewall.exe and opens it with the scene, the assets and the fonts on their own virtual hosts. Checked on a test engine beside the user's: Lonely Cat loads 271 layers in about 0.6 s.
 - **`-snapshot`, `-check`:** all 22 Workshop test scenes, 1–3 s each, no shader, script or load errors; the pictures match Wallpaper Engine's captures apart from what follows the clock.
-- **Settings:** *Customize* shows the scene's own settings; *Ultra and sound* opens a panel with the two switches, each with its cost written under it. Both reach the running scene without a restart.
+- **Settings:** *Customize* shows the scene's own settings; *Scene options* (named *Ultra and sound* until 2026-12-13) opens a panel with the switches, each with its cost written under it. Both reach the running scene without a restart.
 - **Sound:** WASAPI loopback of the default output, in the helper, only while a scene that uses sound is showing and not paused; it reopens after the device changes.
 - **Cost:** 102–341 MB on six Workshop scenes at 1080p; Ultra adds about 6 points of 3D-engine use on a scene made for it.
 
@@ -410,7 +410,7 @@ Still open:
 - The rest of the "Accuracy" list.
 
 Closed (2026-12-13):
-- Wallpaper Engine in a folder Steam doesn't list: Settings, *Ultra and sound*, *Wallpaper Engine* (a folder picker; config.ini `[scene] we_folder`), and an import refused for that reason offers the same picker, then tries again.
+- Wallpaper Engine in a folder Steam doesn't list: Settings, *Scene options*, *Wallpaper Engine* (a folder picker; config.ini `[scene] we_folder`), and an import refused for that reason offers the same picker, then tries again.
 - Cost at 4K and graphics memory: FINDINGS.md "Scenes in livewall: cost".
 
 ## Accuracy: how close to Wallpaper Engine
@@ -516,7 +516,7 @@ Wallpaper Engine's own files as tests (FINDINGS.md has the details): all 48 buil
 Still open from this test:
 - Text width and row limits (`limitwidth`, `maxwidth`, `limitrows`): where the program keeps them is read, how it breaks lines is not. Used by one scene (2902406982).
 - Camera layers (`getActiveCamera`, camera paths) and an animated camera `zoom` (3521337568).
-- The media callbacks (now playing, cover colours) never fire: the scenes show their text for "nothing playing".
+- ~~The media callbacks (now playing, cover colours) never fire~~ Done (2026-12-13): the *Show what's playing* switch, `nowplaying.c`, FINDINGS.md "Media integration". Still open: Spotify's cover crop.
 - The Day/Night Switcher's sound bars follow its own song in Wallpaper Engine (it hears its own output); a silent test can't match them.
 - A second particle renderer on one system (spritetrail with sprite, 2406282996): only the first is drawn.
 

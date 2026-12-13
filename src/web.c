@@ -22,6 +22,7 @@
 #include "common.h"
 #include "desktop.h"
 #include "audiocap.h"
+#include "nowplaying.h"
 #include "config.h"
 #include "props.h"
 #include "scenepack.h"
@@ -77,6 +78,9 @@ static struct {
     BOOL sound;    /* [scene] sound: the user lets scenes hear what the PC plays */
     BOOL hears;    /* the scene uses sound (its report says so) */
     BOOL listening; /* audiocap is running and feeding the player */
+    BOOL media;    /* [scene] media: the user lets scenes show what another app is playing */
+    BOOL asks;     /* the scene has media callbacks (its report says so) */
+    BOOL watching; /* nowplaying is running and feeding the player */
     WCHAR player[MAX_PATH], assets[MAX_PATH], fonts[MAX_PATH];
     UINT polls;    /* REPORT_TIMER ticks since the page loaded */
     BOOL reported; /* the report is in the log */
@@ -236,6 +240,30 @@ static void sound_update(void)
     }
 }
 
+/* What another app is playing (nowplaying.c), for a scene with media callbacks, while the user
+   allows it and the scene shows. Without the switch, the scene hears once that it is off. */
+#define WM_MEDIA (WM_APP + 21)
+static void run_script(const WCHAR *js)
+{
+    if (w.wv)
+        ICoreWebView2_ExecuteScript(w.wv, js, NULL);
+}
+static void media_update(void)
+{
+    BOOL want = w.scene && w.media && w.asks && !w.paused && w.wv && !w.cap_out;
+    if (want == w.watching)
+        return;
+    if (want && !np_start(w.wnd, WM_MEDIA, run_script))
+        return;
+    w.watching = want;
+    if (want)
+        log_line(L"web: showing what is playing on this PC");
+    else
+        np_stop();
+    if (!want && !w.media && w.asks)
+        run_script(L"window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");
+}
+
 /* Values go in as whole millionths, so they need no float formatting. */
 static void sound_tick(void)
 {
@@ -302,7 +330,7 @@ static void report_tick(void)
     if (w.scene)
         ICoreWebView2_ExecuteScript(w.wv,
                                     L"(function(r){if(!r||!r.ready)return'';var o={layers:r.layers,drawn:r.drawn,"
-                                    L"ms:r.ms,audio:r.audio};['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
+                                    L"ms:r.ms,audio:r.audio,media:r.media};['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
                                     L"function(k){var v=r[k];if(v&&(typeof v!=='object'||Object.keys(v).length))"
                                     L"o[k]=v;});return JSON.stringify(o);})(window.sceneReport)",
                                     &on_report);
@@ -323,7 +351,11 @@ static HRESULT STDMETHODCALLTYPE on_report_invoke(ICoreWebView2ExecuteScriptComp
     str_copy(line, json, 900);
     log_line(L"web: the scene player's report: %s", line);
     w.hears = find_text(json, L"audio\\\":true");
+    w.asks = find_text(json, L"media\\\":true");
     sound_update();
+    media_update();
+    if (w.asks && !w.media)
+        run_script(L"window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");
     if (w.cap_out)
         capture();
     return S_OK;
@@ -824,6 +856,7 @@ static void set_paused(BOOL paused)
         return;
     w.paused = paused;
     sound_update();
+    media_update();
     if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv19, (void **)&wv19))) {
         ICoreWebView2_19_put_MemoryUsageTargetLevel(wv19, paused ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
                                                                  : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
@@ -853,8 +886,11 @@ static void scene_settings(BOOL tell)
     config_load(&c);
     ultra = c.scene_ultra != 0;
     w.sound = c.scene_sound != 0;
-    if (tell)
+    w.media = c.scene_media != 0;
+    if (tell) {
         sound_update();
+        media_update();
+    }
     if (tell && ultra != w.ultra && w.wv)
         ICoreWebView2_ExecuteScript(w.wv, ultra ? L"window.livewallUltra&&livewallUltra(true)"
                                                 : L"window.livewallUltra&&livewallUltra(false)",
@@ -913,6 +949,9 @@ static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     switch (m) {
+    case WM_MEDIA:
+        np_handle(wp, lp);
+        return 0;
     case WM_SIZE:
         fit_view();
         return 0;
@@ -1184,6 +1223,7 @@ static int run(void)
     }
 
     audiocap_stop();
+    np_stop();
     if (w.ctl)
         ICoreWebView2Controller_Close(w.ctl);
     RELEASE(w.wv);
