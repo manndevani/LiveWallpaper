@@ -1018,6 +1018,7 @@ function setUniform(u, v) {
     case gl.FLOAT_VEC3: gl.uniform3fv(u.loc, pad(v, 3 * u.size)); break;
     case gl.FLOAT_VEC4: gl.uniform4fv(u.loc, pad(v, 4 * u.size)); break;
     case gl.INT: case gl.BOOL: gl.uniform1iv(u.loc, pad(v, u.size).map(Math.round)); break;
+    case gl.UNSIGNED_INT: gl.uniform1uiv(u.loc, Uint32Array.from(pad(v, u.size), x => Math.max(0, Math.round(x)))); break;
     case gl.FLOAT_MAT3: gl.uniformMatrix3fv(u.loc, false, pad(v, 9 * u.size)); break;
     case gl.FLOAT_MAT4: gl.uniformMatrix4fv(u.loc, false, pad(v, 16 * u.size)); break;
     case gl.FLOAT_MAT4x3: gl.uniformMatrix4x3fv(u.loc, false, pad(v, 12 * u.size)); break;   // g_Bones
@@ -1627,6 +1628,7 @@ async function loadNode(n) {
   const blendMode = num(o.colorBlendMode, 0);
   if (blendMode) combos.BLENDMODE = blendMode;
   if (puppet && puppet.bones.length) { combos.SKINNING = 1; combos.BONECOUNT = puppet.bones.length; }
+  if (puppet && puppet.morph) combos.MORPHING = 1;           // its blend shapes (models.js puppetMorphData)
   const base = await material(pass.shader, {
     combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
     textures, blending: pass.blending || 'translucent',
@@ -1662,8 +1664,23 @@ function puppetPlace(L, ctx) {
 }
 // A puppet layer's mesh, posed for the scene time (models.js puppetBones).
 function drawPuppet(L, target, ctx) {
-  const P = L.puppet;
-  draw(L.base, target, { ...ctx, over: P.bones.length ? { ...ctx.over, g_Bones: puppetBones(P, P.layers, time) } : ctx.over,
+  const P = L.puppet, M = P.morph;
+  let over = P.bones.length ? { ...ctx.over, g_Bones: puppetBones(P, P.layers, time) } : ctx.over, tex = ctx.tex;
+  if (M) {
+    if (!M.layout) {                        // the shader's own layout (models.js puppetMorphData)
+      const u = L.base.prog.uniforms.find(x => x.name === 'g_MorphOffsets'), size = u ? u.size : 16;
+      const at = L.base.prog.uniforms.some(x => x.name === 'g_MorphTargetCount') ? 0 : 1;
+      const offsets = new Uint32Array(size);
+      for (let t = 0; t < M.n && at + t < size; t++) offsets[at + t] = M.first(t) >>> 0;
+      if (at) offsets[0] = M.n;
+      M.layout = { at, offsets, weights: new Float32Array(size) };
+    }
+    const Y = M.layout, w = puppetMorphWeights(P, P.layers, time, Y.weights, Y.at);
+    if (Y.at) w[0] = M.scale;
+    over = { ...over, g_MorphTargetCount: M.n, g_MorphPositionScale: M.scale, g_MorphOffsets: Y.offsets, g_MorphWeights: w };
+    tex = ctx.tex.slice(); tex[5] = M.tex;
+  }
+  draw(L.base, target, { ...ctx, tex, over,
     drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); } });
 }
 async function loadEffects(n) {

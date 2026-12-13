@@ -318,7 +318,7 @@ Still open, none of it used by a test scene:
 - **Layer lighting** (`g_LightsColorPremultiplied`): reported when a shader reads it.
 - **Keyframe `zoom`:** changes nothing visible in Wallpaper Engine (checked 2026-12-10).
 - **Parallax in 3D scenes:** no test scene turns it on.
-- **Puppets:** morphs, and the animation block behind flags bit 1.
+- **Puppets:** the animation block behind flags bit 1. (Morphs: done 2026-12-13.)
 - **`generic4` and the other 3D shaders that don't compile yet** (step 2 results).
 
 Audio input and Ultra are below. Step 5 is not finished: see "Open before step 6".
@@ -389,7 +389,7 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 - [x] Keyframe `zoom`: no visible effect in Wallpaper Engine (2026-12-10).
 - [x] 3D: cast shadows from spot, point and directional lights (2026-12-10; FINDINGS.md "Cast shadows"). Checked on edited copies of the pistols scene: within 0.03–0.07 of WE.
 - [x] 3D: fur shells and alpha-to-coverage (2026-12-10; FINDINGS.md "Fur shells and alpha-to-coverage"). Within 0.15 of WE on an edited copy.
-- [x] 3D: puppets (2026-12-10). The file, skinning, timing, frame mixing and animation layers read from the program and matched to WE on generated puppets and two Workshop puppets (FINDINGS.md "Puppets: the file and the motion, checked in WE"). Effects, off-centre anchors, the mirror and single modes and the shorter-way turn checked in WE 2.9 (2026-12-11). Open: morphs.
+- [x] 3D: puppets (2026-12-10). The file, skinning, timing, frame mixing and animation layers read from the program and matched to WE on generated puppets and two Workshop puppets (FINDINGS.md "Puppets: the file and the motion, checked in WE"). Effects, off-centre anchors, the mirror and single modes and the shorter-way turn checked in WE 2.9 (2026-12-11). Morphs (blend shapes) added 2026-12-13, checked in WE (FINDINGS.md "Puppet morphs").
 - [ ] Side-by-side check with Wallpaper Engine ("Accuracy" below). Started 2026-12-09: the capture and clock search work (FINDINGS.md); fixed from it so far: particle size and sphere placement; the screen layout (WE's Direct3D layout and HLSL defines); the draw order of 3D objects; bloom on by default; a texture-loading race; the flat camera's depth range (Shimmering Particles); 8× anisotropic texture filtering (Eagle Flag, Techno); particles in 3D scenes drawn through the 3D camera; see-through parts of a model drawn late (Fantastic Car's glass); particle control point angles (vortex orb); particle sizes in world-space systems ignore the layer's scale (vortex orb). Unsmoothed textures stay unsmoothed through effects, and the last effect pass works at the layer's size on screen (Dino Run). Text is placed as Wallpaper Engine places it, and "anchor" keeps a layer at its screen edge (Dino Run). Next: the scenes scoring 3–5 (Dino Run, Neon Sunset, Razer Bedroom). Twenty-two Workshop scenes compared with WE 2.9 (2026-12-11; table in "Accuracy" below, facts in FINDINGS.md): 17 within 2.6, and the other 5 at or below WE's own capture-to-capture spread. (Checked: particles in 3D scenes stay in file order, as livewall draws them.)
 
 ## Step 6 results (2026-12-11)
@@ -405,7 +405,7 @@ livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewa
 
 Still open:
 - Sound bands exactly as Wallpaper Engine makes them: the method is read (FINDINGS.md "Wallpaper Engine's sound bands", 2026-12-13); the two running values (the curve's exponent and the weighting) and the FFT size can only be read while its capture runs, which needs a sound scene as Wallpaper Engine's desktop wallpaper.
-- Puppet morphs: test scene found (3491889918, "puppet warps and blend shapes"); they are in the model's MDMP0001 section, not read yet (FINDINGS.md "Puppets").
+- ~~Puppet morphs~~ Done (2026-12-13, 3491889918): the 16-byte position, MDMP0001 and the weight tracks; checked in WE with open, half and shut copies (FINDINGS.md "Puppet morphs"). Open: several layers with blend shapes, bone rules, morphed normals.
 - Seen by eye on the user's own engine.
 - The rest of the "Accuracy" list.
 

@@ -19,7 +19,7 @@
 // own table (masks at 0x140484A20, sizes at 0x1404849B0). Parts the player gives to shaders name
 // their attribute and element count; the others are stepped over.
 const VERTEX_PARTS = [
-  [1, 12, 'a_Position', 3], [0x10000, 16], [0x2000000, 12], [2, 12, 'a_Normal', 3], [4, 16, 'a_Tangent4', 4],
+  [1, 12, 'a_Position', 3], [0x10000, 16, 'a_PositionVec4', 4], [0x2000000, 12], [2, 12, 'a_Normal', 3], [4, 16, 'a_Tangent4', 4],
   [0x800000, 16, 'a_BlendIndices', 4], [0x1000000, 16, 'a_BlendWeights', 4], [8, 8, 'a_TexCoord', 2], [0x10, 12],
   [0x20, 16, 'a_TexCoordVec4', 4], [0x40, 8], [0x80, 12], [0x100, 16], [0x200, 8], [0x400, 12], [0x800, 16],
   [0x1000, 8], [0x2000, 12], [0x4000, 16], [0x20000, 8], [0x40000, 12], [0x80000, 16], [0x100000, 8],
@@ -59,7 +59,8 @@ function readMdl(buf) {
   for (let i = 0; i < count && r.p < r.length; i++) {
     const materials = [];
     for (let k = 0; k < skins; k++) materials.push(r.str());
-    if (version >= 4 && r.u32() & 2) r.u32();
+    const word = version >= 4 ? r.u32() : 0;            // the mesh's word: bit 2 adds one more; its blend shapes read 0x400, 0x1000, 0x2000
+    if (word & 2) r.u32();
     if (version >= 17) r.skip(24);                     // bounding box
     const mflags = version >= 15 ? r.u32() : flags;
     const verts = r.blob(), idx = new Uint16Array(r.blob().buffer);
@@ -69,7 +70,7 @@ function readMdl(buf) {
     }
     if (version >= 23 && r.u32()) throw new Error('model with morph targets');
     if (mflags & ~VERTEX_PARTS.reduce((s, [bit, , name]) => s | (name ? bit : 0), 0)) missing('model vertex parts ' + mflags.toString(16));
-    meshes.push({ materials, flags: mflags, stride: vertexStride(mflags), verts, idx });
+    meshes.push({ materials, word, flags: mflags, stride: vertexStride(mflags), verts, idx });
   }
   const mdl = { version, flags, meshes, skeleton: null, animations: [] };
   if (version >= 13) {
@@ -78,6 +79,7 @@ function readMdl(buf) {
       if (end <= r.p) break;                          // a damaged file: never go back
       if (kind === 'MDLS') mdl.skeleton = readSkeleton(r, v);
       else if (kind === 'MDLA' && mdl.skeleton) mdl.animations = readAnimations(r, v, mdl);
+      else if (kind === 'MDMP') { mdl.morphs = readMorphs(r, mdl); if (r.p !== end) missing('puppet blend shapes not read to the end of their section'); }
       r.p = end;                                       // WE goes on from the section's end too
     }
   }
@@ -108,6 +110,31 @@ function readSkeleton(r, v) {
   return { bones, attachments, morphs };
 }
 
+// MDMP (blend shapes; WE's reader at 0x1402BE6FC, FINDINGS.md "Puppet morphs"): per mesh a 16-bit
+// target count; when there are targets, the position scale (a float) and the number of morphed
+// vertices, then each target: an 8-byte id, a zero-ended name and its position deltas (three signed
+// 16-bit fractions a vertex), then by the mesh's word (WE's mesh record +0x18) the normals (0x400, three a vertex),
+// one value a vertex that scales the vertex's alpha (0x1000), and a bone rule (0x2000: two words and
+// two floats; not drawn yet). A morphed vertex's a_PositionVec4.w is its place in these, from 1.
+function readMorphs(r, mdl) {
+  const snorm = b => { const a = new Int16Array(b.slice().buffer); return Float32Array.from(a, x => Math.max(x / 32767, -1)); };
+  return mdl.meshes.map(m => {
+    const n = r.u16();
+    if (!n) return null;
+    const out = { scale: r.f32(), count: r.u32(), targets: [] };
+    for (let i = 0; i < n && r.p < r.length; i++) {
+      r.skip(8);
+      const t = { name: r.str(), pos: snorm(r.blob()), alpha: null };
+      if (m.word & 0x400) r.blob();
+      if (m.word & 0x1000) t.alpha = snorm(r.blob());
+      if (m.word & 0x2000) { r.skip(16); missing('puppet blend shape bone rule'); }
+      out.count = Math.min(out.count, t.pos.length / 3);
+      out.targets.push(t);
+    }
+    return out;
+  });
+}
+
 // MDLA (0x140263970): the animation count, then each animation: an 8-byte id (the scene's layers name
 // it), name, play mode, frames a second, length in frames, a 32-bit word and the track count; each
 // track a 32-bit word and its frames, length + 1 of them, each 9 floats: position, angles (radians,
@@ -126,7 +153,13 @@ function readAnimations(r, v, mdl) {
     if (v >= 2) { skipTracks(attachments); skipTracks(morphs); }
     if (v >= 3) { skipTracks(r.u32()); if (r.u8()) skipTracks(tracks); }
     if (v >= 4 && r.u8()) {
-      for (let m = 0; m < mdl.meshes.length; m++) if (r.u32() & 1) { r.f32(); const k = r.u16(); for (let i = 0; i < k; i++) { r.u16(); r.blob(); } }
+      // Per mesh, its blend shapes' weights: the position scale, then a weight a frame for each target.
+      anim.morphs = mdl.meshes.map(() => {
+        if (!(r.u32() & 1)) return null;
+        const scale = r.f32(), k = r.u16(), w = new Map();
+        for (let i = 0; i < k; i++) { const t = r.u16(); w.set(t, new Float32Array(asFloats(r.blob()))); }
+        return { scale, w };
+      });
     }
     if (v >= 5) r.skip(24);
     if (v >= 6 && r.u8()) skipTracks(tracks);
@@ -227,7 +260,7 @@ async function loadPuppet(path, name) {
   const bones = mdl.skeleton ? mdl.skeleton.bones : [], restWorld = [];
   bones.forEach((bn, i) => { restWorld[i] = bn.parent >= 0 ? mat4mul(restWorld[bn.parent], bn.rest) : bn.rest; });
   return {
-    ...meshArrays(mesh), bones, anims: mdl.animations,
+    ...meshArrays(mesh), bones, anims: mdl.animations, morph: puppetMorphData(mesh, mdl.morphs && mdl.morphs[0]),
     unrest: restWorld.map(invert4),                       // undoes each bone's rest place in the layer
     world: bones.map(() => new Float32Array(16)), local: new Float32Array(16),
     out: new Float32Array(12 * bones.length),             // g_Bones: 3 rows by 4 columns a bone
@@ -279,6 +312,58 @@ function trackPose(tr, f, o) {
 // "single" stops on its last frame (all three checked in WE 2.9, FINDINGS.md "Puppets").
 // An animation layer's own clock, in seconds of its animation: scripts play, pause, stop and move it
 // (scripts.js animationLayerApi); otherwise it runs from when the layer was made, at its rate.
+// A puppet's blend shapes for genericimage4's MORPHING path (its texture path, the one WebGL can
+// take): g_Texture5 holds every target's deltas, one texel a morphed vertex (xyz and the alpha factor),
+// targets one after another; the shader reads texel a_PositionVec4.w + g_MorphOffsets[target] and adds
+// delta × g_MorphWeights[target], all times g_MorphPositionScale.
+function puppetMorphData(mesh, mp) {
+  if (!mp || !mp.targets.length || !(mesh.flags & 0x10000)) return null;
+  const n = Math.min(mp.targets.length, 16), total = n * mp.count, side = Math.max(1, Math.ceil(Math.sqrt(total)));
+  const data = new Float32Array(side * side * 4);
+  for (let t = 0; t < n; t++) {
+    const T = mp.targets[t];
+    for (let i = 0; i < mp.count; i++) {
+      const o = (t * mp.count + i) * 4;
+      data[o] = T.pos[i * 3]; data[o + 1] = T.pos[i * 3 + 1]; data[o + 2] = T.pos[i * 3 + 2];
+      data[o + 3] = T.alpha ? T.alpha[i] : 1;
+    }
+  }
+  if (mp.targets.length > 16) missing('puppet with more than 16 blend shapes');
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, side, side, 0, gl.RGBA, gl.FLOAT, data);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  // a_PositionVec4.w counts from 1, so each target's offset is one less than its first texel.
+  // WE's two layouts (base/morph_vertex_v1.h): from SHADERVERSION 70, arrays of 16 with the count and
+  // scale in their own uniforms; before it, arrays of 12 whose slot 0 holds the count (offsets) and the
+  // scale (weights), targets from slot 1. drawPuppet picks by what the compiled shader declares.
+  const first = t => t * mp.count - 1;
+  return { n, scale: mp.scale, first,
+    tex: { tex, res: [side, side, side, side], mips: 1 } };
+}
+// The targets' weights at scene time t. A layer's animation gives a weight a frame for each target
+// (linear between frames); a layer moves the weight toward its own by its blend, as the bones do,
+// and an additive layer adds its weight times its blend. Only one layer with blend shapes has been
+// checked in WE (3491889918's blink), so how several layers mix is not measured yet.
+function puppetMorphWeights(P, layers, t, w, at) {
+  const M = P.morph;
+  w.fill(0);
+  for (const l of layers) {
+    const mm = l.visible && l.anim && l.anim.morphs && l.anim.morphs[0], b = Math.min(1, Math.max(0, l.blend));
+    if (!mm || b <= 0) continue;
+    const f = animFrame(l.anim, layerSeconds(l, t)), i0 = Math.floor(f), k = f - i0;
+    for (const [target, track] of mm.w) {
+      if (target >= M.n || !track.length) continue;
+      const a = track[Math.min(i0, track.length - 1)], c = track[Math.min(i0 + 1, track.length - 1)], v = a + (c - a) * k;
+      const i = at + target;
+      w[i] = l.additive ? w[i] + v * b : w[i] + (v - w[i]) * b;
+    }
+  }
+  return w;
+}
+
 function layerSeconds(l, t) {
   return l.paused != null ? l.paused : (t - (l.start || 0)) * l.rate;
 }
