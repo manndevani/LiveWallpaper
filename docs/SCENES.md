@@ -460,6 +460,50 @@ The results go into a table in this file (scene, features, score, verdict), kept
 | rain (1444077782) | 10.0 | 9.3 | was 10.6: refracting rain drops drew black |
 | Angel (3402234131) | 12.8 | 18.8 | was 63.8; the fire's brightness matches over the whole frame (FINDINGS) |
 
+**Regression test (2026-12-13, `tools/scenetest`).** One command scores every scene the same way, with fixed formulas and nothing judged by eye:
+- Wallpaper Engine shows the scene in its own window (`-playInWindow`, asked for 1280 × 720, which gives a 1296 × 759 picture) and one frame is captured, with the clock and the cursor's place.
+- livewall draws the scene at the same size, clock and cursor (`livewall -scenetest`). The scene time is the one with the smallest MAE: 0.5 s steps, then 0.05 s steps around the best.
+- The floor: Wallpaper Engine shows the scene a second time, and the frame within ±1 s of the same moment that is closest to the first run is kept. Random particles, videos and loading time differ between Wallpaper Engine's own runs, so livewall can't be expected to come closer than that.
+- Scores (`tools/scenetest/metrics.cs`): MAE and RMSE out of 255, PSNR, SSIM of the luma (11 × 11 Gaussian, σ 1.5), and the share of pixels whose largest channel difference is over 10. Checked on known cases: a picture against itself gives MAE 0 and SSIM 1; the same picture with +5 on every channel gives MAE 4.97 (values already at 255 can't go up) and PSNR 34.19 dB = 20·log10(255 / 4.977).
+- Verdict: "same" at MAE ≤ 2.5, "within floor" at MAE ≤ the floor, "differs" otherwise.
+
+The 22 Workshop scenes (the last 7 rows rerun after the two fixes below):
+
+| Scene (Workshop id) | MAE | RMSE | PSNR (dB) | SSIM | Over 10 | Floor MAE | MAE / floor | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| Aesthetic City (843532366) | 0 | 0 | ∞ | 1 | 0% | 0 | | same |
+| Sonic (2859639752) | 0.18 | 3.39 | 37.5 | 0.994 | 0.5% | 0.75 | 0.24 | same |
+| SouredApple (1948961570) | 0.38 | 2.46 | 40.3 | 0.988 | 1.2% | 0.33 | 1.15 | same |
+| 星云 (833227004) | 0.68 | 2.19 | 41.3 | 0.985 | 0.5% | 0.45 | 1.51 | same |
+| cat chips (3250755486) | 1.14 | 6.33 | 32.1 | 0.982 | 3.2% | 0 | | same |
+| Balatro (3491532281) | 1.21 | 10.25 | 27.9 | 0.969 | 1.9% | 0.76 | 1.59 | same |
+| Samurai (2482408967) | 1.33 | 4.54 | 35.0 | 0.990 | 1.1% | 1.15 | 1.16 | same |
+| PuppetTest (2541606883) | 1.38 | 6.35 | 32.1 | 0.972 | 2.2% | 0.00 | | same |
+| Bunk (2134765860) | 1.46 | 4.22 | 35.6 | 0.987 | 1.6% | 0.03 | | same |
+| BlackHole (2981249186) | 1.49 | 5.55 | 33.3 | 0.993 | 6.3% | 1.35 | 1.10 | same |
+| Lofi (2370927443) | 1.61 | 6.21 | 32.3 | 0.938 | 5.2% | 0.38 | 4.2 | same |
+| Knight (2515150033) | 1.79 | 6.79 | 31.5 | 0.977 | 4.3% | 0.97 | 1.85 | same |
+| Aurora (1275921440) | 1.95 | 3.71 | 36.8 | 0.979 | 0.9% | 0.11 | | same |
+| Tank (904493969) | 2.28 | 6.35 | 32.1 | 0.985 | 9.9% | 1.34 | 1.70 | same |
+| Gaze (1195626192) | 2.42 | 5.13 | 33.9 | 0.968 | 6.2% | 1.67 | 1.45 | same |
+| Godzilla (3094637759) | 3.48 | 15.11 | 24.6 | 0.898 | 7.6% | 2.24 | 1.55 | differs: reacts to sound |
+| Shadows (1725510475) | 3.66 | 9.85 | 28.3 | 0.981 | 11.7% | 3.46 | 1.06 | differs, near the floor |
+| Lonely Cat (3299228616) | 4.32 | 12.37 | 26.3 | 0.977 | 16.8% | 1.97 | 2.19 | differs: reacts to sound |
+| Jinx (3096277901) | 4.69 | 9.35 | 28.7 | 0.979 | 21.6% | 4.11 | 1.14 | differs, near the floor |
+| Pixels (3122339805) | 5.89 | 28.96 | 18.9 | 0.889 | 10.2% | 1.41 | 4.18 | differs: its videos' timing |
+| rain (1444077782) | 8.48 | 12.69 | 26.1 | 0.751 | 37.1% | 7.35 | 1.15 | differs, near the floor |
+| Angel (3402234131) | 11.17 | 19.20 | 22.5 | 0.895 | 63.6% | 8.74 | 1.28 | differs, near the floor |
+
+What the rows mean:
+- 15 of 22 score as the same picture.
+- Shadows, Jinx, rain and Angel are within 6 to 28% of the floor. The floor itself moves a lot between runs (Jinx 2.7 then 4.1, Angel 10.3 then 8.7), so one second run is too few to call these either way.
+- Godzilla and Lonely Cat react to sound. Wallpaper Engine listens to this PC's sound and `-scenetest` has none, so they are only comparable while the PC is silent. Lonely Cat's sound bars show in Wallpaper Engine's frame.
+- Pixels: what is left is its three videos (Wallpaper Engine starts a video when it has loaded it, so the point in the clip isn't tied to scene time), its number list (moves one row a second since loading) and text a pixel apart.
+
+Found by this test and fixed in the player (2026-12-13):
+- **Scripts that wait on the clock did nothing in a snapshot.** Pixels' log and number panels write text only once `Date.now()` has moved on by 1000 ms, but `at=` steps the scene in an instant. With `at=` the page clock now follows scene time and reads `clock=` at the frame drawn. This also fixed its clocks being a second ahead. Pixels went from 6.4 to 5.9.
+- **Video textures were blank in a snapshot.** A video plays in real time, so stepping the scene at once drew it before its first frame. With `at=` each video now waits at its frame for that time (or 5 s at most).
+
 **How to find the cause of a difference (learned 2026-12-10, from the vortex orb):**
 - Reading Wallpaper Engine's program for the parts you suspect can show they match and still miss the cause: the orb's two suspect operators matched step for step, and the cause was elsewhere. Read the program to learn *how* something works once the test has said *where* the difference is.
 - Ask Wallpaper Engine directly: make small edited copies of the scene, each with one thing removed or changed, capture each in Wallpaper Engine and in livewall, and see which change makes the gap go away or stay. Five or six captures found what a day of reading did not.

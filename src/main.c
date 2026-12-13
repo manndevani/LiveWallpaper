@@ -7,6 +7,8 @@
  *   livewall.exe -quit           stop the running engine
  *   livewall.exe -put-back-grace put back Windows' grace period (engine, on Exit)
  *   livewall.exe -snapshot <id> <out.png> [seconds]   render one frame to a PNG
+ *   livewall.exe -scenetest <project.json> <out.png> <width> <height> <seconds> [player options]
+ *                                the scene player's own frame, for comparing with Wallpaper Engine (tools/scenetest)
  *   livewall.exe -check <file> <out.png>   the gallery's safety check (preview.c)
  *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
@@ -32,6 +34,7 @@
 #include "install.h"
 #include "picdec.h"
 #include "crash.h"
+#include <objbase.h> /* CoInitializeEx, for -scenetest */
 
 /* Copies the next (optionally quoted) argument into out; returns the rest. */
 static const WCHAR *next_arg(const WCHAR *s, WCHAR *out, int cap)
@@ -154,6 +157,17 @@ void __stdcall entry(void)
         code = bootstill_run();
     } else if (is_flag(arg, GRACE_RESTORE_FLAG)) {
         grace_restore_run();
+    } else if (is_flag(arg, L"scenetest")) {
+        static WCHAR size_w[16], size_h[16], options[1024];
+        rest = next_arg(rest, id, MAX_PATH);
+        rest = next_arg(rest, out, MAX_PATH);
+        rest = next_arg(rest, size_w, 16);
+        rest = next_arg(rest, size_h, 16);
+        rest = next_arg(rest, secs, 32);
+        next_arg(rest, options, 1024);
+        CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        code = web_snapshot_with(id, out, parse_seconds(secs), (UINT)parse_seconds(size_w), (UINT)parse_seconds(size_h),
+                                 options);
     } else if (is_flag(arg, L"snapshot")) {
         rest = next_arg(rest, id, MAX_PATH);
         rest = next_arg(rest, out, MAX_PATH);

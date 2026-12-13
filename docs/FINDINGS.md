@@ -1202,3 +1202,12 @@ Read in WE 2.9.0.3 (`wallpaper64.exe`): the capture thread at 0x14010EEE0; the c
 ## Puppet morphs: no test scene (2026-12-13)
 
 Morph targets exist only in model files of version 23 and later (`MDLV0023`). The 14 puppet models in the 24 Workshop items on this PC are versions 4 to 21, so none has morphs, and morphs can't be checked against Wallpaper Engine here.
+
+## Scene regression test: what the measurements showed (2026-12-13)
+
+- **Wallpaper Engine's window is a frame larger than asked and draws over all of it.** `-playInWindow` with 1280 × 720 gives a 1296 × 759 client area, and the scene fills it with the same "cover" fit as a screen of that shape. So the test draws livewall at the captured size. A scale-and-shift search between the two Angel frames found scale 1.000 and shift 0, 0: the fit is the same.
+- **Two frames captured back to back are not a floor.** They differ only by one frame's motion (Angel 1.6). Wallpaper Engine's own second run, time-aligned by the smallest MAE within ±1 s, differs by much more where particles are random: Angel 8.7 to 10.3, rain 7.4, Jinx 2.7 to 4.1, Shadows 3.5 to 5.1. One second run is too few for these: the floor moved up to 50% between two test runs.
+- **Wallpaper Engine starts a scene's videos when they have loaded,** not at scene time 0. Pixels' Eyes clip (3.78 s, with wipes and fades) showed a full picture in Wallpaper Engine where livewall, seeking to scene time, showed a wipe. A video's point in its clip can't be matched by the test.
+- **A Wallpaper Engine capture can be torn.** One Angel capture had a straight horizontal seam across the figure: PrintWindow caught parts of two frames.
+- **Snapshot fixes in the player, found by the test:** with `at=`, the page clock follows scene time and reads `clock=` at the frame drawn (scripts that wait for `Date.now()` to move on, such as Pixels' log and number panels, did nothing before); and each video texture is sought to its frame for that time before the frame is drawn (they were blank).
+- **The metrics checked on known pictures:** a picture against itself gives MAE 0, SSIM 1. The same picture +5 on every channel gives MAE 4.971 (44,461 of 2,764,800 values were already over 250 and clip), RMSE 4.977 and PSNR 34.19 dB, as 20·log10(255 / 4.977) gives.

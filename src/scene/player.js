@@ -113,11 +113,16 @@ const sceneUrl = q.get('scene') || './', assetsUrl = q.get('assets') || '';
 const fontsUrl = q.get('fonts') || '';
 // clock=<ms since 1970>: the page's clock starts at that moment, so scenes that follow the time of day
 // (day and night pictures, clocks, "time adaptive" colours) can be shown, and compared, as at that time.
+// With at=<s> the scene is stepped to that time at once, so the clock follows scene time instead of the
+// real one and reads <clock> at the frame drawn: scripts that wait for Date.now() to move on (Pixels'
+// log and number panels change once a second) then do what they did by that time.
+const pageClock = { sceneTime: false };
 {
-  const at = +q.get('clock');
-  if (at) {
-    const D = Date, off = at - D.now();
-    window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + off); } static now() { return D.now() + off; } };
+  const at = +q.get('clock'), atScene = +q.get('at') || 0;
+  if (at || q.has('at')) {
+    const D = Date, off = (at || D.now()) - D.now(), base = at || D.now();
+    const now = () => pageClock.sceneTime ? Math.round(base + (time - atScene) * 1000) : D.now() + off;
+    window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };
   }
 }
 let pkg = null;
@@ -994,6 +999,9 @@ function parallaxShift(n, origin) {
   return [origin[0] + a * (origin[0] - parallax.pos[0]) * n.depth[0], origin[1] + a * (origin[1] - parallax.pos[1]) * n.depth[1], origin[2]];
 }
 let time = 0, frameDt = 0, pointer = [0.5, 0.5];      // frameDt: seconds since the last frame
+// ptr=<x>,<y>: where the cursor is, as a fraction of the screen (comparisons with Wallpaper Engine,
+// which follows the real cursor even outside its window).
+if (q.has('ptr')) { const p = q.get('ptr').split(',').map(Number); if (p.length === 2 && p.every(isFinite)) pointer = p; }
 // Captured, so the position is current before scripts handle the same press, release or move.
 for (const type of ['pointermove', 'pointerdown', 'pointerup'])
   addEventListener(type, e => { pointer = [e.clientX / innerWidth, e.clientY / innerHeight]; }, true);
@@ -2186,9 +2194,24 @@ function init() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
 }
 init();
-load().then(() => {
+pageClock.sceneTime = q.has('at');           // from loading on, so the times scripts keep are scene times too
+// Before a frame at scene time t is drawn at once (at=): each video waits at its frame for t, since
+// videos only play in real time (a video that can't be read is left as it is, after 5 s at most).
+function seekVideos(t) {
+  return Promise.all(videos.map(v => new Promise(done => {
+    const el = v.el, give = setTimeout(done, 5000);
+    const seek = () => {
+      el.pause();
+      el.addEventListener('seeked', () => { clearTimeout(give); done(); }, { once: true });
+      el.currentTime = el.duration > 0 ? t % el.duration : 0;
+    };
+    if (el.readyState >= 1) seek(); else el.addEventListener('loadedmetadata', seek, { once: true });
+  })));
+}
+load().then(async () => {
   if (q.has('at')) {                         // ?at=<seconds>: play up to then and stop (livewall -snapshot)
     paused = true;
+    await seekVideos(+q.get('at') || 0);
     window.runTo(+q.get('at') || 0);
   } else if (paused) window.sceneAt(+q.get('still') || 0);
   report.ready = true;

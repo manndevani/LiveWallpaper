@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-11
+Last updated: 2026-12-13
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -171,6 +171,7 @@ Last updated: 2026-12-11
   - Measured at 1920×1080, 30 fps (FINDINGS.md "Scenes in livewall: cost"): 102–341 MB private memory on six Workshop scenes; the CI size limit is now 428 KB (exe 427 KB).
   - Wallpaper Engine in a folder Steam doesn't list (2026-12-13): *Ultra and sound* has a *Wallpaper Engine* row with a folder picker (config.ini `[scene] we_folder`), and an import refused because Wallpaper Engine wasn't found offers it, then tries again. Checked with the real code: the folder or its assets folder is accepted, others refused, a wrong saved folder falls back to Steam's.
   - 4K and graphics memory measured (2026-12-13, FINDINGS.md).
+  - Regression test (2026-12-13, `tools/scenetest/scenetest.ps1`, `livewall -scenetest`): each scene shown by Wallpaper Engine twice and drawn by livewall at the same size, clock and cursor, scored by MAE, RMSE, PSNR, SSIM and share of pixels over 10 against a Wallpaper Engine run-to-run floor. 15 of the 22 Workshop scenes score as the same picture; 4 are near the floor; 2 react to sound; Pixels differs by its videos' timing (SCENES.md). It found two snapshot bugs, now fixed: scripts that wait on the clock, and blank video textures.
   - Not done: Wallpaper Engine's exact sound bands (method read, two running values missing); puppet morphs (no test scene); checking it on the user's own engine by eye.
 
 ## Lock screen on Windows (screen saver, 2026-11-20)

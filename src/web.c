@@ -82,6 +82,7 @@ static struct {
     BOOL reported; /* the report is in the log */
     const WCHAR *cap_out; /* web_snapshot: the PNG to write; NULL when on the desktop */
     double cap_at;
+    const WCHAR *cap_options; /* web_snapshot_with: more of the player's options, or NULL */
     UINT cap_w, cap_h;
     IStream *cap_stream;
     int exit_code;
@@ -801,6 +802,10 @@ static void configure(void)
         if (w.cap_out) { /* play up to then and stop */
             UINT ms = (UINT)(w.cap_at * 1000.0 + 0.5);
             wsprintfW(url + str_len(url), L"&at=%u.%03u", ms / 1000, ms % 1000);
+            if (w.cap_options && w.cap_options[0] && str_len(url) + str_len(w.cap_options) + 2 < (int)(sizeof url / sizeof url[0])) {
+                str_cat(url, L"&", (int)(sizeof url / sizeof url[0]));
+                str_cat(url, w.cap_options, (int)(sizeof url / sizeof url[0]));
+            }
         }
     } else {
         url_path(path_file(w.file), rel, MAX_PATH * 3);
@@ -1050,6 +1055,12 @@ int web_run(const WCHAR *args)
 /* -snapshot and -check for a scene or page: the same view in a window of
    its own off the screen, saved as a PNG once the scene is ready (the player
    has played up to at seconds), or at seconds after a page loaded. */
+int web_snapshot_with(const WCHAR *file, const WCHAR *out, double at, UINT width, UINT height, const WCHAR *options)
+{
+    w.cap_options = options;
+    return web_snapshot(file, out, at, width, height);
+}
+
 int web_snapshot(const WCHAR *file, const WCHAR *out, double at, UINT width, UINT height)
 {
     str_copy(w.file, file, MAX_PATH);

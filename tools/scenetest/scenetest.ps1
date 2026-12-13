@@ -1,0 +1,180 @@
+# Scene regression test: each Wallpaper Engine scene drawn by Wallpaper Engine and by livewall, scored
+# with fixed formulas (metrics.cs). Needs Wallpaper Engine installed; it only opens a scene in a
+# window of its own (-playInWindow) and closes it again, and never changes its settings.
+#
+#   powershell -File tools\scenetest\scenetest.ps1 -Scenes <folder>[,<folder>...] -Out <folder>
+#     -Scenes   scene folders (each with project.json), or folders holding such folders
+#     -Out      where the pictures and results.csv / results.md go
+#     -Exe      livewall.exe with -scenetest (default: build\livewall.exe)
+#     -Wait     seconds Wallpaper Engine shows the scene before it is captured (default 8)
+#
+# Per scene:
+#   1. Wallpaper Engine shows it in a window (asked for Width x Height; see below) and one frame is
+#      captured, with the clock (ms since 1970) and the cursor's place on the window. Then it shows the
+#      scene a second time, and of the frames captured from 1 s before to 1 s after the same moment the
+#      one closest to the first run is kept (the floor).
+#   2. livewall draws it at the same size, with the same clock and cursor (livewall -scenetest).
+#      Wallpaper Engine's scene time isn't known (its loading time varies), so it is found as the time
+#      with the smallest mean difference: 0.5 s steps over [Wait - 6, Wait + 0.5], then 0.05 s steps
+#      around the best.
+#   3. Scores (metrics.cs): MAE, RMSE, PSNR, SSIM, Over10 between livewall and Wallpaper Engine's first
+#      run, and the same between Wallpaper Engine's two runs (the floor: random particles and timing
+#      differ from run to run in Wallpaper Engine too, so livewall can't be expected to come closer).
+#   Verdict: "same" if MAE <= 2.5; "within floor" if MAE <= the floor's MAE; otherwise "differs".
+param([string[]]$Scenes, [string]$Out, [string]$Exe = '', [int]$Wait = 8, [int]$Width = 1280, [int]$Height = 720)
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Exe) { $Exe = Join-Path $here '..\..\build\livewall.exe' }
+$Exe = (Resolve-Path $Exe).Path
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing -Path (Join-Path $here 'metrics.cs')
+Add-Type -ReferencedAssemblies System.Drawing @"
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+public static class WeWin {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+  struct RECT { public int L, T, R, B; } struct POINT { public int X, Y; }
+  public static IntPtr Find(string title) { return FindWindow(null, title); }
+  // The client area in screen coordinates: Wallpaper Engine's window keeps a frame and a title bar.
+  static RECT Client(IntPtr h) {
+    RECT c; GetClientRect(h, out c); POINT o = new POINT(); ClientToScreen(h, ref o);
+    c.L += o.X; c.R += o.X; c.T += o.Y; c.B += o.Y; return c;
+  }
+  // The cursor as a fraction of the client area (it may lie outside 0..1).
+  public static double[] Cursor(IntPtr h) {
+    RECT r = Client(h); POINT p; GetCursorPos(out p);
+    return new double[] { (p.X - r.L) / (double)(r.R - r.L), (p.Y - r.T) / (double)(r.B - r.T) };
+  }
+  // The client area only, as a PNG; returns its size.
+  public static string Capture(IntPtr h, string path) {
+    RECT r; GetWindowRect(h, out r); RECT c = Client(h);
+    using (var b = new Bitmap(r.R - r.L, r.B - r.T, PixelFormat.Format32bppArgb)) {
+      using (var g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); }
+      using (var inner = b.Clone(new Rectangle(c.L - r.L, c.T - r.T, c.R - c.L, c.B - c.T), PixelFormat.Format32bppArgb))
+        inner.Save(path, ImageFormat.Png);
+    }
+    return (c.R - c.L) + "x" + (c.B - c.T);
+  }
+  public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
+}
+"@
+
+# Wallpaper Engine: Steam's uninstall entry, then Steam's own folder (as src/wefind.c).
+function Find-WallpaperEngine {
+  foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 431960',
+                 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 431960') {
+    $d = (Get-ItemProperty $k -ErrorAction SilentlyContinue).InstallLocation
+    if ($d -and (Test-Path "$d\wallpaper64.exe")) { return "$d\wallpaper64.exe" }
+  }
+  $s = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+  if ($s) { $e = Join-Path $s 'steamapps\common\wallpaper_engine\wallpaper64.exe'; if (Test-Path $e) { return $e } }
+  throw 'Wallpaper Engine is not installed'
+}
+$we = Find-WallpaperEngine
+
+# The scene folders: given ones, or the ones inside given folders.
+$list = @()
+foreach ($s in $Scenes) {
+  if (Test-Path (Join-Path $s 'project.json')) { $list += (Resolve-Path $s).Path }
+  else { Get-ChildItem $s -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'project.json') } | ForEach-Object { $list += $_.FullName } }
+}
+$list = $list | Where-Object { (Get-Content -Raw -Encoding UTF8 (Join-Path $_ 'project.json') | ConvertFrom-Json).type -eq 'scene' }
+
+$inv = [Globalization.CultureInfo]::InvariantCulture
+function Render([string]$dir, [double]$t, [string]$options, [string]$png) {
+  $cmd = '-scenetest "{0}" "{1}" {2} {3} {4} "{5}"' -f (Join-Path $dir 'project.json'), $png, $script:drawW, $script:drawH, $t.ToString('0.###', $inv), $options
+  $p = Start-Process $Exe -ArgumentList $cmd -PassThru
+  if (-not $p.WaitForExit(90000)) { $p.Kill(); return $false }
+  return ($p.ExitCode -eq 0) -and (Test-Path $png)
+}
+
+function Open-WallpaperEngine([string]$dir, [double]$seconds) {
+  & $we -control openWallpaper -file (Join-Path $dir 'project.json') -playInWindow 'lwtest' -width $Width -height $Height -borderless
+  Start-Sleep -Milliseconds ([int]($seconds * 1000))
+  return [WeWin]::Find('lwtest')
+}
+function Close-WallpaperEngine([IntPtr]$h) {
+  [WeWin]::Close($h)
+  for ($i = 0; $i -lt 50 -and [WeWin]::Find('lwtest') -ne [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100 }
+  Start-Sleep 1
+}
+
+$rows = @()
+foreach ($dir in $list) {
+  $name = Split-Path $dir -Leaf
+  $title = (Get-Content -Raw -Encoding UTF8 (Join-Path $dir 'project.json') | ConvertFrom-Json).title
+  $o = Join-Path $Out $name
+  New-Item -ItemType Directory -Force $o | Out-Null
+  Write-Host "== $name  $title"
+
+  # 1. Wallpaper Engine, run 1: the reference frame
+  $h = Open-WallpaperEngine $dir $Wait
+  if ($h -eq [IntPtr]::Zero) { Write-Host '   Wallpaper Engine showed no window'; continue }
+  $ptr = [WeWin]::Cursor($h)
+  $clock = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $size = [WeWin]::Capture($h, "$o\we_1.png")
+  Close-WallpaperEngine $h
+  # Run 2, for the floor: frames from 1 s before to 1 s after the same moment, keeping the closest to
+  # run 1. Random particles and loading time differ from run to run, so this is how close Wallpaper
+  # Engine comes to itself.
+  $h = Open-WallpaperEngine $dir ($Wait - 1)
+  $floor = $null
+  if ($h -ne [IntPtr]::Zero) {
+    $end = (Get-Date).AddSeconds(2)
+    while ((Get-Date) -lt $end) {
+      [WeWin]::Capture($h, "$o\we_try.png") | Out-Null
+      $m = [SceneMetrics]::Compare("$o\we_1.png", "$o\we_try.png")
+      if (-not $floor -or $m.Mae -lt $floor.Mae) { $floor = $m; Copy-Item "$o\we_try.png" "$o\we_2.png" -Force }
+    }
+    Remove-Item "$o\we_try.png" -ErrorAction SilentlyContinue
+    Close-WallpaperEngine $h
+  }
+  if (-not $floor) { Write-Host '   Wallpaper Engine showed no window the second time'; continue }
+  # Wallpaper Engine sizes its window a frame larger than asked and draws over all of it (1280 x 720
+  # gives 1296 x 759), so livewall draws at the size of the picture Wallpaper Engine made.
+  $script:drawW, $script:drawH = $size.Split("x") | ForEach-Object { [int]$_ }
+  $options = 'clock={0}&ptr={1},{2}' -f $clock, $ptr[0].ToString('0.####', $inv), $ptr[1].ToString('0.####', $inv)
+
+  # 2. livewall, at the time with the smallest MAE
+  $best = $null; $bestT = 0
+  $tries = @(); for ($t = [Math]::Max(0.5, $Wait - 6); $t -le $Wait + 0.5; $t += 0.5) { $tries += $t }
+  foreach ($pass in 1, 2) {
+    foreach ($t in $tries) {
+      $png = "$o\lw_try.png"
+      Remove-Item $png -ErrorAction SilentlyContinue
+      if (-not (Render $dir $t $options $png)) { continue }
+      $m = [SceneMetrics]::Compare("$o\we_1.png", $png)
+      if (-not $best -or $m.Mae -lt $best.Mae) { $best = $m; $bestT = $t; Copy-Item $png "$o\lw.png" -Force }
+    }
+    $tries = @(); for ($t = $bestT - 0.25; $t -le $bestT + 0.25 + 1e-9; $t += 0.05) { if ($t -gt 0 -and [Math]::Abs($t - $bestT) -gt 1e-9) { $tries += [Math]::Round($t, 2) } }
+  }
+  Remove-Item "$o\lw_try.png" -ErrorAction SilentlyContinue
+  if (-not $best) { Write-Host '   livewall drew nothing'; $rows += [pscustomobject]@{ Scene = $name; Title = $title; Verdict = 'livewall failed' }; continue }
+  $verdict = if ($best.Mae -le 2.5) { 'same' } elseif ($best.Mae -le $floor.Mae) { 'within floor' } else { 'differs' }
+  $row = [pscustomobject]@{
+    Scene = $name; Title = $title; Time = $bestT
+    MAE = [Math]::Round($best.Mae, 3); RMSE = [Math]::Round($best.Rmse, 3); PSNR = [Math]::Round($best.Psnr, 2)
+    SSIM = [Math]::Round($best.Ssim, 4); Over10 = [Math]::Round($best.Over10, 4)
+    FloorMAE = [Math]::Round($floor.Mae, 3); FloorSSIM = [Math]::Round($floor.Ssim, 4)
+    Ratio = if ($floor.Mae -gt 0) { [Math]::Round($best.Mae / $floor.Mae, 2) } else { $null }; Verdict = $verdict
+  }
+  $rows += $row
+  Write-Host ('   t={0} MAE {1} RMSE {2} PSNR {3} dB SSIM {4} Over10 {5:P1} | floor MAE {6} SSIM {7} -> {8}' -f $row.Time, $row.MAE, $row.RMSE, $row.PSNR, $row.SSIM, $row.Over10, $row.FloorMAE, $row.FloorSSIM, $verdict)
+  $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Out 'results.csv')
+}
+
+# Summary table
+$md = @('| Scene | Title | t (s) | MAE | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | MAE / floor | Verdict |', '|---|---|---|---|---|---|---|---|---|---|---|---|')
+foreach ($r in ($rows | Sort-Object MAE)) {
+  $md += '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict
+}
+$md | Set-Content -Encoding UTF8 (Join-Path $Out 'results.md')
+$md
