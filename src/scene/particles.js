@@ -302,38 +302,24 @@ async function particleDef(path) {
     for (const e of def.emitters) if (!/^(sphererandom|boxrandom|layerimage)$/.test(e.name)) missing('particle emitter: ' + e.name);
     for (const c of def.initializers) if (!INIT[c.name]) missing('particle initializer: ' + c.name);
     for (const c of def.operators) if (!OPS[c.name]) missing('particle operator: ' + c.name);
-    for (const r of (j.renderer || []).slice(1)) missing('second particle renderer: ' + r.name);
-    if (!/^(sprite|spritetrail|rope|ropetrail)$/.test(def.renderer.name)) missing('particle renderer: ' + def.renderer.name);
+    // Every renderer in the list draws the same particles: Wallpaper Engine's particle reader makes
+    // one renderer object per entry (the loop at 0x1401E5A7F). snow_3 in 2406282996 has a sprite and
+    // a sprite trail. Each gets its own material, compiled for its kind.
+    const renderers = (j.renderer && j.renderer.length ? j.renderer : [{ name: 'sprite' }]).map(comp);
+    for (const r of renderers) if (!/^(sprite|spritetrail|rope|ropetrail)$/.test(r.name)) missing('particle renderer: ' + r.name);
 
     const m = await getJson(val(j.material));
     const pass = m && m.passes && m.passes[0];
     if (!pass) { missing('particle material: ' + j.material); return null; }
-    const rope = /^rope/.test(def.renderer.name), trail = /trail$/.test(def.renderer.name);
-    def.rope = rope;
     def.depthTest = pass.depthtest !== 'disabled';              // used in 3D scenes, as for models
     def.depthWrite = writesDepth(pass.depthwrite, pass.blending || 'translucent');
-    // Rope renderers keep "genericparticle" in their material: the rope shader is chosen here.
-    const shader = rope && pass.shader === 'genericparticle' ? 'genericropeparticle' : pass.shader;
-    def.mat = await material(shader, {
-      combos: pass.combos || {}, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass) }, textures: pass.textures || [],
-      blending: pass.blending || 'translucent',
-      engineCombos: loaded => {
-        const t = loaded[0], sheet = t && t.sheet;
-        const c = { GS_ENABLED: 0, THICKFORMAT: 1, TRAILRENDERER: trail ? 1 : 0 };
-        if (sheet && !rope) {
-          c.SPRITESHEET = 1;
-          c.SPRITESHEETBLEND = bool(j.noframeblending, false) || def.animation === 'randomframe' ? 0 : 1;
-          c.SPRITESHEETBLENDNPOT = t.w !== t.res[0] ? 1 : 0;
-        }
-        if (rope && bool(def.renderer.uvscrolling, false)) {
-          c.TRAILSCROLLALPHA = 1;
-          c.TRAILFADEALPHA = bool(def.renderer.fadealpha, false) ? 1 : 0;
-          c.TRAILFADESIZE = bool(def.renderer.fadesize, false) ? 1 : 0;
-        }
-        return c;
-      },
-    });
-    if (!def.mat) return null;
+    def.views = [];
+    for (const r of renderers) {
+      const view = await rendererView(r, pass, j, def);
+      if (view) def.views.push(view);
+    }
+    if (!def.views.length) return null;
+    Object.assign(def, def.views[0]);                            // renderer, rope, mat: the first one's
     for (const c of j.children || []) {
       const d = await particleDef(c.name);
       if (!d) continue;
@@ -349,6 +335,33 @@ async function particleDef(path) {
     return def;
   })());
   return particleDefs.get(path);
+}
+
+// One renderer's way of drawing a system: its kind, and a material compiled for it.
+async function rendererView(r, pass, j, def) {
+  const rope = /^rope/.test(r.name), trail = /trail$/.test(r.name);
+  // Rope renderers keep "genericparticle" in their material: the rope shader is chosen here.
+  const shader = rope && pass.shader === 'genericparticle' ? 'genericropeparticle' : pass.shader;
+  const mat = await material(shader, {
+    combos: pass.combos || {}, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass) }, textures: pass.textures || [],
+    blending: pass.blending || 'translucent',
+    engineCombos: loaded => {
+      const t = loaded[0], sheet = t && t.sheet;
+      const c = { GS_ENABLED: 0, THICKFORMAT: 1, TRAILRENDERER: trail ? 1 : 0 };
+      if (sheet && !rope) {
+        c.SPRITESHEET = 1;
+        c.SPRITESHEETBLEND = bool(j.noframeblending, false) || def.animation === 'randomframe' ? 0 : 1;
+        c.SPRITESHEETBLENDNPOT = t.w !== t.res[0] ? 1 : 0;
+      }
+      if (rope && bool(r.uvscrolling, false)) {
+        c.TRAILSCROLLALPHA = 1;
+        c.TRAILFADEALPHA = bool(r.fadealpha, false) ? 1 : 0;
+        c.TRAILFADESIZE = bool(r.fadesize, false) ? 1 : 0;
+      }
+      return c;
+    },
+  });
+  return mat ? { renderer: r, rope, mat } : null;
 }
 
 // What the scene's layer changes for its copy of the system ("instance override").
@@ -675,7 +688,8 @@ class ParticleSystem {
       if (op.all) op.all(c, list, x, k);
       else for (const p of list) op(c, p, p.age / p.life, k, x);
     });
-    if (def.rope && def.renderer.name === 'ropetrail') for (const p of list) this.record(p, def.renderer, dt);
+    const trailView = def.views && def.views.find(v => v.renderer.name === 'ropetrail');
+    if (trailView) for (const p of list) this.record(p, trailView.renderer, dt);
     b.frame++;
   }
   // A trail keeps the particle's last positions, one every length / segments seconds.
@@ -1388,6 +1402,14 @@ function spaces(list) {
   return g;
 }
 
+// A batch as one of its system's later renderers draws it: the same particles, that renderer's kind
+// and material, its own vertex buffer.
+function viewBatch(b, vi) {
+  const all = b.views || (b.views = []);
+  if (!all[vi] || all[vi].base !== b.def) all[vi] = { base: b.def, def: Object.assign(Object.create(b.def), b.def.views[vi]), verts: null, particles: b.particles };
+  return all[vi];
+}
+
 // The layer's scale on screen: the mean length of its x and y axes.
 function layerScale(m) { return Math.sqrt(Math.hypot(m[0], m[1], m[2]) * Math.hypot(m[4], m[5], m[6])) || 1; }
 // The inverse on the layer's own z = 0 plane, as the flat camera sees it: for the mouse.
@@ -1409,7 +1431,9 @@ function drawParticles(L, proj, pointerScene, cam) {
   sys.advance(sys.simTime, pl);
   const P = particleGL(), mvpLayer = mat4mul(proj, L.m);
   let lights = null;                         // the scene's light values, for lit particles (LIGHTING)
-  for (const b of sys.batches.values()) for (const [space, list] of spaces(b.particles)) {
+  for (const b0 of sys.batches.values()) for (const [space, list] of spaces(b0.particles)) for (let vi = 0; vi < (b0.def.views || [0]).length; vi++) {
+    // the batch as the renderer vi sees it: renderers after the first keep vertices of their own
+    const b = vi ? viewBatch(b0, vi) : b0;
     const def = b.def, rope = def.rope;
     // A world-space system ("worldspace" flag) keeps its particle sizes when the layer is scaled: its places
     // scale, its sizes don't (checked against Wallpaper Engine at scales 0.3 and 0.557; FINDINGS.md).

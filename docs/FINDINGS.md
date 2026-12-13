@@ -1237,3 +1237,5 @@ How the player was tested against these files (all in the browser pane, `sound=0
 - every built-in effect with its default switches and with each other value of each switch its shaders declare: 286 layers, 0 shader errors, nothing missing;
 - every particle system in the assets and in the presets: 120 layers, 0 errors;
 - the 16 scene wallpapers that come with Wallpaper Engine (`projects/defaultprojects`): all load, 0 shader, script or frame errors.
+
+- **Particle systems with several renderers (2026-12-13).** Wallpaper Engine makes one renderer per entry in a particle file's `renderer` list (reader loop at 0x1401E5A7F), so every entry draws the same particles. Snowy Plains (2406282996, snow_3: sprite + spritetrail) at t=7.4: bright spots WE 2733/2744, livewall sprite only 2268, trail only 2436, both 2563. livewall now draws each renderer with its own material; about 6% fewer spots than WE is still unexplained.
