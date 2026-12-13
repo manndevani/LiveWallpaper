@@ -1608,6 +1608,18 @@ async function loadNode(n) {
     if (model) n.L = { node: n, model };
     return;
   }
+  // A shape layer has no picture: its effect draws it (DIRECTDRAW). Its quad is square, the scene's
+  // height on a side before the layer's scale (measured in WE, FINDINGS.md "Shape layers").
+  if (o.shape) {
+    if (!shown && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
+    if (o.shape !== 'quad') { missing('shape ' + o.shape); return; }
+    const effects = await loadEffects(n);
+    if (!effects.length) return;
+    if (effects.length > 1 || effects[0].passes.length > 1) missing('shape layer with several effect passes');
+    const side = num(val(scene.general.orthogonalprojection).height, 1080);
+    n.L = { node: n, shape: true, effects, size: vec(o.size, null) || [side, side], ...anchor(n.alignment) };
+    return;
+  }
   if (!o.image) return;                     // a group: only moves its children
   const keep = wanted.has(o.id);
   if (!shown && !keep && !mayShow(n)) { report.skipped.push(o.name + ': hidden'); return; }
@@ -2223,6 +2235,15 @@ function layerValues(n) {
   return { g_Brightness: n.brightness !== 1 ? [n.brightness] : null, g_UserAlpha: n.alpha !== 1 ? [n.alpha] : null };
 }
 
+// A shape layer: its effect's pass draws straight onto the scene and adds its colour times its alpha
+// (measured in WE with a test effect at alpha 1 and 0.5: scene + colour × alpha).
+function drawShape(L, model, mvp, proj) {
+  const [w, h] = L.size;
+  setQuad(-w / 2 + L.ax * w, h / 2 + L.ay * h, w / 2 + L.ax * w, -h / 2 + L.ay * h, 0, 0, 1, 1);
+  for (const fx of L.effects) if (fx.visible) for (const p of fx.passes) if (!p.command && !p.target)
+    draw(p.mat, screen.rt, { mvp, model, vp: proj, tex: texturesFor(p.mat, L, null, p.bind, null), blend: 'additive', over: layerValues(L.node) });
+  screen.copied = false;
+}
 function drawLayer(L, proj, cam) {
   const n = L.node, w0 = world(n), visible = w0.visible, model = affine4(w0.m);
   if (L.particle) {
@@ -2233,6 +2254,7 @@ function drawLayer(L, proj, cam) {
     return;
   }
   if (!visible && !L.keep) return;
+  if (L.shape) { drawShape(L, model, mat4mul(proj, model), proj); return; }
   if (L.textLayer) drawText(n);
   // Newer ("version") image materials take the layer colour only; with Ultra the layer brightness is
   // folded into it, so the layer can be brighter than white (inferred, FINDINGS.md "HDR brightness").
