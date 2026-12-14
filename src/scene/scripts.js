@@ -338,6 +338,9 @@ function layerApi(n) {
     // text layers: the size in points (ITextLayer.pointsize); the text is drawn again when it changes
     pointsize: { get: () => n.text == null ? undefined : n.pointsize != null ? n.pointsize : num(n.o.pointsize, 32),
       set: v => { if (n.text != null && +v > 0) n.pointsize = +v; }, enumerable: true },
+    // text layers: the width lines break at, in layer units (ITextLayer.maxWidth; scenes write "maxwidth")
+    maxwidth: { get: () => n.text == null ? undefined : n.maxwidth != null ? n.maxwidth : num(val(n.o.maxwidth), 0),
+      set: v => { if (n.text != null && isFinite(+v)) n.maxwidth = +v; }, enumerable: true },
     size: { get: () => { const s = n.L && n.L.size; return s ? new Vec2(s[0], s[1]) : new Vec2(0, 0); }, enumerable: true },
     solid: { get: () => !!n.solid, set: v => { n.solid = !!v; }, enumerable: true },
     alignment: { get: () => n.alignment, set: v => { n.alignment = v; }, enumerable: true },
@@ -346,6 +349,9 @@ function layerApi(n) {
   });
   Object.assign(api, {
     getParent: () => n.parent && !n.parent.dead ? layerApi(n.parent) : null,
+    // The layer's place in the scene as a Mat4 (column-major, m[12..14] the position): 3358993827's media
+    // widget reads m[12] to tell which half of the screen it is on.
+    getTransformMatrix() { const a = Array.from(world(n).m4), M = library.globals.Mat4; return M ? new M(a) : { m: a }; },
     getChildren: () => nodes.filter(c => c.parent === n && !c.dead).map(layerApi),
     setParent(p) { n.parent = p == null ? null : nodeOf(p); },
     getEffectCount: () => (n.L && n.L.effects || []).length,
@@ -552,7 +558,7 @@ function nodeOf(x) {
 
 // ---- finding the scripts in the scene ----------------------------------------------------------
 
-const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'pointsize', 'intensity', 'volume'];
+const LAYER_KEYS = ['origin', 'scale', 'angles', 'visible', 'alpha', 'color', 'brightness', 'text', 'pointsize', 'maxwidth', 'intensity', 'volume'];
 function findScripts() {
   const out = [];
   const add = (holder, where, b) => {
@@ -603,6 +609,13 @@ function setValue(b, v) {
     case 'animlayer': { const l = animationLayerOf(b.node, b.index); if (l) l.visible = !!v; break; }
     case 'effect': { const fx = effectOf(b); if (fx) fx.visible = !!v; break; }
     case 'constant': {
+      // A number setting that gets something else keeps its value: 3078285611's hair script returns
+      // scriptProperties + 1 (the text "[object Object]1"); as NaN it blanked the whole layer, while
+      // Wallpaper Engine shows the layer unchanged.
+      if (typeof b.cur === 'number' && !(typeof v === 'number' && isFinite(v))) {
+        scriptError(b, 'update', 'returned ' + String(v).slice(0, 40) + ', not a number; the value stays ' + b.cur);
+        break;
+      }
       b.cur = v;
       const fx = effectOf(b), p = fx && fx.passes[b.pass];
       if (p && p.mat) setMaterialValue(p.mat, b.key, v);
@@ -732,7 +745,7 @@ const MEDIA_EVENTS = {
 // the bin's mean saturation and value. Text: the secondary if its contrast with the primary is 2.5 or
 // more and above the tertiary's, else the tertiary if it reaches 2.5, else the high-contrast colour:
 // black when the primary's contrast with black is 2.5 or more, else white.
-function hsvToRgb(h, s, v) {
+function hsvToBytes(h, s, v) {
   const f = Math.fround, c = f(v * s), k = f(h * 6) % 6, x = f(c * (1 - Math.abs(k % 2 - 1))), m = f(v - c);   // in 32-bit floats, as WE
   const [r, g, b] = k < 1 ? [c, x, 0] : k < 2 ? [x, c, 0] : k < 3 ? [0, c, x] : k < 4 ? [0, x, c] : k < 5 ? [x, 0, c] : [c, 0, x];
   return [r + m, g + m, b + m].map(t => Math.max(0, Math.min(255, Math.trunc(f(f(t) * 255)))));
@@ -765,7 +778,7 @@ function coverColours(px) {
     for (let i = 0; i < 360; i++) { const w = weight(i); if (w > best) { best = Math.trunc(w); at = i; } }
     return at;
   };
-  const colour = i => i < 0 ? [0, 0, 0] : hsvToRgb(Math.fround(i / 360), Math.fround(sumS[i] / count[i]), Math.fround(sumV[i] / count[i]));
+  const colour = i => i < 0 ? [0, 0, 0] : hsvToBytes(Math.fround(i / 360), Math.fround(sumS[i] / count[i]), Math.fround(sumV[i] / count[i]));
   const p1 = pick(i => score[i]), p2 = pick(i => score[i] * dist(p1, i) / 180);
   const p3 = pick(i => score[i] * Math.pow(dist(p1, i) / 180 * dist(p2, i) / 180, 2));
   const primary = colour(p1), secondary = colour(p2), tertiary = colour(p3);

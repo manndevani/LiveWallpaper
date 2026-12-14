@@ -82,9 +82,10 @@ function readTex(buf) {
     }
     t.images.push(mips);
   }
-  // TEXB0003 has no video number: flag 0x20 marks a mipmap that is a whole MP4 file (all 3 such files
-  // among 2,347 textures in the install and 22 Workshop scenes; none has the flag without an MP4).
-  if (v < 4 && (t.flags & 0x20)) t.video = 1;
+  // TEXB0003 has no video number, and a TEXB0004 one may say 0 for an MP4 (3714466840: flag 0x20, video
+  // number 0, the mipmap a 4K MP4). So a mipmap that is an MP4 file ("ftyp" at byte 4) is a video.
+  const m0 = t.images[0] && t.images[0][0] && t.images[0][0].data;
+  if (!t.video && m0 && m0.length > 8 && m0[4] === 0x66 && m0[5] === 0x74 && m0[6] === 0x79 && m0[7] === 0x70) t.video = 1;
   // A sprite sheet: "TEXS0001" to "TEXS0003", the frame count, (v3: frame width and height), then per
   // frame: image, frame time, x, y and two axis vectors (32 bytes).
   if (r.p + 13 <= r.u8.length && r.u8[r.p] === 0x54 && r.u8[r.p + 3] === 0x53) {
@@ -169,6 +170,9 @@ function parseLoose(text) {
       out += text.slice(i, j + 1); i = j + 1;
     } else if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; }
     else if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? text.length : e + 2; }
+    // A number with a leading zero ("range":[0,01] in 3601699317's shift_hue): Wallpaper Engine reads
+    // it, and the setting it names ("Speed") only works when the line is read.
+    else if (c === '0' && /\d/.test(text[i + 1] || '') && !/[\w.]/.test(out[out.length - 1] || '')) i++;
     else { out += c; i++; }
   }
   return JSON.parse(out.replace(/,(\s*[\]}])/g, '$1'));
@@ -271,10 +275,23 @@ async function uploadMips(t, mips, clamp) {
     // picture lands in whichever texture was bound last.
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    w = bmp.width; h = bmp.height; fmt = 0; levels = t.nomip ? 1 : 2;
+    w = bmp.width; h = bmp.height; fmt = 0;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-    if (!t.nomip) gl.generateMipmap(gl.TEXTURE_2D);
     bmp.close();
+    // The file's own smaller copies are used, as the file stores them for Wallpaper Engine to sample
+    // (3013702907: five, its cut-outs drawn about 19 times smaller; the scene moved 13.78 -> 13.71).
+    // A file with only one picture gets mipmaps made.
+    levels = t.nomip ? 1 : mips.length;
+    if (!t.nomip && mips.length > 1) {
+      for (let i = 1; i < mips.length; i++) {
+        const m = await createImageBitmap(new Blob([mips[i].data]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, m);
+        m.close();
+      }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips.length - 1);
+    } else if (!t.nomip) { gl.generateMipmap(gl.TEXTURE_2D); levels = 2; }
   } else if (fmt === 4 || fmt === 6 || fmt === 7) {
     const f = { 4: 'COMPRESSED_RGBA_S3TC_DXT5_EXT', 6: 'COMPRESSED_RGBA_S3TC_DXT3_EXT', 7: 'COMPRESSED_RGBA_S3TC_DXT1_EXT' }[fmt];
     if (!s3tc) { missing('DXT textures (no S3TC in this browser)'); return null; }
@@ -520,6 +537,10 @@ function fixIfs(src, known) {
       (m, d, id) => d ? d : (known.has(id) ? id : '0')));
 }
 
+// Whole numbers become decimals (2 → 2.0); an exponent stays whole (1e-6, not 1e-6.0: 2906937488's
+// procedural noise failed to build on it).
+const wholeToDecimal = t => t.replace(/(^|[^\w.])(?<![\d.][eE][-+])(\d+)(?![\w.])/g, '$1$2.0');
+
 // Wallpaper Engine's compiler takes "2 * x" with x a float; GLSL ES doesn't. On the lines the
 // compiler rejects, whole numbers (outside [] indexes) become decimals, and it tries again.
 function compileFixing(type, src) {
@@ -586,7 +607,7 @@ function compileFixing(type, src) {
           if (k < 0) continue;
           const m = new RegExp('^([ \\t]*#[ \\t]*define[ \\t]+' + id + '[ \\t]+)(.*?)([ \\t]*\\/\\/.*)?$').exec(lines[k]);
           if (!m || !/[-+*/]/.test(m[2])) continue;
-          const body = m[2].replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0');
+          const body = wholeToDecimal(m[2]);
           if (body !== m[2]) { lines[k] = m[1] + body + (m[3] || ''); changed = true; }
         }
         if (changed) continue;
@@ -616,7 +637,7 @@ function compileFixing(type, src) {
       }
       const grow = /cannot convert from '[^']*float' to '[^']*?(\d)-component vector/.exec(msg);   // vec2 x = 1.0;
       if (grow) { lines[i] = lines[i].replace(/=\s*([^;=][^;]*);/, (m, v) => `= vec${grow[1]}(${v});`); continue; }
-      const decimals = t => t.replace(/(^|[^\w.])(\d+)(?![\w.])/g, '$1$2.0');
+      const decimals = wholeToDecimal;
       lines[i] = lines[i].split(/(\[[^\]]*\])/).map((part, k) => k % 2 ?
         part.replace(/\bint\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g, (m, inner) => 'int(' + decimals(inner) + ')') :   // [int(x * 16)]
         decimals(part)
@@ -670,7 +691,8 @@ function packVarying(src, name) {
 // mix GLSL ES has no version for, the shader gets wl_<name> for every mix of sizes (one family at a time:
 // float and vec2-4, and for max, min and clamp also int and ivec2-4): a single number is widened, a longer
 // vector cut to the shortest.
-const MIXED_BUILTINS = { max: 2, min: 2, step: 2, mix: 3, clamp: 3, smoothstep: 3 };
+// dot(vec4, vec3) too (2975469561's fog): Direct3D cuts both to the shorter size; dot gives one number.
+const MIXED_BUILTINS = { max: 2, min: 2, step: 2, mix: 3, clamp: 3, smoothstep: 3, dot: 2 };
 function addBuiltinOverloads(src, name) {
   const arity = MIXED_BUILTINS[name], out = [];
   for (const [one, vec] of [['float', 'vec'], ['int', 'ivec']]) {
@@ -686,7 +708,7 @@ function addBuiltinOverloads(src, name) {
         if (name === 'mix' && k === 2 && d === 1) return id;
         return d === n ? id : d === 1 ? rt + '(' + id + ')' : id + '.' + 'xyzw'.slice(0, n);
       });
-      out.push(rt + ' wl_' + name + '(' + c.map((t, k) => t + ' wl_a' + k).join(', ') + ') { return ' + name + '(' + args.join(', ') + '); }');
+      out.push((name === 'dot' ? one : rt) + ' wl_' + name + '(' + c.map((t, k) => t + ' wl_a' + k).join(', ') + ') { return ' + name + '(' + args.join(', ') + '); }');
     }
   }
   out.push('#define ' + name + ' wl_' + name);
@@ -740,7 +762,10 @@ function toType(line, t, src) {
     const base = decl && (/^(float|int|uint|bool)$/.test(decl) ? decl : sub && /vec/.test(decl) ? { '': 'float', b: 'bool', i: 'int', u: 'uint' }[/^([biu]?)vec/.exec(decl)[1]] : null);
     if (src && base && base !== t) return m;
     done = true;
-    return lhs + op + ' ' + t + '(' + rhs.trim() + ');';
+    // "float d = 0, w;" (2936703786's blur): only the first value is changed, not the names after it.
+    let depth = 0, cut = rhs.length;
+    for (let i = 0; i < rhs.length; i++) { const c = rhs[i]; if (c === '(' || c === '[') depth++; else if (c === ')' || c === ']') depth--; else if (c === ',' && !depth) { cut = i; break; } }
+    return lhs + op + ' ' + t + '(' + rhs.slice(0, cut).trim() + ')' + rhs.slice(cut) + ';';
   });
   // A name declared with other types in other #if branches can hide the right one: then all of them.
   return done ? out : src ? toType(line, t) : line;
@@ -954,6 +979,9 @@ function program(sh, combos) {
       .replace(new RegExp('\\b' + n + '\\b', 'g'), `${n}.${swz}`).replace('WLDECL', n);
     if (a < b) vsBody = widen(vsBody); else fsBody = widen(fsBody);
   }
+  // Declared only in the vertex half but read in the pixel half (3485726739's transition effect reads
+  // v_TexCoordOpacity): Wallpaper Engine builds the passed values from the vertex half, so it works there.
+  for (const [n, t] of vary(vsBody)) if (!vf.has(n) && new RegExp('\\b' + n + '\\b').test(fsBody)) fsBody = `varying ${t} ${n};\n` + fsBody;
   const vv = vary(vsBody);                    // read by one half, never written by the other
   for (const [n, t] of vf) if (!vv.has(n) && !new RegExp('#define ' + n + '\\b').test(vsBody)) vsBody += `\nvarying ${t} ${n};\n`;
   // Shaders are written for Wallpaper Engine's layout, where clip-space y = +1 is the top row. Our
@@ -1201,8 +1229,10 @@ function engineValue(name, ctx) {
     case 'g_ViewUp': case 'g_OrientationUp': return ctx.view ? ctx.view.up : [0, 1, 0];
     case 'g_ViewRight': case 'g_OrientationRight': return ctx.view ? ctx.view.right : [1, 0, 0];
     case 'g_OrientationForward': return ctx.view ? ctx.view.ahead : [0, 0, -1];
-    case 'g_Texture0Rotation': return [1, 0, 0, 1];
-    case 'g_Texture0Translation': return [0, 0];
+    // A sprite sheet's current frame (SPRITESHEET materials map their 0..1 coordinates onto it). Plain
+    // layers get the frame in their quad instead, so they keep the whole picture here.
+    case 'g_Texture0Rotation': { const f = ctx.frame; return f ? [f[2] - f[0], 0, 0, f[3] - f[1]] : [1, 0, 0, 1]; }
+    case 'g_Texture0Translation': return ctx.frame ? [ctx.frame[0], ctx.frame[1]] : [0, 0];
     case 'g_TexelSize': { const r = ctx.tex[0] ? ctx.tex[0].res : [1, 1]; return [1 / r[0], 1 / r[1]]; }
     case 'g_TexelSizeHalf': { const r = ctx.tex[0] ? ctx.tex[0].res : [1, 1]; return [0.5 / r[0], 0.5 / r[1]]; }
     case 'g_Color4': return ctx.color4 || [1, 1, 1, 1];
@@ -1468,6 +1498,8 @@ const NODE_VALUES = {
   brightness: x => num(x, 1), own: x => bool(x, true), text: x => String(val(x)),
   volume: x => num(x, 1),                     // sound layers (sounds.js reads n.volume)
   zoom: x => num(x, 1), fov: x => num(x, 50), // camera layers (activeCamera)
+  intensity: x => num(x, 1),                  // lights, read every frame (models.js); 2975469561 animates two
+  maxwidth: x => num(x, 0),                   // text layers (textRows); 2902406982 animates it
 };
 const NODE_KEYS = { own: 'visible' };          // our name -> the scene file's name, where they differ
 function applySettings(changes) {
@@ -1502,7 +1534,7 @@ function makeNode(o) {
     own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
     intensity: num(o.intensity, 1),                     // lights; scripts may change it
     zoom: num(val(o.zoom), 1), fov: num(val(o.fov), 50),  // camera layers; the program's defaults
-    text: o.text != null ? String(val(o.text)) : null, solid: bool(o.solid, true), stop: bool(o.disablepropagation, false), alignment: val(o.alignment) || 'center',
+    text: o.text != null ? String(val(o.text)) : null, solid: bool(o.solid, true), persp: bool(o.perspective, false), stop: bool(o.disablepropagation, false), alignment: val(o.alignment) || 'center',
     edge: edgeSigns(val(o.anchor)), depth: vec(o.parallaxDepth, [1, 1]).slice(0, 2), wf: -1, w: null,
   };
   return n;
@@ -1646,6 +1678,8 @@ async function loadNode(n) {
     textures, blending: pass.blending || 'translucent',
   });
   if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); return; }
+  base.depthTest = pass.depthtest !== 'disabled';                 // used in 3D scenes, as for models
+  base.depthWrite = writesDepth(pass.depthwrite, base.blending);
   const effects = await loadEffects(n);
   // A passthrough layer without effects only copies what is under it; a full-screen one may have a
   // shader of its own (Neon Sunset's sky), so it is drawn. One another layer reads as its texture is
@@ -1693,7 +1727,7 @@ function drawPuppet(L, target, ctx) {
     tex = ctx.tex.slice(); tex[5] = M.tex;
   }
   draw(L.base, target, { ...ctx, tex, over,
-    drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(null); } });
+    drawCall: () => { gl.bindVertexArray(P.vao); gl.drawElements(gl.TRIANGLES, P.count, P.type, 0); gl.bindVertexArray(null); } });
 }
 async function loadEffects(n) {
   const effects = [];
@@ -1992,8 +2026,9 @@ function breakLine(para, fits) {
   if (start < para.length || !rows.length) rows.push({ text: para.slice(start), start });
   return rows;
 }
-function textRows(text, o, ink) {
-  const maxW = bool(val(o.limitwidth), false) ? num(val(o.maxwidth), 0) : 0;
+// n.maxwidth: the width a keyframe animation or a script set (3358993827's media widget scripts it).
+function textRows(text, o, ink, n) {
+  const maxW = bool(val(o.limitwidth), false) ? (n && n.maxwidth != null ? n.maxwidth : num(val(o.maxwidth), 0)) : 0;
   const fits = s => !(maxW > 0) || ink(s) <= maxW;
   const rows = [];
   for (const para of text.split('\n')) for (const r of breakLine(para, fits)) rows.push({ ...r, para });
@@ -2009,8 +2044,8 @@ const textCanvas = document.createElement('canvas');
 function drawText(n) {
   const L = n.L, o = n.o;
   const pt = n.pointsize != null ? n.pointsize : num(o.pointsize, 32);
-  if (L.drawn === n.text && L.drawnPt === pt) return;
-  L.drawn = n.text; L.drawnPt = pt;
+  if (L.drawn === n.text && L.drawnPt === pt && L.drawnW === n.maxwidth) return;
+  L.drawn = n.text; L.drawnPt = pt; L.drawnW = n.maxwidth;
   const px = pt * 300 / 72, st = L.style, pad = st.pad;
   const c = textCanvas.getContext('2d', { willReadFrequently: true });
   const font = px + 'px "' + L.family + '"';
@@ -2025,7 +2060,7 @@ function drawText(n) {
   const asc = fm.asc != null ? fm.asc * px : m.fontBoundingBoxAscent || px * 0.8;
   const desc = fm.desc != null ? fm.desc * px : m.fontBoundingBoxDescent || px * 0.25, lineH = asc + desc;
   const ink = l => { const t = c.measureText(l); return l.trim() ? Math.max(0, t.actualBoundingBoxRight) : t.width; };
-  const lines = textRows(String(n.text), o, ink);
+  const lines = textRows(String(n.text), o, ink, n);
   const widths = lines.map(ink);
   const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
   // Distance-field text: the texture adds WE's margin round the box and is k texels per layer pixel.
@@ -2125,7 +2160,15 @@ function sceneProjection() {
   // the camera (FINDINGS.md "The 3D camera"; checked: a particle at z ±1990 shows, at ±2010 not).
   const cam = scene.camera || {}, eye = vec(cam.eye, [0, 0, 0]), ahead = norm3(sub3(vec(cam.center, [0, 0, -1]), eye));
   const [ax, ay, az] = ahead.map(v => v / FLAT_DEPTH);
-  return new Float32Array([sx, 0, ax, 0, 0, sy, ay, 0, 0, 0, az, 0, (-op.width / 2 - cx) * sx, -(op.height / 2 + cy) * sy, -dot3(ahead, eye) / FLAT_DEPTH, 1]);
+  const m = new Float32Array([sx, 0, ax, 0, 0, sy, ay, 0, 0, 0, az, 0, (-op.width / 2 - cx) * sx, -(op.height / 2 + cy) * sy, -dot3(ahead, eye) / FLAT_DEPTH, 1]);
+  // A layer marked "perspective" is seen by a camera with the scene's perspectiveoverridefov (95 by
+  // default), standing where depth 0 fills the same view, so nearer layers grow and farther ones
+  // shrink (FINDINGS.md "Perspective layers"). Its w is 1 + (distance ahead of the eye) / d.
+  const fov = Math.min(Math.max(num(val(scene.general.perspectiveoverridefov), 95), 0.1), 179.9);
+  const k = 2 * Math.tan(fov * Math.PI / 360) * s / screen.h;   // 1 / d: the view is screen.h / s units tall
+  m.persp = m.slice();
+  m.persp[3] = ahead[0] * k; m.persp[7] = ahead[1] * k; m.persp[11] = ahead[2] * k; m.persp[15] = 1 - dot3(ahead, eye) * k;
+  return m;
 }
 
 // The mouse in scene units (y up), from the same fit and camera as sceneProjection.
@@ -2245,7 +2288,8 @@ function drawShape(L, model, mvp, proj) {
   screen.copied = false;
 }
 function drawLayer(L, proj, cam) {
-  const n = L.node, w0 = world(n), visible = w0.visible, model = affine4(w0.m);
+  const n = L.node, w0 = world(n), visible = w0.visible, model = cam ? w0.m4 : affine4(w0.m);
+  if (!cam && n.persp && proj.persp) { model[14] = w0.m4[14]; proj = proj.persp; }   // keeps its depth
   if (L.particle) {
     if (!visible) return;
     L.m = w0.m4;                             // particles move in z too: a tilt shows it
@@ -2278,7 +2322,9 @@ function drawLayer(L, proj, cam) {
     }
     const tex = texturesFor(L.base, L, null);
     if (L.puppet) {
-      drawPuppet(L, screen.rt, puppetPlace(L, { mvp, model, vp: proj, tex, color4, over: layerValues(n) }));
+      // A puppet's mesh has coordinates for one frame (2936703786's face, a 50-frame sheet on a mesh).
+      const frame = L.base.loaded[0] && L.base.loaded[0].sheet ? frameUV(L.base.loaded[0], L) : null;
+      drawPuppet(L, screen.rt, puppetPlace(L, { mvp, model, vp: proj, tex, color4, frame, over: layerValues(n) }));
       screen.copied = false;
       return;
     }
@@ -2313,8 +2359,10 @@ function drawLayer(L, proj, cam) {
     draw(L.base, prev, { mvp, model, vp: proj, tex: texturesFor(L.base, L, null), blend: 'normal' });
     groupEnd(L);                                          // a group: its children are taken in, the screen comes back
   } else if (L.solid) {                                   // a solid layer's colour is what the effects work on
+    // With its own textures: a solid made from an image material samples util/white (3358993827's dot
+    // pattern); with none bound it read as clear and the layer vanished.
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
-    draw(L.base, prev, { mvp: IDENTITY, tex: [], color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
+    draw(L.base, prev, { mvp: IDENTITY, tex: texturesFor(L.base, L, null), color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
   } else if (L.textLayer) {                               // the text, coloured, is what the effects work on
     if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
@@ -2424,7 +2472,7 @@ const start = performance.now();
 // frame at a quarter of its size keeping only what is brighter than the threshold, then an eighth
 // blurred across, then blurred down, then added onto the frame. Every pass is given one full-frame
 // pixel as its step, which the blur shaders widen to eighth-size steps.
-// "hdr" scenes get the same standard bloom unless Ultra is on (below).
+// "hdr" scenes get the HDR chain instead (below), with Ultra or without.
 const bloom = { passes: null };
 // A scene without a "bloom" key gets bloom: Wallpaper Engine draws Techno (no key) with it, and the
 // same scene with "bloom": false without it (FINDINGS.md "Bloom is on unless the scene says no").
@@ -2444,7 +2492,8 @@ async function loadBloom(g) {
 // livewallUltra(true)). It changes only scenes marked "hdr" (FINDINGS.md "Wallpaper Engine HDR bloom
 // and audio input"): their frame is drawn in floating point so it can be brighter than white, layer
 // brightness also brightens newer image materials (drawLayer), and the HDR bloom chain replaces the
-// standard one. It costs much more graphics work.
+// standard one. It costs much more graphics work. Without Ultra an "hdr" scene still gets the HDR
+// bloom chain, on its normal frame (drawBloom).
 const HDR_LEVELS = 8;                       // the most half-size steps
 const HDR_DEFAULTS = { bloomhdrstrength: 2, bloomhdrthreshold: 1, bloomhdrfeather: 0.1, bloomhdrscatter: 1.619, bloomhdriterations: 8 };
 let ultra = q.get('ultra') === '1';
@@ -2494,6 +2543,9 @@ function drawBloom() {
     giveTemp(full);
     return full;
   }
+  // An "hdr" scene gets the HDR chain without Ultra too, on the normal frame, where only what reaches
+  // its threshold (1 by default) glows (FINDINGS.md 2026-12-14: 3013702907 13.75 -> 1.57).
+  if (hdr.passes && bloomOn() && bool(scene.general.hdr, false)) return drawHdrBloom();
   if (!bloom.passes || !bloomOn()) return screen.rt;
   const [quarter, eighthBlur, blur, combine] = bloom.passes, W = screen.w, H = screen.h, g = scene.general;
   const step = { g_TexelSize: [1 / W, 1 / H] };
@@ -2574,7 +2626,15 @@ function render() {
     const n = e;
     if (!n.L || n.dead || n.L.model) { if (groupSaves.length && groupSaves[groupSaves.length - 1].top === n) groupEnd(n.L); continue; }
     if (n.L.particle && cam && cam.depth) drawLayer(n.L, cam.vp, cam);   // 3D particles: through the 3D camera
-    else drawLayer(n.L, proj);
+    else if (cam && cam.depth && !scene.general.orthogonalprojection) {
+      // A 3D scene's pictures stand in the 3D world: drawn through its camera, with their material's
+      // depth test and write (FINDINGS.md "Pictures in 3D scenes").
+      const b = n.L.base;
+      if (b && b.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(!!(b && b.depthWrite));
+      drawLayer(n.L, cam.vp, cam);
+      gl.disable(gl.DEPTH_TEST); gl.depthMask(true);
+    } else drawLayer(n.L, proj);
     if (groupSaves.length && groupSaves[groupSaves.length - 1].top === n) groupEnd(n.L);   // hidden or drawn nothing
   }
   while (groupSaves.length) groupEnd(groupSaves[groupSaves.length - 1].top.L);

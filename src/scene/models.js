@@ -63,7 +63,10 @@ function readMdl(buf) {
     if (word & 2) r.u32();
     if (version >= 17) r.skip(24);                     // bounding box
     const mflags = version >= 15 ? r.u32() : flags;
-    const verts = r.blob(), idx = new Uint16Array(r.blob().buffer);
+    // More than 65,536 vertices: the indices are 32-bit (2854680269's angel has 605,689; read as 16-bit it
+    // was a few broken triangles). Checked: read so, the largest index is exactly the last vertex.
+    const verts = r.blob(), ib = r.blob();
+    const idx = verts.length / vertexStride(mflags) > 65536 ? new Uint32Array(ib.buffer) : new Uint16Array(ib.buffer);
     if (version >= 21) {
       if (r.u8()) { r.u32(); r.blob(); }
       if (r.u8()) r.blob();
@@ -103,7 +106,14 @@ function readSkeleton(r, v) {
   if (v >= 2) {
     attachments = r.u16();
     for (let i = 0; i < attachments; i++) { r.str(); r.u32(); r.u32(); r.skip(64); }
-    if (r.u8()) r.skip(64 * (n + attachments));
+    // The optional block: one 64-byte transform a bone (then one an attachment). When it is there,
+    // additive animation layers measure from it instead of the rest transform (FINDINGS.md
+    // "Additive puppet animation layers": 0x14025FDB0 picks it, 0x140263DF0 fills the reference).
+    if (r.u8()) for (let i = 0; i < n + attachments; i++) {
+      const m = new Float32Array(16);
+      for (let k = 0; k < 16; k++) m[k] = r.f32();
+      if (i < n) bones[i].ref = m;
+    }
     morphs = r.u32();
     for (let i = 0; i < morphs; i++) { r.u32(); r.u32(); r.u32(); if (v >= 4 && r.u32() & 2) r.skip(8); }
   }
@@ -198,7 +208,7 @@ function meshArrays(mesh) {
     off += bytes;
   }
   gl.bindVertexArray(null);
-  return { vao, count: mesh.idx.length, buffers: [vbo, ibo] };
+  return { vao, count: mesh.idx.length, type: mesh.idx.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, buffers: [vbo, ibo] };
 }
 
 async function loadModel(n) {
@@ -266,6 +276,7 @@ async function loadPuppet(path, name) {
     out: new Float32Array(12 * bones.length),             // g_Bones: 3 rows by 4 columns a bone
     pose: new Float32Array(10), one: new Float32Array(10),
     restPose: bones.map(bn => matrixPose(bn.rest)),
+    addRef: bones.map(bn => matrixPose(bn.ref || bn.rest)),   // what additive layers measure from
   };
 }
 // A transform (column-major 4×4, no shear) as position, rotation quaternion (w x y z) and scale.
@@ -397,6 +408,32 @@ function blendPose(sum, q, w) {
   const n = Math.hypot(sum[3], sum[4], sum[5], sum[6]) || 1;
   for (let k = 3; k < 7; k++) sum[k] /= n;
 }
+function qmul(a, b, o) {   // w, x, y, z at 0..3 of a and b
+  const w = a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], x = a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2];
+  const y = a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], z = a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0];
+  o[0] = w; o[1] = x; o[2] = y; o[3] = z; return o;
+}
+// An additive layer (FINDINGS.md "Puppets"): its change from a reference pose, times its blend, is
+// added on top of the pose so far. Positions and scales add; the turn from the reference to now is
+// mixed with no turn by the blend and then applied. Wallpaper Engine's posing (0x14026489D) takes
+// another path for layers with flag 2 ("additive"); the first layer that poses a bone is mixed in
+// as usual, since the reference there is the pose being written. The reference is a fixed pose per
+// bone, filled once (0x140263DF0): the skeleton's optional transform block when the file has one,
+// else the rest transform (0x14025FDB0). Checked on 3001969809 (has the block), 3521337568 and
+// 3078285611 (FINDINGS.md "Additive puppet animation layers").
+const addD = [0, 0, 0, 0], addC = [0, 0, 0, 0], addO = [0, 0, 0, 0];
+function addPose(sum, q, ref, w) {
+  for (const k of [0, 1, 2, 7, 8, 9]) sum[k] += (q[k] - ref[k]) * w;
+  addC[0] = ref[3]; addC[1] = -ref[4]; addC[2] = -ref[5]; addC[3] = -ref[6];
+  addO[0] = q[3]; addO[1] = q[4]; addO[2] = q[5]; addO[3] = q[6];
+  const d = qmul(addC, addO, addD);
+  if (d[0] < 0) for (let k = 0; k < 4; k++) d[k] = -d[k];
+  d[0] = 1 - w + d[0] * w; for (let k = 1; k < 4; k++) d[k] *= w;
+  const n = Math.hypot(d[0], d[1], d[2], d[3]) || 1; for (let k = 0; k < 4; k++) d[k] /= n;
+  addC[0] = sum[3]; addC[1] = sum[4]; addC[2] = sum[5]; addC[3] = sum[6];
+  qmul(addC, d, addO);
+  for (let k = 0; k < 4; k++) sum[3 + k] = addO[k];
+}
 function puppetBones(P, layers, t) {
   const sum = P.pose, one = P.one;
   P.bones.forEach((bn, i) => {
@@ -405,7 +442,9 @@ function puppetBones(P, layers, t) {
     for (const l of layers) {
       const tr = l.visible && l.anim && l.anim.tracks[i], w = Math.min(1, Math.max(0, l.blend));
       if (!(tr && tr.length >= 9) || w <= 0) continue;
-      blendPose(sum, trackPose(tr, animFrame(l.anim, layerSeconds(l, t)), one), w); any = true;
+      const q = trackPose(tr, animFrame(l.anim, layerSeconds(l, t)), one);
+      if (any && l.additive) addPose(sum, q, P.addRef[i], w); else blendPose(sum, q, w);
+      any = true;
     }
     const local = any ? poseMatrix(sum, P.local) : bn.rest;
     const w = P.world[i];
@@ -587,7 +626,7 @@ function drawShadows(list, cam) {
         const masked = m.mat.blending === 'alphatocoverage' && !UNMASKED_CASTERS.has(m.mat.name);
         gl.uniform1i(P.masked, masked ? 1 : 0);
         gl.bindTexture(gl.TEXTURE_2D, (masked && m.mat.loaded[0] && m.mat.loaded[0].tex) || blankTex);
-        gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+        gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.type, 0);
       }
     }
   }
@@ -1098,8 +1137,8 @@ function modelTextures(mat) {
 // along the normals by gl_InstanceID); WE keeps the combo's value with the compiled shader (0x1400D5A52).
 function drawMesh(m) {
   const n = (m.mat.combos && m.mat.combos.INSTANCECOUNT) | 0;
-  if (n > 0) gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, n);
-  else gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+  if (n > 0) gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, n);
+  else gl.drawElements(gl.TRIANGLES, m.count, m.type, 0);
 }
 // Shaders whose shadow caster (WE: "shadowcaster" + the shader's suffix) never cuts by alpha:
 // shadowcasterfur4.frag is empty, so fur casts its whole base mesh.
