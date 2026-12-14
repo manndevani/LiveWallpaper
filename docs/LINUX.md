@@ -46,6 +46,42 @@ exec-once = /path/to/livewall -startup   # Hyprland
 | `livewall -lock-set nightsky` | The lock screen wallpaper (`same` = as the desktop) |
 | `livewall -lock-picture` | A still picture of it, for lockers that take a picture |
 
+**Change wallpaper by itself**, from a list you make:
+
+| Command | What it does |
+|---|---|
+| `livewall -change add dunes` | Add a wallpaper (or a file) to the list |
+| `livewall -change remove dunes` | Take one off the list |
+| `livewall -change on`, `off` | Turn it on or off (it needs at least two in the list) |
+| `livewall -change every 60` | How often, in minutes (5 or more); `every signin` changes it each time you sign in |
+| `livewall -change order`, `shuffle` | Go down the list, or pick at random |
+| `livewall -change next` | Change to the next one now |
+| `livewall -change` | Show the list and the timing |
+
+The wait starts again whenever you pick a wallpaper yourself, and a change waits while the wallpaper is paused, so it happens when you can see it.
+
+**Pause for apps**: the wallpaper pauses while one of these programs is the window in front, for example a game or a video editor.
+
+| Command | What it does |
+|---|---|
+| `livewall -pause-apps add blender` | Add a program by its file name (a full path works too) |
+| `livewall -pause-apps remove blender` | Take it off the list |
+| `livewall -pause-apps` | Show the list |
+
+This works on X11 desktops, Sway and Hyprland. KDE Plasma on Wayland and some other Wayland desktops don't tell other programs which window is in front, so there the list does nothing (the log says so).
+
+**A wallpaper per screen**:
+
+| Command | What it does |
+|---|---|
+| `livewall -screens` | Show your screens and the wallpaper on each |
+| `livewall -set dunes -screen DP-1` | A wallpaper for just this screen (names as `-screens` shows them) |
+| `livewall -set same -screen DP-1` | Back to the wallpaper of the other screens |
+
+A plain `livewall -set` puts one wallpaper on every screen again. Each screen with its own wallpaper runs as a second livewall process, so a video on one screen and a shader on another play side by side. This needs a desktop that names its screens: on Wayland through version 4 of the screen protocol (tested on Sway), and on X11 through XRandR 1.5, which current X servers have. `livewall -screens` says if yours doesn't.
+
+**New versions**: once a day livewall asks GitHub for the latest version number, and shows a desktop notification once when a newer one is out (through `notify-send`, if it is installed). Nothing about you or your PC is sent. Turn it off with `livewall -updates off`.
+
 Settings are kept in `~/.config/livewall/config.ini`, and problems are written to `~/.config/livewall/livewall.log`.
 
 ## Lock screen

@@ -4,11 +4,18 @@
  * version's single swap chain. It is marked _NET_WM_WINDOW_TYPE_DESKTOP and
  * "below", so window managers keep it at the bottom and out of the taskbar.
  *
- * "Covered" means the active window is fullscreen or maximized. */
+ * "Covered" means the active window is fullscreen or maximized.
+ *
+ * A wallpaper per screen: the monitors come from XRandR (loaded when needed,
+ * like libmpv, so livewall doesn't need it). The window covers the box around
+ * the screens screen_wanted() names; a screen with its own wallpaper gets its
+ * own livewall process and window, mapped after (so above) the engine's. */
 #include "lw.h"
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/extensions/Xrandr.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,10 +23,83 @@
 static Display *dpy;
 static Window win, root;
 static EGLSurface surf;
-static int sw, sh;
+static int sw, sh, wx, wy; /* the window's size and place on the screen */
+static bool mapped;
+
+/* ---- monitors (XRandR 1.5) ----------------------------------------------- */
+
+typedef struct { char id[SCREEN_ID]; int x, y, w, h; } Mon;
+
+static int monitors(Display *d, Mon *m, int max)
+{
+    static XRRMonitorInfo *(*get)(Display *, Window, Bool, int *);
+    static void (*free_mons)(XRRMonitorInfo *);
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        void *lib = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+        if (lib) {
+            get = (XRRMonitorInfo *(*)(Display *, Window, Bool, int *))dlsym(lib, "XRRGetMonitors");
+            free_mons = (void (*)(XRRMonitorInfo *))dlsym(lib, "XRRFreeMonitors");
+        }
+        if (!get || !free_mons) lw_log("X11: no XRandR 1.5 (libXrandr), so every screen shows the same wallpaper");
+    }
+    int n = 0, scr = DefaultScreen(d);
+    XRRMonitorInfo *mi = get && free_mons ? get(d, RootWindow(d, scr), True, &n) : NULL;
+    int k = 0;
+    for (int i = 0; mi && i < n && k < max; i++) {
+        char *name = XGetAtomName(d, mi[i].name);
+        snprintf(m[k].id, SCREEN_ID, "%s", name ? name : "");
+        if (name) XFree(name);
+        m[k].x = mi[i].x; m[k].y = mi[i].y; m[k].w = mi[i].width; m[k].h = mi[i].height;
+        k++;
+    }
+    if (mi) free_mons(mi);
+    if (!k) { /* one screen without a name: the engine's */
+        m[0] = (Mon){"", 0, 0, DisplayWidth(d, scr), DisplayHeight(d, scr)};
+        k = 1;
+    }
+    return k;
+}
+
+/* Puts the window over the box around the wanted screens (or hides it). */
+static void place(void)
+{
+    Mon m[SCREEN_MAX];
+    int n = monitors(dpy, m, SCREEN_MAX), x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
+    for (int i = 0; i < n; i++)
+        if (screen_wanted(m[i].id)) {
+            if (m[i].x < x0) x0 = m[i].x;
+            if (m[i].y < y0) y0 = m[i].y;
+            if (m[i].x + m[i].w > x1) x1 = m[i].x + m[i].w;
+            if (m[i].y + m[i].h > y1) y1 = m[i].y + m[i].h;
+        }
+    if (x1 <= x0 || y1 <= y0) {
+        if (mapped) XUnmapWindow(dpy, win);
+        mapped = false;
+    } else {
+        if (x0 != wx || y0 != wy || x1 - x0 != sw || y1 - y0 != sh) XMoveResizeWindow(dpy, win, x0, y0, (unsigned)(x1 - x0), (unsigned)(y1 - y0));
+        wx = x0; wy = y0; sw = x1 - x0; sh = y1 - y0;
+        if (!mapped) { XMapWindow(dpy, win); XLowerWindow(dpy, win); }
+        mapped = true;
+    }
+    XFlush(dpy);
+}
+
+int x11_list_screens(char ids[][SCREEN_ID], int max)
+{
+    Display *d = XOpenDisplay(NULL);
+    if (!d) return -1;
+    Mon m[SCREEN_MAX];
+    int n = monitors(d, m, SCREEN_MAX), k = 0;
+    for (int i = 0; i < n && k < max; i++)
+        if (m[i].id[0]) memcpy(ids[k++], m[i].id, SCREEN_ID);
+    XCloseDisplay(d);
+    return k;
+}
 static float click_x, click_y;
 static double click_at = -1e9, now_s;
-static Atom a_active, a_state, a_fs, a_max_v, a_max_h, a_hidden;
+static Atom a_active, a_state, a_fs, a_max_v, a_max_h, a_hidden, a_pid;
 
 static Atom atom(const char *n) { return XInternAtom(dpy, n, False); }
 
@@ -58,9 +138,8 @@ static bool x_init(void)
     XStoreName(dpy, win, "livewall");
     XClassHint ch = {"livewall", "livewall"};
     XSetClassHint(dpy, win, &ch);
-    XMapWindow(dpy, win);
-    XLowerWindow(dpy, win);
-    XFlush(dpy);
+    XSelectInput(dpy, root, StructureNotifyMask); /* the screen grows or shrinks: a monitor came or went */
+    place();
 
     surf = eglCreateWindowSurface(g_egl_dpy, g_egl_cfg, (EGLNativeWindowType)win, NULL);
     if (surf == EGL_NO_SURFACE) { lw_log("X11: can't create the drawing surface"); return false; }
@@ -70,7 +149,8 @@ static bool x_init(void)
     a_max_v = atom("_NET_WM_STATE_MAXIMIZED_VERT");
     a_max_h = atom("_NET_WM_STATE_MAXIMIZED_HORZ");
     a_hidden = atom("_NET_WM_STATE_HIDDEN");
-    lw_log("X11: %dx%d", sw, sh);
+    a_pid = atom("_NET_WM_PID");
+    lw_log("X11: %dx%d at %d,%d", sw, sh, wx, wy);
     return true;
 }
 
@@ -90,6 +170,8 @@ static bool x_dispatch(bool readable)
         } else if (e.type == ConfigureNotify && e.xconfigure.window == win) {
             sw = e.xconfigure.width;
             sh = e.xconfigure.height;
+        } else if (e.type == ConfigureNotify && e.xconfigure.window == root) {
+            place();
         }
     }
     XFlush(dpy);
@@ -101,7 +183,7 @@ static int x_outputs(void) { return 1; }
 static bool x_begin(int i, int *w, int *h)
 {
     (void)i;
-    if (!eglMakeCurrent(g_egl_dpy, surf, surf, g_egl_ctx)) return false;
+    if (!mapped || !eglMakeCurrent(g_egl_dpy, surf, surf, g_egl_ctx)) return false;
     *w = sw;
     *h = sh;
     return true;
@@ -151,6 +233,27 @@ static bool x_covered(void)
 
 static bool x_waiting(void) { return false; }
 
+/* Pause for apps: the active window's _NET_WM_PID (set by nearly every toolkit). */
+static int x_focused_pid(void)
+{
+    Atom type;
+    int fmt, pid = 0;
+    unsigned long n = 0, after;
+    unsigned char *data = NULL;
+    Window active = None;
+    if (XGetWindowProperty(dpy, root, a_active, 0, 1, False, XA_WINDOW, &type, &fmt, &n, &after, &data) == Success && data) {
+        if (n) active = *(Window *)data;
+        XFree(data);
+    }
+    if (!active || active == win) return 0;
+    data = NULL;
+    if (XGetWindowProperty(dpy, active, a_pid, 0, 1, False, XA_CARDINAL, &type, &fmt, &n, &after, &data) == Success && data) {
+        if (n) pid = (int)*(unsigned long *)data;
+        XFree(data);
+    }
+    return pid;
+}
+
 static void x_pointer(int i, Frame *f, double now)
 {
     (void)i;
@@ -159,13 +262,22 @@ static void x_pointer(int i, Frame *f, double now)
     unsigned mask;
     now_s = now;
     if (XQueryPointer(dpy, root, &r, &child, &rx, &ry, &wx, &wy, &mask)) {
-        f->mouse[0] = (float)rx;
-        f->mouse[1] = (float)ry;
+        f->mouse[0] = (float)(rx - wx);
+        f->mouse[1] = (float)(ry - wy);
         f->mouse_on = (child == None || child == win) ? 1.0f : 0.0f;
     }
     f->click[0] = click_x;
     f->click[1] = click_y;
     f->click_age = (float)(now - click_at);
+}
+
+static int x_screens(char ids[][SCREEN_ID], int max)
+{
+    Mon m[SCREEN_MAX];
+    int n = monitors(dpy, m, SCREEN_MAX), k = 0;
+    for (int i = 0; i < n && k < max; i++)
+        if (m[i].id[0]) memcpy(ids[k++], m[i].id, SCREEN_ID);
+    return k;
 }
 
 static void x_shutdown(void)
@@ -182,5 +294,5 @@ static void x_shutdown(void)
 }
 
 const Backend x11_backend = {
-    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_end, x_covered, x_waiting, x_pointer, x_shutdown,
+    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_end, x_covered, x_waiting, x_focused_pid, place, x_screens, x_pointer, x_shutdown,
 };

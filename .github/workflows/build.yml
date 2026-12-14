@@ -76,7 +76,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential pkg-config libwayland-dev wayland-protocols \
-            libegl-dev libgles-dev libx11-dev libmpv-dev libegl-mesa0
+            libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libegl-mesa0
 
       - name: Build
         run: make -C linux -j4

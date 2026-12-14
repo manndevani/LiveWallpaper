@@ -7,7 +7,11 @@
  * Pausing comes for free: after each frame we ask the compositor for a
  * "frame done" callback and don't draw again until it arrives. A compositor
  * doesn't send it while the background is hidden (fullscreen window, screen
- * off, other workspace), so nothing is drawn and nothing is wasted. */
+ * off, other workspace), so nothing is drawn and nothing is wasted.
+ *
+ * A wallpaper per screen: each screen is known by its connector name
+ * (wl_output version 4, "DP-1"). A surface is made only on the screens
+ * screen_wanted() names; refresh() adds and drops them after a settings change. */
 #include "lw.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include <wayland-client.h>
@@ -29,6 +33,8 @@ typedef struct {
     struct wl_callback *frame_cb;
     int w, h;          /* surface size, logical pixels */
     bool configured;
+    bool done;         /* the output's first description has arrived */
+    char id[SCREEN_ID];
 } Out;
 
 static struct wl_display *dpy;
@@ -53,9 +59,16 @@ static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int
 { (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sub; (void)make; (void)model; (void)tr; }
 static void out_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
 { (void)d; (void)o; (void)f; (void)w; (void)h; (void)r; }
-static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
+static void make_surface(Out *o);
+static void out_done(void *d, struct wl_output *o)
+{
+    Out *out = d;
+    (void)o;
+    out->done = true;
+    if (screen_wanted(out->id)) make_surface(out); /* only once: make_surface checks */
+}
 static void out_scale(void *d, struct wl_output *o, int32_t s) { (void)o; ((Out *)d)->scale = s > 0 ? s : 1; }
-static void out_name(void *d, struct wl_output *o, const char *n) { (void)d; (void)o; (void)n; }
+static void out_name(void *d, struct wl_output *o, const char *n) { (void)o; snprintf(((Out *)d)->id, SCREEN_ID, "%s", n); }
 static void out_desc(void *d, struct wl_output *o, const char *n) { (void)d; (void)o; (void)n; }
 static const struct wl_output_listener out_listener = {
     out_geometry, out_mode, out_done, out_scale, out_name, out_desc,
@@ -104,13 +117,28 @@ static void make_surface(Out *o)
     wl_surface_commit(o->surface);
 }
 
-static void drop_surface(Out *o)
+/* Stops drawing on this screen; the output itself stays known. */
+static void drop_layer(Out *o)
 {
+    if (o->egl_surf) {
+        eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_egl_ctx);
+        eglDestroySurface(g_egl_dpy, o->egl_surf);
+    }
     if (o->frame_cb) wl_callback_destroy(o->frame_cb);
-    if (o->egl_surf) eglDestroySurface(g_egl_dpy, o->egl_surf);
     if (o->egl_win) wl_egl_window_destroy(o->egl_win);
     if (o->layer) zwlr_layer_surface_v1_destroy(o->layer);
     if (o->surface) wl_surface_destroy(o->surface);
+    o->egl_surf = EGL_NO_SURFACE;
+    o->frame_cb = NULL;
+    o->egl_win = NULL;
+    o->layer = NULL;
+    o->surface = NULL;
+    o->configured = false;
+}
+
+static void drop_surface(Out *o)
+{
+    drop_layer(o);
     if (o->output) wl_output_destroy(o->output);
     memset(o, 0, sizeof *o);
 }
@@ -191,8 +219,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         o->name = name;
         o->scale = 1;
         o->output = wl_registry_bind(r, name, &wl_output_interface, ver < 4 ? ver : 4);
-        wl_output_add_listener(o->output, &out_listener, o);
-        make_surface(o); /* a monitor plugged in while running */
+        wl_output_add_listener(o->output, &out_listener, o); /* the surface comes with its "done" */
     }
 }
 
@@ -227,8 +254,7 @@ static bool w_init(void)
         return false;
     }
     if (!egl_setup(EGL_PLATFORM_WAYLAND_KHR, dpy)) return false;
-    for (int i = 0; i < n_out; i++) make_surface(&out[i]);
-    wl_display_roundtrip(dpy); /* output scales */
+    wl_display_roundtrip(dpy); /* output names and scales; surfaces are made on "done" */
     wl_display_roundtrip(dpy); /* first configure */
     lw_log("Wayland: %d monitor(s)", n_out);
     return true;
@@ -303,6 +329,71 @@ static void w_pointer(int i, Frame *f, double now)
     }
 }
 
+static void w_refresh(void)
+{
+    for (int i = 0; i < n_out; i++) {
+        Out *o = &out[i];
+        if (!o->done) continue;
+        bool want = screen_wanted(o->id);
+        if (want && !o->surface) make_surface(o);
+        else if (!want && o->surface) {
+            if (ptr_out == i) ptr_out = -1;
+            if (click_out == i) click_out = -1;
+            drop_layer(o);
+        }
+    }
+    wl_display_flush(dpy);
+}
+
+static int w_screens(char ids[][SCREEN_ID], int max)
+{
+    int n = 0;
+    for (int i = 0; i < n_out && n < max; i++)
+        if (out[i].id[0]) memcpy(ids[n++], out[i].id, SCREEN_ID);
+    return n;
+}
+
+/* ---- the screens, for a command ------------------------------------------ */
+
+typedef struct { struct wl_output *o; char id[SCREEN_ID]; } Probe;
+typedef struct { Probe p[MAX_OUT]; int n; } ProbeList;
+
+static void pr_name(void *d, struct wl_output *o, const char *n) { (void)o; snprintf(((Probe *)d)->id, SCREEN_ID, "%s", n); }
+static void pr_done(void *d, struct wl_output *o) { (void)d; (void)o; }
+static void pr_scale(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; (void)s; }
+static const struct wl_output_listener pr_out_listener = {out_geometry, out_mode, pr_done, pr_scale, pr_name, out_desc};
+
+static void pr_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
+{
+    ProbeList *l = d;
+    if (strcmp(iface, wl_output_interface.name) || l->n >= MAX_OUT || ver < 4) return;
+    Probe *p = &l->p[l->n++];
+    p->o = wl_registry_bind(r, name, &wl_output_interface, 4);
+    wl_output_add_listener(p->o, &pr_out_listener, p);
+}
+static void pr_remove(void *d, struct wl_registry *r, uint32_t name) { (void)d; (void)r; (void)name; }
+static const struct wl_registry_listener pr_reg_listener = {pr_global, pr_remove};
+
+int wayland_list_screens(char ids[][SCREEN_ID], int max)
+{
+    struct wl_display *d = wl_display_connect(NULL);
+    if (!d) return -1;
+    static ProbeList l;
+    memset(&l, 0, sizeof l);
+    struct wl_registry *r = wl_display_get_registry(d);
+    wl_registry_add_listener(r, &pr_reg_listener, &l);
+    wl_display_roundtrip(d); /* the outputs */
+    wl_display_roundtrip(d); /* their names */
+    int n = 0;
+    for (int i = 0; i < l.n; i++) {
+        if (l.p[i].id[0] && n < max) memcpy(ids[n++], l.p[i].id, SCREEN_ID);
+        wl_output_destroy(l.p[i].o);
+    }
+    wl_registry_destroy(r);
+    wl_display_disconnect(d);
+    return n;
+}
+
 static void w_shutdown(void)
 {
     if (!dpy) return;
@@ -314,5 +405,5 @@ static void w_shutdown(void)
 }
 
 const Backend wayland_backend = {
-    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_end, w_covered, w_waiting, w_pointer, w_shutdown,
+    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_end, w_covered, w_waiting, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_pointer, w_shutdown,
 };

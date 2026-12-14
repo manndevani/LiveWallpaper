@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -31,6 +32,8 @@
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
+#include <sys/wait.h>
+#include <sys/prctl.h>
 #include <math.h>
 
 #ifndef EGL_PLATFORM_SURFACELESS_MESA
@@ -190,7 +193,10 @@ typedef struct {
     Kind kind;
     Shader *shader;
     bool user_paused, paused;
+    int app;              /* Pause for apps: the listed program in front, or -1 */
     double anim, last;
+    char screen[SCREEN_ID]; /* a screen copy (-screen): the one screen it draws; "" for the engine */
+    bool screen_gone;       /* the copy's screen has no wallpaper of its own any more */
 } Engine;
 
 static Engine E;
@@ -212,7 +218,8 @@ static void open_wallpaper(void)
     } else {
         lw_log("unknown wallpaper %s", E.cfg.current);
     }
-    lw_log("wallpaper: %s", E.cfg.current);
+    if (E.screen[0]) lw_log("wallpaper on %s: %s", E.screen, E.cfg.current);
+    else lw_log("wallpaper: %s", E.cfg.current);
 }
 
 static void draw_all(double now)
@@ -251,15 +258,176 @@ static void load_config(void)
 {
     config_load(&E.cfg);
     if (lock_bg && E.cfg.lock[0]) snprintf(E.cfg.current, sizeof E.cfg.current, "%s", E.cfg.lock);
+    if (E.screen[0]) { /* a screen copy shows its screen's own wallpaper */
+        const char *w = screen_wall_of(&E.cfg, E.screen);
+        E.screen_gone = !w;
+        if (w) memmove(E.cfg.current, w, strlen(w) + 1);
+    }
+}
+
+bool screen_wanted(const char *id)
+{
+    if (lock_bg) return true;                       /* the lock screen: every screen */
+    if (E.screen[0]) return !strcmp(id, E.screen);  /* a copy: its own screen only */
+    return !screen_wall_of(&E.cfg, id);             /* the engine: the screens without their own */
+}
+
+/* ---- Change wallpaper (rotation), as on Windows (ARCHITECTURE.md) -------- */
+
+static void touch_fn(Config *c, void *arg) { c->rot_changed = *(unsigned *)arg; }
+
+/* Starts the wait for the next change again from now. */
+static void rot_touch(void)
+{
+    unsigned now = config_minutes();
+    E.cfg.rot_changed = now;
+    config_edit(touch_fn, &now);
+}
+
+typedef struct {
+    const char *expect; /* the wallpaper the engine shows */
+    char next[PATH_LEN];
+    bool done;
+} RotStep;
+
+/* Under the config lock: if the user hasn't just picked one, move on. */
+static void rot_step(Config *c, void *arg)
+{
+    RotStep *r = arg;
+    const char *n = strcmp(c->current, r->expect) ? NULL : rot_next(c);
+    c->rot_changed = config_minutes(); /* also when nothing could be picked: try again after a full wait */
+    r->done = n != NULL;
+    if (n) {
+        snprintf(r->next, sizeof r->next, "%s", n);
+        memmove(c->current, n, strlen(n) + 1); /* n is one of c->rot: same struct, so no snprintf */
+    }
+}
+
+static bool rotate_now(void)
+{
+    RotStep r = {.expect = E.cfg.current};
+    config_edit(rot_step, &r);
+    if (r.done) lw_log("rotation: %s", r.next);
+    return r.done; /* a pick by the user wins: its SIGHUP is on its way */
+}
+
+/* Every poll, but only arithmetic until it's due. A change waits while the
+   wallpaper is paused, so it happens when it can be seen. */
+static bool rot_due(void)
+{
+    if (lock_bg || E.screen[0] || !E.cfg.rot_on || !E.cfg.rot_every || E.cfg.rot_count < 2) return false;
+    unsigned now = config_minutes();
+    if (!E.cfg.rot_changed || now < E.cfg.rot_changed) { rot_touch(); return false; } /* never counted, or the clock went back */
+    return now - E.cfg.rot_changed >= (unsigned)E.cfg.rot_every && !E.paused;
+}
+
+/* ---- New version notice --------------------------------------------------- */
+
+/* Runs livewall again with these arguments, next to the engine. By its own
+   path, not /proc/self/exe: the process name comes from the file run, and
+   "exe" would hide the copies from ps, pgrep and pkill. */
+static pid_t spawn_self(const char *a, const char *b, const char *c)
+{
+    static char exe[PATH_MAX];
+    ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    exe[len > 0 ? len : 0] = 0;
+    if (len <= 0 || strstr(exe, " (deleted)") || access(exe, X_OK)) strcpy(exe, "/proc/self/exe"); /* replaced while running */
+    pid_t pid = fork();
+    if (pid != 0) return pid;
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
+    execl(exe, "livewall", a, b, c, (char *)NULL);
+    _exit(127);
+}
+
+/* ---- A wallpaper per screen: one copy of livewall for each such screen,
+        as on Windows (ARCHITECTURE.md "A wallpaper per screen") ----------- */
+
+typedef struct {
+    char id[SCREEN_ID];
+    pid_t pid;
+    double starts[3]; /* the last three starts: at most 3 a minute */
+} Copy;
+static Copy copies[SCREEN_MAX];
+
+/* Starts the copies that are wanted and stops the others. Called on every
+   poll: only string compares until something changed. */
+static void copies_sync(double now)
+{
+    int st;
+    for (pid_t p; (p = waitpid(-1, &st, WNOHANG)) > 0; ) /* copies and the -update helper */
+        for (int i = 0; i < SCREEN_MAX; i++)
+            if (copies[i].pid == p) {
+                copies[i].pid = 0;
+                lw_log("the wallpaper on %s stopped", copies[i].id);
+            }
+    char ids[SCREEN_MAX][SCREEN_ID];
+    int n = B->screens(ids, SCREEN_MAX);
+    for (int i = 0; i < SCREEN_MAX; i++) { /* stop the ones no longer wanted */
+        Copy *c = &copies[i];
+        if (!c->id[0]) continue;
+        bool connected = false;
+        for (int k = 0; k < n; k++) connected |= !strcmp(ids[k], c->id);
+        if (!connected || !screen_wall_of(&E.cfg, c->id)) {
+            if (c->pid > 0) kill(c->pid, SIGTERM);
+            memset(c, 0, sizeof *c);
+        }
+    }
+    for (int k = 0; k < n; k++) { /* start the missing ones */
+        if (!screen_wall_of(&E.cfg, ids[k])) continue;
+        Copy *c = NULL, *free_slot = NULL;
+        for (int i = 0; i < SCREEN_MAX && !c; i++) {
+            if (!strcmp(copies[i].id, ids[k])) c = &copies[i];
+            else if (!copies[i].id[0] && !free_slot) free_slot = &copies[i];
+        }
+        if (!c && !(c = free_slot)) continue;
+        if (!c->id[0]) memcpy(c->id, ids[k], SCREEN_ID);
+        if (c->pid > 0 || now - c->starts[0] < 60) continue; /* running, or 3 starts in the last minute */
+        memmove(c->starts, c->starts + 1, 2 * sizeof c->starts[0]);
+        c->starts[2] = now;
+        c->pid = spawn_self("-screen", c->id, E.user_paused ? "1" : "0");
+    }
+}
+
+static void copies_signal(int sig)
+{
+    for (int i = 0; i < SCREEN_MAX; i++)
+        if (copies[i].pid > 0) kill(copies[i].pid, sig);
+}
+
+/* A copy ends when its screen is unplugged or has no wallpaper of its own. */
+static bool copy_done(void)
+{
+    if (E.screen_gone) return true;
+    char ids[SCREEN_MAX][SCREEN_ID];
+    int n = B->screens(ids, SCREEN_MAX);
+    for (int k = 0; k < n; k++)
+        if (!strcmp(ids[k], E.screen)) return false;
+    return true;
 }
 
 /* lockbg: run as the background of a screen locker (swaylock-plugin runs us
    inside its own small Wayland server). No single-instance lock, no
    autostart, and we exit when the locker closes its server on unlock. */
-static int engine_run(bool lockbg)
+static int engine_run(bool lockbg, bool startup, const char *screen, bool paused)
 {
     lock_bg = lockbg;
-    if (!lockbg) {
+    if (screen) {
+        snprintf(E.screen, sizeof E.screen, "%s", screen);
+        E.user_paused = paused;
+        prctl(PR_SET_PDEATHSIG, SIGTERM); /* ends with the engine, even if it crashes */
+        if (getppid() == 1) return 0;
+    }
+    /* Block the signals we read through signalfd before anything starts a
+       thread: threads (the graphics driver makes several) inherit the mask, and
+       one that doesn't block SIGUSR1 would take "pause" and end the process. */
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGHUP); sigaddset(&set, SIGTERM); sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGUSR1); sigaddset(&set, SIGUSR2);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+    if (!lockbg && !screen) {
         if (running_pid() > 0) return 0; /* already running: nothing to do */
         if (!take_lock()) return 0;
         bool first = !config_load(&E.cfg);
@@ -267,6 +435,9 @@ static int engine_run(bool lockbg)
         if (first && E.cfg.autostart) set_autostart(true);
     }
     load_config();
+    if (E.screen_gone) return 0;
+    /* Change wallpaper "at each sign-in": once, before the first picture. */
+    if (startup && !lockbg && !screen && E.cfg.rot_on && !E.cfg.rot_every && E.cfg.rot_count >= 2 && rotate_now()) load_config();
 
     const char *wl = getenv("WAYLAND_DISPLAY"), *x = getenv("DISPLAY");
     B = NULL;
@@ -278,18 +449,14 @@ static int engine_run(bool lockbg)
         return 1;
     }
 
-    sigset_t set;
-    sigemptyset(&set);
-    sigaddset(&set, SIGHUP); sigaddset(&set, SIGTERM); sigaddset(&set, SIGINT);
-    sigaddset(&set, SIGUSR1); sigaddset(&set, SIGUSR2);
-    sigprocmask(SIG_BLOCK, &set, NULL);
     int sfd = signalfd(-1, &set, SFD_CLOEXEC);
     int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
     wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 
     open_wallpaper();
     E.last = now_s();
-    double next_poll = 0;
+    E.app = -1;
+    double next_poll = 0, next_update = E.last + 180; /* as on Windows: 3 minutes after start, then every 6 hours */
     bool timer_on = false, quit = false;
 
     while (!quit) {
@@ -297,13 +464,29 @@ static int engine_run(bool lockbg)
         if (now >= next_poll) {
             bool covered = E.cfg.pause_covered && B->covered();
             bool battery = E.cfg.pause_battery && on_battery();
-            bool p = E.user_paused || covered || battery;
-            if (p != E.paused) {
+            int app = lockbg ? -1 : app_in_front(&E.cfg, B);
+            bool p = E.user_paused || covered || battery || app >= 0;
+            if (p != E.paused || app != E.app) {
                 E.paused = p;
+                E.app = app;
                 if (E.kind == KIND_MEDIA) media_pause(p);
-                lw_log(p ? "paused%s%s%s" : "running", E.user_paused ? " (by you)" : "",
-                       covered ? " (desktop covered)" : "", battery ? " (on battery)" : "");
+                lw_log(p ? "paused%s%s%s%s%s%s" : "running", E.user_paused ? " (by you)" : "",
+                       covered ? " (desktop covered)" : "", battery ? " (on battery)" : "",
+                       app >= 0 ? " (" : "", app >= 0 ? E.cfg.app_label[app] : "", app >= 0 ? " in use)" : "");
             }
+            if (rot_due() && rotate_now()) {
+                load_config();
+                open_wallpaper();
+                if (E.kind == KIND_MEDIA) media_pause(E.paused);
+                timer_on = false;
+                if (E.kind != KIND_MEDIA) draw_all(now);
+            }
+            if (!lockbg && !screen && now >= next_update) {
+                next_update = now + 6 * 3600;
+                if (E.cfg.update_check) spawn_self("-update", NULL, NULL);
+            }
+            if (screen && copy_done()) break;
+            if (!screen && !lockbg) copies_sync(now);
             next_poll = now + 0.5;
         }
         /* Shaders tick on a timer; media draws when mpv has a new frame.
@@ -323,11 +506,19 @@ static int engine_run(bool lockbg)
         if (pf[1].revents & POLLIN) {
             struct signalfd_siginfo si;
             if (read(sfd, &si, sizeof si) == sizeof si) {
+                if (!screen && !lockbg && si.ssi_signo != SIGTERM && si.ssi_signo != SIGINT)
+                    copies_signal((int)si.ssi_signo); /* reload, pause and resume reach every screen */
                 if (si.ssi_signo == SIGHUP) {
                     char old[PATH_LEN];
                     Fit old_fit = E.cfg.fit;
+                    bool old_rot = E.cfg.rot_on;
+                    int old_every = E.cfg.rot_every;
                     snprintf(old, sizeof old, "%s", E.cfg.current);
                     load_config();
+                    B->refresh();
+                    /* The user chose a wallpaper or changed the timing: a full wait from now. */
+                    if (!lock_bg && !screen && E.cfg.rot_on && (strcmp(old, E.cfg.current) || !old_rot || old_every != E.cfg.rot_every))
+                        rot_touch();
                     if (strcmp(old, E.cfg.current) || (E.kind == KIND_MEDIA && old_fit != E.cfg.fit)) open_wallpaper();
                     if (E.kind == KIND_MEDIA) media_pause(E.paused);
                     timer_on = false; /* re-arm with the new fps */
@@ -355,7 +546,10 @@ static int engine_run(bool lockbg)
         }
     }
 
-    lw_log("exiting");
+    if (!screen) {
+        copies_signal(SIGTERM);
+        lw_log("exiting");
+    }
     media_close();
     B->shutdown();
     return 0;
@@ -453,18 +647,6 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
    box over livewall (run as its background with -lockbg); otherwise the
    desktop's own lock screen is used. */
 
-static bool on_path(const char *prog)
-{
-    char buf[PATH_LEN];
-    for (const char *p = getenv("PATH"); p && *p; ) {
-        size_t n = strcspn(p, ":");
-        snprintf(buf, sizeof buf, "%.*s/%s", (int)n, p, prog);
-        if (n && access(buf, X_OK) == 0) return true;
-        p += n + (p[n] == ':');
-    }
-    return false;
-}
-
 static int lock_now(int argc, char **argv)
 {
     const char *wl = getenv("WAYLAND_DISPLAY");
@@ -498,6 +680,95 @@ static int lock_now(int argc, char **argv)
     return 1;
 }
 
+/* ---- -update: the once-a-day version check (Windows: update.c) ------------ */
+
+#define RELEASES_API "https://api.github.com/repos/manndevani/LiveWallpaper/releases/latest"
+#define RELEASES_PAGE "https://github.com/manndevani/LiveWallpaper/releases/latest"
+
+/* Runs argv[0] from PATH and keeps up to cap-1 bytes of what it prints.
+   True if it ran and ended with exit code 0. */
+static bool run_capture(char *const argv[], char *out, size_t cap)
+{
+    int p[2];
+    if (pipe(p) < 0) return 0;
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 1);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) { dup2(null, 0); dup2(null, 2); }
+        close(p[0]);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(p[1]);
+    size_t got = 0;
+    for (ssize_t r; pid > 0 && got < cap - 1 && (r = read(p[0], out + got, cap - 1 - got)) > 0; ) got += (size_t)r;
+    close(p[0]);
+    int st = 0;
+    if (pid > 0) waitpid(pid, &st, 0);
+    out[got] = 0;
+    return pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+/* The top-level "tag_name" of GitHub's answer. */
+static bool tag_name(const char *t, char *out, size_t cap)
+{
+    const char *k = strstr(t, "\"tag_name\"");
+    if (!k) return false;
+    k += 10;
+    while (*k == ' ' || *k == ':' || *k == '\t' || *k == '\n' || *k == '\r') k++;
+    if (*k++ != '"') return false;
+    size_t o = 0;
+    while (*k && *k != '"' && o < cap - 1) {
+        if (*k < 0x20 || *k > 0x7e || *k == '\\') return false; /* a version number is plain ASCII */
+        out[o++] = *k++;
+    }
+    out[o] = 0;
+    return *k == '"';
+}
+
+typedef struct { unsigned day; char latest[16]; bool told; } UpdateNote;
+
+static void update_fn(Config *c, void *arg)
+{
+    UpdateNote *u = arg;
+    c->update_checked = u->day;
+    if (u->latest[0]) snprintf(c->update_latest, sizeof c->update_latest, "%s", u->latest);
+    if (u->told) snprintf(c->update_told, sizeof c->update_told, "%s", u->latest);
+}
+
+static int update_run(void)
+{
+    static char body[512 << 10];
+    Config c;
+    signal(SIGCHLD, SIG_DFL);
+    config_load(&c);
+    if (!c.update_check) return 0;          /* turned off: livewall -updates off */
+    unsigned day = config_day();
+    if (c.update_checked == day) return 0;  /* once a day is plenty */
+    char *curl[] = {"curl", "-fsSL", "--max-time", "20", "-H", "Accept: application/vnd.github+json", RELEASES_API, NULL};
+    char *wget[] = {"wget", "-q", "-T", "20", "-O", "-", "--header=Accept: application/vnd.github+json", RELEASES_API, NULL};
+    if (!run_capture(curl, body, sizeof body) && !run_capture(wget, body, sizeof body)) {
+        lw_log("update check: no answer from GitHub (offline, or neither curl nor wget is installed)");
+        return 1; /* try again at the next round */
+    }
+    UpdateNote u = {.day = day};
+    char tag[32];
+    unsigned ver = tag_name(body, tag, sizeof tag) ? version_parse(tag) : 0;
+    if (ver) snprintf(u.latest, sizeof u.latest, "%u.%u.%u", ver >> 16, (ver >> 8) & 255, ver & 255);
+    if (ver > version_parse(LW_VERSION) && version_parse(c.update_told) < ver) {
+        char text[256];
+        snprintf(text, sizeof text, "Version %s is ready. You have %s. Get it from github.com/manndevani/LiveWallpaper/releases",
+                 u.latest, LW_VERSION);
+        char *note[] = {"notify-send", "-a", "livewall", "A new version of livewall is out", text, NULL};
+        char sink[64];
+        u.told = on_path("notify-send") && run_capture(note, sink, sizeof sink);
+        lw_log("new version %s (you have %s)%s", u.latest, LW_VERSION, u.told ? "" : "; no desktop notification (notify-send missing or failed)");
+    }
+    config_edit(update_fn, &u);
+    return 0;
+}
+
 /* ---- commands ----------------------------------------------------------- */
 
 /* "dunes" -> builtin:dunes; a relative file -> its full path. */
@@ -529,7 +800,104 @@ static void usage(void)
          "                               (-f: return right away; use it from swayidle or hypridle)\n"
          "  livewall -lock-set <id|file|same>   the lock screen wallpaper (same = as the desktop)\n"
          "  livewall -lock-picture [out.png] [WxH]   a still picture of it, for swaylock -i or hyprlock\n"
-         "  livewall -snapshot <id|file> <out.png> [seconds] [WxH]");
+         "  livewall -snapshot <id|file> <out.png> [seconds] [WxH]\n"
+         "\nA wallpaper per screen:\n"
+         "  livewall -screens            show the screens and their wallpapers\n"
+         "  livewall -set <id|file> -screen <name>   just this screen (e.g. DP-1)\n"
+         "  livewall -set same -screen <name>        back to the wallpaper of the others\n"
+         "  (a plain -set puts one wallpaper on every screen)\n"
+         "\nChange wallpaper by itself:\n"
+         "  livewall -change             show the list and the timing\n"
+         "  livewall -change add|remove <id|file>\n"
+         "  livewall -change on|off\n"
+         "  livewall -change every <minutes>|signin\n"
+         "  livewall -change order|shuffle\n"
+         "  livewall -change next        the next one now\n"
+         "\nPause while a program is in front (X11, Sway, Hyprland):\n"
+         "  livewall -pause-apps         show the list\n"
+         "  livewall -pause-apps add|remove <program>   e.g. blender, steam\n"
+         "\n  livewall -updates on|off     the once-a-day check for a new version (asks GitHub)");
+}
+
+static int set_and_reload(Config *c);
+
+static void show_rotation(const Config *c)
+{
+    printf("Change wallpaper: %s, ", c->rot_on ? "on" : "off");
+    if (c->rot_every) printf("every %d minute%s", c->rot_every, c->rot_every == 1 ? "" : "s");
+    else printf("at each sign-in");
+    printf(", %s\n", c->rot_shuffle ? "shuffled" : "in order");
+    for (int i = 0; i < c->rot_count; i++) printf("%s %s\n", strcmp(c->current, c->rot[i]) ? " " : "*", c->rot[i]);
+    if (c->rot_count < 2) puts("Add at least two wallpapers: livewall -change add <id|file>");
+}
+
+static int change_cmd(Config *c, int argc, char **argv)
+{
+    const char *a = argc > 2 ? argv[2] : "";
+    char id[PATH_LEN];
+    if (!*a) { show_rotation(c); return 0; }
+    if (!strcmp(a, "on") || !strcmp(a, "off")) c->rot_on = !strcmp(a, "on");
+    else if (!strcmp(a, "order") || !strcmp(a, "shuffle")) c->rot_shuffle = !strcmp(a, "shuffle");
+    else if (!strcmp(a, "every") && argc > 3) {
+        if (!strcmp(argv[3], "signin")) c->rot_every = 0;
+        else {
+            int m = atoi(argv[3]);
+            /* 5: the shortest choice in Settings on Windows. Times are kept in whole
+               minutes (as on Windows), so a shorter wait could end up to a minute early. */
+            if (m < 5 || m > 60 * 24 * 7) { fprintf(stderr, "livewall: every 5 to 10080 minutes, or signin\n"); return 1; }
+            c->rot_every = m;
+        }
+    } else if ((!strcmp(a, "add") || !strcmp(a, "remove")) && argc > 3) {
+        resolve_id(argv[3], id, sizeof id);
+        int at = rot_index(c, id);
+        if (!strcmp(a, "add")) {
+            if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", argv[3]); return 1; }
+            if (at < 0 && c->rot_count >= ROT_MAX) { fprintf(stderr, "livewall: the list holds %d wallpapers\n", ROT_MAX); return 1; }
+            if (at < 0) snprintf(c->rot[c->rot_count++], PATH_LEN, "%s", id);
+            if (strncmp(id, "builtin:", 8)) lib_add(c, id);
+        } else if (at >= 0) {
+            memmove(c->rot[at], c->rot[at + 1], (size_t)(c->rot_count - at - 1) * PATH_LEN);
+            c->rot_count--;
+        }
+    } else if (!strcmp(a, "next")) {
+        const char *n = rot_next(c);
+        if (!n) { fprintf(stderr, "livewall: no other wallpaper in the list to change to\n"); return 1; }
+        memmove(c->current, n, strlen(n) + 1); /* n is one of c->rot: same struct, so no snprintf */
+        c->rot_changed = config_minutes();
+    } else { usage(); return 1; }
+    set_and_reload(c);
+    show_rotation(c);
+    return 0;
+}
+
+static int pause_apps_cmd(Config *c, int argc, char **argv)
+{
+    const char *a = argc > 2 ? argv[2] : "";
+    if ((!strcmp(a, "add") || !strcmp(a, "remove")) && argc > 3) {
+        const char *name = strrchr(argv[3], '/');
+        name = name ? name + 1 : argv[3]; /* a path works too: only the file name counts */
+        int at = -1;
+        for (int i = 0; i < c->app_count; i++) if (!strcasecmp(c->app[i], name)) at = i;
+        if (!strcmp(a, "add") && at < 0) {
+            if (c->app_count >= APP_MAX) { fprintf(stderr, "livewall: the list holds %d programs\n", APP_MAX); return 1; }
+            snprintf(c->app[c->app_count], APP_NAME, "%s", name);
+            snprintf(c->app_label[c->app_count], APP_NAME, "%s", name);
+            c->app_count++;
+        } else if (!strcmp(a, "remove") && at >= 0) {
+            for (int i = at; i + 1 < c->app_count; i++) {
+                memcpy(c->app[i], c->app[i + 1], APP_NAME);
+                memcpy(c->app_label[i], c->app_label[i + 1], APP_NAME);
+            }
+            c->app_count--;
+        }
+        set_and_reload(c);
+    } else if (*a) { usage(); return 1; }
+    if (!c->app_count) puts("Pause for apps: no programs listed. Add one: livewall -pause-apps add <program>");
+    else {
+        puts("Pause while one of these is the window in front:");
+        for (int i = 0; i < c->app_count; i++) printf("  %s\n", c->app[i]);
+    }
+    return 0;
 }
 
 static int set_and_reload(Config *c)
@@ -539,13 +907,93 @@ static int set_and_reload(Config *c)
     return 0;
 }
 
+/* The connected screens, asked of the desktop this command runs in; -1 if none. */
+static int list_screens(char ids[][SCREEN_ID])
+{
+    const char *wl = getenv("WAYLAND_DISPLAY"), *x = getenv("DISPLAY");
+    int n = -1;
+    if (wl && *wl) n = wayland_list_screens(ids, SCREEN_MAX);
+    if (n < 0 && x && *x) n = x11_list_screens(ids, SCREEN_MAX);
+    return n;
+}
+
+/* livewall -set <id|file|same> -screen <name> */
+static int set_screen(Config *c, const char *screen, const char *what)
+{
+    char ids[SCREEN_MAX][SCREEN_ID], id[PATH_LEN];
+    int n = list_screens(ids), at = -1;
+    bool connected = false;
+    for (int k = 0; k < n; k++) connected |= !strcmp(ids[k], screen);
+    if (!connected) {
+        fprintf(stderr, "livewall: no screen called %s. The screens: ", screen);
+        for (int k = 0; k < n; k++) fprintf(stderr, "%s%s", k ? ", " : "", ids[k]);
+        fprintf(stderr, n > 0 ? "\n" : "none with a name (see livewall -screens)\n");
+        return 1;
+    }
+    for (int i = 0; i < c->screen_count; i++) if (!strcmp(c->screen_id[i], screen)) at = i;
+    if (!strcmp(what, "same")) { /* back to the wallpaper of the other screens */
+        if (at >= 0) {
+            memmove(c->screen_id[at], c->screen_id[at + 1], (size_t)(c->screen_count - at - 1) * SCREEN_ID);
+            memmove(c->screen_wall[at], c->screen_wall[at + 1], (size_t)(c->screen_count - at - 1) * PATH_LEN);
+            c->screen_count--;
+        }
+        return set_and_reload(c);
+    }
+    resolve_id(what, id, sizeof id);
+    if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", what); return 1; }
+    if (strncmp(id, "builtin:", 8)) lib_add(c, id);
+    if (at < 0) {
+        if (c->screen_count >= SCREEN_MAX) { fprintf(stderr, "livewall: at most %d screens can have their own wallpaper\n", SCREEN_MAX); return 1; }
+        at = c->screen_count++;
+        snprintf(c->screen_id[at], SCREEN_ID, "%s", screen);
+    }
+    snprintf(c->screen_wall[at], PATH_LEN, "%s", id);
+    /* As on Windows: if every screen now has its own, the first one's becomes
+       the main wallpaper, so the engine always has something to show. */
+    bool all_own = true;
+    for (int k = 0; k < n; k++) all_own &= screen_wall_of(c, ids[k]) != NULL;
+    if (all_own) {
+        int f = -1;
+        for (int i = 0; i < c->screen_count; i++) if (!strcmp(c->screen_id[i], ids[0])) f = i;
+        memmove(c->current, c->screen_wall[f], strlen(c->screen_wall[f]) + 1); /* same struct: no snprintf */
+        memmove(c->screen_id[f], c->screen_id[f + 1], (size_t)(c->screen_count - f - 1) * SCREEN_ID);
+        memmove(c->screen_wall[f], c->screen_wall[f + 1], (size_t)(c->screen_count - f - 1) * PATH_LEN);
+        c->screen_count--;
+    }
+    return set_and_reload(c);
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
     while (*cmd == '-') cmd++;
-    Config c;
+    static Config c; /* big (the lists): not on the stack */
 
-    if (!*cmd || !strcmp(cmd, "startup")) return engine_run(false);
+    if (!*cmd || !strcmp(cmd, "startup")) return engine_run(false, !strcmp(cmd, "startup"), NULL, false);
+    if (!strcmp(cmd, "screen") && argc > 2) /* started by the engine for a screen with its own wallpaper */
+        return engine_run(false, false, argv[2], argc > 3 && !strcmp(argv[3], "1"));
+    if (!strcmp(cmd, "screens")) {
+        char ids[SCREEN_MAX][SCREEN_ID];
+        int n = list_screens(ids);
+        config_load(&c);
+        if (n < 0) { fprintf(stderr, "livewall: no desktop to ask (run it from your desktop session)\n"); return 1; }
+        if (!n) puts("This desktop doesn't name its screens, so every screen shows the same wallpaper.");
+        for (int k = 0; k < n; k++) {
+            const char *w = screen_wall_of(&c, ids[k]);
+            printf("%-12s %s%s\n", ids[k], w ? w : c.current, w ? "  (its own)" : "");
+        }
+        return 0;
+    }
+    if (!strcmp(cmd, "update")) {
+        if (argc > 2 && !strcmp(argv[2], "open")) { execlp("xdg-open", "xdg-open", RELEASES_PAGE, (char *)NULL); return 1; }
+        return update_run();
+    }
+    /* A command that changes settings holds the config lock until it ends (a
+       moment), so it never loses a change the engine makes at the same time. */
+    static const char *writers[] = {"set", "lock-set", "speed", "brightness", "fps", "resolution", "fit",
+                                    "autostart", "change", "pause-apps", "updates"};
+    for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
+        if (!strcmp(cmd, writers[i])) { config_lock(); break; }
     if (!strcmp(cmd, "help") || !strcmp(cmd, "h") || !strcmp(cmd, "version")) { usage(); return 0; }
     if (!strcmp(cmd, "quit")) {
         pid_t pid = running_pid();
@@ -572,8 +1020,11 @@ int main(int argc, char **argv)
             config_save(&c);
             return 0;
         }
+        if (!lock && argc > 4 && (!strcmp(argv[3], "-screen") || !strcmp(argv[3], "--screen")))
+            return set_screen(&c, argv[4], argv[2]);
         resolve_id(argv[2], id, sizeof id);
         if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", argv[2]); return 1; }
+        if (!lock) c.screen_count = 0; /* as "All screens" on Windows: every screen shows it */
         if (lock) snprintf(c.lock, sizeof c.lock, "%s", id);
         else snprintf(c.current, sizeof c.current, "%s", id);
         if (strncmp(id, "builtin:", 8)) lib_add(&c, id);
@@ -581,7 +1032,16 @@ int main(int argc, char **argv)
         return set_and_reload(&c);
     }
     if (!strcmp(cmd, "lock")) return lock_now(argc, argv);
-    if (!strcmp(cmd, "lockbg")) return engine_run(true);
+    if (!strcmp(cmd, "lockbg")) return engine_run(true, false, NULL, false);
+    if (!strcmp(cmd, "change")) { config_load(&c); return change_cmd(&c, argc, argv); }
+    if (!strcmp(cmd, "pause-apps")) { config_load(&c); return pause_apps_cmd(&c, argc, argv); }
+    if (!strcmp(cmd, "updates") && argc > 2) {
+        config_load(&c);
+        c.update_check = !strcmp(argv[2], "on");
+        config_save(&c);
+        printf("Checking for new versions: %s\n", c.update_check ? "on (asks GitHub once a day)" : "off");
+        return 0;
+    }
     if (!strcmp(cmd, "lock-picture")) {
         /* A still picture of the lock wallpaper, for lockers that take a
            picture (swaylock -i, hyprlock's background path). */

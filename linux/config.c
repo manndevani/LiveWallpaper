@@ -9,6 +9,9 @@
 #include <stdarg.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <math.h>
 
 const Builtin g_builtins[] = {
@@ -76,6 +79,20 @@ static void defaults(Config *c)
     c->brightness = 100;
     c->fit = FIT_COVER;
     c->pause_covered = c->pause_battery = c->autostart = true;
+    c->rot_every = 60;
+    c->update_check = true;
+}
+
+static unsigned to_u(const char *v) { return (unsigned)strtoul(v, NULL, 10); }
+
+/* Lines appN / nameN / N: the number after the prefix, or -1. */
+static int key_index(const char *k, const char *prefix, int max)
+{
+    size_t n = strlen(prefix);
+    if (strncmp(k, prefix, n) || !k[n]) return -1;
+    char *end;
+    long i = strtol(k + n, &end, 10);
+    return *end || i < 0 || i >= max ? -1 : (int)i;
 }
 
 bool config_load(Config *c)
@@ -116,9 +133,58 @@ bool config_load(Config *c)
         } else if (!strcmp(section, "library")) {
             if (!strncmp(k, "item", 4) && c->lib_count < LIB_MAX)
                 snprintf(c->lib[c->lib_count++], PATH_LEN, "%s", v);
+        } else if (!strcmp(section, "rotation")) {
+            int i;
+            if (!strcmp(k, "on")) c->rot_on = n != 0;
+            else if (!strcmp(k, "every")) c->rot_every = clampi(n, 0, 60 * 24 * 7);
+            else if (!strcmp(k, "shuffle")) c->rot_shuffle = n != 0;
+            else if (!strcmp(k, "changed")) c->rot_changed = to_u(v);
+            else if (!strcmp(k, "count")) c->rot_count = clampi(n, 0, ROT_MAX);
+            else if ((i = key_index(k, "", ROT_MAX)) >= 0) snprintf(c->rot[i], PATH_LEN, "%s", v);
+        } else if (!strcmp(section, "pause_apps")) {
+            int i;
+            if (!strcmp(k, "count")) c->app_count = clampi(n, 0, APP_MAX);
+            else if ((i = key_index(k, "app", APP_MAX)) >= 0) snprintf(c->app[i], APP_NAME, "%s", v);
+            else if ((i = key_index(k, "name", APP_MAX)) >= 0) snprintf(c->app_label[i], APP_NAME, "%s", v);
+        } else if (!strcmp(section, "screens")) {
+            int i;
+            if (!strcmp(k, "count")) c->screen_count = clampi(n, 0, SCREEN_MAX);
+            else if ((i = key_index(k, "id", SCREEN_MAX)) >= 0) snprintf(c->screen_id[i], SCREEN_ID, "%s", v);
+            else if ((i = key_index(k, "wall", SCREEN_MAX)) >= 0) snprintf(c->screen_wall[i], PATH_LEN, "%s", v);
+        } else if (!strcmp(section, "update")) {
+            if (!strcmp(k, "check")) c->update_check = n != 0;
+            else if (!strcmp(k, "checked")) c->update_checked = to_u(v);
+            else if (!strcmp(k, "latest")) snprintf(c->update_latest, sizeof c->update_latest, "%s", v);
+            else if (!strcmp(k, "told")) snprintf(c->update_told, sizeof c->update_told, "%s", v);
         }
     }
     fclose(f);
+    /* Drop empty slots and repeats (as Windows does), so a hand-edited file still works. */
+    int r = 0;
+    for (int i = 0; i < c->rot_count; i++) {
+        bool seen = false;
+        for (int j = 0; j < r && !seen; j++) seen = !strcmp(c->rot[j], c->rot[i]);
+        if (c->rot[i][0] && !seen) { if (r != i) memcpy(c->rot[r], c->rot[i], PATH_LEN); r++; }
+    }
+    c->rot_count = r;
+    r = 0;
+    for (int i = 0; i < c->app_count; i++)
+        if (c->app[i][0]) {
+            if (r != i) { memcpy(c->app[r], c->app[i], APP_NAME); memcpy(c->app_label[r], c->app_label[i], APP_NAME); }
+            if (!c->app_label[r][0]) memcpy(c->app_label[r], c->app[r], APP_NAME); /* no name given: show the program */
+            r++;
+        }
+    c->app_count = r;
+    r = 0;
+    for (int i = 0; i < c->screen_count; i++)
+        if (c->screen_id[i][0] && c->screen_wall[i][0]) { /* drop empty ones and repeats */
+            bool seen = false;
+            for (int j = 0; j < r && !seen; j++) seen = !strcmp(c->screen_id[j], c->screen_id[i]);
+            if (seen) continue;
+            if (r != i) { memcpy(c->screen_id[r], c->screen_id[i], SCREEN_ID); memcpy(c->screen_wall[r], c->screen_wall[i], PATH_LEN); }
+            r++;
+        }
+    c->screen_count = r;
     return true;
 }
 
@@ -136,8 +202,130 @@ void config_save(const Config *c)
     if (c->lock[0]) fprintf(f, "[lockscreen]\nwallpaper=%s\n\n", c->lock);
     fprintf(f, "[library]\ncount=%d\n", c->lib_count);
     for (int i = 0; i < c->lib_count; i++) fprintf(f, "item%d=%s\n", i, c->lib[i]);
+    fprintf(f, "\n[rotation]\non=%d\nevery=%d\nshuffle=%d\nchanged=%u\ncount=%d\n",
+            c->rot_on, c->rot_every, c->rot_shuffle, c->rot_changed, c->rot_count);
+    for (int i = 0; i < c->rot_count; i++) fprintf(f, "%d=%s\n", i, c->rot[i]);
+    fprintf(f, "\n[pause_apps]\ncount=%d\n", c->app_count);
+    for (int i = 0; i < c->app_count; i++) fprintf(f, "app%d=%s\nname%d=%s\n", i, c->app[i], i, c->app_label[i]);
+    fprintf(f, "\n[screens]\ncount=%d\n", c->screen_count);
+    for (int i = 0; i < c->screen_count; i++) fprintf(f, "id%d=%s\nwall%d=%s\n", i, c->screen_id[i], i, c->screen_wall[i]);
+    fprintf(f, "\n[update]\ncheck=%d\nchecked=%u\nlatest=%s\ntold=%s\n",
+            c->update_check, c->update_checked, c->update_latest, c->update_told);
     fclose(f);
     rename(tmp, path); /* atomic: the engine never reads half a file */
+}
+
+int config_lock(void)
+{
+    char path[PATH_LEN + 16];
+    snprintf(path, sizeof path, "%s/config.lock", config_dir());
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0) flock(fd, LOCK_EX);
+    return fd;
+}
+
+void config_unlock(int fd)
+{
+    if (fd >= 0) { flock(fd, LOCK_UN); close(fd); }
+}
+
+bool config_edit(ConfigEditFn fn, void *arg)
+{
+    int fd = config_lock(); /* held for a moment: load, change, save */
+    static Config c;        /* big (the lists): not on the stack */
+    config_load(&c);
+    fn(&c, arg);
+    config_save(&c);
+    config_unlock(fd);
+    return fd >= 0;
+}
+
+/* 11644473600 s from 1601-01-01 to 1970-01-01: the Windows version's units. */
+unsigned config_minutes(void) { return (unsigned)(time(NULL) / 60 + 11644473600LL / 60); }
+unsigned config_day(void) { return (unsigned)(time(NULL) / 86400 + 11644473600LL / 86400); }
+
+const char *screen_wall_of(const Config *c, const char *id)
+{
+    if (!*id) return NULL;
+    for (int i = 0; i < c->screen_count; i++)
+        if (!strcmp(c->screen_id[i], id)) return c->screen_wall[i];
+    return NULL;
+}
+
+int rot_index(const Config *c, const char *id)
+{
+    for (int i = 0; i < c->rot_count; i++)
+        if (!strcmp(c->rot[i], id)) return i;
+    return -1;
+}
+
+static bool rot_usable(const char *id)
+{
+    if (!strncmp(id, "builtin:", 8)) return builtin_find(id) != NULL;
+    return access(id, R_OK) == 0;
+}
+
+/* The same rule as Windows (config.c rot_next): shuffled, any usable one but
+   the current; in order, the first usable one after the current, wrapping
+   round, or from the start if the current one isn't in the list. */
+const char *rot_next(const Config *c)
+{
+    static uint64_t seed;
+    int at = rot_index(c, c->current), n = 0;
+    bool ok[ROT_MAX];
+    for (int i = 0; i < c->rot_count; i++) {
+        ok[i] = i != at && rot_usable(c->rot[i]);
+        n += ok[i];
+    }
+    if (!n) return NULL;
+    if (c->rot_shuffle) {
+        if (!seed) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            seed = ((uint64_t)ts.tv_sec * 1000000007u + (uint64_t)ts.tv_nsec) | 1;
+        }
+        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; /* xorshift64 */
+        int pick = (int)(seed % (uint64_t)n);
+        for (int i = 0; i < c->rot_count; i++)
+            if (ok[i] && !pick--) return c->rot[i];
+    }
+    for (int i = 1; i <= c->rot_count; i++) {
+        int k = (at + i + c->rot_count) % c->rot_count;
+        if (ok[k]) return c->rot[k];
+    }
+    return NULL;
+}
+
+/* "1.2.3" or "v1.2.3" -> 0x010203; anything else (a beta, four parts) is 0,
+   like the Windows version's update_parse. */
+unsigned version_parse(const char *s)
+{
+    unsigned part[3] = {0, 0, 0};
+    int i = 0, digits = 0;
+    if (*s == 'v' || *s == 'V') s++;
+    for (;; s++) {
+        if (*s >= '0' && *s <= '9') {
+            part[i] = part[i] * 10 + (unsigned)(*s - '0');
+            if (++digits > 3 || part[i] > 255) return 0;
+        } else if (*s == '.' && digits && i < 2) {
+            i++;
+            digits = 0;
+        } else break;
+    }
+    if (*s || i != 2 || !digits) return 0;
+    return part[0] << 16 | part[1] << 8 | part[2];
+}
+
+bool on_path(const char *prog)
+{
+    char buf[PATH_LEN];
+    for (const char *p = getenv("PATH"); p && *p; ) {
+        size_t n = strcspn(p, ":");
+        snprintf(buf, sizeof buf, "%.*s/%s", (int)n, p, prog);
+        if (n && access(buf, X_OK) == 0) return true;
+        p += n + (p[n] == ':');
+    }
+    return false;
 }
 
 static bool ends_with(const char *s, const char *ext)

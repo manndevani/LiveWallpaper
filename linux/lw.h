@@ -20,6 +20,11 @@
 #define PERIOD_S 120.0 /* built-in shaders loop seamlessly every PERIOD_S seconds */
 #define LIB_MAX 64
 #define PATH_LEN 1024
+#define ROT_MAX 32  /* wallpapers in the rotation (as on Windows) */
+#define APP_MAX 10  /* programs that pause the wallpaper (as on Windows) */
+#define APP_NAME 64
+#define SCREEN_MAX 8 /* screens with a wallpaper of their own (as on Windows) */
+#define SCREEN_ID 64 /* a screen's connector name: "DP-1", "HDMI-A-1" */
 
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_UNKNOWN } Kind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
@@ -35,6 +40,24 @@ typedef struct {
     char lock[PATH_LEN];    /* lock screen wallpaper; "" = the same as the desktop */
     int lib_count;
     char lib[LIB_MAX][PATH_LEN];
+    /* [rotation]: change wallpaper by itself. every: minutes, 0 = at each sign-in.
+       changed: when it last changed, in minutes since 1601 UTC (the Windows unit),
+       written only by the engine. */
+    bool rot_on, rot_shuffle;
+    int rot_every, rot_count;
+    unsigned rot_changed;
+    char rot[ROT_MAX][PATH_LEN];
+    /* [pause_apps]: pause while one of these programs is the window in front.
+       app: the program's file name ("blender"); label: the name to show. */
+    int app_count;
+    char app[APP_MAX][APP_NAME], app_label[APP_MAX][APP_NAME];
+    /* [update]: the once-a-day version check. checked: day number since 1601. */
+    bool update_check;
+    unsigned update_checked;
+    char update_latest[16], update_told[16];
+    /* [screens]: screens with a wallpaper of their own; the rest show current. */
+    int screen_count;
+    char screen_id[SCREEN_MAX][SCREEN_ID], screen_wall[SCREEN_MAX][PATH_LEN];
 } Config;
 
 typedef struct {
@@ -48,10 +71,23 @@ extern const int g_builtin_count;
 const char *config_dir(void);           /* ~/.config/livewall (created) */
 bool config_load(Config *c);            /* false if there was no file yet */
 void config_save(const Config *c);
+/* Load, change and save under a file lock, so the engine and a command never
+   lose each other's change. */
+typedef void (*ConfigEditFn)(Config *c, void *arg);
+bool config_edit(ConfigEditFn fn, void *arg);
+int config_lock(void);                  /* a command that changes settings holds it throughout */
+void config_unlock(int fd);
+unsigned config_minutes(void);          /* now, in minutes since 1601 UTC */
+unsigned config_day(void);              /* today, in days since 1601 UTC */
+int rot_index(const Config *c, const char *id);
+const char *rot_next(const Config *c);  /* the next usable wallpaper, or NULL */
+unsigned version_parse(const char *s);  /* "v1.2.3" -> 0x010203, 0 if not a release number */
+const char *screen_wall_of(const Config *c, const char *id); /* the screen's own wallpaper, or NULL */
 Kind kind_of(const char *id);
 const Builtin *builtin_find(const char *id);
 bool lib_add(Config *c, const char *path);
 void lw_log(const char *fmt, ...);
+bool on_path(const char *prog);
 
 /* What a frame needs to know. Mouse and click are in pixels, y down. */
 typedef struct {
@@ -93,10 +129,23 @@ typedef struct {
     void (*end)(int i);                 /* swap */
     bool (*covered)(void);             /* a fullscreen/maximized window hides the desktop */
     bool (*waiting)(void);             /* every surface is waiting for the compositor (hidden) */
+    int  (*focused_pid)(void);         /* the process of the window in front, 0 if not known */
+    void (*refresh)(void);             /* draw again on exactly the screens screen_wanted() names */
+    int  (*screens)(char ids[][SCREEN_ID], int max); /* the connected screens */
     void (*pointer)(int i, Frame *f, double now); /* fill mouse/click for surface i */
     void (*shutdown)(void);
 } Backend;
 extern const Backend wayland_backend, x11_backend;
+/* Which screens this process draws on (main.c). A screen without a name
+   (an old compositor) is the engine's. */
+bool screen_wanted(const char *id);
+/* The connected screens, without starting to draw (for commands). */
+int wayland_list_screens(char ids[][SCREEN_ID], int max);
+int x11_list_screens(char ids[][SCREEN_ID], int max);
+
+/* apps.c - which program is in front (Pause for apps). */
+int app_in_front(const Config *c, const Backend *b); /* index into c->app, or -1 */
+
 extern EGLDisplay g_egl_dpy;
 extern EGLContext g_egl_ctx;
 extern EGLConfig  g_egl_cfg;
