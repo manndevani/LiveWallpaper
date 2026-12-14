@@ -4,12 +4,11 @@
 
 <p align="center">
   <b>Free, open-source live wallpaper for Windows 10, 11 and Linux.</b><br>
-  Animated, video, GIF, web page and Wallpaper Engine wallpapers behind your desktop icons.<br>The built-in animated ones use about <b>3 MB</b> of memory.
+  Animated, video, GIF, web page and Wallpaper Engine wallpapers behind your desktop icons.
 </p>
 
 <p align="center">
   <a href="https://github.com/manndevani/LiveWallpaper/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/manndevani/LiveWallpaper?label=download&style=for-the-badge"></a>
-  <img alt="Size" src="https://img.shields.io/badge/size-590%20KB-2a78d6?style=for-the-badge">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=for-the-badge">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-2a78d6?style=for-the-badge">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2a78d6?style=for-the-badge"></a>
@@ -17,25 +16,19 @@
 
 <p align="center"><img src="docs/images/preview.gif" alt="livewall's five built-in live wallpapers playing: Aurora, Dunes, Night Sky, Ripples and Glow Grid" width="820"><br><sub>The five built-in wallpapers, shown at 2× speed.</sub></p>
 
-## At a glance
+## Why livewall
 
-| | |
-|---|---|
-| 🪶 **590 KB** | One small file. No admin rights, no account. On first run it copies itself to `%LOCALAPPDATA%\Programs\livewall`. |
-| 🧠 **3 MB** | Memory while a built-in animated wallpaper plays. Videos use 12–25 MB, web pages about 95 MB, Wallpaper Engine scenes 100–380 MB. Graphics memory comes on top: about 60 MB for a built-in, 150–300 MB for a video, 250–560 MB for a scene (charts below). |
-| 💤 **0% GPU** | When a window or game covers the desktop, it stops completely. |
-| 🎨 **Wallpaper Engine scenes** | Plays scenes from the Steam Workshop, on Windows, if Wallpaper Engine is installed on the same PC. Of 62 we tested, 48 look the same as in Wallpaper Engine (or as close as Wallpaper Engine is to itself); 14 still differ ([list](#from-wallpaper-engine-and-lively)). |
-| 🆓 **Free forever** | MIT licence. No ads, no tracking. It asks GitHub once a day for new versions; you can turn that off. |
-
-<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 100 to 380 MB" width="760"></p>
-
-<p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 250 to 560 MB" width="760"></p>
+- 🪶 **Small.** One 590 KB file. No admin rights, no account.
+- 🧠 **Light.** The built-in wallpapers use about 3 MB of memory. Videos, web pages and scenes use more ([numbers](#how-much-memory-it-uses)).
+- 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
+- 🎨 **Plays Wallpaper Engine scenes** on Windows, if Wallpaper Engine is installed ([how close it gets](docs/SCENE_RESULTS.md)).
+- 🆓 **Free forever.** MIT licence. No ads, no tracking.
 
 ## Get started
 
 1. Download the zip from **[Releases](https://github.com/manndevani/LiveWallpaper/releases/latest)** (Linux: see the [Linux guide](docs/LINUX.md)).
-2. Unzip it and run `livewall.exe`.
-3. Click a wallpaper. That's it: from now on it starts with Windows, quietly, with a small icon next to the clock. You can turn **Start with Windows** off in Settings.
+2. Unzip it and run `livewall.exe`. It copies itself to `%LOCALAPPDATA%\Programs\livewall`.
+3. Click a wallpaper. That's it: from now on it starts with Windows, with a small icon next to the clock. You can turn **Start with Windows** off in Settings.
 
 > Windows may say "Windows protected your PC", because the app isn't code-signed yet. Click **More info → Run anyway**.
 
@@ -58,52 +51,29 @@ Five animated wallpapers come built in, and they loop with no visible jump. *Rip
   </tr>
 </table>
 
-### From Wallpaper Engine and Lively
+**From Wallpaper Engine and Lively:** drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring them all in. Videos, GIFs, pictures, web pages and scenes work, with their own settings under *Customize*. Scenes need Wallpaper Engine installed on the same PC, because they are built from its files; livewall only reads them. Of 62 scenes we tested, 48 look the same as in Wallpaper Engine ([full results](docs/SCENE_RESULTS.md)). Application wallpapers are programs, so livewall doesn't run them.
 
-Drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring in all of them at once (*Add wallpaper* has a shortcut to it). Videos, GIFs, pictures, web pages and **scenes** all work, with their own settings (colors, speed and so on) under *Customize*.
-
-Scenes are drawn by livewall's own scene player. It needs Wallpaper Engine installed on the same PC, because scenes are built from files that come with it; livewall only reads them. livewall is not made by, or connected with, Wallpaper Engine, Lively, Valve or Steam.
-
-**How we check scenes.** A test tool opens each scene in Wallpaper Engine and in livewall at the same moment, and measures how different the two pictures are. Moving particles are random in Wallpaper Engine too, so each scene is also compared with a second Wallpaper Engine run of itself, and livewall should be no further off than that.
-
-| Result | Scenes |
-|---|---|
-| ✅ The same as Wallpaper Engine | 43 |
-| ✅ As close as Wallpaper Engine is to itself | 5 |
-| ⚠️ Still different | 14 |
-
-<details><summary>The scenes that are still different, and why</summary>
-
-Difference: the average difference per colour channel, 0 to 255, measured at 1296×759 (December 2026). Wallpaper Engine: how much two runs of Wallpaper Engine itself differ.
-
-| Scene | Difference | Wallpaper Engine | Why |
-|---|---|---|---|
-| [麻匪 音频识别 Media Player](https://steamcommunity.com/sharedfiles/filedetails/?id=2938612768) | 60.1 | 0.2 | Its colours follow the music; Wallpaper Engine still saw a song that had stopped |
-| [Angel - Lady Demon (4K)](https://steamcommunity.com/sharedfiles/filedetails/?id=3402234131) | 10.7 | 9.2 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [rain](https://steamcommunity.com/sharedfiles/filedetails/?id=1444077782) | 8.1 | 7.2 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Winter Сomfy](https://steamcommunity.com/sharedfiles/filedetails/?id=2282120494) | 8.1 | 6.8 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Persona 3 Reload [4K + Day/Night cycle]](https://steamcommunity.com/sharedfiles/filedetails/?id=3151551777) | 7.3 | 6.7 | Shows what is playing; Wallpaper Engine still showed a song that had stopped, and its birds fly at random |
-| [Pixels](https://steamcommunity.com/sharedfiles/filedetails/?id=3122339805) | 5.5 | 2.3 | Shows what is playing; Wallpaper Engine still showed a song that had stopped |
-| [银河大帝——安和昴（常驻眨眼动画） Galactic Emperor - An and Sub…](https://steamcommunity.com/sharedfiles/filedetails/?id=3554354268) | 4.8 | 3.4 | Not known yet |
-| [熠烛 御剑驭龙-红鸾樱落 Red Warbler-Sakura falls](https://steamcommunity.com/sharedfiles/filedetails/?id=3233141951) | 3.4 | 2.8 | Not known yet |
-| [Shin Godzilla [Audio Responsive + Puppet Warp]](https://steamcommunity.com/sharedfiles/filedetails/?id=3094637759) | 3.4 | 1.9 | Flickers with the music; Wallpaper Engine still saw a song that had stopped |
-| [Momo Ayase nb](https://steamcommunity.com/sharedfiles/filedetails/?id=3358993827) | 3.3 | 1.0 | Shows what is playing; Wallpaper Engine still showed a song that had stopped |
-| [Happy 10k Chips TRiGGERPHiSH](https://steamcommunity.com/sharedfiles/filedetails/?id=3491889918) | 3.2 | 2.5 | Not known yet |
-| [Genshin Impact / Raiden Shogun [4K]](https://steamcommunity.com/sharedfiles/filedetails/?id=2975469561) | 2.8 | 2.6 | Lightning strikes at random places; the result changes from run to run |
-| [麻匪 金克丝 jinx 音频识别 Media Player](https://steamcommunity.com/sharedfiles/filedetails/?id=3078285611) | 2.6 | 1.8 | Shows what is playing; Wallpaper Engine still showed a song that had stopped |
-| [Gaze](https://steamcommunity.com/sharedfiles/filedetails/?id=1195626192) | 2.5 | 1.2 | Not known yet |
-
-</details>
-
-**There are more than a million Workshop wallpapers, and we have tested a few dozen.** If one looks different from Wallpaper Engine, please tell us: choose the scene in Settings, open *Scene options* and click **Report it** next to *Looks different?*. It opens a GitHub issue already filled in with what we need (the scene, your livewall and Windows versions, your graphics card, and what livewall's player noticed). You add a sentence and, ideally, a screenshot from each app. Nothing is sent until you press Submit.
-
-Wallpaper Engine's *application* wallpapers are programs, so livewall doesn't run them and tells you so.
+**Community wallpapers:** the **Community** tab has free wallpapers shared in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
 
 ## Settings
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. Adjust speed, brightness, frame rate and fit, give each monitor its own wallpaper, or let **Change wallpaper** move on by itself (every few minutes up to once a day, in order or shuffled). The bottom of the window shows how much memory the wallpaper uses right now.
+Click a wallpaper to apply it. Adjust speed, brightness, frame rate and fit, give each monitor its own wallpaper, or let **Change wallpaper** move on by itself.
+
+- **Smart pausing:** it stops when nobody can see it (a window or game covers the screen, an app you listed under **Pause for apps** is in use, the PC is locked) and, if you want, on battery.
+- **Lock screen:** Settings → **Lock screen** plays a wallpaper when your PC sits idle. Press **Ctrl+Alt+L** to lock with it playing. Windows' own sign-in screen asks for your password; livewall never sees it.
+- **Keyboard, screen readers and high contrast** all work.
+
+<details>
+<summary><b>More about the lock screen</b></summary>
+
+- It runs as a Windows screen saver. With **Ask for password** on (the default), Windows locks the PC when it ends.
+- **Same picture on lock screen** makes the sign-in screen show a still of the same wallpaper.
+- For its first 5 seconds, Windows lets anyone back in from a screen saver without a PIN. **Ask for PIN right away** turns that off (Windows asks for admin rights), and livewall puts Windows' setting back when you turn it off again.
+- To go straight to the PIN box without the clock screen (Windows Pro): `gpedit.msc` → Computer Configuration → Administrative Templates → Control Panel → Personalization → **Do not display the lock screen**.
+
+</details>
 
 <details>
 <summary><b>Keyboard, screen readers, high contrast</b></summary>
@@ -114,21 +84,23 @@ Click a wallpaper to apply it. Adjust speed, brightness, frame rate and fit, giv
 
 </details>
 
-## Smart pausing
+## How much memory it uses
 
-livewall stops drawing whenever nobody can see it: a window or game covers the screen, you're using an app you listed under **Pause for apps**, the PC is locked, or (if you want) the laptop is on battery. Paused, it gives its memory back to Windows.
+| Wallpaper | Memory | Graphics memory |
+|---|---|---|
+| Built-in animated | about 3 MB | about 60 MB |
+| Video (1080p to 4K) | 12–25 MB | 150–300 MB |
+| Web page | about 95 MB | about 85 MB |
+| Wallpaper Engine scene | 100–380 MB | 250–560 MB |
 
-## Lock screen
-
-livewall can also play a wallpaper when your PC sits idle, and it can differ from your desktop one. Open Settings → **Lock screen**, pick a wallpaper and turn on **Show when idle**. Press **Ctrl+Alt+L** to lock with your wallpaper playing. livewall never asks for or sees your password: Windows' own sign-in screen does that.
+Paused, it gives its memory back to Windows. The bottom of the Settings window shows what the wallpaper uses right now.
 
 <details>
-<summary><b>More about the lock screen</b></summary>
+<summary><b>Charts</b></summary>
 
-- It runs as a Windows screen saver. With **Ask for password** on (the default), Windows locks the PC when it ends.
-- **Same picture on lock screen** makes the sign-in screen show a still of the same wallpaper.
-- For its first 5 seconds, Windows lets anyone back in from a screen saver without a PIN. **Ask for PIN right away** turns that off (Windows asks for admin rights), and livewall puts Windows' setting back when you turn it off again.
-- To go straight to the PIN box without the clock screen (Windows Pro): `gpedit.msc` → Computer Configuration → Administrative Templates → Control Panel → Personalization → **Do not display the lock screen**.
+<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 100 to 380 MB" width="760"></p>
+
+<p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 250 to 560 MB" width="760"></p>
 
 </details>
 
@@ -142,25 +114,11 @@ livewall can also play a wallpaper when your PC sits idle, and it can differ fro
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox, offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
+**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes can read the sound and song title playing on your PC, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
+
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it**. For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 
-## Privacy
-
-livewall collects no data. It goes online for two things only: once a day it asks GitHub for the newest version number (you can turn this off), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes can read the sound and the song title playing on your PC, only if you turn that on, and nothing of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
-
-## Platforms
-
-| Platform | Status |
-|---|---|
-| Windows 10 / 11 | ✅ Available |
-| Linux (Sway, Hyprland, KDE Plasma 6, X11) | ✅ Available, from the command line, without web pages or Wallpaper Engine scenes ([guide](docs/LINUX.md)) |
-| macOS, Android | 🛠️ Planned |
-
-What's next: see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
-
-## Community wallpapers
-
-The **Community** tab shows free wallpapers shared by other people in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature before using it. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
+**Does it run on Linux?** Yes, on Sway, Hyprland, KDE Plasma 6 and X11 desktops, from the command line, for now without web pages or Wallpaper Engine scenes ([Linux guide](docs/LINUX.md)). macOS and Android are planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
 
 ## Support livewall
 
@@ -200,14 +158,24 @@ The README's charts are drawn from [tools/readme/data.json](tools/readme/data.js
 
 </details>
 
-## Code signing policy
+<details>
+<summary><b>Code signing policy</b></summary>
 
 Release builds are made by [GitHub Actions](.github/workflows/build.yml) from the source code in this repository, so anyone can check what went into them. Releases are not code-signed yet; signing is planned. Committers, reviewers and approvers: [Mann Devani](https://github.com/manndevani).
 
+</details>
+
 ## License
+
+MIT: free for everyone to use, change and share. See [LICENSE](LICENSE).
 
 livewall is an independent project. Wallpaper Engine, Lively Wallpaper and Steam are the names of their owners' products; livewall is not made by them or connected with them.
 
-MIT: free for everyone to use, change and share. See [LICENSE](LICENSE). livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Its scenes draw text with FreeType 2.15.0, built into `src/scene/freetype.wasm` by `tools/freetype`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT).
+<details>
+<summary>Third-party notices</summary>
+
+livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Its scenes draw text with FreeType 2.15.0, built into `src/scene/freetype.wasm` by `tools/freetype`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT).
+
+</details>
 
 <sub>Keywords: live wallpaper for Windows 11, animated wallpaper for Windows 10, video wallpaper, GIF wallpaper, Wallpaper Engine scenes, desktop customization, lightweight live wallpaper, free open-source wallpaper app, shader wallpaper, interactive wallpaper, live wallpaper for Linux, Wayland wallpaper.</sub>

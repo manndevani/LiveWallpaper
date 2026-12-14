@@ -34,6 +34,10 @@ static mpv_handle *mpv;
 static mpv_render_context *rc;
 static int wake;
 static bool new_frame;
+/* Frames from before a seek are not wanted. 1: asked to seek, 2: libmpv started it (MPV_EVENT_SEEK);
+ * back to 0 on the PLAYBACK_RESTART after that. A restart left over from loading the file comes before
+ * the SEEK event, so it does not end the wait. */
+static int seeking;
 
 static bool load(void)
 {
@@ -127,8 +131,10 @@ void media_service(void)
             mpv_event_end_file *ef = e->data;
             if (ef && ef->reason == MPV_END_FILE_REASON_ERROR) lw_log("libmpv: can't play this file");
         }
+        if (e->event_id == MPV_EVENT_SEEK && seeking) seeking = 2;
+        if (e->event_id == MPV_EVENT_PLAYBACK_RESTART && seeking == 2) seeking = 0;
     }
-    if (rc && (M.render_update(rc) & MPV_RENDER_UPDATE_FRAME)) new_frame = true;
+    if (rc && (M.render_update(rc) & MPV_RENDER_UPDATE_FRAME) && !seeking) new_frame = true;
 }
 
 bool media_has_frame(void)
@@ -166,12 +172,12 @@ void media_seek(double sec)
     char s[32];
     snprintf(s, sizeof s, "%.3f", sec);
     const char *cmd[] = {"seek", s, "absolute", NULL};
-    M.command(mpv, cmd);
+    if (M.command(mpv, cmd) >= 0) { seeking = 1; new_frame = false; }
 }
 
 void media_close(void)
 {
     if (rc) { M.render_free(rc); rc = NULL; }
     if (mpv) { M.terminate_destroy(mpv); mpv = NULL; }
-    new_frame = false;
+    seeking = 0;
 }

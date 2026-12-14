@@ -409,7 +409,7 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
                 media_service();
                 if (media_has_frame()) {
                     if (!seeked) { media_seek(at); seeked = true; continue; }
-                    media_draw((int)fbo, w, h, false);
+                    media_draw((int)fbo, w, h, true); /* drawn like the live wallpaper; the rows are turned over below */
                     ok = true;
                 }
             }
