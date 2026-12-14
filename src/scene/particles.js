@@ -288,10 +288,9 @@ async function particleDef(path) {
       path, maxcount: num(j.maxcount, 100), starttime: num(j.starttime, 0),
       animation: val(j.animationmode) || 'sequence', sequence: num(j.sequencemultiplier, 1),
       world: !!(num(j.flags, 0) & 1),                  // "worldspace" (inferred: FINDINGS.md)
-      // The system's own colour (`colorn`), which a set colour is compared with, and whether it says
-      // `hascolor`: without it (flag 0x200000, 0x1401DA068) a re-tinted particle is also multiplied by the
-      // set colour (0x1401E71A3).
-      colorn: vecOf(j.colorn, [1, 1, 1]), hascolor: val(j.hascolor) === true,
+      // Whether the system says `hascolor`: without it (flag 0x200000, 0x1401DA068) a re-tinted particle is
+      // also multiplied by the set colour (0x1401E71A3).
+      hascolor: val(j.hascolor) === true,
       emitters: (j.emitter || []).map(comp), initializers: (j.initializer || []).map(comp),
       operators: (j.operator || []).map(comp), renderer: comp((j.renderer || [])[0] || { name: 'sprite' }),
       controlpoints: [], children: [], mat: null,
@@ -365,7 +364,12 @@ async function rendererView(r, pass, j, def) {
 }
 
 // What the scene's layer changes for its copy of the system ("instance override").
-function overrides(io) {
+// stored: values linked to a setting keep the scene's stored value. WE 2.9 reads the override with its stored
+// values at load (0x14019E877), warms the system up with them, and applies the settings afterwards through
+// its link manager (0x14019EB3A, 0x1401A6F80); a particle keeps what it was made with (FINDINGS.md 2026-12-14).
+function overrides(io, stored = false) {
+  if (stored) io = Object.fromEntries(Object.entries(io || {}).map(([k, v]) =>
+    [k, v && typeof v === 'object' && typeof v.user === 'string' && 'value' in v ? v.value : v]));
   io = io || {};
   const o = {
     count: num(io.count, 1), rate: num(io.rate, 1), size: num(io.size, 1), speed: num(io.speed, 1),
@@ -385,7 +389,7 @@ async function loadParticles(o) {
   if (!def) return null;
   // Wallpaper Engine picks new random values on every run; this player repeats one run, or another
   // with "seed=N" in the page address (for comparing many runs).
-  return new ParticleSystem(def, overrides(o.instanceoverride), (o.id || 1) + RUN_SEED * 1000003);
+  return new ParticleSystem(def, overrides(o.instanceoverride), (o.id || 1) + RUN_SEED * 1000003, overrides(o.instanceoverride, true));
 }
 
 // ---- simulation --------------------------------------------------------------------------------
@@ -393,8 +397,9 @@ async function loadParticles(o) {
 // One batch per system definition (the root and each kind of child), drawn with one material.
 // Emitter "instances" feed particles into a batch: the root's own, and those made by child events.
 class ParticleSystem {
-  constructor(def, io, seed) {
-    this.def = def; this.io = io; this.seed = seed;
+  // warmIo: the override with its stored values, used for the head start at load only (see overrides).
+  constructor(def, io, seed, warmIo = null) {
+    this.def = def; this.io = io; this.seed = seed; this.warmIo = warmIo;
     this.batches = new Map();
     this.batchFor(def);
     this.reset();
@@ -415,7 +420,10 @@ class ParticleSystem {
     this.cpSet = new Map();                  // control points moved by a remap
     this.local = { pointer: [0, 0, 0] };
     this.addInstance(this.def, () => [0, 0, 0], null, true);
+    const io = this.io;
+    if (this.warmIo) { this.io = this.warmIo; this.warmIo = null; }
     for (let left = this.def.starttime; left > 1e-6; left -= 1 / 30) this.step(Math.min(1 / 30, left));
+    this.io = io;
     this.t = 0;                              // the head start happened before time 0: else every later
   }                                          // frame looks like a step back in time and starts over
   // parent: the particle whose event made this instance ("inherit value from event" reads it).
@@ -592,12 +600,14 @@ class ParticleSystem {
       }
     }
     const x = this.context(b, 0);
-    // The re-tint (WE 2.9 0x1402060D4): it runs when a set colour (the instance override's or a script's)
-    // differs from the system's own colour by 0.0035 or more in a channel. Each colour initializer then moves
+    // The re-tint (WE 2.9 0x140206030): it runs when a colour is set (the instance override's or a script's)
+    // and differs by 0.0035 or more in a channel from the instance's stored colour. Captures show that stored
+    // colour is neither black nor white at load: a set black drew 3096277901's ray black, and white re-tinted
+    // even with the file's own colorn "1 1 1" (FINDINGS.md 2026-12-14). So any set colour re-tints. Each colour initializer then moves
     // its own range in HSV from the range's middle to the set colour, and a system without `hascolor` is
     // multiplied by the set colour as well (0x1401E71A3). Checked in WE on Shadows' light shafts: yellow
     // shafts with the override 0.6 0.73 0.77 come out at 0.60 : 0.90 : 1, red ones at 0.61 : 0.93 : 1.
-    const setOn = !!(io && io.colorSet && io.color.some((v, i) => Math.abs(v - def.colorn[i]) >= 0.0035));
+    const setOn = !!(io && io.colorSet);
     x.tint = setOn ? { hsv: rgbToHsv(io.color) } : null;
     for (const c of def.initializers) { const f = INIT[c.name]; if (f) f(c, p, R, this, def, x); }
     if (io) {

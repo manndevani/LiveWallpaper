@@ -35,8 +35,9 @@ jobs:
           "livewall.exe: $size bytes"
           # 300 KB, plus 128 KB for the scene player (src/scene, about 108 KB packed) and its
           # helper code (2026-12-11); raised to 448 KB (2026-12-13, the user's decision) when the
-          # stress-test fixes took the exe to 440,320 bytes (player 118 KB packed).
-          if ($size -gt 448KB) { throw "livewall.exe grew past 448 KB" }
+          # stress-test fixes took the exe to 440,320 bytes (player 118 KB packed); raised to 600 KB
+          # (2026-12-14, the user's decision) for FreeType in the scene player (596,480 bytes).
+          if ($size -gt 600KB) { throw "livewall.exe grew past 600 KB" }
 
       - name: Package
         id: package

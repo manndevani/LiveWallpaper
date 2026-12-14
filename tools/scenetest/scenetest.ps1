@@ -20,7 +20,10 @@
 #   3. Scores (metrics.cs): MAE, RMSE, PSNR, SSIM, Over10 between livewall and Wallpaper Engine's first
 #      run, and the same between Wallpaper Engine's two runs (the floor: random particles and timing
 #      differ from run to run in Wallpaper Engine too, so livewall can't be expected to come closer).
-#   Verdict: "same" if MAE <= 2.5; "within floor" if MAE <= the floor's MAE; otherwise "differs".
+#      livewall's frame is also scored against the second run (MAE 2): a random event (a light shaft,
+#      a meteor) seen in one run only can leave livewall looking like the other run (1851524277).
+#   Verdict, on the lower of MAE and MAE 2: "same" if <= 2.5; "within floor" if <= the floor's MAE;
+#   otherwise "differs".
 param([string[]]$Scenes, [string]$Out, [string]$Exe = '', [int]$Wait = 8, [int]$Width = 1280, [int]$Height = 720)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -170,23 +173,25 @@ foreach ($dir in $list) {
   }
   Remove-Item "$o\lw_try.png" -ErrorAction SilentlyContinue
   if (-not $best) { Write-Host '   livewall drew nothing'; $rows += [pscustomobject]@{ Scene = $name; Title = $title; Verdict = 'livewall failed' }; continue }
-  $verdict = if ($best.Mae -le 2.5) { 'same' } elseif ($best.Mae -le $floor.Mae) { 'within floor' } else { 'differs' }
+  $mae2 = ([SceneMetrics]::Compare("$o\we_2.png", "$o\lw.png")).Mae
+  $low = [Math]::Min($best.Mae, $mae2)
+  $verdict = if ($low -le 2.5) { 'same' } elseif ($low -le $floor.Mae) { 'within floor' } else { 'differs' }
   $row = [pscustomobject]@{
     Scene = $name; Title = $title; Time = $bestT
-    MAE = [Math]::Round($best.Mae, 3); RMSE = [Math]::Round($best.Rmse, 3); PSNR = [Math]::Round($best.Psnr, 2)
+    MAE = [Math]::Round($best.Mae, 3); MAE2 = [Math]::Round($mae2, 3); RMSE = [Math]::Round($best.Rmse, 3); PSNR = [Math]::Round($best.Psnr, 2)
     SSIM = [Math]::Round($best.Ssim, 4); Over10 = [Math]::Round($best.Over10, 4)
     FloorMAE = [Math]::Round($floor.Mae, 3); FloorSSIM = [Math]::Round($floor.Ssim, 4)
-    Ratio = if ($floor.Mae -gt 0) { [Math]::Round($best.Mae / $floor.Mae, 2) } else { $null }; Verdict = $verdict
+    Ratio = if ($floor.Mae -gt 0) { [Math]::Round($low / $floor.Mae, 2) } else { $null }; Verdict = $verdict
   }
   $rows += $row
-  Write-Host ('   t={0} MAE {1} RMSE {2} PSNR {3} dB SSIM {4} Over10 {5:P1} | floor MAE {6} SSIM {7} -> {8}' -f $row.Time, $row.MAE, $row.RMSE, $row.PSNR, $row.SSIM, $row.Over10, $row.FloorMAE, $row.FloorSSIM, $verdict)
+  Write-Host ('   t={0} MAE {1} RMSE {2} PSNR {3} dB SSIM {4} Over10 {5:P1} | MAE 2 {9} | floor MAE {6} SSIM {7} -> {8}' -f $row.Time, $row.MAE, $row.RMSE, $row.PSNR, $row.SSIM, $row.Over10, $row.FloorMAE, $row.FloorSSIM, $verdict, $row.MAE2)
   $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Out 'results.csv')
 }
 
 # Summary table
-$md = @('| Scene | Title | t (s) | MAE | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | MAE / floor | Verdict |', '|---|---|---|---|---|---|---|---|---|---|---|---|')
+$md = @('| Scene | Title | t (s) | MAE | MAE 2 | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | Lower MAE / floor | Verdict |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|')
 foreach ($r in ($rows | Sort-Object MAE)) {
-  $md += '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict
+  $md += '| {0} | {1} | {2} | {3} | {12} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict, $r.MAE2
 }
 $md | Set-Content -Encoding UTF8 (Join-Path $Out 'results.md')
 $md

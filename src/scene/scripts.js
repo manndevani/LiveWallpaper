@@ -369,7 +369,7 @@ function layerApi(n) {
     },
     // A keyframed value of this layer, by its animation's name or the value's name ("origin").
     getAnimation(name) {
-      if (name == null) { noteOnce('script: getAnimation() without a name'); return null; }
+      if (name == null) return null;           // thisLayer has no bound property (thisObject has: thisObjectOf)
       const a = animated.find(a => a.node === n && (a.an.name === name || a.where === name || a.where === 'instanceoverride.' + name));
       return a ? animationApi(a.an) : null;
     },
@@ -521,18 +521,19 @@ const sceneApi = new Proxy({
   getInitialLayerConfig(x) { const n = nodeOf(x); return n ? JSON.parse(JSON.stringify(n.o)) : null; },
   getAnimation(name) { const a = animated.find(a => a.an.name === name || (a.target.general && a.where === 'scene.' + name)); return a ? animationApi(a.an) : null; },
   getActiveCamera: () => null, setActiveCamera: () => false,
-  // The camera a scene has when no camera layer moves it: eye, center and up from "camera", zoom from
-  // its settings (CameraTransforms in Wallpaper Engine's lib.sceneScript.d.ts). Members left out of the
-  // object given to setCameraTransforms keep their values.
+  // The camera a scene has when no camera layer moves it: eye, center and up from "camera", and the
+  // camera's own zoom, which starts at 1 and multiplies the "zoom" setting (fitScale in player.js)
+  // (CameraTransforms in Wallpaper Engine's lib.sceneScript.d.ts). Members left out of the object given
+  // to setCameraTransforms keep their values.
   getCameraTransforms() {
     const c = scene.camera || {};
-    return { eye: new Vec3(c.eye || '0 0 0'), center: new Vec3(c.center || '0 0 -1'), up: new Vec3(c.up || '0 1 0'), zoom: num(val(scene.general.zoom), 1) };
+    return { eye: new Vec3(c.eye || '0 0 0'), center: new Vec3(c.center || '0 0 -1'), up: new Vec3(c.up || '0 1 0'), zoom: num(scene.cameraZoom, 1) };
   },
   setCameraTransforms(t) {
     if (!t || typeof t !== 'object') return false;
     const c = scene.camera || (scene.camera = {}), str = v => [v.x, v.y, v.z].map(Number).join(' ');
     for (const k of ['eye', 'center', 'up']) if (t[k] && typeof t[k] === 'object') c[k] = str(t[k]);
-    if (typeof t.zoom === 'number' && isFinite(t.zoom)) scene.general.zoom = t.zoom;
+    if (typeof t.zoom === 'number' && isFinite(t.zoom)) scene.cameraZoom = t.zoom;
     return true;
   },
 }, {
@@ -672,7 +673,12 @@ function animationLayerEnds() {
   }
 }
 function thisObjectOf(b) {
-  if (b.kind === 'layer') return layerApi(b.node);
+  // getAnimation() with no name means the bound property's ("Omit the name to use the bound property's
+  // name", Wallpaper Engine's lib.sceneScript.d.ts): 3554354268's alpha script plays its alpha fade that way.
+  if (b.kind === 'layer') {
+    const api = layerApi(b.node);
+    return Object.create(api, { getAnimation: { value: name => api.getAnimation(name == null ? b.key : name) } });
+  }
   if (b.kind === 'override') return b.node.L && b.node.L.particle ? particleInstanceApi(b.node.L.particle) : {};
   if (b.kind === 'general') return sceneApi;
   if (b.kind === 'animlayer') { const l = animationLayerOf(b.node, b.index); return l ? animationLayerApi(l) : {}; }
@@ -795,9 +801,11 @@ async function coverEvent(data) {
     const cv = new OffscreenCanvas(bmp.width, bmp.height), cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(bmp, 0, 0);
     bmp.close();
+    setSystemTexture('$mediaThumbnail', cv);        // the cover itself, for passes that sample it
     return { kind: 'thumbnail', hasThumbnail: true, ...coverColours(cx.getImageData(0, 0, cv.width, cv.height).data) };
   } catch (e) {
     noteOnce('media cover: ' + (e && e.message || e));
+    setSystemTexture('$mediaThumbnail', null);
     return { kind: 'thumbnail', hasThumbnail: false };
   }
 }

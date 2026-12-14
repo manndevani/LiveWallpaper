@@ -61,13 +61,13 @@ const WCHAR *status_text(EngineStatus s)
     case ST_RUNNING: return L"Running";
     case ST_WAITING: return L"Waiting for desktop";
     case ST_PAUSED: return L"Paused";
-    case ST_LOCKED: return L"Paused \x00B7 locked";
-    case ST_DISPLAY_OFF: return L"Paused \x00B7 display off";
-    case ST_BATTERY: return L"Paused \x00B7 on battery";
-    case ST_COVERED: return L"Paused \x00B7 covered";
-    case ST_APP: return L"Paused \x00B7 app in use";
-    case ST_ERROR: return L"File failed \x00B7 see log";
-    case ST_STILL: return L"Picture \x00B7 drawn by Windows";
+    case ST_LOCKED: return L"Paused while locked";
+    case ST_DISPLAY_OFF: return L"Paused while the screen is off";
+    case ST_BATTERY: return L"Paused on battery";
+    case ST_COVERED: return L"Paused while covered";
+    case ST_APP: return L"Paused for an app";
+    case ST_ERROR: return L"Can't play this file";
+    case ST_STILL: return L"Picture shown by Windows";
     default: return L"Not running";
     }
 }

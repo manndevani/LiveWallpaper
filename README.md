@@ -4,12 +4,12 @@
 
 <p align="center">
   <b>Free, open-source live wallpaper for Windows 10, 11 and Linux.</b><br>
-  Animated, video, GIF, web page and Wallpaper Engine wallpapers behind your desktop icons, using about <b>3 MB</b> of memory.
+  Animated, video, GIF, web page and Wallpaper Engine wallpapers behind your desktop icons.<br>The built-in animated ones use about <b>3 MB</b> of memory.
 </p>
 
 <p align="center">
   <a href="https://github.com/manndevani/LiveWallpaper/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/manndevani/LiveWallpaper?label=download&style=for-the-badge"></a>
-  <img alt="Size" src="https://img.shields.io/badge/size-420%20KB-2a78d6?style=for-the-badge">
+  <img alt="Size" src="https://img.shields.io/badge/size-590%20KB-2a78d6?style=for-the-badge">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2a78d6?style=for-the-badge">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-2a78d6?style=for-the-badge">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2a78d6?style=for-the-badge"></a>
@@ -21,19 +21,21 @@
 
 | | |
 |---|---|
-| 🪶 **420 KB** | One small file. No installer, no admin rights, no account. |
-| 🧠 **3 MB** | Memory while an animated wallpaper plays. |
+| 🪶 **590 KB** | One small file. No admin rights, no account. On first run it copies itself to `%LOCALAPPDATA%\Programs\livewall`. |
+| 🧠 **3 MB** | Memory while a built-in animated wallpaper plays. Videos use 12–25 MB, web pages about 95 MB, Wallpaper Engine scenes 100–380 MB. Graphics memory comes on top: about 60 MB for a built-in, 150–300 MB for a video, 250–560 MB for a scene (charts below). |
 | 💤 **0% GPU** | When a window or game covers the desktop, it stops completely. |
-| 🎨 **Wallpaper Engine scenes** | Plays scenes from the Steam Workshop. 47 of the 62 we tested look the same as in Wallpaper Engine. |
-| 🆓 **Free forever** | MIT licence. No ads, no tracking. |
+| 🎨 **Wallpaper Engine scenes** | Plays scenes from the Steam Workshop, on Windows, if Wallpaper Engine is installed on the same PC. Of 62 we tested, 48 look the same as in Wallpaper Engine (or as close as Wallpaper Engine is to itself); 14 still differ ([list](#from-wallpaper-engine-and-lively)). |
+| 🆓 **Free forever** | MIT licence. No ads, no tracking. It asks GitHub once a day for new versions; you can turn that off. |
 
-<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 100 to 340 MB" width="760"></p>
+<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 100 to 380 MB" width="760"></p>
+
+<p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 250 to 560 MB" width="760"></p>
 
 ## Get started
 
 1. Download the zip from **[Releases](https://github.com/manndevani/LiveWallpaper/releases/latest)** (Linux: see the [Linux guide](docs/LINUX.md)).
 2. Unzip it and run `livewall.exe`.
-3. Click a wallpaper. That's it: from now on it starts with Windows, quietly, with a small icon next to the clock.
+3. Click a wallpaper. That's it: from now on it starts with Windows, quietly, with a small icon next to the clock. You can turn **Start with Windows** off in Settings.
 
 > Windows may say "Windows protected your PC", because the app isn't code-signed yet. Click **More info → Run anyway**.
 
@@ -60,15 +62,15 @@ Five animated wallpapers come built in, and they loop with no visible jump. *Rip
 
 Drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring in all of them at once (*Add wallpaper* has a shortcut to it). Videos, GIFs, pictures, web pages and **scenes** all work, with their own settings (colors, speed and so on) under *Customize*.
 
-Scenes are drawn by livewall's own scene player. It needs Wallpaper Engine installed on the same PC, because scenes are built from files that come with it; livewall only reads them.
+Scenes are drawn by livewall's own scene player. It needs Wallpaper Engine installed on the same PC, because scenes are built from files that come with it; livewall only reads them. livewall is not made by, or connected with, Wallpaper Engine, Lively, Valve or Steam.
 
 **How we check scenes.** A test tool opens each scene in Wallpaper Engine and in livewall at the same moment, and measures how different the two pictures are. Moving particles are random in Wallpaper Engine too, so each scene is also compared with a second Wallpaper Engine run of itself, and livewall should be no further off than that.
 
 | Result | Scenes |
 |---|---|
-| ✅ The same as Wallpaper Engine | 42 |
+| ✅ The same as Wallpaper Engine | 43 |
 | ✅ As close as Wallpaper Engine is to itself | 5 |
-| ⚠️ Still different | 15 |
+| ⚠️ Still different | 14 |
 
 <details><summary>The scenes that are still different, and why</summary>
 
@@ -76,21 +78,20 @@ Difference: the average difference per colour channel, 0 to 255, measured at 129
 
 | Scene | Difference | Wallpaper Engine | Why |
 |---|---|---|---|
-| [Angel - Lady Demon (4K)](https://steamcommunity.com/sharedfiles/filedetails/?id=3402234131) | 11.9 | 9.1 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Winter Сomfy](https://steamcommunity.com/sharedfiles/filedetails/?id=2282120494) | 11.6 | 9.7 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Sorcerer Girl (Adjustable; Puppet Warp)](https://steamcommunity.com/sharedfiles/filedetails/?id=3085236733) | 10.3 | 9.6 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Persona 3 Reload [4K + Day/Night cycle]](https://steamcommunity.com/sharedfiles/filedetails/?id=3151551777) | 9.8 | 4.0 | Shows what is playing; Wallpaper Engine still showed an earlier test page, and its birds fly at random |
-| [rain](https://steamcommunity.com/sharedfiles/filedetails/?id=1444077782) | 9.6 | 8.2 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Pixels](https://steamcommunity.com/sharedfiles/filedetails/?id=3122339805) | 7.0 | 1.4 | Shows what is playing; Wallpaper Engine still showed an earlier test page |
-| [A Lonely Winter](https://steamcommunity.com/sharedfiles/filedetails/?id=1851524277) | 6.0 | 4.1 | Not known yet |
-| [Jinx (Adjustable; Puppet Warp)](https://steamcommunity.com/sharedfiles/filedetails/?id=3096277901) | 6.0 | 3.1 | Not known yet |
-| [银河大帝——安和昴（常驻眨眼动画） Galactic Emperor - An and Sub…](https://steamcommunity.com/sharedfiles/filedetails/?id=3554354268) | 5.0 | 2.8 | Not known yet |
-| [Momo Ayase nb](https://steamcommunity.com/sharedfiles/filedetails/?id=3358993827) | 3.3 | 0.6 | Shows what is playing; Wallpaper Engine still showed an earlier test page |
-| [Forest River [ ♪ Sound+Music ♪ ]](https://steamcommunity.com/sharedfiles/filedetails/?id=1139304621) | 3.1 | 2.7 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Shadows Die Twice](https://steamcommunity.com/sharedfiles/filedetails/?id=1725510475) | 2.9 | 2.7 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
-| [Genshin Impact / Raiden Shogun [4K]](https://steamcommunity.com/sharedfiles/filedetails/?id=2975469561) | 2.8 | 1.4 | Lightning strikes at random places; the result changes from run to run |
-| [Ruan Mei V2 (Honkai Star Rail)](https://steamcommunity.com/sharedfiles/filedetails/?id=3113752188) | 2.8 | 1.2 | Not known yet |
-| [麻匪 月半与鬼哭 所有元素自定义](https://steamcommunity.com/sharedfiles/filedetails/?id=2902406982) | 2.6 | 0.5 | Shows what is playing; Wallpaper Engine still showed an earlier test page |
+| [麻匪 音频识别 Media Player](https://steamcommunity.com/sharedfiles/filedetails/?id=2938612768) | 60.1 | 0.2 | Its colours follow the music; Wallpaper Engine still saw a song that had stopped |
+| [Angel - Lady Demon (4K)](https://steamcommunity.com/sharedfiles/filedetails/?id=3402234131) | 10.7 | 9.2 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
+| [rain](https://steamcommunity.com/sharedfiles/filedetails/?id=1444077782) | 8.1 | 7.2 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
+| [Winter Сomfy](https://steamcommunity.com/sharedfiles/filedetails/?id=2282120494) | 8.1 | 6.8 | Moves at random: Wallpaper Engine's own two runs differ nearly as much |
+| [Persona 3 Reload [4K + Day/Night cycle]](https://steamcommunity.com/sharedfiles/filedetails/?id=3151551777) | 7.3 | 6.7 | Shows what is playing; Wallpaper Engine still showed a song that had stopped, and its birds fly at random |
+| [Pixels](https://steamcommunity.com/sharedfiles/filedetails/?id=3122339805) | 5.5 | 2.3 | Shows what is playing; Wallpaper Engine still showed a song that had stopped |
+| [银河大帝——安和昴（常驻眨眼动画） Galactic Emperor - An and Sub…](https://steamcommunity.com/sharedfiles/filedetails/?id=3554354268) | 4.8 | 3.4 | Not known yet |
+| [熠烛 御剑驭龙-红鸾樱落 Red Warbler-Sakura falls](https://steamcommunity.com/sharedfiles/filedetails/?id=3233141951) | 3.4 | 2.8 | Not known yet |
+| [Shin Godzilla [Audio Responsive + Puppet Warp]](https://steamcommunity.com/sharedfiles/filedetails/?id=3094637759) | 3.4 | 1.9 | Flickers with the music; Wallpaper Engine still saw a song that had stopped |
+| [Momo Ayase nb](https://steamcommunity.com/sharedfiles/filedetails/?id=3358993827) | 3.3 | 1.0 | Shows what is playing; Wallpaper Engine still showed a song that had stopped |
+| [Happy 10k Chips TRiGGERPHiSH](https://steamcommunity.com/sharedfiles/filedetails/?id=3491889918) | 3.2 | 2.5 | Not known yet |
+| [Genshin Impact / Raiden Shogun [4K]](https://steamcommunity.com/sharedfiles/filedetails/?id=2975469561) | 2.8 | 2.6 | Lightning strikes at random places; the result changes from run to run |
+| [麻匪 金克丝 jinx 音频识别 Media Player](https://steamcommunity.com/sharedfiles/filedetails/?id=3078285611) | 2.6 | 1.8 | Shows what is playing; Wallpaper Engine still showed a song that had stopped |
+| [Gaze](https://steamcommunity.com/sharedfiles/filedetails/?id=1195626192) | 2.5 | 1.2 | Not known yet |
 
 </details>
 
@@ -133,11 +134,11 @@ livewall can also play a wallpaper when your PC sits idle, and it can differ fro
 
 ## Questions
 
-**Does it slow down games?** No. A game covers the desktop, so livewall pauses and uses no graphics power.
+**Does it slow down games?** Not while the game fills the screen: livewall pauses and uses no graphics power. A game in a window that leaves part of the desktop showing shares the graphics card with the wallpaper.
 
 **Does it work on my graphics card?** Yes, on AMD, Intel and NVIDIA cards from about 2008 onward. It has been tested on Intel + NVIDIA so far; reports from AMD users are welcome.
 
-**Is there sound?** No. Every wallpaper is muted.
+**Is there sound?** No. Every wallpaper is muted. Some scenes can move with the music playing on your PC, but only if you turn on **React to sound on this PC** in *Scene options*; the sound never leaves your PC.
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox, offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
@@ -145,14 +146,14 @@ livewall can also play a wallpaper when your PC sits idle, and it can differ fro
 
 ## Privacy
 
-livewall collects no data. It goes online for two things only: once a day it asks GitHub for the newest version number (you can turn this off), and the **Community** tab downloads the gallery list and the wallpapers you pick. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
+livewall collects no data. It goes online for two things only: once a day it asks GitHub for the newest version number (you can turn this off), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes can read the sound and the song title playing on your PC, only if you turn that on, and nothing of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
 
 ## Platforms
 
 | Platform | Status |
 |---|---|
 | Windows 10 / 11 | ✅ Available |
-| Linux (Sway, Hyprland, KDE Plasma 6, X11) | ✅ Available, from the command line ([guide](docs/LINUX.md)) |
+| Linux (Sway, Hyprland, KDE Plasma 6, X11) | ✅ Available, from the command line, without web pages or Wallpaper Engine scenes ([guide](docs/LINUX.md)) |
 | macOS, Android | 🛠️ Planned |
 
 What's next: see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
@@ -205,6 +206,8 @@ Release builds are made by [GitHub Actions](.github/workflows/build.yml) from th
 
 ## License
 
-MIT: free for everyone to use, change and share. See [LICENSE](LICENSE). livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt).
+livewall is an independent project. Wallpaper Engine, Lively Wallpaper and Steam are the names of their owners' products; livewall is not made by them or connected with them.
+
+MIT: free for everyone to use, change and share. See [LICENSE](LICENSE). livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Its scenes draw text with FreeType 2.15.0, built into `src/scene/freetype.wasm` by `tools/freetype`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT).
 
 <sub>Keywords: live wallpaper for Windows 11, animated wallpaper for Windows 10, video wallpaper, GIF wallpaper, Wallpaper Engine scenes, desktop customization, lightweight live wallpaper, free open-source wallpaper app, shader wallpaper, interactive wallpaper, live wallpaper for Linux, Wayland wallpaper.</sub>

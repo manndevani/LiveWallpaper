@@ -9,7 +9,7 @@
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
-const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0 };
+const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0, reread: 0 };
 window.sceneReport = report;
 function missing(what) { report.missing[what] = (report.missing[what] || 0) + 1; }
 
@@ -126,7 +126,11 @@ const pageClock = { sceneTime: false };
     window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };
   }
 }
-let pkg = null;
+let pkg = null, pkgUrl = null, pkgAgain = null;
+// Once the scene runs, the files it was built from are on the graphics card or parsed, and keeping
+// them cost about 30 MB of memory on Momo Ayase and Angel (FINDINGS.md, 2026-12-14). A file wanted
+// later (a script's createLayer) reads the package again.
+function forgetFiles() { fileCache.clear(); pkg = null; }
 
 async function fetchBytes(url) {
   try { const r = await fetch(url); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch { return null; }
@@ -143,6 +147,10 @@ const effectFolders = [];
 function getFile(path) {
   path = path.replace(/\\/g, '/');
   if (!fileCache.has(path)) fileCache.set(path, (async () => {
+    if (!pkg && pkgUrl) await (pkgAgain || (pkgAgain = fetchBytes(pkgUrl).then(b => {
+      pkg = b ? readPkg(b.buffer) : null; pkgAgain = null; report.reread++;
+      if (!pkg) pkgUrl = null;                 // gone: stop asking
+    })));
     if (pkg && pkg.has(path)) return pkg.get(path);
     let b = await fetchBytes(sceneUrl + urlPath(path));
     if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + urlPath(path)); if (b) report.fromAssets.push(path); }
@@ -246,7 +254,9 @@ async function loadTexture(name, clamp) {
   for (const mips of t.sheet ? t.images : t.images.slice(0, 1)) { const u = await uploadMips(t, mips, clamp); if (!u) return null; pics.push(u); }
   const { tex, w, h, fmt, levels, nearest } = pics[0];
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
-  return { tex, texs: pics.length > 1 ? pics.map(u => u.tex) : null, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest, flags: t.flags };
+  // Each picture has its own size (3113752188: 6609×6417, then 6609×2139), so a frame on a later
+  // picture is placed by that picture's size (sizes).
+  return { tex, texs: pics.length > 1 ? pics.map(u => u.tex) : null, sizes: pics.length > 1 ? pics.map(u => [u.w, u.h]) : null, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest, flags: t.flags };
 }
 // A texture Wallpaper Engine has not compiled: its source picture with the settings for it
 // ("<name>.tex-json": clampuvs, nomip, nointerpolation). 33 of the 312 in WE's assets come only so,
@@ -313,6 +323,38 @@ async function uploadMips(t, mips, clamp) {
   // 0x140099980 called from the texture loader; FINDINGS.md). Render targets stay trilinear.
   if (!nearest && anisotropic) gl.texParameterf(gl.TEXTURE_2D, anisotropic.TEXTURE_MAX_ANISOTROPY_EXT, ANISOTROPY);
   return { tex, w, h, fmt, levels, nearest: !!nearest };
+}
+
+// Textures the program supplies by name: a pass's `usertextures` entry of type "system" puts one in its
+// slot (3554354268's cover frame binds "$mediaThumbnail" to slot 1 of a blend effect). Kept up to date
+// by setSystemTexture; until one is set the slot is blank.
+const SYSTEM_TEXTURES = new Map();
+function setSystemTexture(name, src) {
+  let t = SYSTEM_TEXTURES.get(name);
+  if (!src) { if (t) { gl.deleteTexture(t.tex); SYSTEM_TEXTURES.delete(name); } return; }
+  if (!t) { t = { tex: gl.createTexture(), fmt: 0 }; SYSTEM_TEXTURES.set(name, t); }
+  gl.bindTexture(gl.TEXTURE_2D, t.tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  Object.assign(t, { res: [src.width, src.height, src.width, src.height], u: 1, v: 1, w: src.width, h: src.height });
+}
+// A pass's user textures. A user setting (a "scenetexture" property: the picture the user picked)
+// replaces the slot's file; none picked keeps the file. A system texture is returned per slot (system)
+// and replaces the file only while the program has one: 2938612768's full-screen cover layer shows its
+// own picture until a cover arrives (2.7 against Wallpaper Engine; blank there instead scored 81).
+function withUserTextures(textures, user) {
+  const out = textures.slice(), system = [];
+  (user || []).forEach((u, k) => {
+    if (!u) return;
+    if (typeof u === 'string') { const p = props[u]; if (p && typeof p.value === 'string' && p.value) out[k] = p.value; }
+    else if (u.type === 'system' && typeof u.name === 'string') system[k] = u.name;
+    else missing('user texture of type ' + u.type);
+  });
+  return { textures: out, system };
 }
 
 // A video texture: the MP4 plays muted and looping in a video element, and each new frame is copied
@@ -1069,7 +1111,7 @@ const NATIVE_BLEND_PREP = { additive: 1, alphatocoverage: 2 };
 const ENGINE_TEXTURE = /^_(rt|alias)_/;
 
 // A material ready to draw: program, fixed uniform values, textures by unit, blending.
-async function material(shaderName, { combos = {}, constants = {}, textures = [], blending = 'translucent', engineCombos = {} }) {
+async function material(shaderName, { combos = {}, constants = {}, textures = [], system = [], blending = 'translucent', engineCombos = {} }) {
   const sh = await loadShader(shaderName);
   if (!sh) return null;
   const units = [];
@@ -1114,7 +1156,7 @@ async function material(shaderName, { combos = {}, constants = {}, textures = []
     v = val(v);
     if (v != null && typeof v !== 'string' || (typeof v === 'string' && /^[-\d. e]+$/.test(v))) fixed.set(u.name, vec(v, null));
   }
-  const mat = { name: shaderName, prog, fixed, keys, units, loaded, blending, combos: all, linked };
+  const mat = { name: shaderName, prog, fixed, keys, units, system, loaded, blending, combos: all, linked };
   if (linked.length) linkedMaterials.push(mat);
   return mat;
 }
@@ -1338,7 +1380,7 @@ async function loadEffect(e, layerName) {
     const mat = await material(mp.shader, {
       combos: { ...(mp.combos || {}), ...(sp.combos || {}) },
       constants: { ...(mp.constantshadervalues || {}), ...(sp.constantshadervalues || {}) },
-      textures: (sp.textures || []).map((t, k) => t || (mp.textures || [])[k]).concat((mp.textures || []).slice((sp.textures || []).length)),
+      ...withUserTextures((sp.textures || []).map((t, k) => t || (mp.textures || [])[k]).concat((mp.textures || []).slice((sp.textures || []).length)), sp.usertextures),
       blending: mp.blending || 'normal',
     });
     if (!mat) { missing('effect failed: ' + e.file); report.skipped.push(layerName + ': effect ' + e.file); return null; }
@@ -1366,7 +1408,7 @@ async function load() {
   // "gifscene.json" comes in "gifscene.pkg".
   const file = (project && project.file) || 'scene.json';
   const pb = await fetchBytes(sceneUrl + urlPath(file.replace(/\.[^./]*$/, '') + '.pkg'));
-  if (pb) pkg = readPkg(pb.buffer);
+  if (pb) { pkg = readPkg(pb.buffer); pkgUrl = sceneUrl + urlPath(file.replace(/\.[^./]*$/, '') + '.pkg'); }
   scene = await getJson(file);
   if (!scene) throw new Error('no scene.json');
   scene.general = scene.general || {};
@@ -1580,12 +1622,14 @@ function flatShift(op) {
   const m = world(cam).m4;
   return [cx + m[12], cy + m[13]];
 }
-// Screen pixels per scene unit for a flat scene: the scene covers the screen, times the scene's own zoom
-// ("zoom" in its settings, 1 if not set; scripts change it through thisScene.setCameraTransforms, and
-// Persona 3 Reload (3151551777) sets 1.01 while its train shakes so no edge shows).
+// Screen pixels per scene unit for a flat scene: the scene covers the screen, times the scene's "zoom"
+// setting, times the camera's zoom (WE 2.9 0x14019AC09 multiplies the two). The camera's zoom is the active
+// camera layer's (0x140170417), else the one scripts set with thisScene.setCameraTransforms (starts at 1).
+// Persona 3 Reload (3151551777) has the setting 1.01 and its script sets 1.01 more while its train shakes:
+// WE drew it 1.01 larger than a copy without the script (FINDINGS.md 2026-12-14).
 function fitScale(op) {
-  const cam = activeCamera(), z = cam ? cam.zoom : num(val(scene.general.zoom), 1);
-  return Math.max(screen.w / op.width, screen.h / op.height) * (z > 0 ? z : 1);
+  const cam = activeCamera(), z = num(val(scene.general.zoom), 1), c = cam ? cam.zoom : num(scene.cameraZoom, 1);
+  return Math.max(screen.w / op.width, screen.h / op.height) * (z > 0 ? z : 1) * (c > 0 ? c : 1);
 }
 // How much of the scene the screen crops on each side, in scene units (2D scenes only).
 function cropMargin() {
@@ -1666,7 +1710,7 @@ async function loadNode(n) {
   // A passthrough layer starts from what is already on the screen under it (or all of it).
   const passthrough = !!(model.passthrough || model.fullscreen), fullscreen = !!model.fullscreen;
   const inst = o.instance || {};
-  const textures = (inst.textures || pass.textures || []).slice();
+  const { textures, system } = withUserTextures(inst.textures || pass.textures || [], inst.usertextures || pass.usertextures);
   if (!textures[0] && !passthrough) textures[0] = 'util/white';
   const combos = { ...(pass.combos || {}), ...(inst.combos || {}) };
   const blendMode = num(o.colorBlendMode, 0);
@@ -1675,7 +1719,7 @@ async function loadNode(n) {
   if (puppet && puppet.morph) combos.MORPHING = 1;           // its blend shapes (models.js puppetMorphData)
   const base = await material(pass.shader, {
     combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
-    textures, blending: pass.blending || 'translucent',
+    textures, system, blending: pass.blending || 'translucent',
   });
   if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); return; }
   base.depthTest = pass.depthtest !== 'disabled';                 // used in 3D scenes, as for models
@@ -1767,9 +1811,10 @@ function textStyle(o) {
   st.opacity = num(o.dropshadowopacity, 1);
   st.background = vec(o.backgroundcolor, [0, 0, 0]).slice(0, 3);
   st.brightness = num(o.backgroundbrightness, 1);
-  // Padding counts only with the background (and is at most 512 a side).
+  // Padding (at most 512 a side) surrounds the text's picture with or without the background: a tint
+  // mask painted for Pixels' countdown fits only a picture that wide (FINDINGS.md "Text glyph advances").
   const pad = vec(o.padding, [32, 32]);
-  st.pad = st.opaque ? [Math.min(pad[0], 512), Math.min(pad[1] != null ? pad[1] : pad[0], 512)] : [0, 0];
+  st.pad = [Math.min(pad[0], 512), Math.min(pad[1] != null ? pad[1] : pad[0], 512)];
   st.combos = st.sdf ? {
     MSDF: 1, OUTLINE_ENABLED: st.o >= 1 ? 1 : 0, BLUR_ENABLED: st.b > 0 ? 1 : 0,
     DROP_SHADOW_ENABLED: st.s > 0 || st.off[0] * st.off[0] + st.off[1] * st.off[1] > 1.1920929e-7 ? 1 : 0,
@@ -1826,6 +1871,45 @@ function signedDistance(alpha, w, h) {
 }
 
 const fonts = new Map();
+// FreeType (tools/freetype builds freetype.wasm), as Wallpaper Engine draws plain text with it: the
+// font at point size x 64 at 300 dpi, each glyph hinted and anti-aliased (FINDINGS.md "Why WE's small
+// text looks thinner"). Null where it can't load; the browser then draws all text.
+const freetype = (async () => {
+  try {
+    const { instance } = await WebAssembly.instantiate(await (await fetch('freetype.wasm')).arrayBuffer(), {});
+    const x = instance.exports;
+    if (x._initialize) x._initialize();
+    return x.lw_init() === 0 ? x : null;
+  } catch { return null; }
+})();
+async function ftFace(bytes) {
+  const x = await freetype;
+  if (!x) return null;
+  try {
+    const u = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes, p = x.lw_alloc(u.length);
+    new Uint8Array(x.memory.buffer).set(u, p);
+    const face = x.lw_face(p, u.length);
+    return face ? { x, face, size: 0 } : (x.lw_free(p), null);
+  } catch { return null; }
+}
+// A glyph: its advance (the unhinted one cut down to whole pixels, as Wallpaper Engine moves the pen;
+// FINDINGS.md "Text glyph advances"), where its ink ends, and its coverage bitmap. Null if FreeType
+// fails on it (a broken font traps), so the browser draws it instead.
+function ftGlyph(F, size, cp) {
+  try {
+    const x = F.x;
+    if (F.size !== size) { x.lw_size(F.face, size); F.size = size; }
+    const o = x.lw_glyph(F.face, cp);
+    if (!o) return null;
+    const v = new Int32Array(x.memory.buffer, o, 9), [lin, , left, top, w, h, pitch, buf, mode] = v;
+    const mem = new Uint8Array(x.memory.buffer), a = w && h ? new Uint8Array(w * h) : null;
+    if (a) for (let y = 0; y < h; y++) for (let i = 0; i < w; i++) {
+      const r = buf + y * pitch;                                   // gray 2, mono 1, colour (BGRA) 7
+      a[y * w + i] = mode === 1 ? (mem[r + (i >> 3)] >> (7 - (i & 7)) & 1) * 255 : mode === 7 ? mem[r + i * 4 + 3] : mem[r + i];
+    }
+    return { adv: Math.floor(lin / 65536), right: left + w, left, top, w, h, a };
+  } catch { return null; }
+}
 // Text layers can name a system font: Wallpaper Engine 2.9 keeps these names with the Windows font file
 // for each (its string table at 0x140593270), and uses arial.ttf for a font it can't find (0x1401B8969).
 const SYSTEM_FONTS = { systemfont_arial: 'arial.ttf', systemfont_calibri: 'calibri.ttf', systemfont_cambria: 'cambria.ttc',
@@ -1853,7 +1937,7 @@ function loadFont(path) {
         await face.load();
         document.fonts.add(face);
         if (!bytes) missing('font repaired: ' + path);
-        return { family, ...fontMetrics(b) };
+        return { family, ft: await ftFace(b), ...fontMetrics(b) };
       } catch { /* try the repaired copy, then give up */ }
     }
     missing('font failed: ' + path);
@@ -2059,7 +2143,26 @@ function drawText(n) {
   const fm = L.font || {}, m = c.measureText('Hg');
   const asc = fm.asc != null ? fm.asc * px : m.fontBoundingBoxAscent || px * 0.8;
   const desc = fm.desc != null ? fm.desc * px : m.fontBoundingBoxDescent || px * 0.25, lineH = asc + desc;
-  const ink = l => { const t = c.measureText(l); return l.trim() ? Math.max(0, t.actualBoundingBoxRight) : t.width; };
+  // Each glyph moves the pen by its advance cut down to whole pixels (Wallpaper Engine captures of
+  // FreePixel at 6 to 16 pt: 9 pt's 18.75 becomes 18; FINDINGS.md "Text glyph advances").
+  // Plain text takes its glyphs from FreeType, hinted as Wallpaper Engine's are (ftGlyph); text drawn
+  // from a distance field, and any font FreeType can't read, from the browser.
+  const ftFace = !st.sdf && fm.ft ? fm.ft : null, ftSize = Math.trunc(pt * 64);
+  if (!L.glyphs || L.glyphs.font !== font || L.glyphs.ft !== ftFace) L.glyphs = { font, ft: ftFace, m: new Map() };
+  const glyph = ch => {
+    let g = L.glyphs.m.get(ch);
+    if (!g) {
+      g = ftFace && ftGlyph(ftFace, ftSize, ch.codePointAt(0));
+      if (!g) { const t = c.measureText(ch); g = { adv: Math.floor(t.width), right: t.actualBoundingBoxRight }; }
+      L.glyphs.m.set(ch, g);
+    }
+    return g;
+  };
+  const ink = l => {
+    let x = 0, r = 0;
+    for (const ch of l) { const g = glyph(ch); if (ch.trim()) r = x + g.right; x += g.adv; }
+    return l.trim() ? Math.max(0, r) : x;
+  };
   const lines = textRows(String(n.text), o, ink, n);
   const widths = lines.map(ink);
   const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
@@ -2067,23 +2170,49 @@ function drawText(n) {
   const M = st.sdf ? TEXT_ATLAS.margin * px / TEXT_ATLAS.em : 0, TW = W + 2 * M, TH = H + 2 * M;
   const k = st.sdf ? Math.min(TEXT_ATLAS.fine * TEXT_ATLAS.em / px, TEXT_ATLAS.maxSide / Math.max(TW, TH)) : 1;
   const cw = st.sdf ? Math.max(1, Math.ceil(TW * k)) : W, ch = st.sdf ? Math.max(1, Math.ceil(TH * k)) : H;
-  textCanvas.width = cw; textCanvas.height = ch;
-  c.font = font;
-  c.clearRect(0, 0, cw, ch);
-  if (st.sdf) c.setTransform(k, 0, 0, k, M * k, M * k);
-  c.fillStyle = '#fff';
-  c.textBaseline = 'alphabetic';
-  c.textAlign = 'left';
   const ha = val(o.horizontalalign) || 'center', va = val(o.verticalalign) || 'center', inW = W - 2 * pad[0];
-  lines.forEach((l, i) => {
-    const x = pad[0] + (ha === 'left' ? 0 : ha === 'right' ? inW - widths[i] : (inW - widths[i]) / 2);
-    c.fillText(l, x, pad[1] + i * lineH + asc);
-  });
-  L.ax = ha === 'left' ? 0.5 : ha === 'right' ? -0.5 : 0;
-  L.ay = va === 'top' ? -0.5 : va === 'bottom' ? 0.5 : -desc / (2 * H);
-  c.setTransform(1, 0, 0, 1, 0, 0);
-  const rgba = c.getImageData(0, 0, cw, ch).data, a = new Uint8Array(cw * ch);
-  for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3];
+  const lineX = i => pad[0] + (ha === 'left' ? 0 : ha === 'right' ? inW - widths[i] : (inW - widths[i]) / 2);
+  let a;
+  if (ftFace) {                              // glyph bitmaps at whole pixels on each line's baseline
+    a = new Uint8Array(cw * ch);
+    lines.forEach((l, i) => {
+      let gx = Math.round(lineX(i));
+      const base = Math.round(pad[1] + i * lineH + asc);
+      for (const chr of l) {
+        const g = glyph(chr);
+        if (g.a) for (let y = 0, y0 = base - g.top; y < g.h; y++) {
+          const ty = y0 + y;
+          if (ty < 0 || ty >= ch) continue;
+          for (let x = 0, x0 = gx + g.left; x < g.w; x++) {
+            const tx = x0 + x, v = g.a[y * g.w + x];
+            if (tx >= 0 && tx < cw && v > a[ty * cw + tx]) a[ty * cw + tx] = v;
+          }
+        }
+        gx += g.adv;
+      }
+    });
+  } else {
+    textCanvas.width = cw; textCanvas.height = ch;
+    c.font = font;
+    c.clearRect(0, 0, cw, ch);
+    if (st.sdf) c.setTransform(k, 0, 0, k, M * k, M * k);
+    c.fillStyle = '#fff';
+    c.textBaseline = 'alphabetic';
+    c.textAlign = 'left';
+    lines.forEach((l, i) => {
+      let gx = lineX(i);
+      for (const chr of l) { c.fillText(chr, gx, pad[1] + i * lineH + asc); gx += glyph(chr).adv; }
+    });
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    const rgba = c.getImageData(0, 0, cw, ch).data;
+    a = new Uint8Array(cw * ch);
+    for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3];
+  }
+  // The text, not its padding, goes against the origin; the padding sticks out round it. ax and ay
+  // are fractions of the padded box, which is what they are multiplied by.
+  const bw = W - 2 * pad[0], bh = H - 2 * pad[1];
+  L.ax = (ha === 'left' ? 0.5 : ha === 'right' ? -0.5 : 0) * bw / W;
+  L.ay = (va === 'top' ? -0.5 * bh : va === 'bottom' ? 0.5 * bh : -desc / 2) / H;
   const t = L.tex;
   gl.bindTexture(gl.TEXTURE_2D, t.tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -2252,6 +2381,7 @@ function texturesFor(mat, layer, prev, bind, input) {
   // shadow-casting light, the frame copy when no effect reads it) costs nothing and isn't missing.
   const used = usedUnits(mat);
   mat.units.forEach((n, i) => { if (n && used.has(i) && (n.startsWith('_rt_') || n === 'previous')) tex[i] = named(n, layer, prev, input); });
+  (mat.system || []).forEach((n, i) => { const t = n && SYSTEM_TEXTURES.get(n); if (t && used.has(i)) tex[i] = t; });
   // A slot the shader doesn't sample still gives its size (g_TextureNResolution): the neon sunset's sky
   // takes its aspect from the screen copy in slot 0 without reading it. No copy is made for that.
   mat.units.forEach((n, i) => { if (!used.has(i) && FRAME_COPIES.has(n)) tex[i] = { res: [screen.w, screen.h, screen.w, screen.h] }; });
@@ -2271,7 +2401,8 @@ function frameUV(t, L) {
   let k = clock ? clock.time : total > 0 ? time % total : 0, f = s.list[0];
   for (const g of s.list) { if (k < g.time) { f = g; break; } k -= g.time; }
   if (t.texs) t.tex = t.texs[f.image] || t.texs[0];   // read when the layer's textures are bound, right after
-  return [f.x / t.res[0], f.y / t.res[1], (f.x + f.w) / t.res[0], (f.y + f.h) / t.res[1]];
+  const [w, h] = (t.sizes && t.sizes[f.image]) || t.res;
+  return [f.x / w, f.y / h, (f.x + f.w) / w, (f.y + f.h) / h];
 }
 
 function layerValues(n) {
@@ -2339,7 +2470,11 @@ function drawLayer(L, proj, cam) {
   const t0 = L.base.loaded[0];
   let bw, bh;
   if (L.fullscreen) { bw = screen.w; bh = screen.h; }
-  else if (L.passthrough || L.solid || L.textLayer || !t0) { bw = Math.abs(w); bh = Math.abs(h); }
+  // A solid layer made from a texture (an image material, 3358993827's util/white) is sized like a picture
+  // layer, from its texture: WE gives its effects the texture's size (its dot effect's dots stretch with the
+  // screen, as on a picture layer with that texture; test copies, FINDINGS.md 2026-12-14). One without a
+  // texture (shader flat) takes its own size.
+  else if (L.passthrough || L.textLayer || !t0) { bw = Math.abs(w); bh = Math.abs(h); }
   else if (t0.sheet) { bw = t0.sheet.w; bh = t0.sheet.h; }
   else { bw = t0.w; bh = t0.h; }
   const k = Math.min(1, 4096 / Math.max(bw, bh));
@@ -2700,5 +2835,6 @@ load().then(async () => {
     } else if (paused) window.sceneAt(+q.get('still') || 0);
   } catch (e) { report.error = String(e && e.stack || e); }
   report.ready = true;
+  forgetFiles();
   if (!paused) requestAnimationFrame(frame);
 }, e => { report.error = String(e && e.stack || e); report.ready = true; });

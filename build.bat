@@ -32,7 +32,7 @@ rem The scene player (src\scene), packed and compressed into one resource. Only 
 rem helper unpacks it (web.c); the engine never loads it.
 cl /nologo /O1 /W3 tools\pack.c /Fobuild\ /Fe:build\pack.exe >nul || exit /b 1
 set PLAYER=
-for %%f in (src\scene\*.html src\scene\*.js) do call set "PLAYER=%%PLAYER%% %%f"
+for %%f in (src\scene\*.html src\scene\*.js src\scene\*.wasm) do call set "PLAYER=%%PLAYER%% %%f"
 build\pack.exe build\player.bin %PLAYER% || exit /b 1
 
 rem File details (product name and version), shown in Explorer and required for code signing.

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 318" width="760" height="318" role="img" aria-labelledby="t d">
   <title id="t">Memory while a wallpaper plays</title>
-  <desc id="d">Still picture: 0.5 MB; Shader (built-in): 3 MB; Small GIF: 3 MB; Video, 1080p: 12 MB; Video, 4K: 25 MB; Web page: 95 MB; Wallpaper Engine scene: 100 to 340 MB</desc>
+  <desc id="d">Still picture: 0.5 MB; Shader (built-in): 3 MB; Small GIF: 3 MB; Video, 1080p: 12 MB; Video, 4K: 25 MB; Web page: 95 MB; Wallpaper Engine scene: 100 to 380 MB</desc>
 <style>
   .t { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
   .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
@@ -16,25 +16,25 @@
   <line class="axis" x1="200" y1="40" x2="200" y2="276"/>
   <text class="l" x="188" y="61" text-anchor="end">Still picture</text>
   <path class="bar" d="M200,46 h1 a1,1 0 0 1 1,1 v18 a1,1 0 0 1 -1,1 h-1 z"/>
-  <text class="v" x="208.66176470588235" y="61">0.5 MB</text>
+  <text class="v" x="208.5921052631579" y="61">0.5 MB</text>
   <text class="l" x="188" y="95" text-anchor="end">Shader (built-in)</text>
-  <path class="bar" d="M200,80 h1.985294117647058 a1.985294117647058,1.985294117647058 0 0 1 1.985294117647058,1.985294117647058 v16.029411764705884 a1.985294117647058,1.985294117647058 0 0 1 -1.985294117647058,1.985294117647058 h-1.985294117647058 z"/>
-  <text class="v" x="211.97058823529412" y="95">3 MB</text>
+  <path class="bar" d="M200,80 h1.776315789473685 a1.776315789473685,1.776315789473685 0 0 1 1.776315789473685,1.776315789473685 v16.44736842105263 a1.776315789473685,1.776315789473685 0 0 1 -1.776315789473685,1.776315789473685 h-1.776315789473685 z"/>
+  <text class="v" x="211.55263157894737" y="95">3 MB</text>
   <text class="l" x="188" y="129" text-anchor="end">Small GIF</text>
-  <path class="bar" d="M200,114 h1.985294117647058 a1.985294117647058,1.985294117647058 0 0 1 1.985294117647058,1.985294117647058 v16.029411764705884 a1.985294117647058,1.985294117647058 0 0 1 -1.985294117647058,1.985294117647058 h-1.985294117647058 z"/>
-  <text class="v" x="211.97058823529412" y="129">3 MB</text>
+  <path class="bar" d="M200,114 h1.776315789473685 a1.776315789473685,1.776315789473685 0 0 1 1.776315789473685,1.776315789473685 v16.44736842105263 a1.776315789473685,1.776315789473685 0 0 1 -1.776315789473685,1.776315789473685 h-1.776315789473685 z"/>
+  <text class="v" x="211.55263157894737" y="129">3 MB</text>
   <text class="l" x="188" y="163" text-anchor="end">Video, 1080p</text>
-  <path class="bar" d="M200,148 h11.882352941176464 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-11.882352941176464 z"/>
-  <text class="v" x="223.88235294117646" y="163">12 MB</text>
+  <path class="bar" d="M200,148 h10.21052631578948 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-10.21052631578948 z"/>
+  <text class="v" x="222.21052631578948" y="163">12 MB</text>
   <text class="l" x="188" y="197" text-anchor="end">Video, 4K</text>
-  <path class="bar" d="M200,182 h29.088235294117652 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-29.088235294117652 z"/>
-  <text class="v" x="241.08823529411765" y="197">25 MB</text>
+  <path class="bar" d="M200,182 h25.60526315789474 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-25.60526315789474 z"/>
+  <text class="v" x="237.60526315789474" y="197">25 MB</text>
   <text class="l" x="188" y="231" text-anchor="end">Web page</text>
-  <path class="bar" d="M200,216 h121.73529411764707 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-121.73529411764707 z"/>
-  <text class="v" x="333.7352941176471" y="231">95 MB</text>
+  <path class="bar" d="M200,216 h108.5 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-108.5 z"/>
+  <text class="v" x="320.5" y="231">95 MB</text>
   <text class="l" x="188" y="265" text-anchor="end">Wallpaper Engine scene</text>
-  <path class="bar2" d="M334.3529411764706,250 h311.6470588235294 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-311.6470588235294 z"/>
-  <path class="bar" d="M200,250 h132.3529411764706 v20 h-132.3529411764706 z"/>
-  <text class="v" x="658" y="265">100–340 MB</text>
+  <path class="bar2" d="M320.42105263157896,250 h325.57894736842104 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-325.57894736842104 z"/>
+  <path class="bar" d="M200,250 h118.42105263157896 v20 h-118.42105263157896 z"/>
+  <text class="v" x="658" y="265">100–380 MB</text>
   <text class="n" x="0" y="310">Task Manager memory, 1920×1080, NVIDIA graphics. Paused: 0.3 to 1.2 MB.</text>
 </svg>

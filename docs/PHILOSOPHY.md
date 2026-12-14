@@ -44,7 +44,7 @@ Cooper also lists what makes software "polite". The ones that matter most here:
 
 ### Nielsen's ten usability heuristics
 
-1. **Show what is happening:** the status badge (Running, Paused · covered…) and the memory line at the bottom.
+1. **Show what is happening:** the status badge (Running, Paused while covered…) and the memory line at the bottom.
 2. **Use the user's words, not ours:** "Pause when covered", not "occlusion detection". See also the plain-words rule for all text.
 3. **Control and a way out:** Back in every panel, Escape closes the window. Removing a wallpaper can be undone (Undo in the status bar, Ctrl+Z).
 4. **Consistency with Windows:** dark/light theme, accent colour, Windows' own file dialogs and menus.

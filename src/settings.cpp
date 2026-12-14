@@ -105,7 +105,7 @@ const WCHAR *const kEveryShort[] = {L"Every 5 min", L"Every 15 min", L"Every 30 
                                     L"Every 3 hours", L"Every day",  L"Each sign-in"};
 const int EVERY = 7;
 const WCHAR *const kOrderLabel[] = {L"In order", L"Shuffle"};
-const WCHAR *const kFilters[] = {L"All", L"Shaders", L"Interactive", L"Videos", L"Images", L"Community"};
+const WCHAR *const kFilters[] = {L"All", L"Animated", L"Videos", L"Pictures", L"Scenes", L"Community"};
 const int FILTERS = 6;
 const int COMMUNITY = 5; /* the filter that shows the gallery */
 
@@ -158,7 +158,7 @@ struct State {
     ID2D1SolidColorBrush *brush;
     ID2D1StrokeStyle *dash;
     IDWriteFactory *dw;
-    IDWriteTextFormat *f_title, *f_body, *f_small, *f_mono, *f_icon, *f_icon_s;
+    IDWriteTextFormat *f_title, *f_body, *f_small, *f_label, *f_icon, *f_icon_s;
     IDWriteInlineObject *ellipsis;
     Theme th;
     float zoom; /* Windows' text size, as far as the window still fits the screen */
@@ -365,10 +365,10 @@ bool passes_filter(UINT i)
 {
     Kind k = kind_of(item_id(i));
     switch (s.filter) {
-    case 1: return (k == KIND_SHADER && !item_interactive(i)) || k == KIND_CUSTOM_SHADER;
-    case 2: return item_interactive(i);
-    case 3: return k == KIND_VIDEO;
-    case 4: return k == KIND_GIF || k == KIND_IMAGE;
+    case 1: return k == KIND_SHADER || k == KIND_CUSTOM_SHADER; /* the interactive ones too */
+    case 2: return k == KIND_VIDEO;
+    case 3: return k == KIND_GIF || k == KIND_IMAGE;
+    case 4: return k == KIND_SCENE;
     default: return true;
     }
 }
@@ -376,15 +376,15 @@ bool passes_filter(UINT i)
 const WCHAR *type_label(UINT i)
 {
     if (item_interactive(i))
-        return L"INTERACTIVE";
+        return L"Interactive";
     switch (kind_of(item_id(i))) {
-    case KIND_VIDEO: return L"VIDEO";
+    case KIND_VIDEO: return L"Video";
     case KIND_GIF: return L"GIF";
-    case KIND_IMAGE: return L"IMAGE";
-    case KIND_WEB: return L"WEB";
-    case KIND_SCENE: return L"SCENE";
-    case KIND_CUSTOM_SHADER: return L"CUSTOM";
-    default: return L"SHADER";
+    case KIND_IMAGE: return L"Picture";
+    case KIND_WEB: return L"Web page";
+    case KIND_SCENE: return L"Scene";
+    case KIND_CUSTOM_SHADER: return L"Yours";
+    default: return L"Animated";
     }
 }
 
@@ -461,7 +461,7 @@ void load_theme()
         t.line = rgb(0x383838);
         t.text = rgb(0xF2F2F2);
         t.sub = rgb(0xA6A6A6);
-        t.faint = rgb(0x6E6E6E);
+        t.faint = rgb(0x9A9A9A); /* at least 4.5:1 on every surface (WCAG AA) */
     } else {
         t.bg = rgb(0xF7F7F7);
         t.panel = rgb(0xEFEFEF);
@@ -470,7 +470,7 @@ void load_theme()
         t.line = rgb(0xDDDDDD);
         t.text = rgb(0x1A1A1A);
         t.sub = rgb(0x5F5F5F);
-        t.faint = rgb(0x9A9A9A);
+        t.faint = rgb(0x6B6B6B); /* at least 4.5:1 on every surface (WCAG AA) */
     }
     /* Windows' own accent palette: lighter shade on dark, darker on light. */
     BYTE pal[32];
@@ -655,12 +655,11 @@ void make_fonts()
 {
     const WCHAR *ui = has_font(L"Segoe UI Variable Text") ? L"Segoe UI Variable Text" : L"Segoe UI";
     const WCHAR *disp = has_font(L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
-    const WCHAR *mono = has_font(L"Cascadia Mono") ? L"Cascadia Mono" : L"Consolas";
     const WCHAR *icons = has_font(L"Segoe Fluent Icons") ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
     s.f_body = make_format(ui, 13, DWRITE_FONT_WEIGHT_NORMAL);
     s.f_title = make_format(disp, 15, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     s.f_small = make_format(ui, 12, DWRITE_FONT_WEIGHT_NORMAL);
-    s.f_mono = make_format(mono, 10.5f, DWRITE_FONT_WEIGHT_NORMAL);
+    s.f_label = make_format(ui, 12, DWRITE_FONT_WEIGHT_NORMAL); /* one font everywhere, as Windows does */
     s.f_icon = make_format(icons, 16, DWRITE_FONT_WEIGHT_NORMAL);
     s.f_icon_s = make_format(icons, 11, DWRITE_FONT_WEIGHT_NORMAL);
 }
@@ -799,6 +798,23 @@ void button(D2D1_RECT_F r, const WCHAR *glyph, const WCHAR *label, int id, bool 
     }
 }
 
+/* A file's name without its extension, as File Explorer shows it.
+   Built-in names have none and come back as they are. */
+const WCHAR *bare_name(const WCHAR *id)
+{
+    static WCHAR ring[4][MAX_PATH];
+    static int next;
+    WCHAR *o = ring[next++ & 3];
+    str_copy(o, display_name(id), MAX_PATH);
+    WCHAR *dot = nullptr;
+    for (WCHAR *p = *o ? o + 1 : o; *p; p++) /* a leading dot is part of the name */
+        if (*p == L'.')
+            dot = p;
+    if (dot && !builtin_find(id))
+        *dot = 0;
+    return o;
+}
+
 /* A wallpaper's name: a built-in's own name, the title of the Wallpaper
    Engine / Lively package a file came from (import.h), or the file name.
    Package titles are read once per file and kept. */
@@ -813,14 +829,14 @@ const WCHAR *wall_name(const WCHAR *id)
     static int count, next;
     Kind k = kind_of(id);
     if (builtin_find(id) || k == KIND_CUSTOM_SHADER || k == KIND_UNKNOWN)
-        return display_name(id);
+        return bare_name(id);
     for (int i = 0; i < count; i++)
         if (str_ieq(names[i].path, id))
-            return names[i].has ? names[i].title : display_name(id);
+            return names[i].has ? names[i].title : bare_name(id);
     Name &n = names[count < (int)(sizeof names / sizeof names[0]) ? count++ : next++ % count];
     str_copy(n.path, id, MAX_PATH);
     n.has = import_title(id, n.title, 64) != FALSE;
-    return n.has ? n.title : display_name(id);
+    return n.has ? n.title : bare_name(id);
 }
 
 void toggle(float x, float y, float w, const WCHAR *label, bool on, int id)
@@ -874,7 +890,7 @@ void segmented(float x, float y, float w, const WCHAR *const *labels, int n, int
             fill(c, s.th.accent, 4);
         else if (s.hover == base + i)
             fill(c, s.th.hover, 4);
-        text(labels[i], c, s.f_mono, i == sel ? s.th.on_accent : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
+        text(labels[i], c, s.f_label, i == sel ? s.th.on_accent : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
         hit(c, base + i);
         seg_label(base, labels[i], i == sel);
         if (i == sel)
@@ -885,7 +901,7 @@ void segmented(float x, float y, float w, const WCHAR *const *labels, int n, int
 void slider(float x, float y, float w, const WCHAR *label, const WCHAR *value, float t, int id, int slot)
 {
     text(label, R(x, y, x + w, y + 18), s.f_small, s.th.sub);
-    text(value, R(x, y, x + w, y + 18), s.f_mono, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(value, R(x, y, x + w, y + 18), s.f_label, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
     float ty = y + 28;
     D2D1_RECT_F track = R(x + 6, ty - 2, x + w - 6, ty + 2);
     s.slider[slot] = track;
@@ -1193,7 +1209,7 @@ ID2D1Bitmap *load_png(const WCHAR *path)
 
 const WCHAR *gallery_kind(const GalleryItem &g)
 {
-    return str_ieq(g.ext, L".hlsl") ? L"SHADER" : str_ieq(g.ext, L".mp4") ? L"VIDEO" : str_ieq(g.ext, L".gif") ? L"GIF" : L"IMAGE";
+    return str_ieq(g.ext, L".hlsl") ? L"Animated" : str_ieq(g.ext, L".mp4") ? L"Video" : str_ieq(g.ext, L".gif") ? L"GIF" : L"Picture";
 }
 
 void draw_community()
@@ -1311,8 +1327,8 @@ void draw_community()
 
         float ty = tr.bottom + 3;
         const WCHAR *kind = gallery_kind(gi);
-        float tw = text_width(kind, s.f_mono);
-        text(kind, R(x + cw - 86, ty, x + cw - 8, ty + 20), s.f_mono, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        float tw = text_width(kind, s.f_label);
+        text(kind, R(x + cw - 86, ty, x + cw - 8, ty + 20), s.f_label, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
         text(gi.name, R(x + 8, ty, x + cw - 14 - tw, ty + 20), s.f_small, sel || hov ? s.th.text : s.th.sub);
         WCHAR by[64];
         if (v.failed)
@@ -1436,9 +1452,9 @@ void draw_grid()
         }
 
         float ty = tr.bottom + 4;
-        text(type_label(i), R(x + cw - 86, ty, x + cw - 8, ty + 22), s.f_mono, s.th.faint,
+        text(type_label(i), R(x + cw - 86, ty, x + cw - 8, ty + 22), s.f_label, s.th.faint,
              DWRITE_TEXT_ALIGNMENT_TRAILING);
-        float tw = text_width(type_label(i), s.f_mono);
+        float tw = text_width(type_label(i), s.f_label);
         text(wall_name(item_id(i)), R(x + 8, ty, x + cw - 14 - tw, ty + 22), s.f_small,
              sel || hov ? s.th.text : s.th.sub);
         hit(clip, ID_CARD + (int)i);
@@ -1506,8 +1522,8 @@ void draw_lock(float x, float y, float w)
     toggle(x, y, w, L"Show when idle", l.ours != 0, ID_LOCK_ON);
     y += 30;
     if (l.ours) {
-        text(L"start after", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
-        text(L"minutes", R(x, y, x + w, y + 18), s.f_mono, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        text(L"Start after", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
+        text(L"Minutes", R(x, y, x + w, y + 18), s.f_label, s.th.sub, DWRITE_TEXT_ALIGNMENT_TRAILING);
         y += 20;
         int sel = 4;
         for (int i = 0; i < 5; i++)
@@ -1640,7 +1656,7 @@ void draw_prop(int i, float x, float y, float w)
     int id = ID_PROP + i;
     WCHAR v[PROP_LIT];
     if (p.type == PROP_LABEL) {
-        text(p.label, R(x, y + 6, x + w, y + 24), s.f_mono, s.th.faint);
+        text(p.label, R(x, y + 6, x + w, y + 24), s.f_label, s.th.faint);
         return;
     }
     if (p.type == PROP_SLIDER) {
@@ -1664,7 +1680,7 @@ void draw_prop(int i, float x, float y, float w)
         fill(sw, rgb(c), 3);
         outline(sw, s.th.line, 3);
         wsprintfW(v, L"#%06X", c);
-        text(v, R(sw.right + 8, box.top, in.right, box.bottom), s.f_mono, s.th.text);
+        text(v, R(sw.right + 8, box.top, in.right, box.bottom), s.f_label, s.th.text);
     } else {
         bool menu = p.type == PROP_CHOICE || p.type == PROP_FILE;
         if (p.type == PROP_CHOICE)
@@ -1690,7 +1706,7 @@ void draw_custom(float x, float y, float w)
     y += 38;
     text(wall_name(s.props_for), R(x, y, x + w, y + 24), s.f_title, s.th.text);
     y += 26;
-    text(L"the page's own settings", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+    text(L"Settings from its author", R(x, y, x + w, y + 18), s.f_label, s.th.faint);
     y += 24;
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 8;
@@ -1704,7 +1720,7 @@ void draw_custom(float x, float y, float w)
     }
     s.pmore = i < s.props->count;
     if (s.pmore || s.pfirst > 0)
-        text(s.pmore ? L"scroll for more \x2193" : L"\x2191 more above", R(x, bottom, x + w, H - FOOT - 4), s.f_mono,
+        text(s.pmore ? L"Scroll for more \x2193" : L"\x2191 More above", R(x, bottom, x + w, H - FOOT - 4), s.f_label,
              s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 
@@ -2346,20 +2362,12 @@ void draw_inspector()
     dot(x + 10, y + 11, 3.5f, dc);
     text(stext, R(x + 18, y, badge.right, y + 22), s.f_small, s.th.text);
     if (cur >= 0)
-        text(type_label((UINT)cur), R(x + w - 80, y, x + w, y + 22), s.f_mono, s.th.faint,
+        text(type_label((UINT)cur), R(x + w - 80, y, x + w, y + 22), s.f_label, s.th.faint,
              DWRITE_TEXT_ALIGNMENT_TRAILING);
     y += 32;
 
-    /* Title + frame rate. */
-    WCHAR fps[32];
-    if (running && s.engine.fps)
-        wsprintfW(fps, L"%u FPS", s.engine.fps);
-    else
-        wsprintfW(fps, L"%u FPS cap", cfg.fps);
-    float fw = text_width(fps, s.f_mono);
-    text(cur >= 0 ? wall_name(desk_wall()) : L"Nothing selected", R(x, y, x + w - fw - 8, y + 24), s.f_title,
-         s.th.text);
-    text(fps, R(x + w - fw - 4, y, x + w, y + 24), s.f_mono, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    /* Title (the frame rate is in the status bar). */
+    text(cur >= 0 ? wall_name(desk_wall()) : L"Nothing selected", R(x, y, x + w, y + 24), s.f_title, s.th.text);
     y += 32;
 
     /* Actions. */
@@ -2402,7 +2410,7 @@ void draw_inspector()
     y += 24;
     toggle(x, y, w, L"Start with Windows", s.autostart, ID_AUTOSTART);
     y += 24;
-    toggle(x, y, w, L"Use integrated GPU", cfg.low_power != 0, ID_IGPU);
+    toggle(x, y, w, L"Use power-saving graphics", cfg.low_power != 0, ID_IGPU);
     y += 24;
     toggle(x, y, w, L"Tell me about new versions", cfg.update_check != 0, ID_UPDATES);
     y += 30;
@@ -2410,23 +2418,22 @@ void draw_inspector()
     y += 10;
 
     /* Performance. */
-    text(L"PERFORMANCE", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
-    text(L"frame cap", R(x, y, x + w, y + 18), s.f_mono, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(L"Frames per second, at most", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
     y += 22;
     int fsel = cfg.fps <= 15 ? 0 : cfg.fps <= 30 ? 1 : 2;
     segmented(x, y, w, kFpsLabel, 3, fsel, ID_FPS);
     y += 36;
     Kind k = kind_of(desk_wall());
     if (k == KIND_VIDEO || k == KIND_GIF || k == KIND_IMAGE) {
-        text(L"fit to screen", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+        text(L"Fit to screen", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
         segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
     } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
-        text(L"shader resolution", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+        text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
         segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
     } else {
-        text(k == KIND_SCENE ? L"scene" : L"web page", R(x, y, x + w, y + 18), s.f_mono, s.th.faint);
+        text(k == KIND_SCENE ? L"Scene" : L"Web page", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         if (props_ready(desk_wall())) { /* it came with settings of its own */
             const WCHAR *label = L"Customize \x203A";
             float lw = text_width(label, s.f_small);
@@ -2485,10 +2492,10 @@ void draw_footer()
                   why ? why : L"see livewall.log (Open folder)");
         tc = s.th.bad;
     } else if (e.status == ST_NOT_RUNNING)
-        str_copy(t, L"engine stopped \x00B7 wallpaper is not running", 128);
+        str_copy(t, L"The wallpaper is not running", 128);
     else if (e.status == ST_RUNNING && e.fps && e.eased) {
         /* the engine's speed guard stepped a heavy shader down */
-        wsprintfW(t, L"%u fps at %u\x00D7%u \x00B7 lowered: this shader is heavy for your graphics card", e.fps, e.w,
+        wsprintfW(t, L"%u frames a second at %u\x00D7%u \x00B7 lowered, as it is heavy for your graphics card", e.fps, e.w,
                   e.h);
         tc = s.th.warn;
     } else {
@@ -2498,11 +2505,11 @@ void draw_footer()
         if (s.mem.procs) {
             mb_text(s.mem.ram_kb, ram);
             mb_text(s.mem.gpu_kb, gpu);
-            wsprintfW(mem, L"memory %s \x00B7 graphics %s", ram, gpu);
+            wsprintfW(mem, L"Memory %s \x00B7 graphics memory %s", ram, gpu);
         } else
-            str_copy(mem, L"runs in the tray", 80);
+            str_copy(mem, L"Runs in the tray", 80);
         if (e.status == ST_RUNNING && e.fps)
-            wsprintfW(t, L"%u fps at %u\x00D7%u \x00B7 %s", e.fps, e.w, e.h, mem);
+            wsprintfW(t, L"%u frames a second at %u\x00D7%u \x00B7 %s", e.fps, e.w, e.h, mem);
         else
             wsprintfW(t, L"%s \x00B7 %s", status_text(e.status), mem);
     }
@@ -2518,11 +2525,11 @@ void draw_footer()
 
     /* Which version this is, quietly; a click shows what it brought. */
     const WCHAR *ver = L"v" LW_VERSION_STR;
-    float vw = text_width(ver, s.f_mono);
+    float vw = text_width(ver, s.f_label);
     D2D1_RECT_F vr = R(r.left - 6 - vw - 12, H - FOOT + 4, r.left - 6, H - 4);
     if (s.hover == ID_VERSION)
         fill(vr, s.th.hover, 4);
-    text(ver, vr, s.f_mono, s.hover == ID_VERSION ? s.th.text : s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
+    text(ver, vr, s.f_label, s.hover == ID_VERSION ? s.th.text : s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
     hit(vr, ID_VERSION);
     hit_label(RB_BUTTON, L"livewall version " LW_VERSION_STR, L"what's new");
 
@@ -2582,7 +2589,7 @@ void draw_footer()
         wsprintfW(t, L"%s removed from your library \x00B7 Ctrl+Z", wall_name(g_undo.path));
         tc = s.th.text;
     }
-    text(t, R(14, H - FOOT, right, H), s.f_mono, tc);
+    text(t, R(14, H - FOOT, right, H), s.f_label, tc);
 }
 
 /* ---- crash reports (crash.h) -------------------------------------------- */
@@ -4904,7 +4911,7 @@ extern "C" void settings_run(int page)
     RELEASE(s.f_title);
     RELEASE(s.f_body);
     RELEASE(s.f_small);
-    RELEASE(s.f_mono);
+    RELEASE(s.f_label);
     RELEASE(s.f_icon);
     RELEASE(s.f_icon_s);
     RELEASE(s.ellipsis);

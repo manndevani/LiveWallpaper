@@ -10,7 +10,20 @@
       ["Video, 1080p", 12],
       ["Video, 4K", 25],
       ["Web page", 95],
-      ["Wallpaper Engine scene", 100, 340]
+      ["Wallpaper Engine scene", 100, 380]
+    ]
+  },
+  "graphics": {
+    "title": "Graphics memory while a wallpaper plays",
+    "note": "Task Manager's graphics memory, 1920×1080, NVIDIA. On graphics built into the processor, it is normal memory.",
+    "unit": "MB",
+    "rows": [
+      ["Shader (built-in)", 61],
+      ["Small GIF", 62],
+      ["Video, 1080p", 146],
+      ["Video, 4K", 302],
+      ["Web page", 83],
+      ["Wallpaper Engine scene", 250, 560]
     ]
   }
 }
