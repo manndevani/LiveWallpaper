@@ -1,46 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 262" width="760" height="262" role="img" aria-labelledby="t d">
-  <title id="t">How much memory livewall uses</title>
-  <desc id="d">Task Manager memory: video wallpaper 14 MB, settings window open 3 to 4 MB, shader wallpaper 3 MB, still picture 0.5 MB, paused 0.3 MB.</desc>
-  <style>
-    .title { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
-    .label { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
-    .value { font: 600 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
-    .note  { font: 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #52514e; }
-    .bar   { fill: #2a78d6; }
-    .axis  { stroke: #d6d5d0; stroke-width: 1; }
-    @media (prefers-color-scheme: dark) {
-      .title, .label, .value { fill: #f0efec; }
-      .note { fill: #c3c2b7; }
-      .bar  { fill: #3987e5; }
-      .axis { stroke: #3a3a37; }
-    }
-  </style>
-
-  <text class="title" x="16" y="28">How much memory livewall uses</text>
-  <text class="note" x="16" y="48">Task Manager, Memory column, Windows 11 at 1920×1080.</text>
-
-  <line class="axis" x1="220" y1="64" x2="220" y2="236"/>
-
-  <!-- scale: 15 MB = 440 px -->
-  <text class="label" x="208" y="89" text-anchor="end">Video wallpaper</text>
-  <rect class="bar" x="220" y="74" width="411" height="22" rx="3"/>
-  <text class="value" x="639" y="90">14 MB</text>
-
-  <text class="label" x="208" y="123" text-anchor="end">Settings window open</text>
-  <rect class="bar" x="220" y="108" width="103" height="22" rx="3"/>
-  <text class="value" x="331" y="124">3–4 MB</text>
-
-  <text class="label" x="208" y="157" text-anchor="end">Shader wallpaper</text>
-  <rect class="bar" x="220" y="142" width="88" height="22" rx="3"/>
-  <text class="value" x="316" y="158">3 MB</text>
-
-  <text class="label" x="208" y="191" text-anchor="end">Still picture</text>
-  <rect class="bar" x="220" y="176" width="15" height="22" rx="3"/>
-  <text class="value" x="243" y="192">0.5 MB</text>
-
-  <text class="label" x="208" y="225" text-anchor="end">Paused / covered</text>
-  <rect class="bar" x="220" y="210" width="9" height="22" rx="3"/>
-  <text class="value" x="237" y="226">0.3 MB</text>
-
-  <text class="note" x="16" y="256">Settings window: 0 MB once closed (it is a separate process).</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 318" width="760" height="318" role="img" aria-labelledby="t d">
+  <title id="t">Memory while a wallpaper plays</title>
+  <desc id="d">Still picture: 0.5 MB; Shader (built-in): 3 MB; Small GIF: 3 MB; Video, 1080p: 12 MB; Video, 4K: 25 MB; Web page: 95 MB; Wallpaper Engine scene: 100 to 340 MB</desc>
+<style>
+  .t { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .v { font: 600 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .n { font: 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #5f5f5f; }
+  .bar { fill: #257de0; } .bar2 { fill: #9cc5f2; } .axis { stroke: #d8d8d8; stroke-width: 1; }
+  @media (prefers-color-scheme: dark) {
+    .t, .l, .v { fill: #f0f0f0; } .n { fill: #a8a8a8; }
+    .bar { fill: #338ced; } .bar2 { fill: #1f4f86; } .axis { stroke: #3a3a3a; }
+  }
+</style>
+  <text class="t" x="0" y="22">Memory while a wallpaper plays</text>
+  <line class="axis" x1="200" y1="40" x2="200" y2="276"/>
+  <text class="l" x="188" y="61" text-anchor="end">Still picture</text>
+  <path class="bar" d="M200,46 h1 a1,1 0 0 1 1,1 v18 a1,1 0 0 1 -1,1 h-1 z"/>
+  <text class="v" x="208.66176470588235" y="61">0.5 MB</text>
+  <text class="l" x="188" y="95" text-anchor="end">Shader (built-in)</text>
+  <path class="bar" d="M200,80 h1.985294117647058 a1.985294117647058,1.985294117647058 0 0 1 1.985294117647058,1.985294117647058 v16.029411764705884 a1.985294117647058,1.985294117647058 0 0 1 -1.985294117647058,1.985294117647058 h-1.985294117647058 z"/>
+  <text class="v" x="211.97058823529412" y="95">3 MB</text>
+  <text class="l" x="188" y="129" text-anchor="end">Small GIF</text>
+  <path class="bar" d="M200,114 h1.985294117647058 a1.985294117647058,1.985294117647058 0 0 1 1.985294117647058,1.985294117647058 v16.029411764705884 a1.985294117647058,1.985294117647058 0 0 1 -1.985294117647058,1.985294117647058 h-1.985294117647058 z"/>
+  <text class="v" x="211.97058823529412" y="129">3 MB</text>
+  <text class="l" x="188" y="163" text-anchor="end">Video, 1080p</text>
+  <path class="bar" d="M200,148 h11.882352941176464 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-11.882352941176464 z"/>
+  <text class="v" x="223.88235294117646" y="163">12 MB</text>
+  <text class="l" x="188" y="197" text-anchor="end">Video, 4K</text>
+  <path class="bar" d="M200,182 h29.088235294117652 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-29.088235294117652 z"/>
+  <text class="v" x="241.08823529411765" y="197">25 MB</text>
+  <text class="l" x="188" y="231" text-anchor="end">Web page</text>
+  <path class="bar" d="M200,216 h121.73529411764707 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-121.73529411764707 z"/>
+  <text class="v" x="333.7352941176471" y="231">95 MB</text>
+  <text class="l" x="188" y="265" text-anchor="end">Wallpaper Engine scene</text>
+  <path class="bar2" d="M334.3529411764706,250 h311.6470588235294 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-311.6470588235294 z"/>
+  <path class="bar" d="M200,250 h132.3529411764706 v20 h-132.3529411764706 z"/>
+  <text class="v" x="658" y="265">100–340 MB</text>
+  <text class="n" x="0" y="310">Task Manager memory, 1920×1080, NVIDIA graphics. Paused: 0.3 to 1.2 MB.</text>
 </svg>

@@ -1,0 +1,16 @@
+{
+  "memory": {
+    "title": "Memory while a wallpaper plays",
+    "note": "Task Manager memory, 1920×1080, NVIDIA graphics. Paused: 0.3 to 1.2 MB.",
+    "unit": "MB",
+    "rows": [
+      ["Still picture", 0.5],
+      ["Shader (built-in)", 3],
+      ["Small GIF", 3],
+      ["Video, 1080p", 12],
+      ["Video, 4K", 25],
+      ["Web page", 95],
+      ["Wallpaper Engine scene", 100, 340]
+    ]
+  }
+}

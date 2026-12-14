@@ -28,6 +28,11 @@ ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whyma
    FALSE for an ordinary file. Reads small files: callers should cache. */
 BOOL import_title(const WCHAR *file, WCHAR *out, int cap);
 
+/* The Workshop number of a Wallpaper Engine package ("workshopid" in its
+   project.json; else the folder's name when it is all digits, as Steam names
+   them). FALSE when it has none (made by hand, or not from the Workshop). */
+BOOL import_workshop_id(const WCHAR *project_json, WCHAR *out, int cap);
+
 /* Steam's folder of subscribed Wallpaper Engine items, if it exists. */
 BOOL import_workshop_dir(WCHAR *out);
 

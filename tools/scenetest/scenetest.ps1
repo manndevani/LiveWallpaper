@@ -29,6 +29,18 @@ $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
+# Scenes with a "now playing" widget show whatever Windows lists as playing, and livewall's test run has
+# nothing playing: a song, or a browser tab that played sound (it stays listed after the page is left),
+# shows up as a difference (FINDINGS.md 2026-12-14). Say so before the run.
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  $mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $task = $asTask.MakeGenericMethod($mgrType).Invoke($null, @($mgrType::RequestAsync())); $task.Wait(5000) | Out-Null
+  $playing = @($task.Result.GetSessions() | ForEach-Object { $_.SourceAppUserModelId })
+  if ($playing.Count) { Write-Warning "Windows lists media as playing ($($playing -join ', ')): scenes that show what is playing will differ. Close it first." }
+} catch { }
+
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -Path (Join-Path $here 'metrics.cs')
 Add-Type -ReferencedAssemblies System.Drawing @"

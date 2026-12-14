@@ -583,6 +583,48 @@ ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whyma
     return IMPORT_NONE;
 }
 
+BOOL import_workshop_id(const WCHAR *project_json, WCHAR *out, int cap)
+{
+    static WCHAR dir[MAX_PATH];
+    const WCHAR *name;
+    char *text;
+    int len, i;
+    BOOL ok = FALSE;
+
+    out[0] = 0;
+    if (read_small(project_json, &text, &len)) {
+        ok = j_get(text, len, "workshopid", out, cap);
+        mem_free(text);
+    }
+    for (i = 0; ok && out[i]; i++)
+        if (out[i] < '0' || out[i] > '9')
+            ok = FALSE;
+    if (ok && out[0])
+        return TRUE;
+    /* else the name of the folder it is in */
+    str_copy(dir, project_json, MAX_PATH);
+    {
+        WCHAR *cut = NULL, *q;
+        for (q = dir; *q; q++)
+            if (*q == '\\' || *q == '/')
+                cut = q;
+        if (!cut)
+            return FALSE;
+        *cut = 0;
+        for (q = dir, cut = NULL; *q; q++)
+            if (*q == '\\' || *q == '/')
+                cut = q;
+        name = cut ? cut + 1 : dir;
+    }
+    for (i = 0; name[i]; i++)
+        if (name[i] < '0' || name[i] > '9')
+            return FALSE;
+    if (i < 6 || i >= cap)
+        return FALSE;
+    str_copy(out, name, cap);
+    return TRUE;
+}
+
 BOOL import_title(const WCHAR *file, WCHAR *out, int cap)
 {
     static const WCHAR *const desc[] = {L"project.json", L"LivelyInfo.json"};

@@ -22,6 +22,7 @@
 #include "props.h"
 #include "crash.h"
 #include "wefind.h"
+#include <dxgi.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -83,7 +84,7 @@ enum {
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
-    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SWE, /* the "Scenes" panel: switches for every scene */
+    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SWE, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -2213,9 +2214,13 @@ void draw_scenes(float x, float y, float w)
              !we_assets_dir(assets) ? L"Not found \x203A" : cfg.we_folder[0] ? L"Chosen \x203A" : L"Found \x203A",
              ID_SWE);
     y += 28;
-    para(L"Scenes are drawn with files that come with Wallpaper Engine. livewall finds it through Steam; "
-         L"choose its folder here if it is somewhere else.",
-         R(x, y, x + w, y + 72), s.th.sub);
+    para(L"Scenes use files that come with Wallpaper Engine. livewall finds it through Steam, or choose "
+         L"its folder here.",
+         R(x, y, x + w, y + 54), s.th.sub);
+    /* The inspector has no room below a scene's rows, so the report lives here, where scene options
+       are opened from; it reports the scene on screen. */
+    y += 62;
+    link_row(x, y, w, L"Looks different?", L"Report it \x203A", ID_SREPORT);
 }
 
 /* The switches that are on, in panel order: "Ultra, sound, playing", or "Off". */
@@ -2639,6 +2644,169 @@ void crash_report()
     crash_forget();
     s.crash[0] = 0;
     invalidate();
+}
+
+/* ---- "Report it" for a scene that looks different from Wallpaper Engine -- */
+
+/* The scene player's last report for this wallpaper, from the log: the line
+   "web: showing <project.json>" and, from the same process, "web: the scene
+   player's report: <JSON>" (web.c). Folder names on this PC are cut out
+   (replaced by "…"). FALSE if there is none yet. */
+static BOOL scene_log_report(const WCHAR *wall, WCHAR *out, int cap)
+{
+    static WCHAR path[MAX_PATH], want[MAX_PATH + 32];
+    static char key[(MAX_PATH + 32) * 3];
+    static const char mark[] = "web: the scene player's report: ";
+    char pid[16], *text;
+    int len;
+    out[0] = 0;
+    app_dir(path);
+    str_cat(path, L"\\livewall.log", MAX_PATH);
+    if (!file_read(path, 1024 * 1024, &text, &len))
+        return FALSE;
+    str_copy(want, L"web: showing ", MAX_PATH + 32);
+    str_cat(want, wall, MAX_PATH + 32);
+    int kn = WideCharToMultiByte(CP_UTF8, 0, want, -1, key, sizeof key, nullptr, nullptr) - 1, mn = sizeof mark - 1;
+    const char *rep = nullptr;
+    pid[0] = 0;
+    for (int i = 0; i < len;) { /* line by line: the newest showing of this wallpaper wins */
+        int e = i;
+        while (e < len && text[e] != '\n')
+            e++;
+        const char *b = text + i, *br = b;
+        int n = e - i, pn = 0;
+        char lp[16];
+        while (br < b + n && *br != '[')
+            br++;
+        for (const char *q = br; q < b + n && *q != ']' && pn < 15; q++)
+            lp[pn++] = *q;
+        lp[pn] = 0;
+        for (int k = 0; k + kn <= n; k++)
+            if (memcmp(b + k, key, kn) == 0) {
+                memcpy(pid, lp, sizeof pid);
+                rep = nullptr;
+                break;
+            }
+        if (pid[0] && !rep && pn && memcmp(lp, pid, pn + 1) == 0)
+            for (int k = 0; k + mn <= n; k++)
+                if (memcmp(b + k, mark, mn) == 0) {
+                    rep = b + k + mn;
+                    break;
+                }
+        i = e + 1;
+    }
+    if (rep) { /* "{\"layers\":6,...}" -> {"layers":6,...} */
+        int o = 0;
+        const char *q = rep;
+        if (*q == '"')
+            q++;
+        while (*q && *q != '\r' && *q != '\n' && o < cap - 2) {
+            if (q[0] == '\\' && q[1]) {
+                out[o++] = (WCHAR)(BYTE)q[1];
+                q += 2;
+                continue;
+            }
+            if (q[0] == '"' && (q[1] == '\r' || q[1] == '\n' || !q[1]))
+                break;
+            out[o++] = (WCHAR)(BYTE)*q++;
+        }
+        out[o] = 0;
+        for (WCHAR *w = out; *w; w++) /* C:\... up to the next quote: a folder on this PC */
+            if (((*w >= 'A' && *w <= 'Z') || (*w >= 'a' && *w <= 'z')) && w[1] == ':' && (w[2] == '\\' || w[2] == '/')) {
+                WCHAR *end = w;
+                while (*end && *end != '"')
+                    end++;
+                w[0] = 0x2026;
+                for (WCHAR *t = w + 1;; t++, end++) /* moves left: a forward copy is safe */
+                    if ((*t = *end) == 0)
+                        break;
+            }
+    }
+    mem_free(text);
+    return out[0] != 0;
+}
+
+/* "Report it" beside a scene: opens a new GitHub issue filled in with what
+   helps to find the difference (the scene, livewall's and Windows' versions,
+   the graphics cards, the screen size and the scene player's own report).
+   Like the crash report, nothing is sent until the user reads it and presses
+   Submit there. */
+void scene_report()
+{
+    static WCHAR title[128], id[24], rep[1024], body[4096], line[512], gpus[256], url[8192];
+    const WCHAR *wall = desk_wall();
+    if (!import_title(wall, title, 128) || !title[0])
+        str_copy(title, L"(no title)", 128);
+    BOOL ws = import_workshop_id(wall, id, 24);
+
+    typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW *);
+    OSVERSIONINFOW ov;
+    memset(&ov, 0, sizeof ov);
+    ov.dwOSVersionInfoSize = sizeof ov;
+    RtlGetVersionFn rtl = (RtlGetVersionFn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    if (rtl)
+        rtl(&ov);
+
+    gpus[0] = 0;
+    IDXGIFactory1 *f = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&f))) {
+        IDXGIAdapter1 *a;
+        static WCHAR seen[8][128]; /* a card can be listed once per output: name each card once */
+        UINT nseen = 0;
+        for (UINT i = 0; f->EnumAdapters1(i, &a) == S_OK; i++) {
+            DXGI_ADAPTER_DESC1 d;
+            if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                BOOL dup = FALSE;
+                for (UINT k = 0; k < nseen && !dup; k++)
+                    dup = str_ieq(seen[k], d.Description);
+                if (!dup) {
+                    if (nseen < 8)
+                        str_copy(seen[nseen++], d.Description, 128);
+                    str_cat(gpus, gpus[0] ? L", " : L"", 256);
+                    str_cat(gpus, d.Description, 256);
+                }
+            }
+            RELEASE(a);
+        }
+        RELEASE(f);
+    }
+    if (!gpus[0])
+        str_copy(gpus, L"none found", 256);
+
+    wsprintfW(body,
+              L"**What looks different from Wallpaper Engine?**\n\n"
+              L"(A screenshot from each helps the most: paste them here.)\n\n---\n**Wallpaper:** %s\n",
+              title);
+    if (ws) {
+        wsprintfW(line, L"**Workshop:** https://steamcommunity.com/sharedfiles/filedetails/?id=%s\n", id);
+        str_cat(body, line, 4096);
+    }
+    wsprintfW(line, L"**livewall:** %s \x00B7 **Windows:** %lu.%lu.%lu \x00B7 **Screen:** %d\x00D7%d \x00B7 **Ultra:** %s\n"
+                    L"**Graphics:** %s\n\n**What livewall's scene player found:**\n```\n",
+              L"" LW_VERSION_STR, ov.dwMajorVersion, ov.dwMinorVersion, ov.dwBuildNumber, GetSystemMetrics(SM_CXSCREEN),
+              GetSystemMetrics(SM_CYSCREEN), cfg.scene_ultra ? L"on" : L"off", gpus);
+    str_cat(body, line, 4096);
+    str_cat(body, scene_log_report(wall, rep, 1024) ? rep : L"(no report yet: show the scene for a few seconds first)", 4096);
+    str_cat(body, L"\n```\n", 4096);
+
+    str_copy(line, L"Scene looks different: ", 512);
+    str_cat(line, title, 512);
+    if (ws) {
+        str_cat(line, L" (", 512);
+        str_cat(line, id, 512);
+        str_cat(line, L")", 512);
+    }
+    str_copy(url, L"https://github.com/manndevani/LiveWallpaper/issues/new?title=", 8192);
+    url_add(url, 8192, line);
+    str_cat(url, L"&body=", 8192);
+    url_add(url, 8192, body);
+#ifdef LW_TEST_SCREENS /* tests read the address from the log instead of opening a browser */
+    static char u8[8192];
+    log_text(u8, WideCharToMultiByte(CP_UTF8, 0, url, -1, u8, sizeof u8, nullptr, nullptr) - 1);
+    log_text("\r\n", 2);
+#else
+    ShellExecuteW(s.hwnd, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
+#endif
 }
 
 /* ---- render target ----------------------------------------------------- */
@@ -3464,6 +3632,8 @@ void activate(int id)
     } else if (id == ID_SMEDIA) {
         cfg.scene_media = !cfg.scene_media;
         apply(false);
+    } else if (id == ID_SREPORT) {
+        scene_report();
     } else if (id == ID_SWE) {
         pick_we_folder();
     } else if (id == ID_ROT) {

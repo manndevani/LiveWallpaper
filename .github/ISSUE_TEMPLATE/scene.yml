@@ -1,0 +1,34 @@
+name: A Wallpaper Engine scene looks different
+description: A scene from the Steam Workshop doesn't look or move the way it does in Wallpaper Engine.
+title: "Scene looks different: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. The quickest way is from livewall itself: choose the scene in Settings, open *Scene options* and click
+        **Report it** next to *Looks different?*. That fills in everything below for you.
+  - type: input
+    id: workshop
+    attributes:
+      label: The scene's Workshop link
+      placeholder: https://steamcommunity.com/sharedfiles/filedetails/?id=...
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What looks different?
+      description: A screenshot from Wallpaper Engine and one from livewall help the most. You can paste them here.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: livewall version
+      description: Shown at the bottom right of Settings.
+      placeholder: "0.7.0"
+  - type: input
+    id: graphics
+    attributes:
+      label: Graphics card
+      placeholder: NVIDIA GeForce RTX 3060
