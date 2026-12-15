@@ -114,7 +114,7 @@ livewall should cost almost nothing while you work.
 
 **Still open.**
 - **Sharing needs a GitHub pull request**, which most people have never made. Fix: a GitHub issue form where you attach the file and fill in the name and licence, and a gallery job that turns it into a pull request for review.
-- **Two shader languages:** Windows uses HLSL and Linux uses GLSL (the language of Shadertoy), so a Shadertoy shader has to be translated by hand for Windows. Fix: accept `.glsl` on Windows too, translating it with a small converter for the common Shadertoy functions.
+- **Two shader languages:** Windows uses HLSL and Linux uses GLSL (the language of Shadertoy), so a Shadertoy shader has to be translated by hand for Windows. Fix: accept `.glsl` on Windows too, translating it with a small converter for the common Shadertoy functions. **Done 2026-12-14:** both take both; see CUSTOM_SHADERS.md for what still needs a hand edit.
 - **Shader names show `.hlsl`** in the library (e.g. "sw.hlsl"). Fix: show the file name without the extension.
 
 ## Sources

@@ -4,6 +4,7 @@
 // Inputs: iResolution (vec3), iTime (float), iMouse (vec4: xy = cursor,
 // zw = last click, pixels, origin bottom-left).
 //   livewall -set ~/plasma.glsl
+// The same file works on Windows: add it in Settings, like a .hlsl file.
 // See docs/CUSTOM_SHADERS.md.
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord)

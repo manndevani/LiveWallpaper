@@ -6,6 +6,7 @@
 //   iMouse       float4  xy = cursor, zw = last click (pixels, origin bottom-left)
 // GLSL names vec2/vec3/vec4, mat2/mat3, fract, mix and mod also work.
 // Add it from the settings window ("Add wallpaper") or the tray menu.
+// The same file works on Linux: livewall -set plasma.hlsl
 // See docs/CUSTOM_SHADERS.md.
 
 void mainImage(out float4 fragColor, in float2 fragCoord)

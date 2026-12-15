@@ -34,7 +34,7 @@ exec-once = /path/to/livewall -startup   # Hyprland
 | `livewall` | Start the wallpaper |
 | `livewall -list` | Show the built-in wallpapers and your own files |
 | `livewall -set dunes` | Switch to a built-in wallpaper |
-| `livewall -set ~/Videos/rain.mp4` | Use your own video, GIF, picture or `.glsl` shader |
+| `livewall -set ~/Videos/rain.mp4` | Use your own video, GIF, picture or shader (`.glsl`, or a `.hlsl` made for Windows) |
 | `livewall -speed 150` | Animation speed in percent (10–400) |
 | `livewall -brightness 70` | Darken the wallpaper (10–100) |
 | `livewall -fps 30` | Frame rate cap |
@@ -126,7 +126,7 @@ Add a size if your screen isn't 1920x1080: `livewall -lock-picture ~/lock.png 25
 
 ## Your own shaders
 
-Shadertoy shaders work almost unchanged on Linux, because both use GLSL: save one with a `mainImage()` function as a `.glsl` file and run `livewall -set file.glsl`. See [`examples/plasma.glsl`](../examples/plasma.glsl) and [CUSTOM_SHADERS.md](CUSTOM_SHADERS.md).
+Shadertoy shaders work almost unchanged on Linux, because both use GLSL: save one with a `mainImage()` function as a `.glsl` file and run `livewall -set file.glsl`. See [`examples/plasma.glsl`](../examples/plasma.glsl) and [CUSTOM_SHADERS.md](CUSTOM_SHADERS.md). A `.hlsl` shader made for the Windows version works too, and a `.glsl` one works on Windows.
 
 ## Build from source
 

@@ -165,6 +165,10 @@ So the engine now trims once **5 s after drawing starts** (`trim_memory` in engi
   - A test shader read 3.5 ms per frame, then 9.6 ms a few seconds later, with nothing else changed.
   - So a limit of 20% busy also lowered shaders that were fine.
   - At 50% busy for 5 seconds, only a really heavy shader trips it: 98% busy did, 27% didn't.
+- **The poll path and the per-frame helpers are cheap** (2026-12-15, a throwaway `/O1` probe linking `desktop.c`, on a desktop with 20 visible top-level windows):
+  - `desktop_covered` (a full window enumeration plus one GDI region per window): **~70 µs a call**, so ~0.14 ms/s at the 2 Hz poll. Its cost grows with the number of open windows.
+  - `desktop_under` (a hit test, once a frame for interactive shaders): **~3.6 µs a call**, ~0.11 ms/s at 30 fps.
+  - The running engine while covered (status 7) measured **1.2 MB working set and 0.020 % of all cores** in a 10 s sample, with its 1920×1080 back buffer still made.
 - **A test engine started with `Start-Process` can outlive `Stop-Process $p`**. Stop it by name and wait. If the real engine starts while a test engine still has its window, the real one quits at once (only one engine runs at a time), and no wallpaper is left running.
 - From PowerShell, `cmd /c build.bat` can fail with "not recognized" even after `cd`: cmd starts in the process's current folder, not PowerShell's location. Use the full path.
 - **A packaged shell also *reads* a redirected copy.** Once a packaged process has created `%APPDATA%\livewall\livewall.log`, that shell sees its own copy in `%LOCALAPPDATA%\Packages\<app>\LocalCache\Roaming\` from then on. It looked as if the real engine had stopped logging. Ask the engine itself (`livewall.status`) instead of reading its log from such a shell.

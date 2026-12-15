@@ -3111,10 +3111,10 @@ void add_files()
         return;
     static const COMDLG_FILTERSPEC types[] = {
         {L"Wallpapers", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;"
-                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.html;*.htm;project.json;LivelyInfo.json;*.zip"},
+                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.glsl;*.frag;*.html;*.htm;project.json;LivelyInfo.json;*.zip"},
         {L"Videos", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi"},
         {L"Images and GIFs", L"*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.jxr"},
-        {L"Shaders (HLSL)", L"*.hlsl;*.fx"},
+        {L"Shaders (HLSL, GLSL)", L"*.hlsl;*.fx;*.glsl;*.frag"},
         {L"Wallpaper Engine and Lively", L"project.json;LivelyInfo.json;*.zip"},
         {L"Web pages", L"*.html;*.htm"},
     };

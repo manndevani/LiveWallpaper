@@ -1,6 +1,6 @@
 # Writing your own shader wallpaper
 
-livewall can run any HLSL pixel shader written Shadertoy-style. Save it as a `.hlsl` file and add it in **Settings → Add wallpaper**, or from the tray menu.
+livewall can run any HLSL pixel shader written Shadertoy-style. Save it as a `.hlsl` file and add it in **Settings → Add wallpaper**, or from the tray menu. A Shadertoy-style `.glsl` (or `.frag`) file works too, and both kinds work on Windows and Linux, so a shader you write runs on either.
 
 ```hlsl
 void mainImage(out float4 fragColor, in float2 fragCoord)
@@ -21,8 +21,8 @@ See [`examples/plasma.hlsl`](../examples/plasma.hlsl) for a complete example.
 | `iMouse` | `float4` | `xy` = cursor position, `zw` = last click position, in pixels with the origin at the bottom-left, as in Shadertoy. Updates only while the cursor is over the desktop. |
 | `fragCoord` | `float2` | Pixel position, origin bottom-left. |
 
-These GLSL names also work, so most Shadertoy code needs few edits: `vec2 vec3 vec4 mat2 mat3 fract mix mod`.
-Still to change by hand: `texture()` and iChannels (not supported), `const` arrays, and matrix multiply order (`mul()` in HLSL).
+These GLSL names also work, so most Shadertoy code needs few edits: `vec2 vec3 vec4 mat2 mat3 mat4 ivec2 ivec3 ivec4 bvec2 bvec3 bvec4 fract mix mod inversesqrt`, and a vector made from one number (`vec3(0.2)`).
+Still to change by hand: `texture()` and iChannels (not supported), `const` arrays, and matrix times vector (`m * v` in GLSL is `mul(v, m)` here, because GLSL fills a matrix column by column).
 
 ## Rules of thumb
 
@@ -38,4 +38,6 @@ Share your shader with everyone in the [livewall gallery](https://github.com/man
 
 ## On Linux
 
-Linux uses GLSL, the same language as Shadertoy, so most Shadertoy shaders work as they are. Save the shader as a `.glsl` (or `.frag`) file with a `mainImage(out vec4 fragColor, in vec2 fragCoord)` function and run `livewall -set file.glsl`. The inputs are the same: `iResolution`, `iTime`, `iMouse`. See [`examples/plasma.glsl`](../examples/plasma.glsl). `.hlsl` files only work on Windows. Compiler errors go to `~/.config/livewall/livewall.log`.
+Linux uses GLSL, the same language as Shadertoy, so most Shadertoy shaders work as they are. Save the shader as a `.glsl` (or `.frag`) file with a `mainImage(out vec4 fragColor, in vec2 fragCoord)` function and run `livewall -set file.glsl`. The inputs are the same: `iResolution`, `iTime`, `iMouse`. See [`examples/plasma.glsl`](../examples/plasma.glsl). Compiler errors go to `~/.config/livewall/livewall.log`.
+
+A `.hlsl` file made for Windows works on Linux too: these HLSL names are turned into GLSL ones: `float2 float3 float4 float2x2 float3x3 float4x4 int2 int3 int4 bool2 bool3 bool4 frac lerp saturate fmod atan2 rsqrt mul static` (`mul` gives the same result as on Windows). GLSL is stricter than HLSL, so a few habits still need a hand edit for Linux: write `1.0` instead of `1` where a decimal number is meant, no `f` after numbers (`0.5f`), and no `{…}` lists for arrays.

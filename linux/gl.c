@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 struct Shader {
     GLuint prog;
@@ -26,6 +27,23 @@ static const char *kShadertoy =
     "#define iTimeDelta 0.0\n"
     "#define iFrame 0\n"
     "#define iMouse vec4(mouse.x, res.y - mouse.y, click.x, res.y - click.y)\n";
+
+/* A .hlsl file written for the Windows version: its common names in GLSL, the
+   mirror of the GLSL names the Windows version accepts (src_shader.c kPrefix).
+   mul(a, b) is (b) * (a): GLSL fills matrices column by column where HLSL
+   fills them row by row, so the same constructor gives the transpose, and the
+   swapped product is exactly HLSL's. */
+static const char *kHlslNames =
+    "#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n"
+    "#define float2x2 mat2\n#define float3x3 mat3\n#define float4x4 mat4\n"
+    "#define int2 ivec2\n#define int3 ivec3\n#define int4 ivec4\n"
+    "#define bool2 bvec2\n#define bool3 bvec3\n#define bool4 bvec4\n"
+    "#define frac fract\n#define lerp mix\n#define rsqrt inversesqrt\n"
+    "#define saturate(x) clamp(x, 0.0, 1.0)\n"
+    "#define atan2(y, x) atan(y, x)\n"
+    "#define fmod(x, y) ((x) - (y) * floor(abs((x) / (y))) * sign((x) / (y)))\n"
+    "#define mul(a, b) ((b) * (a))\n"
+    "#define static\n";
 
 static const char *kShadertoyMain =
     "\nvec4 ps_main(vec2 pos)\n"
@@ -115,7 +133,7 @@ Shader *shader_load(const char *id)
 {
     const Builtin *b = builtin_find(id);
     char *custom = NULL;
-    const char *parts[5];
+    const char *parts[6];
     int n = 0;
     parts[n++] = SRC_PRELUDE;
     if (b) {
@@ -123,8 +141,11 @@ Shader *shader_load(const char *id)
     } else {
         custom = read_file(id);
         if (!custom) { lw_log("can't read shader %s", id); return NULL; }
+        size_t len = strlen(id);
+        bool hlsl = (len > 5 && !strcasecmp(id + len - 5, ".hlsl")) || (len > 3 && !strcasecmp(id + len - 3, ".fx"));
         if (strstr(custom, "mainImage")) {
             parts[n++] = kShadertoy;
+            if (hlsl) parts[n++] = kHlslNames;
             parts[n++] = custom;
             parts[n++] = kShadertoyMain;
         } else {

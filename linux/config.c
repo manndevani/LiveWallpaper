@@ -338,11 +338,22 @@ Kind kind_of(const char *id)
 {
     if (!strncmp(id, "builtin:", 8)) return builtin_find(id) ? KIND_SHADER : KIND_UNKNOWN;
     if (ends_with(id, ".glsl") || ends_with(id, ".frag")) return KIND_CUSTOM_SHADER;
-    static const char *media[] = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".m4v",
-                                  ".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif", ".jxl"};
-    for (size_t i = 0; i < sizeof media / sizeof *media; i++)
-        if (ends_with(id, media[i])) return KIND_MEDIA;
-    return KIND_UNKNOWN;
+    if (ends_with(id, ".hlsl") || ends_with(id, ".fx")) return KIND_CUSTOM_SHADER; /* Windows' kind, through kHlslNames (gl.c) */
+    return media_kind(id) != MEDIA_NONE ? KIND_MEDIA : KIND_UNKNOWN;
+}
+
+MediaKind media_kind(const char *path)
+{
+    static const struct { const char *ext; MediaKind kind; } kTypes[] = {
+        {".mp4", MEDIA_VIDEO}, {".mkv", MEDIA_VIDEO}, {".webm", MEDIA_VIDEO}, {".mov", MEDIA_VIDEO},
+        {".avi", MEDIA_VIDEO}, {".wmv", MEDIA_VIDEO}, {".m4v", MEDIA_VIDEO},
+        {".gif", MEDIA_GIF},
+        {".png", MEDIA_PICTURE}, {".jpg", MEDIA_PICTURE}, {".jpeg", MEDIA_PICTURE}, {".webp", MEDIA_PICTURE},
+        {".bmp", MEDIA_PICTURE}, {".avif", MEDIA_PICTURE}, {".jxl", MEDIA_PICTURE},
+    };
+    for (size_t i = 0; i < sizeof kTypes / sizeof *kTypes; i++)
+        if (ends_with(path, kTypes[i].ext)) return kTypes[i].kind;
+    return MEDIA_NONE;
 }
 
 const Builtin *builtin_find(const char *id)

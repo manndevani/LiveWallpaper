@@ -14,6 +14,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 - Change wallpaper by itself from a list, on a timer or at each sign-in, in order or shuffled (2026-12-14; Linux: `-change`). The same `[rotation]` keys and rules: a pick by you restarts the wait, a change waits while paused, missing files are skipped. Shortest wait 5 minutes, as in Settings on Windows.
 - Pause for apps (2026-12-14; Linux: `-pause-apps`), the same `[pause_apps]` list. Linux finds the window in front through X11, Sway or Hyprland; see below for KDE.
 - A wallpaper per screen (2026-12-14; Linux: `-set <id> -screen <name>`, `-screens`), the same `[screens]` keys and design: one copy of livewall per screen with its own wallpaper. The screen id is the connector name (`DP-1`), which Linux users already know from their desktop's settings; Windows uses the monitor's device path. Windows sets it in Settings; Linux has no Settings window yet.
+- Custom shaders (2026-12-14): both take `.hlsl` and `.glsl`/`.frag` (Shadertoy-style `mainImage`). Each translates the other language's common names; Windows also rewrites `vec3(x)` into a cast. What still needs a hand edit is in CUSTOM_SHADERS.md.
 - The once-a-day new version check (2026-12-14), the same `[update]` keys. Windows shows a notice in Settings; Linux shows a desktop notification through `notify-send`.
 - A live lock screen wallpaper (Windows: screen saver; Linux: swaylock-plugin).
 - Still pictures of any wallpaper (`-snapshot`, `-lock-picture`).
@@ -25,7 +26,6 @@ Ordered from small and engine-only to large.
 | Windows feature | Linux today | Notes |
 |---|---|---|
 | Wallpaper Engine and Lively video/picture packages (`project.json`, `LivelyInfo.json`) | Missing | Reading the package is plain file work |
-| Custom shaders | Linux takes `.glsl`, Windows `.hlsl` | Each should accept both, so a shared shader works anywhere |
 | Crash reports | Missing | Windows saves a report and restarts the wallpaper |
 | Decoding in a sandboxed helper | libmpv runs inside the engine | Windows decodes videos and pictures in a locked-down helper process (SAFETY.md) |
 | Web page wallpapers (offline by default, their settings, frame cap) | Missing | Needs a browser engine: WebKitGTK |

@@ -207,8 +207,8 @@ Kind kind_of(const WCHAR *id)
     if (str_starts(id, L"builtin:"))
         return builtin_find(id) ? KIND_SHADER : KIND_UNKNOWN;
     e = path_ext(id);
-    if (str_ieq(e, L".hlsl") || str_ieq(e, L".fx"))
-        return KIND_CUSTOM_SHADER;
+    if (str_ieq(e, L".hlsl") || str_ieq(e, L".fx") || str_ieq(e, L".glsl") || str_ieq(e, L".frag"))
+        return KIND_CUSTOM_SHADER; /* .glsl: Shadertoy-style, through the GLSL names in src_shader.c kPrefix */
     if (str_ieq(e, L".gif"))
         return KIND_GIF;
     if (str_ieq(e, L".html") || str_ieq(e, L".htm"))

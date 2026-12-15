@@ -10,6 +10,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -27,6 +28,7 @@
 #define SCREEN_ID 64 /* a screen's connector name: "DP-1", "HDMI-A-1" */
 
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_UNKNOWN } Kind;
+typedef enum { MEDIA_NONE, MEDIA_VIDEO, MEDIA_GIF, MEDIA_PICTURE } MediaKind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 
 typedef struct {
@@ -142,6 +144,15 @@ bool screen_wanted(const char *id);
 /* The connected screens, without starting to draw (for commands). */
 int wayland_list_screens(char ids[][SCREEN_ID], int max);
 int x11_list_screens(char ids[][SCREEN_ID], int max);
+
+MediaKind media_kind(const char *path);
+
+/* import.c - Wallpaper Engine (project.json) and Lively (LivelyInfo.json)
+   packages, as a folder or a .zip, turned into the video, GIF or picture
+   they show (the Windows version's import.c, same rules). */
+typedef enum { IMPORT_NONE, IMPORT_OK, IMPORT_UNSUPPORTED, IMPORT_BROKEN } ImportResult;
+ImportResult import_resolve(const char *path, char *out, size_t cap, char *why, size_t whycap);
+bool import_title(const char *file, char *out, size_t cap); /* the package's title, if file came from one */
 
 /* apps.c - which program is in front (Pause for apps). */
 int app_in_front(const Config *c, const Backend *b); /* index into c->app, or -1 */

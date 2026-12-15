@@ -36,8 +36,10 @@ static const char kPrefix[] =
     "#define iTime time\n"
     "#define iMouse float4(mouse.x, res.y - mouse.y, click.x, res.y - click.y)\n"
     "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n"
-    "#define mat2 float2x2\n#define mat3 float3x3\n"
-    "#define fract frac\n#define mix lerp\n"
+    "#define mat2 float2x2\n#define mat3 float3x3\n#define mat4 float4x4\n"
+    "#define ivec2 int2\n#define ivec3 int3\n#define ivec4 int4\n"
+    "#define bvec2 bool2\n#define bvec3 bool3\n#define bvec4 bool4\n"
+    "#define fract frac\n#define mix lerp\n#define inversesqrt rsqrt\n"
     "#define mod(x, y) ((x) - (y) * floor((x) / (y)))\n"
     "#line 1\n";
 static const char kSuffix[] =
@@ -55,6 +57,91 @@ static ID3D11PixelShader *ps;
 #define E_LW_MISSING HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
 #define E_LW_TOO_BIG HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)
 
+static BOOL starts(const char *s, const char *with);
+
+static BOOL ident_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* True if the constructor whose "(" is at s has exactly one argument. */
+static BOOL one_arg(const char *s, const char *end)
+{
+    int depth = 0;
+    BOOL any = FALSE;
+    for (; s < end; s++) {
+        if (*s == '(' || *s == '[')
+            depth++;
+        else if (*s == ')' || *s == ']') {
+            if (--depth == 0)
+                return any;
+        } else if (depth == 1 && *s == ',')
+            return FALSE;
+        else if (*s == ';' || *s == '{' || *s == '}')
+            return FALSE; /* not a constructor after all */
+        else if (*s != ' ' && *s != '\t' && *s != '\r' && *s != '\n')
+            any = TRUE;
+    }
+    return FALSE;
+}
+
+/* GLSL fills a vector from one number (vec3(0.2)); HLSL's constructor
+   doesn't, but its cast does: vec3(x) with one argument becomes ((vec3)(x)),
+   which also keeps the first parts of a longer vector, as GLSL does. Comments
+   are copied as they are. out holds at least 2 * n bytes. Returns its length. */
+static SIZE_T splat_casts(const char *in, SIZE_T n, char *out)
+{
+    static const char *const kTypes[] = {"vec2(", "vec3(", "vec4(", "float2(", "float3(", "float4("};
+    BYTE closes[64]; /* per open "(": 1 = close a cast with "))" */
+    int depth = 0;
+    const char *end = in + n;
+    SIZE_T o = 0, k;
+    while (in < end) {
+        if (in + 1 < end && in[0] == '/' && in[1] == '/') {
+            while (in < end && *in != '\n')
+                out[o++] = *in++;
+            continue;
+        }
+        if (in + 1 < end && in[0] == '/' && in[1] == '*') {
+            out[o++] = *in++;
+            out[o++] = *in++;
+            while (in < end && !(in[0] == '*' && in + 1 < end && in[1] == '/'))
+                out[o++] = *in++;
+            continue;
+        }
+        if (o == 0 || !ident_char(out[o - 1])) {
+            for (k = 0; k < sizeof kTypes / sizeof kTypes[0]; k++) {
+                SIZE_T len = 0;
+                while (kTypes[k][len])
+                    len++;
+                if ((SIZE_T)(end - in) > len && starts(in, kTypes[k]) && depth < 64 && one_arg(in + len - 1, end)) {
+                    out[o++] = '(';
+                    out[o++] = '(';
+                    memcpy(out + o, in, len - 1);
+                    o += len - 1;
+                    out[o++] = ')';
+                    out[o++] = '(';
+                    closes[depth++] = 1;
+                    in += len;
+                    break;
+                }
+            }
+            if (k < sizeof kTypes / sizeof kTypes[0])
+                continue;
+        }
+        if (*in == '(' && depth < 64)
+            closes[depth++] = 0;
+        else if (*in == ')' && depth > 0 && closes[--depth]) {
+            out[o++] = ')';
+            out[o++] = ')';
+            in++;
+            continue;
+        }
+        out[o++] = *in++;
+    }
+    return o;
+}
+
 /* Reads a custom shader file, wraps it and compiles it. The blobs belong to
    d3dcompiler_47.dll: the caller releases them, then frees *dll. */
 static HRESULT compile_file(const WCHAR *path, ID3DBlob **code, ID3DBlob **err, HMODULE *dll_out)
@@ -63,7 +150,7 @@ static HRESULT compile_file(const WCHAR *path, ID3DBlob **code, ID3DBlob **err, 
     LARGE_INTEGER size;
     DWORD got = 0;
     HANDLE f;
-    char *src;
+    char *src, *raw;
     HMODULE dll;
     CompileFn compile = NULL;
     HRESULT hr = E_FAIL;
@@ -76,16 +163,21 @@ static HRESULT compile_file(const WCHAR *path, ID3DBlob **code, ID3DBlob **err, 
         CloseHandle(f);
         return E_LW_TOO_BIG;
     }
-    src = (char *)mem_alloc(np + (SIZE_T)size.QuadPart + ns + 1);
-    if (!src) {
+    src = (char *)mem_alloc(np + 2 * (SIZE_T)size.QuadPart + ns + 1);
+    raw = (char *)mem_alloc((SIZE_T)size.QuadPart + 1);
+    if (!src || !raw) {
+        mem_free(src);
+        mem_free(raw);
         CloseHandle(f);
         return E_OUTOFMEMORY;
     }
     memcpy(src, kPrefix, np);
-    ReadFile(f, src + np, (DWORD)size.QuadPart, &got, NULL);
+    ReadFile(f, raw, (DWORD)size.QuadPart, &got, NULL);
     CloseHandle(f);
-    if (got >= 3 && (BYTE)src[np] == 0xEF && (BYTE)src[np + 1] == 0xBB && (BYTE)src[np + 2] == 0xBF)
-        src[np] = src[np + 1] = src[np + 2] = ' '; /* UTF-8 BOM */
+    if (got >= 3 && (BYTE)raw[0] == 0xEF && (BYTE)raw[1] == 0xBB && (BYTE)raw[2] == 0xBF)
+        raw[0] = raw[1] = raw[2] = ' '; /* UTF-8 BOM */
+    got = (DWORD)splat_casts(raw, got, src + np);
+    mem_free(raw);
     memcpy(src + np + got, kSuffix, ns);
 
     dll = LoadLibraryExW(L"d3dcompiler_47.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
