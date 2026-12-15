@@ -15,7 +15,6 @@ typedef enum {
     IMPORT_OK,          /* out holds the file to add */
     IMPORT_UNSUPPORTED, /* a package of a kind livewall can't show; why says which */
     IMPORT_BROKEN,      /* a package, but its description or file is missing; why says so */
-    IMPORT_NEEDS_WE,    /* a scene, and Wallpaper Engine wasn't found (wefind.h); why says so */
 } ImportResult;
 
 /* path: a package folder, its project.json / LivelyInfo.json, or a .zip of

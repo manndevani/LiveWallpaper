@@ -330,7 +330,8 @@ static void report_tick(void)
     if (w.scene)
         ICoreWebView2_ExecuteScript(w.wv,
                                     L"(function(r){if(!r||!r.ready)return'';var o={layers:r.layers,drawn:r.drawn,"
-                                    L"ms:r.ms,audio:r.audio,media:r.media};['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
+                                    L"ms:r.ms,audio:r.audio,media:r.media,fromBase:(r.fromBase||[]).length,"
+                                    L"fromAssets:(r.fromAssets||[]).length};['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
                                     L"function(k){var v=r[k];if(v&&(typeof v!=='object'||Object.keys(v).length))"
                                     L"o[k]=v;});return JSON.stringify(o);})(window.sceneReport)",
                                     &on_report);

@@ -2230,8 +2230,8 @@ void draw_scenes(float x, float y, float w)
              !we_assets_dir(assets) ? L"Not found \x203A" : cfg.we_folder[0] ? L"Chosen \x203A" : L"Found \x203A",
              ID_SWE);
     y += 28;
-    para(L"Scenes use files that come with Wallpaper Engine. livewall finds it through Steam, or choose "
-         L"its folder here.",
+    para(L"Scenes play without it. When Wallpaper Engine is installed, scenes use its own files and look "
+         L"closer to it. livewall finds it through Steam, or choose its folder here.",
          R(x, y, x + w, y + 54), s.th.sub);
     /* The inspector has no room below a scene's rows, so the report lives here, where scene options
        are opened from; it reports the scene on screen. */
@@ -2908,7 +2908,6 @@ struct AddReport {
     WCHAR what[MAX_PATH]; /* the package it was about */
     bool web_asked, web_ok; /* asked once per batch: add web pages? */
     bool scene_asked, scene_ok; /* and scenes */
-    bool needs_we; /* a scene was skipped because Wallpaper Engine wasn't found */
 };
 
 /* "Where is Wallpaper Engine?": a folder picker, for a copy Steam doesn't
@@ -3010,8 +3009,6 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
     if (ir == IMPORT_OK) {
         path = file;
     } else if (ir != IMPORT_NONE) {
-        if (ir == IMPORT_NEEDS_WE)
-            r.needs_we = true;
         if (!r.skipped++) {
             str_copy(r.why, why, 200);
             str_copy(r.what, path, MAX_PATH);
@@ -3068,15 +3065,6 @@ bool add_paths(const WCHAR *const *paths, UINT n)
             wsprintfW(msg, L"%u of these can't be shown. The first, %s:\n%s.", r.skipped, path_file(r.what), r.why);
         if (r.added)
             str_cat(msg, L"\n\nThe others were added.", MAX_PATH + 600);
-        if (r.needs_we) { /* the one thing the user can fix here */
-            str_cat(msg,
-                    L"\n\nIf Wallpaper Engine is installed in a folder Steam doesn't list, you can show livewall "
-                    L"where it is. Choose its folder now?",
-                    MAX_PATH + 600);
-            if (MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION) == IDYES && pick_we_folder())
-                return add_paths(paths, n); /* again, now that scenes can be shown */
-            return true;
-        }
         str_cat(msg,
                 L"\n\nlivewall shows video, GIF, picture, web page and scene wallpapers from Wallpaper Engine and "
                 L"Lively.",

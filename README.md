@@ -21,7 +21,7 @@
 - 🪶 **Small.** One 590 KB file. No admin rights, no account.
 - 🧠 **Light.** The built-in wallpapers use about 3 MB of memory. Videos, web pages and scenes use more ([numbers](#how-much-memory-it-uses)).
 - 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
-- 🎨 **Plays Wallpaper Engine scenes** on Windows, if Wallpaper Engine is installed ([how close it gets](docs/SCENE_RESULTS.md)).
+- 🎨 **Plays Wallpaper Engine scenes** on Windows, with or without Wallpaper Engine installed ([how close it gets](docs/SCENE_RESULTS.md)).
 - 🆓 **Free forever.** MIT licence. No ads, no tracking.
 
 ## Get started
@@ -51,7 +51,7 @@ Five animated wallpapers come built in, and they loop with no visible jump. *Rip
   </tr>
 </table>
 
-**From Wallpaper Engine and Lively:** drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring them all in. Videos, GIFs, pictures, web pages and scenes work, with their own settings under *Customize*. Scenes need Wallpaper Engine installed on the same PC, because they are built from its files; livewall only reads them. Of 62 scenes we tested, 48 look the same as in Wallpaper Engine ([full results](docs/SCENE_RESULTS.md)). Application wallpapers are programs, so livewall doesn't run them.
+**From Wallpaper Engine and Lively:** drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring them all in. Videos, GIFs, pictures, web pages and scenes work, with their own settings under *Customize*. Of 62 scenes we tested, 48 look the same as in Wallpaper Engine ([full results](docs/SCENE_RESULTS.md)). Scenes are built partly from files that come with Wallpaper Engine. If it is installed, livewall reads those files (it never changes them). If not, livewall uses its own versions instead, so the scene still plays. A few scenes then look a little different, because some particle pictures and fonts are livewall's own, not Wallpaper Engine's ([details](docs/BASE_FILES.md)). Application wallpapers are programs, so livewall doesn't run them.
 
 **Community wallpapers:** the **Community** tab has free wallpapers shared in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
 

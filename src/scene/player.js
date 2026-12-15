@@ -9,7 +9,7 @@
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
-const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0, reread: 0 };
+const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], fromBase: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0, reread: 0 };
 window.sceneReport = report;
 function missing(what) { report.missing[what] = (report.missing[what] || 0) + 1; }
 
@@ -109,7 +109,13 @@ function readTex(buf) {
 // ---- files: the package first, then loose files, then Wallpaper Engine's assets folder ------
 
 const q = new URLSearchParams(location.search);
-const sceneUrl = q.get('scene') || './', assetsUrl = q.get('assets') || '';
+// livewall's own base files (base.js) stand in for Wallpaper Engine's assets folder where it has no
+// such file, or isn't installed. For tests: base=1 leaves the folder out entirely; base=prefer uses
+// our own file first where there is one (to compare with Wallpaper Engine's), only for paths that
+// match basewhich=<regular expression> if given.
+const useBaseOnly = q.get('base') === '1', baseWhich = new RegExp(q.get('basewhich') || '');
+const preferBase = path => q.get('base') === 'prefer' && baseWhich.test(path);
+const sceneUrl = q.get('scene') || './', assetsUrl = useBaseOnly ? '' : q.get('assets') || '';
 // Where the system's font files are (Windows' Fonts folder), for text layers set to a system font.
 const fontsUrl = q.get('fonts') || '';
 // clock=<ms since 1970>: the page's clock starts at that moment, so scenes that follow the time of day
@@ -153,11 +159,13 @@ function getFile(path) {
     })));
     if (pkg && pkg.has(path)) return pkg.get(path);
     let b = await fetchBytes(sceneUrl + urlPath(path));
+    if (!b && path in BASE_FILES && preferBase(path)) { b = new TextEncoder().encode(BASE_FILES[path]); report.fromBase.push(path); }
     if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + urlPath(path)); if (b) report.fromAssets.push(path); }
     for (let i = 0; !b && assetsUrl && i < effectFolders.length; i++) {
       b = await fetchBytes(assetsUrl + urlPath(effectFolders[i] + path));
       if (b) report.fromAssets.push(effectFolders[i] + path);
     }
+    if (!b && path in BASE_FILES) { b = new TextEncoder().encode(BASE_FILES[path]); report.fromBase.push(path); }
     return b;
   })());
   return fileCache.get(path);
@@ -244,6 +252,7 @@ function texture(name, clamp) {
 async function loadTexture(name, clamp) {
   const b = await getFile('materials/' + name + '.tex');
   if (!b) return sourceTexture(name, clamp);
+  if (name in BASE_TEXTURES && preferBase('materials/' + name)) return baseTexture(name, clamp);
   const t = readTex(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   if (t.video) return videoTexture(t, clamp);
   if (t.flags & 0x40) { missing('colour lookup table texture'); return null; }
@@ -271,8 +280,36 @@ async function sourceTexture(name, clamp) {
     if (!u) return null;
     return { tex: u.tex, texs: null, fmt: u.fmt, res: [u.w, u.h, u.w, u.h], u: 1, v: 1, w: u.w, h: u.h, mips: u.levels, sheet: null, nearest: u.nearest, flags: t.flags };
   }
+  if (name in BASE_TEXTURES) return baseTexture(name, clamp);
   missing('texture not found: ' + name);
   return null;
+}
+// One of livewall's own small textures (base.js), made in code.
+async function baseTexture(name, clamp) {
+  const { w, h, rgba, flags = 0, nomip = false, fmt = 0, sheet = null, levels = null } = await BASE_TEXTURES[name]();
+  report.fromBase.push('materials/' + name);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  // One- and two-channel pictures (r8, rg88) are kept with as many channels on the graphics card,
+  // as Wallpaper Engine's are: a 1024 x 1024 fog sheet is then 1 MB, not 4.
+  const n = fmt === 9 ? 1 : fmt === 8 ? 2 : 4;
+  let px = rgba;
+  if (n < 4) { px = new Uint8Array(w * h * n); for (let i = 0, j = 0; i < px.length; i += n, j += 4) for (let c = 0; c < n; c++) px[i + c] = rgba[j + c]; }
+  const [inner, layout] = n === 1 ? [gl.R8, gl.RED] : n === 2 ? [gl.RG8, gl.RG] : [gl.RGBA8, gl.RGBA];
+  gl.texImage2D(gl.TEXTURE_2D, 0, inner, w, h, 0, layout, gl.UNSIGNED_BYTE, px);
+  // A picture with its own smaller copies (the random pictures: Wallpaper Engine's own) gets those;
+  // the rest get mipmaps made.
+  if (levels) {
+    levels.slice(1).forEach((m, i) => gl.texImage2D(gl.TEXTURE_2D, i + 1, gl.RGBA8, m.w, m.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, m.rgba));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels.length - 1);   // they stop at 4 x 4
+  } else if (!nomip) gl.generateMipmap(gl.TEXTURE_2D);
+  const near = !!(flags & 1), wrap = clamp || (flags & 2) ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, near ? gl.NEAREST : nomip ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, near ? gl.NEAREST : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  return { tex, texs: null, fmt, res: [w, h, w, h], u: 1, v: 1, w, h, mips: levels ? levels.length : nomip ? 1 : 1 + Math.floor(Math.log2(Math.max(w, h))), sheet, nearest: near, flags };
 }
 async function uploadMips(t, mips, clamp) {
   const tex = gl.createTexture();
@@ -1917,7 +1954,17 @@ const SYSTEM_FONTS = { systemfont_arial: 'arial.ttf', systemfont_calibri: 'calib
   systemfont_segoe: 'segoeui.ttf', systemfont_verdana: 'verdana.ttf' };
 async function fontFile(path) {
   const sys = SYSTEM_FONTS[path.toLowerCase()];
-  if (!sys) return getFile(path);
+  if (!sys) {
+    const b = await getFile(path);
+    if (b || !fontsUrl) return b;
+    // Not in the scene nor in Wallpaper Engine's folder: the Windows font that looks most like it
+    // (BASE_FONTS in base.js), so text still shows in a similar style. For tests, basefont=<file>
+    // stands in for every missing font.
+    const stand = q.get('basefont') || BASE_FONTS[path];
+    const s = stand && await fetchBytes(fontsUrl + stand);
+    if (s) missing('font stood in for: ' + path);
+    return s;
+  }
   return fontsUrl ? (await fetchBytes(fontsUrl + sys)) || fetchBytes(fontsUrl + 'arial.ttf') : null;
 }
 // A font: its CSS family and its ascender and descender in ems (from the file's "hhea" table, which

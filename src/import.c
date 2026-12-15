@@ -17,7 +17,6 @@
 #include "common.h"
 #include "config.h"
 #include "import.h"
-#include "wefind.h"
 
 /* ---- a small JSON reader: top-level keys only -------------------------- */
 
@@ -244,12 +243,13 @@ static void say(WCHAR *why, int max, const WCHAR *text) { str_copy(why, text, ma
 
 /* A scene: its scene file (project.json's "file", e.g. scene.json) is either
    loose in the folder or inside a package of the same name, scene.pkg. The
-   scene player (docs/SCENES.md) also needs Wallpaper Engine's own assets
-   folder, which only an installed Wallpaper Engine has (wefind.h). The
-   wallpaper is then the project.json itself (KIND_SCENE). */
+   scene player (docs/SCENES.md) uses Wallpaper Engine's own assets folder
+   when it is installed (wefind.h) and its own files otherwise
+   (docs/BASE_FILES.md). The wallpaper is then the project.json itself
+   (KIND_SCENE). */
 static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WCHAR *why, int max)
 {
-    static WCHAR path[MAX_PATH], pkg[MAX_PATH], assets[MAX_PATH];
+    static WCHAR path[MAX_PATH], pkg[MAX_PATH];
     int dot;
     join(path, dir, file);
     str_copy(pkg, path, MAX_PATH);
@@ -261,11 +261,6 @@ static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WC
     if (!file[0] || !safe_relative(file) || (!exists(path) && !exists(pkg))) {
         say(why, max, L"the scene its project.json names isn't there");
         return IMPORT_BROKEN;
-    }
-    if (!we_assets_dir(assets)) {
-        say(why, max, L"it is a Wallpaper Engine scene, and scenes are drawn with files that come with "
-                      L"Wallpaper Engine, which livewall didn't find on this PC");
-        return IMPORT_NEEDS_WE;
     }
     join(out, dir, L"project.json");
     return IMPORT_OK;
@@ -531,9 +526,7 @@ static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
             j_get(text, len, "file", file, MAX_PATH);
             mem_free(text);
         }
-        /* A scene is taken out only when it can be shown (we_scene). */
-        if ((!ieq_ascii(type, "video") && !ieq_ascii(type, "web") && !ieq_ascii(type, "scene")) ||
-            (ieq_ascii(type, "scene") && !we_assets_dir(path)))
+        if (!ieq_ascii(type, "video") && !ieq_ascii(type, "web") && !ieq_ascii(type, "scene"))
             return from_wallpaper_engine(pkg, out, why, max); /* says why it can't be shown */
         if (!safe_relative(file)) {
             say(why, max, L"the file its project.json names isn't inside the package");
