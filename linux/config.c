@@ -316,6 +316,19 @@ unsigned version_parse(const char *s)
     return part[0] << 16 | part[1] << 8 | part[2];
 }
 
+/* This program's own path, to start copies of it. By its path, not
+   /proc/self/exe: the process name comes from the file run, and "exe" would
+   hide the copies from ps, pgrep and pkill. /proc/self/exe if the file was
+   replaced while running. */
+const char *self_exe(void)
+{
+    static char exe[PATH_LEN];
+    ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    exe[len > 0 ? len : 0] = 0;
+    if (len <= 0 || strstr(exe, " (deleted)") || access(exe, X_OK)) strcpy(exe, "/proc/self/exe");
+    return exe;
+}
+
 bool on_path(const char *prog)
 {
     char buf[PATH_LEN];

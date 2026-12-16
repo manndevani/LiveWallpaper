@@ -243,6 +243,41 @@ void shader_free(Shader *s)
     free(s);
 }
 
+/* A texture over the whole area, fitted as the user chose: cover (filled,
+   cropped), contain (whole, with black bars) or stretch. The texture's rows
+   run bottom to top (OpenGL's order); flip_y draws it the other way up. */
+void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y)
+{
+    static GLuint prog;
+    static GLint u_scale, u_flip;
+    if (!prog) {
+        static const char *fs =
+            "precision mediump float;\n"
+            "varying vec2 uv;\n"
+            "uniform sampler2D t;\n"
+            "uniform vec2 scale;\n"
+            "uniform float flip;\n"
+            "void main() {\n"
+            "    vec2 q = (uv - 0.5) * scale + 0.5;\n"
+            "    q.y = mix(q.y, 1.0 - q.y, flip);\n"
+            "    bool inside = q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0;\n"
+            "    gl_FragColor = inside ? vec4(texture2D(t, q).rgb, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);\n"
+            "}\n";
+        prog = link(&fs, 1);
+        u_scale = glGetUniformLocation(prog, "scale");
+        u_flip = glGetUniformLocation(prog, "flip");
+    }
+    float a = (float)w / (float)h, t = (float)tw / (float)th, sx = 1.0f, sy = 1.0f;
+    if (fit == FIT_COVER) { if (a > t) sy = t / a; else sx = a / t; }
+    else if (fit == FIT_CONTAIN) { if (a > t) sx = a / t; else sy = t / a; }
+    glUseProgram(prog);
+    glUniform2f(u_scale, sx, sy);
+    glUniform1f(u_flip, flip_y ? 1.0f : 0.0f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    quad();
+}
+
 void dim_draw(float brightness)
 {
     static GLuint prog;

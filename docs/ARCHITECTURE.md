@@ -167,7 +167,7 @@ livewall never draws its own lock screen and never checks passwords. It plugs in
 
 ## Linux (`linux/`, since 2026-11-20)
 
-A separate, small C program (~135 KB) with the same ideas as the Windows engine. It doesn't share code with `src/`, only the config format and the shaders.
+A separate, small C program (~155 KB) with the same ideas as the Windows engine. It doesn't share code with `src/`, only the config format and the shaders.
 
 | File | Responsibility |
 |---|---|
@@ -175,7 +175,8 @@ A separate, small C program (~135 KB) with the same ideas as the Windows engine.
 | `apps.c` | Pause for apps: the program of the window in front (X11 `_NET_WM_PID`, Sway `GET_TREE`, Hyprland `j/activewindow`) |
 | `config.c` | `~/.config/livewall/config.ini` (same sections and keys as Windows; `autostart` instead of `start_with_windows`). Written atomically (temp file + rename); every change is load, change, save under an `flock` on `config.lock`, so the engine (rotation, version check) and a command never lose each other's change |
 | `gl.c` | OpenGL ES 2.0: builds shaders as `prelude.glsl` + body + `epilogue.glsl`; Shadertoy-style custom files get a small adapter. Lower resolution renders into a texture that is then stretched. Brightness is a black quad with alpha |
-| `media.c` | Videos, GIFs, pictures through libmpv's render API, loaded with `dlopen` (optional). `hwdec=auto-safe`, `profile=fast`, no audio, small demuxer cache |
+| `media.c` | Videos, GIFs and pictures, the engine's side: opens the file, starts `livewall -decode` with only that file (fd 3) and a `SOCK_SEQPACKET` socket (fd 4), imports the frame buffers it sends (dma-bufs through `EGL_EXT_image_dma_buf_import`, or a shared memory block copied into one texture) and draws the newest fitted (`tex_draw` in gl.c). Frames from before the last seek are given back unseen. A still picture's helper ends once its frame is here. libmpv is never loaded in the engine |
+| `decoder.c` | The helper (`livewall -decode`). Locks itself in first: Landlock (read-only system folders, `/dev`, a few `/proc` files; network and signals from Landlock 4 and 6), a seccomp blocklist (exec, `socket`, new processes, ptrace and kernel features), `RLIMIT_DATA` 1.5 GB, no new privileges, ends with its parent. Then libmpv (`fd://3`, `keepaspect=no`) on a surfaceless EGL context, drawing into 3 frame buffers at the video's size made smaller to just cover the largest area drawn (`DEC_SIZE`). Buffers go out as dma-bufs (`EGL_MESA_image_dma_buf_export`) or, where the driver can't (or the engine can't import them), a `memfd` it reads each frame back into. It writes no log: lines go to the engine (`DEC_LOG`) |
 | `wayland.c` | One wlr-layer-shell surface per monitor on the *background* layer, on the monitors `screen_wanted()` names (by `wl_output` v4 name). Draws only after the compositor's frame callback, so it stops by itself when hidden |
 | `x11.c` | One `_NET_WM_WINDOW_TYPE_DESKTOP` window over the box around the wanted monitors (XRandR 1.5 `XRRGetMonitors`, loaded with `dlopen`), kept below. "Covered" = the active window is fullscreen or maximized |
 | `png.c` | Tiny PNG writer for `-snapshot` |

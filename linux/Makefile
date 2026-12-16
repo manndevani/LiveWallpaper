@@ -20,7 +20,7 @@ SCANNER      := $(shell pkg-config --variable=wayland_scanner wayland-scanner 2>
 GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
        $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c
-SRC := main.c config.c apps.c crash.c gl.c import.c media.c png.c wayland.c x11.c
+SRC := main.c config.c apps.c crash.c decoder.c gl.c import.c media.c png.c wayland.c x11.c
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o
 
 $(BUILD)/livewall: $(OBJ)

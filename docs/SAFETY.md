@@ -35,6 +35,14 @@ A live wallpaper runs all day, opens files that other people made, and sits next
 
 - **New (2026-11-23): pictures and GIFs too.** They are decoded by the same kind of helper, in the same app container, which hands back only plain pixels. A still picture's helper ends as soon as the picture is on the graphics card; a GIF's helper stays while it plays and costs about 3.5 MB. livewall checks the picture size the helper reports before it reads anything back. Not checked: pictures whose decoder comes from the Microsoft Store (HEIC, AVIF), which may not load inside the app container.
 
+- **New (2026-12-16): on Linux too.** Videos, GIFs and pictures are decoded by a separate helper, which locks itself in before it reads anything:
+  - it gets only the one file livewall opened for it, and can't open your files: your home folder, `/tmp`, other drives and mounted network shares are closed to it (the kernel's Landlock). It can still read the system's own folders, which hold the decoder and graphics driver;
+  - it can't use the internet or your desktop's own connections, start programs or new processes, or touch other programs (Linux system call filtering; driver calls are left alone, so it doesn't break hardware decoding as stricter filters have in other programs);
+  - it may use at most 1.5 GB of memory, and it ends when livewall does.
+  - A test build has the helper try what code taken over by a crafted file would try: reading and listing the home folder, writing to `/tmp`, an internet connection, a desktop connection, starting a process or a program and signalling livewall were all refused.
+  - Where the graphics driver can share frames (Intel and AMD drivers on a normal Linux PC), the frames stay on the graphics card. Where it can't, each frame goes through shared memory, which costs more: on a test setup, about 10% more of one processor core for a 1920×1080 video at 30 frames a second (FINDINGS.md). Not yet checked on a real Linux PC.
+  - Needs Linux 5.13 or newer for the file lock (Landlock); on an older kernel the rest still holds and the log says so.
+
 ### Shaders
 
 **The risk.** A shader runs on the graphics card. It can't open files or use the internet, but a shader that is far too heavy can freeze the screen, and Windows then resets the graphics card. A browser has the same problem with web pages that draw with the graphics card.

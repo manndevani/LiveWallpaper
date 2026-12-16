@@ -220,9 +220,7 @@ void crash_watch(const char *role)
 {
     snprintf(g_role, sizeof g_role, "%s", role);
     clock_gettime(CLOCK_MONOTONIC, &g_start);
-    ssize_t len = readlink("/proc/self/exe", g_exe, sizeof g_exe - 1);
-    g_exe[len > 0 ? len : 0] = 0;
-    if (len <= 0 || strstr(g_exe, " (deleted)")) strcpy(g_exe, "/proc/self/exe"); /* replaced while running */
+    snprintf(g_exe, sizeof g_exe, "%s", self_exe()); /* ready before a fault */
     char dir[PATH_LEN];
     snprintf(dir, sizeof dir, "%s/crashes", config_dir());
     mkdir(dir, 0700);
@@ -410,11 +408,7 @@ int crash_run(int argc, char **argv)
     notify("livewall stopped unexpectedly", body);
 
     if (restart) {
-        /* This helper becomes the new engine. By its own path, so ps and pkill see "livewall". */
-        char self[PATH_LEN];
-        ssize_t len = readlink("/proc/self/exe", self, sizeof self - 1);
-        self[len > 0 ? len : 0] = 0;
-        execl(len > 0 && !strstr(self, " (deleted)") ? self : "/proc/self/exe", "livewall", (char *)NULL);
+        execl(self_exe(), "livewall", (char *)NULL); /* this helper becomes the new engine */
         return 1;
     }
     return 0;

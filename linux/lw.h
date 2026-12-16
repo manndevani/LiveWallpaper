@@ -90,6 +90,7 @@ const Builtin *builtin_find(const char *id);
 bool lib_add(Config *c, const char *path);
 void lw_log(const char *fmt, ...);
 bool on_path(const char *prog);
+const char *self_exe(void);             /* this program's path, to start copies of it */
 
 /* What a frame needs to know. Mouse and click are in pixels, y down. */
 typedef struct {
@@ -108,14 +109,43 @@ void shader_free(Shader *s);
 void dim_draw(float brightness);        /* darkens what is already drawn */
 
 /* media.c - libmpv. All functions are safe to call when libmpv is missing. */
-bool media_available(void);
-bool media_open(const char *path, Fit fit, int wake_fd);
+/* media.c - videos, GIFs and pictures, decoded by the helper (decoder.c). */
+bool media_open(const char *path, Fit fit);
+int  media_fd(void);                    /* poll() this while a file is open; -1 if none */
+void media_service(void);               /* call when media_fd() is readable */
 void media_draw(int fbo, int w, int h, bool flip_y);
 bool media_has_frame(void);             /* consume the "new frame" flag */
 void media_pause(bool pause);
 void media_seek(double sec);
 void media_close(void);
-void media_service(void);               /* call when wake_fd is readable */
+
+/* decoder.c - the helper (livewall -decode), started by media.c with the
+   file on fd 3 and a SOCK_SEQPACKET socket on fd 4. It runs sandboxed and
+   hands frames back on the graphics card (dma-buf), or in shared memory where
+   the driver can't share them. One DecMsg per packet; fds ride along with
+   BUFFER and SHM. */
+enum {
+    DEC_BUFFER = 1, /* helper: frame buffer index of count (w x h), as a dma-buf: fourcc, modifier, planes, stride, offset */
+    DEC_SHM,        /* helper: count frame buffers of w x h RGBA in one shared memory block, one after another */
+    DEC_FRAME,      /* helper: buffer index holds a new frame (of generation gen), shown after seek number value */
+    DEC_ERROR,      /* helper: text says why it stopped */
+    DEC_LOG,        /* helper: a line for livewall.log (the helper can't write files) */
+    DEC_PAUSE = 16, /* engine: value 1 pause, 0 play */
+    DEC_SEEK,       /* engine: to t seconds; value numbers the seeks, so frames from before it can be told apart */
+    DEC_RELEASE,    /* engine: done with buffer index of generation gen */
+    DEC_SIZE,       /* engine: the largest area drawn, w x h (the helper draws no bigger than needed) */
+    DEC_NO_IMPORT,  /* engine: couldn't use the dma-buf; send shared memory instead */
+};
+typedef struct {
+    int type, gen, index, count, w, h, planes, value;
+    uint32_t fourcc;
+    uint64_t modifier;
+    int stride[4], offset[4];
+    double t;
+    char text[200];
+} DecMsg;
+int decoder_run(void);                  /* livewall -decode */
+void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y); /* gl.c: a texture, fitted */
 
 /* png.c */
 bool png_write(const char *path, const uint8_t *rgba, int w, int h);

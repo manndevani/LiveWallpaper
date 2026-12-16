@@ -79,7 +79,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential pkg-config libwayland-dev wayland-protocols \
-            libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libegl-mesa0
+            libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libegl-mesa0 ffmpeg
 
       - name: Build
         run: make -C linux -j4
@@ -94,6 +94,11 @@ jobs:
             [ -s /tmp/$w.png ] || { echo "$w did not render"; exit 1; }
           done
           linux/build/livewall -snapshot examples/plasma.glsl /tmp/plasma.png 9 320x180
+          # A video, through the sandboxed helper (shared memory: the runner has no graphics card).
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=320x180:rate=30 -t 2 -pix_fmt yuv420p /tmp/clip.mp4
+          linux/build/livewall -snapshot /tmp/clip.mp4 /tmp/clip.png 1 320x180 || true
+          grep "video helper" ~/.config/livewall/livewall.log || true
+          [ -s /tmp/clip.png ] || { echo "the video did not render"; cat ~/.config/livewall/livewall.log; exit 1; }
 
       - name: Package
         id: package

@@ -1520,3 +1520,15 @@ Measured with the web helper alone (`-web 100 - 0 30 <project.json>`, a throw-aw
 - In this PIE build, `livewall+<offset>` worked out from `/proc/self/maps` (address − start of the mapping + its file offset) is what `addr2line -e livewall.debug` takes: it named `test_fault` and its line.
 - Building with `-g` and keeping `objcopy --only-keep-debug` before `strip` leaves the program at the same size (133,712 bytes with crash reports, from 125,520 without); the debug file is about 350 KB.
 - WSL restarting empties its `/tmp`: build test copies somewhere that lasts (the first crash test ran with its program gone and hung on a `cat` with no file).
+
+## Decoding in a locked-down helper on Linux (2026-12-16, WSL 2, Ubuntu, Linux 6.18, Mesa 26.0.8, libmpv 0.41)
+
+- **How others do it.** Firefox decodes in its RDD process under a seccomp filter that lists what is allowed; hardware decoding kept breaking on driver calls and folders it missed (Mozilla bugs 1698778, 1743926, 1743928, 2095773). livewall's helper blocks instead: a short list of calls a decoder never needs (exec, `socket`, `fork`/`vfork`, `clone` without `CLONE_THREAD`, `clone3` answered "not here" so glibc falls back to `clone`, ptrace, `process_vm_*`, namespaces, mounts, bpf, perf, userfaultfd, keys, modules, io_uring) and leaves driver calls alone. Landlock closes the files: read-only system folders, `/dev` with device ioctls, `/proc/self` and three `/proc` files.
+- **WSL's kernel has Landlock 7** (`CONFIG_LSM` lists it; `/sys/kernel/security` isn't mounted, so ask the syscall for its version). Its network rules (from 4) and signal scope (from 6) apply too: the helper couldn't signal the engine.
+- **libmpv reads an open file with `fd://3`**, seeking and looping included, so the helper never opens a path.
+- **libmpv's `dwidth`/`dheight` aren't set yet at `MPV_EVENT_VIDEO_RECONFIG`** (`MPV_ERROR_PROPERTY_UNAVAILABLE`, -10): ask again until they are.
+- **WSL's drivers can't share frames between processes.** `eglExportDMABUFImageMESA` returns `EGL_TRUE` with fd -1, both llvmpipe and d3d12, with or without the sandbox. So only the shared-memory path could be tested here; treat fd -1 as "can't".
+- **Hardware decoding works inside the sandbox**: libmpv chose `nvdec-copy` (the NVIDIA card through WSL) with no change to the filter.
+- **Snapshots of a playing video aren't repeatable unless paused before the seek**: the helper may have no free buffer for the frame a seek ends on, and shows a later one (1 of 24 runs). `-snapshot` now pauses first: 0 of 12.
+- **Cost of the shared-memory path**, live engine in headless Sway, d3d12 on the Intel UHD, a 1920×1080 30 fps H.264 video, 20 s, two runs: before (in the engine) 6% of one core, 338–341 MB (PSS); now engine 5% + helper 11%, 87–88 + 294–296 MB. The extra ~10% is reading each frame back from the card and uploading it again; the extra ~45 MB is the helper's own graphics driver and libmpv.
+- Matching the old in-process picture: 37–47 dB PSNR on the same frame (the helper draws at the video's size and the engine scales it, where libmpv used to scale it straight to the screen).

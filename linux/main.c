@@ -28,7 +28,6 @@
 #include <dirent.h>
 #include <limits.h>
 #include <sys/file.h>
-#include <sys/eventfd.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
@@ -201,7 +200,6 @@ typedef struct {
 
 static Engine E;
 static const Backend *B;
-static int wake_fd = -1;
 
 static void open_wallpaper(void)
 {
@@ -214,7 +212,7 @@ static void open_wallpaper(void)
         E.shader = shader_load(E.cfg.current);
         if (!E.shader) lw_log("could not show %s", E.cfg.current);
     } else if (E.kind == KIND_MEDIA) {
-        if (!media_open(E.cfg.current, E.cfg.fit, wake_fd)) lw_log("could not show %s", E.cfg.current);
+        if (!media_open(E.cfg.current, E.cfg.fit)) lw_log("could not show %s", E.cfg.current);
     } else {
         lw_log("unknown wallpaper %s", E.cfg.current);
     }
@@ -323,15 +321,10 @@ static bool rot_due(void)
 
 /* ---- New version notice --------------------------------------------------- */
 
-/* Runs livewall again with these arguments, next to the engine. By its own
-   path, not /proc/self/exe: the process name comes from the file run, and
-   "exe" would hide the copies from ps, pgrep and pkill. */
+/* Runs livewall again with these arguments, next to the engine. */
 static pid_t spawn_self(const char *a, const char *b, const char *c)
 {
-    static char exe[PATH_MAX];
-    ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    exe[len > 0 ? len : 0] = 0;
-    if (len <= 0 || strstr(exe, " (deleted)") || access(exe, X_OK)) strcpy(exe, "/proc/self/exe"); /* replaced while running */
+    const char *exe = self_exe();
     pid_t pid = fork();
     if (pid != 0) return pid;
     sigset_t none;
@@ -452,7 +445,6 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
 
     int sfd = signalfd(-1, &set, SFD_CLOEXEC);
     int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
-    wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 
     open_wallpaper();
     E.last = now_s();
@@ -496,7 +488,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         if (want_timer != timer_on) { arm(tfd, want_timer ? 1.0 / E.cfg.fps : 0); timer_on = want_timer; E.last = now; }
 
         if (!B->dispatch(false)) break;
-        struct pollfd pf[4] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {wake_fd, POLLIN, 0}};
+        struct pollfd pf[4] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}}; /* -1: not polled */
         int timeout = (int)((next_poll - now) * 1000) + 1;
         if (poll(pf, 4, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
         now = now_s();
@@ -539,9 +531,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 draw_all(now);
             }
         }
-        if (pf[3].revents & POLLIN) {
-            uint64_t v;
-            while (read(wake_fd, &v, sizeof v) > 0) {}
+        if (pf[3].revents & (POLLIN | POLLHUP | POLLERR)) {
             media_service();
             if (media_has_frame() && !E.paused) draw_all(now);
         }
@@ -592,25 +582,22 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
 
     bool ok = false;
     if (k == KIND_MEDIA) {
-        int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-        if (media_open(id, FIT_COVER, fd)) {
+        if (media_open(id, FIT_COVER)) {
             bool seeked = at <= 0.0;
             double until = now_s() + 10.0;
             while (now_s() < until && !ok) {
-                struct pollfd pf = {fd, POLLIN, 0};
+                struct pollfd pf = {media_fd(), POLLIN, 0};
                 poll(&pf, 1, 100);
-                uint64_t v;
-                while (read(fd, &v, sizeof v) > 0) {}
                 media_service();
                 if (media_has_frame()) {
-                    if (!seeked) { media_seek(at); seeked = true; continue; }
+                    if (!seeked) { media_pause(true); media_seek(at); seeked = true; continue; } /* paused: exactly that frame */
                     media_draw((int)fbo, w, h, true); /* drawn like the live wallpaper; the rows are turned over below */
                     ok = true;
                 }
             }
-            if (!ok) fprintf(stderr, "livewall: no frame from libmpv\n");
+            if (!ok) fprintf(stderr, "livewall: no frame from the video helper (see ~/.config/livewall/livewall.log)\n");
         } else {
-            fprintf(stderr, "livewall: can't open %s (is libmpv installed?)\n", id);
+            fprintf(stderr, "livewall: can't open %s\n", id);
         }
     } else {
         Shader *s = shader_load(id);
@@ -994,6 +981,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "screen") && argc > 2) /* started by the engine for a screen with its own wallpaper */
         return engine_run(false, false, argv[2], argc > 3 && !strcmp(argv[3], "1"));
     if (!strcmp(cmd, "crash")) return crash_run(argc, argv); /* started by a part that has just faulted */
+    if (!strcmp(cmd, "decode")) return decoder_run();         /* started by media.c, sandboxed */
     if (!strcmp(cmd, "report")) return crash_report(argc > 2 && !strcmp(argv[2], "open"));
     if (!strcmp(cmd, "screens")) {
         char ids[SCREEN_MAX][SCREEN_ID];
