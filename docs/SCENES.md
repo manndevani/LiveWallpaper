@@ -396,12 +396,12 @@ Everything below is from steps 1–5 and is finished before step 6 starts.
 
 livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewall" has the facts and the cost).
 
-- **Import:** a scene folder or `.zip` becomes a library item (its `project.json`). Without Wallpaper Engine installed it is refused: "it is a Wallpaper Engine scene, and scenes are drawn with files that come with Wallpaper Engine, which isn't installed on this PC". Checked with the real import code on a Workshop folder and a 67 MB zip.
-- **The helper:** the engine starts the web helper for a scene as for a web page; the helper unpacks the player from livewall.exe and opens it with the scene, the assets and the fonts on their own virtual hosts. Checked on a test engine beside the user's: Lonely Cat loads 271 layers in about 0.6 s.
+- **Import:** a scene folder or `.zip` becomes a library item (its `project.json`), with or without Wallpaper Engine on the PC.
+- **The helper:** the engine starts the web helper for a scene as for a web page; the helper unpacks the player from livewall.exe and opens it with the scene and the fonts on their own virtual hosts. Checked on a test engine beside the user's: Lonely Cat loads 271 layers in about 0.6 s.
 - **`-snapshot`, `-check`:** all 22 Workshop test scenes, 1–3 s each, no shader, script or load errors; the pictures match Wallpaper Engine's captures apart from what follows the clock.
 - **Settings:** *Customize* shows the scene's own settings; *Scene options* (named *Ultra and sound* until 2026-12-13) opens a panel with the switches, each with its cost written under it. Both reach the running scene without a restart.
 - **Sound:** WASAPI loopback of the default output, in the helper, only while a scene that uses sound is showing and not paused; it reopens after the device changes.
-- **Cost:** 102–341 MB on six Workshop scenes at 1080p; Ultra adds about 6 points of 3D-engine use on a scene made for it.
+- **Cost:** 60–140 MB once settled on four heavy Workshop scenes at 1080p, after up to 390 MB in the first minute (2026-12-16); Ultra adds about 6 points of 3D-engine use on a scene made for it.
 
 Still open:
 - Sound bands exactly as Wallpaper Engine makes them: the method is read (FINDINGS.md "Wallpaper Engine's sound bands", 2026-12-13); the two running values (the curve's exponent and the weighting) and the FFT size can only be read while its capture runs, which needs a sound scene as Wallpaper Engine's desktop wallpaper.
@@ -409,7 +409,7 @@ Still open:
 - Seen by eye on the user's own engine.
 - The rest of the "Accuracy" list.
 
-Closed (2026-12-13):
+Closed:
 - Wallpaper Engine's own folder is never read (since 2026-12-16): the player uses its own versions of the files scenes take from it (BASE_FILES.md).
 - Cost at 4K and graphics memory: FINDINGS.md "Scenes in livewall: cost".
 

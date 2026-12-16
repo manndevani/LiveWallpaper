@@ -29,7 +29,7 @@ Ordered from small and engine-only to large.
 | Crash reports | Missing | Windows saves a report and restarts the wallpaper |
 | Decoding in a sandboxed helper | libmpv runs inside the engine | Windows decodes videos and pictures in a locked-down helper process (SAFETY.md) |
 | Web page wallpapers (offline by default, their settings, frame cap) | Missing | Needs a browser engine: WebKitGTK |
-| Wallpaper Engine scenes | Missing | The scene player is a web page, so it needs the web page support first; it also needs Wallpaper Engine's files (often there through Steam's Proton) |
+| Wallpaper Engine scenes | Missing | The scene player is a web page, so it needs the web page support first; the player brings its own versions of the files scenes take from Wallpaper Engine (BASE_FILES.md) |
 | Settings window (gallery, Customize, Lock screen, keyboard, screen readers, high contrast, memory counter, undo) | Commands only | The largest piece. Needs a choice of toolkit |
 | Tray icon | Missing | StatusNotifierItem; not every desktop shows one |
 | Community gallery (download, signature check) | Missing | Comes with the Settings window |

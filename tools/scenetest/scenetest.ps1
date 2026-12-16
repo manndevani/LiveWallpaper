@@ -89,7 +89,7 @@ public static class WeWin {
 }
 "@
 
-# Wallpaper Engine: Steam's uninstall entry, then Steam's own folder (as src/wefind.c).
+# Wallpaper Engine (to capture it): Steam's uninstall entry, then Steam's own folder.
 function Find-WallpaperEngine {
   foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 431960',
                  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 431960') {
