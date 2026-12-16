@@ -2112,7 +2112,7 @@ function fontMetrics(b) {
     }
     if (head < 0 || hhea < 0) return { asc: null, desc: null };
     const em = d.getUint16(head + 18);
-    return { asc: d.getInt16(hhea + 4) / em, desc: -d.getInt16(hhea + 6) / em };
+    return { asc: d.getInt16(hhea + 4) / em, desc: -d.getInt16(hhea + 6) / em, gap: d.getInt16(hhea + 8) / em };
   } catch { return { asc: null, desc: null }; }
 }
 async function loadText(n) {
@@ -2186,10 +2186,14 @@ function drawText(n) {
   // a line is the font's ascender plus descender tall. The alignment puts the text against the layer's
   // origin: right-aligned text ends there, left-aligned starts there; top-aligned text hangs below it,
   // bottom-aligned stands on it, and centred text is centred on its ascender alone. The layer's "size"
-  // box plays no part. Line spacing for several lines and the padded background box were not checked.
+  // box plays no part. Each further line comes one line step lower: the font's ascender, descender and
+// line gap together, rounded to whole pixels, as FreeType's line height is (3122339805, FreePixel 9 pt:
+// 14.75 pixels a line in both Wallpaper Engine captures, 13.25 without the gap; FINDINGS.md). The
+// padded background box was not checked.
   const fm = L.font || {}, m = c.measureText('Hg');
   const asc = fm.asc != null ? fm.asc * px : m.fontBoundingBoxAscent || px * 0.8;
   const desc = fm.desc != null ? fm.desc * px : m.fontBoundingBoxDescent || px * 0.25, lineH = asc + desc;
+  const step = fm.gap != null && fm.asc != null ? Math.round((fm.asc + fm.desc + fm.gap) * px) : lineH;
   // Each glyph moves the pen by its advance cut down to whole pixels (Wallpaper Engine captures of
   // FreePixel at 6 to 16 pt: 9 pt's 18.75 becomes 18; FINDINGS.md "Text glyph advances").
   // Plain text takes its glyphs from FreeType, hinted as Wallpaper Engine's are (ftGlyph); text drawn
@@ -2212,7 +2216,7 @@ function drawText(n) {
   };
   const lines = textRows(String(n.text), o, ink, n);
   const widths = lines.map(ink);
-  const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil(lines.length * lineH + 2 * pad[1]));
+  const W = Math.max(1, Math.ceil(Math.max(...widths) + 2 * pad[0])), H = Math.max(1, Math.ceil((lines.length - 1) * step + lineH + 2 * pad[1]));
   // Distance-field text: the texture adds WE's margin round the box and is k texels per layer pixel.
   const M = st.sdf ? TEXT_ATLAS.margin * px / TEXT_ATLAS.em : 0, TW = W + 2 * M, TH = H + 2 * M;
   const k = st.sdf ? Math.min(TEXT_ATLAS.fine * TEXT_ATLAS.em / px, TEXT_ATLAS.maxSide / Math.max(TW, TH)) : 1;
@@ -2224,7 +2228,7 @@ function drawText(n) {
     a = new Uint8Array(cw * ch);
     lines.forEach((l, i) => {
       let gx = Math.round(lineX(i));
-      const base = Math.round(pad[1] + i * lineH + asc);
+      const base = Math.round(pad[1] + i * step + asc);
       for (const chr of l) {
         const g = glyph(chr);
         if (g.a) for (let y = 0, y0 = base - g.top; y < g.h; y++) {
@@ -2248,7 +2252,7 @@ function drawText(n) {
     c.textAlign = 'left';
     lines.forEach((l, i) => {
       let gx = lineX(i);
-      for (const chr of l) { c.fillText(chr, gx, pad[1] + i * lineH + asc); gx += glyph(chr).adv; }
+      for (const chr of l) { c.fillText(chr, gx, pad[1] + i * step + asc); gx += glyph(chr).adv; }
     });
     c.setTransform(1, 0, 0, 1, 0, 0);
     const rgba = c.getImageData(0, 0, cw, ch).data;

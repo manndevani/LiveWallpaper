@@ -18,7 +18,7 @@
 
 ## Why livewall
 
-- 🪶 **Small.** One 590 KB file. No admin rights, no account.
+- 🪶 **Small.** One 920 KB file. No admin rights, no account.
 - 🧠 **Light.** The built-in wallpapers use about 3 MB of memory. Videos, web pages and scenes use more ([numbers](#how-much-memory-it-uses)).
 - 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
 - 🎨 **Plays Wallpaper Engine scenes** on Windows, with or without Wallpaper Engine installed ([how close it gets](docs/SCENE_RESULTS.md)).

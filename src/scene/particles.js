@@ -492,13 +492,13 @@ class ParticleSystem {
   // then count the delay down, and only once it is over the duration (0 means forever).
   emit(inst, dt) {
     // The instance's "count" scales emission; its "rate" is the system's speed (FINDINGS.md).
-    const io = this.io, rate = inst.root ? io.count : 1;
+    const io = this.io, rate = io.count;
     let live = false;
     for (const s of inst.emitters) {
       const e = s.e;
       if (s.delay === undefined) {
         s.delay = num(e.delay, 0); s.dur = num(e.duration, 0);
-        s.pending = Math.round(num(e.instantaneous, 0) * (inst.root ? io.count : 1));
+        s.pending = Math.round(num(e.instantaneous, 0) * io.count);
       }
       if (inst.root && this.emitting === false) { live = true; continue; }   // paused or stopped by a script
       if (s.delay <= 0) live = this.emitStep(inst, s, dt, rate) || live;
@@ -525,7 +525,7 @@ class ParticleSystem {
         if ((s.timer -= dt) < 0) s.timer = -between('minperiodicdelay', 'maxperiodicdelay');
       } else if ((s.timer += dt) >= 0) {
         s.timer = between('minperiodicduration', 'maxperiodicduration');
-        s.pending = Math.round(num(e.instantaneous, 0) * (inst.root ? this.io.count : 1));
+        s.pending = Math.round(num(e.instantaneous, 0) * this.io.count);
         s.emitted = 0;
       } else on = false;
     }
@@ -550,8 +550,10 @@ class ParticleSystem {
     if (root) for (const s of root.emitters) for (let k = Math.max(1, Math.trunc(+count || 0)); k > 0; k--) this.spawn(root, s.e, s);
   }
   spawn(inst, e, es) {
-    const def = inst.def, b = this.batchFor(def), io = inst.root ? this.io : null, R = this.rand;
-    if (b.particles.length >= def.maxcount * (io ? io.count : 1)) return;
+    // The layer's instance override reaches its child systems too: WE runs the override steps on each
+    // child with the layer's record (0x1402060D0; FINDINGS.md "Instance overrides reach child particle systems").
+    const def = inst.def, b = this.batchFor(def), io = this.io, R = this.rand;
+    if (b.particles.length >= def.maxcount * io.count) return;
     const p = {
       alive: true, seed: this.nextSeed++, age: 0, life: 1, pos: [0, 0, 0], vel: [0, 0, 0], rot: [0, 0, 0], av: [0, 0, 0],
       size0: 0.5, size: 0.5, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, histT: 0, born: null,

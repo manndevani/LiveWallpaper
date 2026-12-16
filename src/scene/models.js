@@ -91,21 +91,28 @@ function readMdl(buf) {
 
 // MDLS (0x1402624AF): the bone count (at most 128), then each bone: name, a 32-bit word, its parent's
 // index (all ones for none), its rest transform (a 64-byte, column-major 4×4, relative to the parent;
-// checked in WE with a three-bone chain) and a JSON string. From version 2: attachments (a 16-bit
-// count; each a name, a bone, a kind and a 64-byte transform), an optional block of transforms, then
-// the morph-target entries, which the animations' version 2 block follows in count.
+// checked in WE with a three-bone chain) and a JSON string of the bone's settings (WE's reader
+// 0x1402BF310; the IK ones are read here, see puppetIk). From version 2: attachments (a 16-bit count;
+// each a name, the bone it serves, its kind and a 64-byte transform in the model's space: kind 0 is an
+// IK goal, 1 the point an IK limb bends toward), an optional block of transforms, then the
+// morph-target entries, which the animations' version 2 block follows in count.
 function readSkeleton(r, v) {
   const n = Math.min(r.u32(), 128), bones = [];
   for (let i = 0; i < n; i++) {
     const name = r.str(); r.u32();
     const parent = r.u32(), m = asFloats(r.blob());
-    r.str();
-    bones.push({ name, parent: parent < i ? parent : -1, rest: m.length === 16 ? new Float32Array(m) : new Float32Array(IDENTITY) });
+    let opt = null;
+    try { opt = JSON.parse(r.str()); } catch (e) { opt = null; }
+    bones.push({ name, parent: parent < i ? parent : -1, rest: m.length === 16 ? new Float32Array(m) : new Float32Array(IDENTITY), ik: boneIk(opt), limit: boneLimit(opt) });
   }
-  let attachments = 0, morphs = 0;
+  let attachments = 0, morphs = 0; const points = [];
   if (v >= 2) {
     attachments = r.u16();
-    for (let i = 0; i < attachments; i++) { r.str(); r.u32(); r.u32(); r.skip(64); }
+    for (let i = 0; i < attachments; i++) {
+      const name = r.str(), bone = r.u32(), kind = r.u32(), m = new Float32Array(16);
+      for (let k = 0; k < 16; k++) m[k] = r.f32();
+      points.push({ name, bone, kind, rest: m });
+    }
     // The optional block: one 64-byte transform a bone (then one an attachment). When it is there,
     // additive animation layers measure from it instead of the rest transform (FINDINGS.md
     // "Additive puppet animation layers": 0x14025FDB0 picks it, 0x140263DF0 fills the reference).
@@ -117,7 +124,20 @@ function readSkeleton(r, v) {
     morphs = r.u32();
     for (let i = 0; i < morphs; i++) { r.u32(); r.u32(); r.u32(); if (v >= 4 && r.u32() & 2) r.skip(8); }
   }
-  return { bones, attachments, morphs };
+  return { bones, attachments, morphs, points };
+}
+// A bone's IK settings (WE keeps them as flags at bone +0x68: ik 0x4000, ikr 0x40, ikse 0x80, ikfe
+// 0x100, ikce 0x8000; ikd the chain depth, ikrd the distance over which ikr turns the end bone).
+function boneIk(o) {
+  if (!o || !o.ik) return null;
+  return { depth: Math.max(1, +o.ikd || 1), turn: !!o.ikr, turnDist: Math.max(1e-3, +o.ikrd || 1),
+    stretch: !!o.ikse, freeEnd: !!o.ikfe };
+}
+// ikce turn limits (radians), which WE reads for any bone that has ikce, IK end or not (0x1402BFB6A).
+// WE's names are ikrminl and ikrmaxl; the ikrmin and ikrmax some files carry are not read.
+function boneLimit(o) {
+  if (!o || !o.ikce) return null;
+  return { min: o.ikrminl != null ? +o.ikrminl : -Math.PI, max: o.ikrmaxl != null ? +o.ikrmaxl : Math.PI };
 }
 
 // MDMP (blend shapes; WE's reader at 0x1402BE6FC, FINDINGS.md "Puppet morphs"): per mesh a 16-bit
@@ -149,7 +169,7 @@ function readMorphs(r, mdl) {
 // it), name, play mode, frames a second, length in frames, a 32-bit word and the track count; each
 // track a 32-bit word and its frames, length + 1 of them, each 9 floats: position, angles (radians,
 // applied x, then y, then z: 0x140264188) and scale. Later versions add blocks after the tracks,
-// stepped over here in WE's order: per attachment and per morph target (2), extra tracks and per-bone
+// stepped over here in WE's order (the attachments' tracks are kept): per attachment and per morph target (2), extra tracks and per-bone
 // values (3), per-mesh values (4), six floats (5) and per-bone values again (6). Every animation ends
 // with its events.
 function readAnimations(r, v, mdl) {
@@ -160,7 +180,11 @@ function readAnimations(r, v, mdl) {
     const anim = { id: hi * 4294967296 + lo, name: r.str(), mode: r.str(), fps: r.f32(), length: r.u32(), tracks: [] };
     const flags = r.u32(), tracks = r.u32();
     for (let i = 0; i < tracks; i++) { r.u32(); anim.tracks.push(new Float32Array(asFloats(r.blob()))); }
-    if (v >= 2) { skipTracks(attachments); skipTracks(morphs); }
+    if (v >= 2) {   // the attachments' tracks (the same 9 floats a frame, in the model's space), then the morphs'
+      anim.points = [];
+      for (let i = 0; i < attachments; i++) { r.u32(); anim.points.push(new Float32Array(asFloats(r.blob()))); }
+      skipTracks(morphs);
+    }
     if (v >= 3) { skipTracks(r.u32()); if (r.u8()) skipTracks(tracks); }
     if (v >= 4 && r.u8()) {
       // Per mesh, its blend shapes' weights: the position scale, then a weight a frame for each target.
@@ -269,7 +293,10 @@ async function loadPuppet(path, name) {
   // no bones (the layer's shader then compiles without SKINNING).
   const bones = mdl.skeleton ? mdl.skeleton.bones : [], restWorld = [];
   bones.forEach((bn, i) => { restWorld[i] = bn.parent >= 0 ? mat4mul(restWorld[bn.parent], bn.rest) : bn.rest; });
+  const points = mdl.skeleton ? mdl.skeleton.points : [];
   return {
+    ik: puppetIkChains(bones, points, restWorld), points, pointRest: points.map(p => matrixPose(p.rest)),
+    locals: bones.map(() => new Float32Array(16)),
     ...meshArrays(mesh), bones, anims: mdl.animations, morph: puppetMorphData(mesh, mdl.morphs && mdl.morphs[0]),
     unrest: restWorld.map(invert4),                       // undoes each bone's rest place in the layer
     world: bones.map(() => new Float32Array(16)), local: new Float32Array(16),
@@ -446,13 +473,162 @@ function puppetBones(P, layers, t) {
       if (any && l.additive) addPose(sum, q, P.addRef[i], w); else blendPose(sum, q, w);
       any = true;
     }
-    const local = any ? poseMatrix(sum, P.local) : bn.rest;
-    const w = P.world[i];
-    w.set(bn.parent >= 0 ? mat4mul(P.world[bn.parent], local) : local);
-    const s = mat4mul(w, P.unrest[i]);
+    const local = P.locals[i];
+    local.set(any ? poseMatrix(sum, P.local) : bn.rest);
+    P.world[i].set(bn.parent >= 0 ? mat4mul(P.world[bn.parent], local) : local);
+  });
+  if (P.ik.length) puppetIk(P, layers, t);
+  P.bones.forEach((bn, i) => {
+    const s = mat4mul(P.world[i], P.unrest[i]);
     for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) P.out[i * 12 + c * 3 + r] = s[c * 4 + r];
   });
   return P.out;
+}
+
+// ---- puppet IK ----------------------------------------------------------------------------------
+// Wallpaper Engine's solver (0x14031BF90, its distance pass 0x140318790; FINDINGS.md "Puppet IK"),
+// run on the posed bones' places in the model. A bone marked "ik" ends a chain of itself and its
+// ikd parents; the attachment of kind 0 that names it is the goal, kind 1 the point the limb bends
+// toward. Up to 10 rounds: the end bone is put on the goal and the joints are walked back to the root,
+// each kept its bone's length from the next, bent within the plane of the goal and the bend point;
+// then the root goes back (when it has a parent) and the joints are walked out again, until the end is
+// within 0.1 of the goal. Each chain bone then turns, the shortest way, to point at its child's new
+// place; the end bone takes the goal's own turn (with ikr: toward pointing at the goal when the goal
+// is more than 1 unit away, fully at ikrd past that). Bones below the chain follow their parents.
+function puppetIkChains(bones, points, restWorld) {
+  const out = [];
+  bones.forEach((bn, e) => {
+    if (!bn.ik) return;
+    const chain = [e];
+    for (let k = 0, b = bn.parent; k < bn.ik.depth && b >= 0; k++, b = bones[b].parent) chain.unshift(b);
+    if (chain.length < 2) return;
+    const at = i => [restWorld[i][12], restWorld[i][13], restWorld[i][14]];
+    const len = chain.map((b, k) => k ? Math.hypot(...sub3(at(b), at(chain[k - 1]))) : 0);
+    if (bn.ik.stretch) missing('puppet IK stretching (ikse)');
+    out.push({ end: e, chain, len, total: len.reduce((a, b) => a + b, 0), opt: bn.ik,
+      goal: points.findIndex(p => p.bone === e && p.kind === 0), pole: points.findIndex(p => p.bone === e && p.kind === 1) });
+  });
+  return out;
+}
+// An attachment's place for the playing layers, blended as the bones are (puppetBones).
+function puppetPoint(P, layers, t, j) {
+  const sum = P.pose, one = P.one;
+  sum.set(P.pointRest[j]);
+  let any = false;
+  for (const l of layers) {
+    const tr = l.visible && l.anim && l.anim.points && l.anim.points[j], w = Math.min(1, Math.max(0, l.blend));
+    if (!(tr && tr.length >= 9) || w <= 0) continue;
+    blendPose(sum, trackPose(tr, animFrame(l.anim, layerSeconds(l, t)), one), w);
+    any = true;
+  }
+  return any ? poseMatrix(sum, new Float32Array(16)) : P.points[j].rest;
+}
+const scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k], add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const len3 = a => Math.hypot(a[0], a[1], a[2]);
+// The shortest turn from direction a to b (both unit), as a quaternion w x y z (WE: none above
+// 0.9999999, half a turn about a perpendicular below -0.9999999).
+function arcQuat(a, b) {
+  const d = dot3(a, b);
+  if (d >= 0.9999999) return [1, 0, 0, 0];
+  if (d < -0.9999999) { let ax = cross3([1, 0, 0], a); if (dot3(ax, ax) < 1.192093e-7) ax = cross3([0, 1, 0], a); ax = norm3(ax); return [0, ax[0], ax[1], ax[2]]; }
+  const s = Math.sqrt(2 + 2 * d), c = cross3(a, b);
+  return [s / 2, c[0] / s, c[1] / s, c[2] / s];
+}
+// Matrix m's 3×3 part turned by quaternion q (in the model's space), its place kept.
+function turnMatrix(m, q, at) {
+  const o = poseMatrix([0, 0, 0, q[0], q[1], q[2], q[3], 1, 1, 1], new Float32Array(16));
+  const r = mat4mul(o, m); r[12] = at[0]; r[13] = at[1]; r[14] = at[2];
+  return r;
+}
+// ikce (0x140318300): the turn from a bone's parent direction (parent to bone) to direction d (bone
+// to its child) is kept within the bone's ikrminl..ikrmaxl, in the model's x-y plane; d is turned back
+// to the nearer limit.
+function ikLimit(bone, at, parentAt, d) {
+  const pd = sub3(at, parentAt), l = Math.hypot(pd[0], pd[1]);
+  if (!bone.limit || !l) return d;
+  const a = Math.atan2(pd[0] * d[1] - pd[1] * d[0], pd[0] * d[0] + pd[1] * d[1]);
+  let c = a < bone.limit.min ? bone.limit.min - a : 0;
+  if (a > bone.limit.max) { const c2 = bone.limit.max - a; if (!c || Math.abs(c2) < Math.abs(c)) c = c2; }
+  if (!c) return d;
+  const cs = Math.cos(c), sn = Math.sin(c);
+  return [d[0] * cs - d[1] * sn, d[0] * sn + d[1] * cs, d[2]];
+}
+function slerpQuat(a, b, t) {
+  let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3], s = 1;
+  if (d < 0) { d = -d; s = -1; }
+  let wa = 1 - t, wb = t;
+  if (d < 0.9995) { const th = Math.acos(d), sn = Math.sin(th); wa = Math.sin((1 - t) * th) / sn; wb = Math.sin(t * th) / sn; }
+  const q = a.map((v, k) => v * wa + b[k] * wb * s), n = Math.hypot(...q) || 1;
+  return q.map(v => v / n);
+}
+function puppetIk(P, layers, t) {
+  const W = P.world, pos = i => [W[i][12], W[i][13], W[i][14]], changed = new Uint8Array(W.length);
+  for (const k of P.ik) {
+    const c = k.chain, n = c.length, e = k.end;
+    const pre = c.map(i => new Float32Array(W[i])), p = c.map(pos);
+    const goalM = k.goal >= 0 ? puppetPoint(P, layers, t, k.goal) : null;
+    const goal = goalM ? [goalM[12], goalM[13], goalM[14]] : pos(e);
+    const poleM = k.pole >= 0 ? puppetPoint(P, layers, t, k.pole) : null;
+    const rootPin = P.bones[c[0]].parent >= 0 ? p[0].slice() : null;
+    const at = b => { const j = c.indexOf(b); return j >= 0 ? p[j] : pos(b); };   // a bone's place now
+    const limit = (j, d) => { const bn = P.bones[c[j]]; return bn.parent >= 0 ? ikLimit(bn, p[j], at(bn.parent), d) : d; };
+    for (let round = 0; round < 10; round++) {
+      // toward the goal, from the end
+      const dv = sub3(goal, p[0]), dist = len3(dv) || 1, dir = scale3(dv, 1 / dist);
+      let pole = [0, 0, 0];
+      if (poleM) { const q = sub3([poleM[12], poleM[13], poleM[14]], goal); pole = sub3(q, scale3(dir, dot3(q, dir))); }
+      p[n - 1] = goal.slice();
+      if (dist < k.total) {
+        const nrm = cross3(dir, pole), nn = dot3(nrm, nrm), pp = dot3(pole, pole);
+        for (let j = n - 1, acc = 0; j >= 1; j--) {
+          let d = sub3(p[j - 1], p[j]);
+          if (j >= 2) d = scale3(limit(j - 1, scale3(d, -1 / (len3(d) || 1))), -1);
+          if (j === n - 1 || acc + k.len[j] < k.total * 0.5) {
+            if (pp > 0.01 && nn > 0) { const u = scale3(nrm, 1 / Math.sqrt(nn)); d = sub3(d, scale3(u, dot3(d, u))); }
+            const dp = dot3(pole, d);
+            if (dp < 0) d = sub3(d, scale3(pole, 2 * dp));   // WE's own step: the bend point's offset is not made unit length
+          }
+          p[j - 1] = add3(p[j], scale3(d, k.len[j] / (len3(d) || 1)));
+          acc += k.len[j];
+        }
+      } else for (let j = n - 1; j >= 1; j--) p[j - 1] = sub3(p[j], scale3(dir, k.len[j]));
+      // and back out from the root
+      if (rootPin) p[0] = rootPin.slice();
+      for (let j = 0; j < n - 1; j++) {
+        let d = sub3(p[j + 1], p[j]); d = scale3(d, 1 / (len3(d) || 1));
+        if (j > 0) d = limit(j, d);
+        p[j + 1] = add3(p[j], scale3(d, k.len[j + 1]));
+      }
+      const miss = sub3(p[n - 1], goal);
+      if (!goalM || dot3(miss, miss) <= 0.1) break;
+    }
+    // each chain bone turns to point at its child's new place
+    for (let j = 0; j < n - 1; j++) {
+      const from = norm3(sub3([pre[j + 1][12], pre[j + 1][13], pre[j + 1][14]], [pre[j][12], pre[j][13], pre[j][14]]));
+      W[c[j]].set(turnMatrix(pre[j], arcQuat(from, norm3(sub3(p[j + 1], p[j]))), p[j]));
+      changed[c[j]] = 1;
+    }
+    // the end bone: the goal's turn (axes made unit length), or its chain parent's
+    let endM;
+    if (goalM && !k.opt.freeEnd) {
+      endM = new Float32Array(16);
+      for (let a = 0; a < 3; a++) { const l = Math.hypot(goalM[a * 4], goalM[a * 4 + 1], goalM[a * 4 + 2]) || 1; for (let r = 0; r < 3; r++) endM[a * 4 + r] = goalM[a * 4 + r] / l; }
+      endM[15] = 1;
+      const away = sub3(goal, p[n - 1]), far = len3(away);
+      if (k.opt.turn && far > 1) {
+        const f = Math.min(1, (far - 1) / k.opt.turnDist), g = matrixPose(endM), look = arcQuat([1, 0, 0], scale3(away, 1 / far));
+        const q = slerpQuat([g[3], g[4], g[5], g[6]], look, f);
+        endM = poseMatrix([0, 0, 0, q[0], q[1], q[2], q[3], 1, 1, 1], endM);
+      }
+    } else endM = new Float32Array(W[c[n - 2]]);
+    endM[12] = p[n - 1][0]; endM[13] = p[n - 1][1]; endM[14] = p[n - 1][2];
+    W[e].set(endM); changed[e] = 1;
+  }
+  // bones below the chains follow their (now moved) parents
+  P.bones.forEach((bn, i) => {
+    if (changed[i] || bn.parent < 0 || !changed[bn.parent]) return;
+    W[i].set(mat4mul(W[bn.parent], P.locals[i])); changed[i] = 2;
+  });
 }
 
 // ---- the 3D camera -----------------------------------------------------------------------------

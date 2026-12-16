@@ -99,4 +99,38 @@ public static class SceneMetrics
             return r;
         }
     }
+    // The difference picture (|a - b| per channel, times 4, as grey) saved to pathOut, and the mean
+    // difference of each cell of a cols x rows grid, largest first, as "col,row=MAE" (the 0-based cell).
+    public static string[] DiffMap(string pathA, string pathB, string pathOut, int cols, int rows)
+    {
+        using (var A = new Bitmap(pathA))
+        using (var B = new Bitmap(pathB)) {
+            int w = Math.Min(A.Width, B.Width), h = Math.Min(A.Height, B.Height), sa, sb;
+            var a = Pixels(A, out sa);
+            var b = Pixels(B, out sb);
+            var cell = new double[cols * rows]; var count = new int[cols * rows];
+            using (var O = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
+                var d = O.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                var o = new byte[d.Stride * h];
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++) {
+                        int ia = y * sa + x * 4, ib = y * sb + x * 4, io = y * d.Stride + x * 4;
+                        double e = (Math.Abs(a[ia] - b[ib]) + Math.Abs(a[ia + 1] - b[ib + 1]) + Math.Abs(a[ia + 2] - b[ib + 2])) / 3.0;
+                        int c = (y * rows / h) * cols + x * cols / w;
+                        cell[c] += e; count[c]++;
+                        byte v = (byte)Math.Min(255, (int)(e * 4));
+                        o[io] = v; o[io + 1] = v; o[io + 2] = v; o[io + 3] = 255;
+                    }
+                Marshal.Copy(o, 0, d.Scan0, o.Length);
+                O.UnlockBits(d);
+                O.Save(pathOut, ImageFormat.Png);
+            }
+            var order = new int[cols * rows];
+            for (int i = 0; i < order.Length; i++) { order[i] = i; cell[i] /= Math.Max(1, count[i]); }
+            Array.Sort(order, (p, q) => cell[q].CompareTo(cell[p]));
+            var res = new string[order.Length];
+            for (int i = 0; i < order.Length; i++) res[i] = String.Format("{0},{1}={2:0.0}", order[i] % cols, order[i] / cols, cell[order[i]]);
+            return res;
+        }
+    }
 }

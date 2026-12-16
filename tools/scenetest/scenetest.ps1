@@ -26,6 +26,11 @@
 #      a meteor) seen in one run only can leave livewall looking like the other run (1851524277).
 #   Verdict, on the lower of MAE and MAE 2: "same" if <= 2.5; "within floor" if <= the floor's MAE;
 #   otherwise "differs".
+#   4. For a scene that is not "same": diff.png (|WE - livewall| x 4, as grey) and the worst cells of an
+#      8 x 5 grid ("Worst": column,row=MAE, from the top left), and livewall drawn again with two other
+#      random seeds (seed=1, seed=2) at the same time ("Seeds": their lower MAE each). "Random" says
+#      whether one of them reaches the verdict "same" or "within floor": then the gap is random
+#      particles, not a drawing fault.
 param([string[]]$Scenes, [string]$Out, [string]$Exe = '', [int]$Wait = 8, [string]$MoreOptions = '', [int]$Width = 1280, [int]$Height = 720)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -182,23 +187,37 @@ foreach ($dir in $list) {
   }
   $low = [Math]::Min($best.Mae, $mae2)
   $verdict = if ($low -le 2.5) { 'same' } elseif ($low -le $floor.Mae) { 'within floor' } else { 'differs' }
+  # 4. Where the gap is, and whether another random seed closes it
+  $worst = $null; $seeds = $null; $random = $null
+  if ($verdict -ne 'same') {
+    $worst = ([SceneMetrics]::DiffMap("$o\we_1.png", "$o\lw.png", "$o\diff.png", 8, 5) | Select-Object -First 3) -join ' '
+    $seedMae = foreach ($sd in 1, 2) {
+      if (Render $dir $bestT ($options + '&seed=' + $sd) "$o\lw_seed.png") {
+        [Math]::Round([Math]::Min(([SceneMetrics]::Compare("$o\we_1.png", "$o\lw_seed.png")).Mae, ([SceneMetrics]::Compare("$o\we_2.png", "$o\lw_seed.png")).Mae), 3)
+      }
+    }
+    Remove-Item "$o\lw_seed.png" -ErrorAction SilentlyContinue
+    $seeds = $seedMae -join ' '
+    $random = [bool]($seedMae | Where-Object { $_ -le [Math]::Max(2.5, $floor.Mae) })
+  }
   $row = [pscustomobject]@{
     Scene = $name; Title = $title; Time = $bestT
     MAE = [Math]::Round($best.Mae, 3); MAE2 = [Math]::Round($mae2, 3); RMSE = [Math]::Round($best.Rmse, 3); PSNR = [Math]::Round($best.Psnr, 2)
     SSIM = [Math]::Round($best.Ssim, 4); Over10 = [Math]::Round($best.Over10, 4)
     FloorMAE = [Math]::Round($floor.Mae, 3); FloorSSIM = [Math]::Round($floor.Ssim, 4)
     Ratio = if ($floor.Mae -gt 0) { [Math]::Round($low / $floor.Mae, 2) } else { $null }; Verdict = $verdict
-    MAEOpt = $maeOpt
+    MAEOpt = $maeOpt; Worst = $worst; Seeds = $seeds; Random = $random; Options = $options
   }
   $rows += $row
   Write-Host ('   t={0} MAE {1} RMSE {2} PSNR {3} dB SSIM {4} Over10 {5:P1} | MAE 2 {9} | floor MAE {6} SSIM {7} -> {8}{10}' -f $row.Time, $row.MAE, $row.RMSE, $row.PSNR, $row.SSIM, $row.Over10, $row.FloorMAE, $row.FloorSSIM, $verdict, $row.MAE2, $(if ($MoreOptions) { " | MAE opt $maeOpt" } else { '' }))
+  if ($worst) { Write-Host ('   worst cells {0} | other seeds {1} -> {2}' -f $worst, $seeds, $(if ($random) { 'random particles' } else { 'same in every seed: look at it' })) }
   $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Out 'results.csv')
 }
 
 # Summary table
-$md = @('| Scene | Title | t (s) | MAE | MAE 2 | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | Lower MAE / floor | Verdict | MAE opt |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+$md = @('| Scene | Title | t (s) | MAE | MAE 2 | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | Lower MAE / floor | Verdict | MAE opt | Worst cells | Other seeds | Random |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
 foreach ($r in ($rows | Sort-Object MAE)) {
-  $md += '| {0} | {1} | {2} | {3} | {12} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} | {13} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict, $r.MAE2, $r.MAEOpt
+  $md += '| {0} | {1} | {2} | {3} | {12} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} | {13} | {14} | {15} | {16} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict, $r.MAE2, $r.MAEOpt, $r.Worst, $r.Seeds, $r.Random
 }
 $md | Set-Content -Encoding UTF8 (Join-Path $Out 'results.md')
 $md

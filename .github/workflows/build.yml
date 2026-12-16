@@ -37,7 +37,10 @@ jobs:
           # helper code (2026-12-11); raised to 448 KB (2026-12-13, the user's decision) when the
           # stress-test fixes took the exe to 440,320 bytes (player 118 KB packed); raised to 600 KB
           # (2026-12-14, the user's decision) for FreeType in the scene player (596,480 bytes).
-          if ($size -gt 600KB) { throw "livewall.exe grew past 600 KB" }
+          # Raised to 960 KB (2026-12-16) for the scene player's own base files, so scenes play without
+          # Wallpaper Engine (docs/BASE_FILES.md; its random pictures alone are about 280 KB, the user's
+          # choice): 924,160 bytes.
+          if ($size -gt 960KB) { throw "livewall.exe grew past 960 KB" }
 
       - name: Package
         id: package
