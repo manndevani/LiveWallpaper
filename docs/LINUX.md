@@ -35,6 +35,7 @@ exec-once = /path/to/livewall -startup   # Hyprland
 | `livewall -list` | Show the built-in wallpapers and your own files |
 | `livewall -set dunes` | Switch to a built-in wallpaper |
 | `livewall -set ~/Videos/rain.mp4` | Use your own video, GIF, picture or shader (`.glsl`, or a `.hlsl` made for Windows) |
+| `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively video, GIF or picture wallpaper: its folder, its `project.json` or `LivelyInfo.json`, or its `.zip` (opening a `.zip` needs `unzip` or `bsdtar`). Scenes and web pages are refused for now, with the reason |
 | `livewall -speed 150` | Animation speed in percent (10–400) |
 | `livewall -brightness 70` | Darken the wallpaper (10–100) |
 | `livewall -fps 30` | Frame rate cap |

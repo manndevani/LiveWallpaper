@@ -18,6 +18,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 - The once-a-day new version check (2026-12-14), the same `[update]` keys. Windows shows a notice in Settings; Linux shows a desktop notification through `notify-send`.
 - A live lock screen wallpaper (Windows: screen saver; Linux: swaylock-plugin).
 - Still pictures of any wallpaper (`-snapshot`, `-lock-picture`).
+- Wallpaper Engine and Lively video, GIF and picture wallpapers, as a folder or a `.zip` (2026-12-16; Linux: `-set <folder|zip>`), with the same rules: only the description and the one file it names are taken out of a `.zip`, the file must be inside the package, and scenes, web pages and programs are refused with the reason. `-list` shows the package's title beside its file. Linux needs `unzip` or `bsdtar` for a `.zip`.
 
 ## Missing on Linux, to catch up
 
@@ -25,7 +26,6 @@ Ordered from small and engine-only to large.
 
 | Windows feature | Linux today | Notes |
 |---|---|---|
-| Wallpaper Engine and Lively video/picture packages (`project.json`, `LivelyInfo.json`) | Missing | Reading the package is plain file work |
 | Crash reports | Missing | Windows saves a report and restarts the wallpaper |
 | Decoding in a sandboxed helper | libmpv runs inside the engine | Windows decodes videos and pictures in a locked-down helper process (SAFETY.md) |
 | Web page wallpapers (offline by default, their settings, frame cap) | Missing | Needs a browser engine: WebKitGTK |

@@ -10,6 +10,7 @@
  * so those are refused with the reason. */
 #include "lw.h"
 #include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -263,8 +264,8 @@ static bool unpack(const char *zip, const char *dir, const char *const *members,
     argv[a] = NULL;
     pid_t pid = fork();
     if (pid == 0) {
-        freopen("/dev/null", "w", stdout);
-        freopen("/dev/null", "w", stderr);
+        int null = open("/dev/null", O_WRONLY); /* the unpacker's own messages aren't shown */
+        if (null >= 0) { dup2(null, 1); dup2(null, 2); close(null); }
         execvp(argv[0], (char *const *)argv);
         _exit(127);
     }

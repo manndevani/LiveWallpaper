@@ -771,23 +771,41 @@ static int update_run(void)
 
 /* ---- commands ----------------------------------------------------------- */
 
-/* "dunes" -> builtin:dunes; a relative file -> its full path. */
-static void resolve_id(const char *arg, char *id, size_t n)
+/* "dunes" -> builtin:dunes; a relative file or folder -> its full path. A Wallpaper
+   Engine or Lively package (its folder, its project.json or LivelyInfo.json,
+   or a .zip of it) -> the video, GIF or picture it shows (import.c), as
+   Windows adds one. False, with the reason said, for a package livewall
+   can't show. */
+static bool resolve_id(const char *arg, char *id, size_t n)
 {
-    if (!strchr(arg, '/') && !strchr(arg, '.') && strncmp(arg, "builtin:", 8))
-        snprintf(id, n, "builtin:%s", arg);
-    else if (arg[0] != '/' && strncmp(arg, "builtin:", 8)) {
+    if (!strchr(arg, '/') && !strchr(arg, '.') && strncmp(arg, "builtin:", 8) && access(arg, F_OK)) {
+        snprintf(id, n, "builtin:%s", arg); /* a plain word that isn't a file or folder here */
+        return true;
+    }
+    if (arg[0] != '/' && strncmp(arg, "builtin:", 8)) {
         char *abs = realpath(arg, NULL);
         snprintf(id, n, "%s", abs ? abs : arg);
         free(abs);
     } else snprintf(id, n, "%s", arg);
+    if (!strncmp(id, "builtin:", 8)) return true;
+    char file[PATH_LEN], why[256];
+    switch (import_resolve(id, file, sizeof file, why, sizeof why)) {
+    case IMPORT_OK: snprintf(id, n, "%s", file); return true;
+    case IMPORT_NONE: return true;
+    default: {
+        const char *name = strrchr(arg, '/');
+        fprintf(stderr, "livewall can't show %s: %s.\n", name && name[1] ? name + 1 : arg, why);
+        return false;
+    }
+    }
 }
 
 static void usage(void)
 {
     puts("livewall " LW_VERSION " - live wallpaper\n\n"
          "  livewall                     start the wallpaper\n"
-         "  livewall -set <id|file>      switch wallpaper (see -list), or a video, GIF, picture or .glsl file\n"
+         "  livewall -set <id|file>      switch wallpaper (see -list), or a video, GIF, picture or .glsl file,\n"
+         "                               or a Wallpaper Engine or Lively wallpaper (its folder or .zip)\n"
          "  livewall -list               show the built-in wallpapers and your library\n"
          "  livewall -speed <10-400>     animation speed in percent\n"
          "  livewall -brightness <10-100>\n"
@@ -848,7 +866,7 @@ static int change_cmd(Config *c, int argc, char **argv)
             c->rot_every = m;
         }
     } else if ((!strcmp(a, "add") || !strcmp(a, "remove")) && argc > 3) {
-        resolve_id(argv[3], id, sizeof id);
+        if (!resolve_id(argv[3], id, sizeof id)) return 1;
         int at = rot_index(c, id);
         if (!strcmp(a, "add")) {
             if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", argv[3]); return 1; }
@@ -939,7 +957,7 @@ static int set_screen(Config *c, const char *screen, const char *what)
         }
         return set_and_reload(c);
     }
-    resolve_id(what, id, sizeof id);
+    if (!resolve_id(what, id, sizeof id)) return 1;
     if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", what); return 1; }
     if (strncmp(id, "builtin:", 8)) lib_add(c, id);
     if (at < 0) {
@@ -1008,7 +1026,11 @@ int main(int argc, char **argv)
         for (int i = 0; i < g_builtin_count; i++)
             printf("%s %-18s %s%s\n", strcmp(c.current, g_builtins[i].id) ? " " : "*", g_builtins[i].id,
                    g_builtins[i].name, g_builtins[i].interactive ? " (follows the mouse)" : "");
-        for (int i = 0; i < c.lib_count; i++) printf("%s %s\n", strcmp(c.current, c.lib[i]) ? " " : "*", c.lib[i]);
+        for (int i = 0; i < c.lib_count; i++) {
+            char title[256];
+            if (import_title(c.lib[i], title, sizeof title)) printf("%s %s  (%s)\n", strcmp(c.current, c.lib[i]) ? " " : "*", c.lib[i], title);
+            else printf("%s %s\n", strcmp(c.current, c.lib[i]) ? " " : "*", c.lib[i]);
+        }
         return 0;
     }
     if ((!strcmp(cmd, "set") || !strcmp(cmd, "lock-set")) && argc > 2) {
@@ -1022,7 +1044,7 @@ int main(int argc, char **argv)
         }
         if (!lock && argc > 4 && (!strcmp(argv[3], "-screen") || !strcmp(argv[3], "--screen")))
             return set_screen(&c, argv[4], argv[2]);
-        resolve_id(argv[2], id, sizeof id);
+        if (!resolve_id(argv[2], id, sizeof id)) return 1;
         if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", argv[2]); return 1; }
         if (!lock) c.screen_count = 0; /* as "All screens" on Windows: every screen shows it */
         if (lock) snprintf(c.lock, sizeof c.lock, "%s", id);
@@ -1087,7 +1109,7 @@ int main(int argc, char **argv)
     }
     if (!strcmp(cmd, "snapshot") && argc > 3) {
         char id[PATH_LEN];
-        resolve_id(argv[2], id, sizeof id);
+        if (!resolve_id(argv[2], id, sizeof id)) return 1;
         int w = 960, h = 540;
         if (argc > 5) sscanf(argv[5], "%dx%d", &w, &h);
         return snapshot(id, argv[3], argc > 4 ? atof(argv[4]) : 9.0, w, h);
