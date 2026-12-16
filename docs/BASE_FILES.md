@@ -8,7 +8,7 @@ Scenes read some files from Wallpaper Engine's own install (its `assets` folder)
 
 - livewall gets its own versions of those files, written by us from how Wallpaper Engine's behave (read for facts, never copied: the SCENES.md rule).
 - They live in the scene player (`src/scene/base.js`): `BASE_FILES` (shaders, scripts, material and model descriptions, by path) and `BASE_TEXTURES` (small pictures made in code).
-- The player looks for a file in this order: the scene, Wallpaper Engine's `assets` folder (when installed), then our own. With WE installed nothing changes. Our files are used only where WE's are missing.
+- The player looks for a file in this order: the scene, then our own. Until 2026-12-16 Wallpaper Engine's `assets` folder came between them when it was installed; since then (user's decision, 2026-12-16) livewall never reads that folder, and the test switches below (`base=prefer`, `base=1`, `basecheck.ps1`) are gone with it. The results on this page were measured while they existed.
 - Each file gets checked on its own: the same scene drawn with WE's file and with ours (`player.html?...&base=prefer`), at the same moment, must give the same picture. Then all 62 scenes get checked with WE's folder out of reach (`&base=1`) and scored against Wallpaper Engine (scenetest).
 
 ## What the scenes take from the assets folder (scan of the 62 test scenes, 2026-12-15)

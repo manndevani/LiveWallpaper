@@ -4,12 +4,12 @@
 // Written from the public shader docs and the scene files themselves; nothing here comes from Wallpaper
 // Engine's code. Its shaders are read from the scene and from the user's own install at run time.
 //
-// Page address: player.html?scene=<folder url>/&assets=<Wallpaper Engine assets url>/
+// Page address: player.html?scene=<folder url>/
 // The scene folder holds project.json and either a package (scene.pkg, or named after its scene file) or the loose files.
 // window.sceneReport says what was drawn and what the player skipped.
 'use strict';
 
-const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromAssets: [], fromBase: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0, reread: 0 };
+const report = { ready: false, audio: false, error: '', layers: 0, drawn: 0, missing: {}, fromBase: [], skipped: [], shaderErrors: [], scripts: 0, scriptErrors: [], frames: 0, ms: 0, reread: 0 };
 window.sceneReport = report;
 function missing(what) { report.missing[what] = (report.missing[what] || 0) + 1; }
 
@@ -106,16 +106,13 @@ function readTex(buf) {
 }
 
 
-// ---- files: the package first, then loose files, then Wallpaper Engine's assets folder ------
+// ---- files: the package first, then loose files, then livewall's own base files ------
 
 const q = new URLSearchParams(location.search);
-// livewall's own base files (base.js) stand in for Wallpaper Engine's assets folder where it has no
-// such file, or isn't installed. For tests: base=1 leaves the folder out entirely; base=prefer uses
-// our own file first where there is one (to compare with Wallpaper Engine's), only for paths that
-// match basewhich=<regular expression> if given.
-const useBaseOnly = q.get('base') === '1', baseWhich = new RegExp(q.get('basewhich') || '');
-const preferBase = path => q.get('base') === 'prefer' && baseWhich.test(path);
-const sceneUrl = q.get('scene') || './', assetsUrl = useBaseOnly ? '' : q.get('assets') || '';
+// Scenes rely on files from Wallpaper Engine's own assets folder. livewall never reads that folder
+// (the user's decision, 2026-12-16): its own versions in base.js stand in for every one of them
+// (docs/BASE_FILES.md).
+const sceneUrl = q.get('scene') || './';
 // Where the system's font files are (Windows' Fonts folder), for text layers set to a system font.
 const fontsUrl = q.get('fonts') || '';
 // clock=<ms since 1970>: the page's clock starts at that moment, so scenes that follow the time of day
@@ -145,11 +142,6 @@ async function fetchBytes(url) {
 // ("Material #55.json") stay part of the name.
 const urlPath = path => path.split('/').map(encodeURIComponent).join('/');
 const fileCache = new Map();
-// Wallpaper Engine keeps each of its own effects in a folder of its own (assets/effects/pulse holds
-// materials/effects/pulse.json and shaders/effects/pulse.*). A published scene carries copies at its
-// root (all 1078 uses in 65 Workshop scenes do), so these folders are only looked in last: the
-// folders of the effects the scene uses, added as their effect.json files are read.
-const effectFolders = [];
 function getFile(path) {
   path = path.replace(/\\/g, '/');
   if (!fileCache.has(path)) fileCache.set(path, (async () => {
@@ -159,12 +151,6 @@ function getFile(path) {
     })));
     if (pkg && pkg.has(path)) return pkg.get(path);
     let b = await fetchBytes(sceneUrl + urlPath(path));
-    if (!b && path in BASE_FILES && preferBase(path)) { b = new TextEncoder().encode(BASE_FILES[path]); report.fromBase.push(path); }
-    if (!b && assetsUrl) { b = await fetchBytes(assetsUrl + urlPath(path)); if (b) report.fromAssets.push(path); }
-    for (let i = 0; !b && assetsUrl && i < effectFolders.length; i++) {
-      b = await fetchBytes(assetsUrl + urlPath(effectFolders[i] + path));
-      if (b) report.fromAssets.push(effectFolders[i] + path);
-    }
     if (!b && path in BASE_FILES) { b = new TextEncoder().encode(BASE_FILES[path]); report.fromBase.push(path); }
     return b;
   })());
@@ -252,7 +238,6 @@ function texture(name, clamp) {
 async function loadTexture(name, clamp) {
   const b = await getFile('materials/' + name + '.tex');
   if (!b) return sourceTexture(name, clamp);
-  if (name in BASE_TEXTURES && preferBase('materials/' + name)) return baseTexture(name, clamp);
   const t = readTex(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   if (t.video) return videoTexture(t, clamp);
   if (t.flags & 0x40) { missing('colour lookup table texture'); return null; }
@@ -1404,8 +1389,6 @@ function userShaderValues(pass) {
 async function loadEffect(e, layerName) {
   const def = await getJson(e.file);
   if (!def) return null;
-  const folder = String(e.file).replace(/\\/g, '/').replace(/[^/]*$/, '');
-  if (/^effects\/[^/]+\/$/.test(folder) && !effectFolders.includes(folder)) effectFolders.push(folder);
   const passes = [];
   for (let i = 0; i < (def.passes || []).length; i++) {
     const p = def.passes[i];
@@ -1957,7 +1940,7 @@ async function fontFile(path) {
   if (!sys) {
     const b = await getFile(path);
     if (b || !fontsUrl) return b;
-    // Not in the scene nor in Wallpaper Engine's folder: the Windows font that looks most like it
+    // Not in the scene: the Windows font that looks most like it
     // (BASE_FONTS in base.js), so text still shows in a similar style. For tests, basefont=<file>
     // stands in for every missing font.
     const stand = q.get('basefont') || BASE_FONTS[path];

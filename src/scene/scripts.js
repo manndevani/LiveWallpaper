@@ -113,13 +113,13 @@ const WEVector = Object.freeze({
   angleVector2(deg) { const a = deg / DEG; return new Vec2(Math.cos(a), Math.sin(a)); },
   vectorAngle2(v) { return Math.atan2(v.y, v.x) * DEG; },
 });
-const MODULES = { WEMath, WEColor, WEVector };   // used when Wallpaper Engine's own copies are not found
+const MODULES = { WEMath, WEColor, WEVector };   // used when the scene carries no copy of its own
 
-// ---- Wallpaper Engine's own script library, read from its assets folder ------------------------
+// ---- the script library scenes expect (Wallpaper Engine keeps it in its assets folder) ---------
 // assets/scripts/jsclasses/baseclasses.js holds Mat3, Mat4, the event classes (MediaPlaybackEvent...)
 // and the constant tables (IMaterial, ITextLayer...); assets/scripts/jsmodules/<name>.js holds the
-// modules a script imports (wemath, wecolor, wevector, quickeffects). Like the shaders, they are the
-// user's installed copy, read at run time; nothing of them is kept in livewall. The vector classes
+// modules a script imports (wemath, wecolor, wevector, quickeffects). livewall's own versions of
+// these files are in base.js (read through getFile, like every other file). The vector classes
 // stay ours (they give WE's results: compared on random vectors, 2026-12-13), and they are what the
 // borrowed classes see as Vec2, Vec3 and Vec4.
 const library = { globals: {}, modules: {}, made: {} };

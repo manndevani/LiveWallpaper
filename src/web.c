@@ -16,9 +16,10 @@
  * A scene (KIND_SCENE, the project.json of a Wallpaper Engine scene) is shown
  * by the scene player (src\scene, docs/SCENES.md), a page of our own: it is
  * unpacked from livewall.exe (scenepack.h) and served as https://player.livewall/.
- * It reads the scene's folder (wallpaper.livewall), Wallpaper Engine's assets
- * folder (assets.livewall, wefind.h) and Windows' fonts (fonts.livewall),
- * read-only; nothing else, and never the internet. */
+ * It reads the scene's folder (wallpaper.livewall) and Windows' fonts
+ * (fonts.livewall), read-only; nothing else, never Wallpaper Engine's own
+ * folder (the player has its own versions of those files, base.js), and
+ * never the internet. */
 #include "common.h"
 #include "desktop.h"
 #include "audiocap.h"
@@ -27,14 +28,12 @@
 #include "props.h"
 #include "scenepack.h"
 #include "web.h"
-#include "wefind.h"
 #include <objbase.h> /* "interface", which WebView2.h uses */
 #include "../third_party/webview2/WebView2.h"
 
 #define HOST L"wallpaper.livewall"
-/* Scenes only: the player, Wallpaper Engine's assets and Windows' fonts. */
+/* Scenes only: the player and Windows' fonts. */
 #define HOST_PLAYER L"player.livewall"
-#define HOST_ASSETS L"assets.livewall"
 #define HOST_FONTS L"fonts.livewall"
 
 static const IID kEnvDone = {0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
@@ -81,7 +80,7 @@ static struct {
     BOOL media;    /* [scene] media: the user lets scenes show what another app is playing */
     BOOL asks;     /* the scene has media callbacks (its report says so) */
     BOOL watching; /* nowplaying is running and feeding the player */
-    WCHAR player[MAX_PATH], assets[MAX_PATH], fonts[MAX_PATH];
+    WCHAR player[MAX_PATH], fonts[MAX_PATH];
     UINT polls;    /* REPORT_TIMER ticks since the page loaded */
     BOOL reported; /* the report is in the log */
     const WCHAR *cap_out; /* web_snapshot: the PNG to write; NULL when on the desktop */
@@ -330,8 +329,8 @@ static void report_tick(void)
     if (w.scene)
         ICoreWebView2_ExecuteScript(w.wv,
                                     L"(function(r){if(!r||!r.ready)return'';var o={layers:r.layers,drawn:r.drawn,"
-                                    L"ms:r.ms,audio:r.audio,media:r.media,fromBase:(r.fromBase||[]).length,"
-                                    L"fromAssets:(r.fromAssets||[]).length};['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
+                                    L"ms:r.ms,audio:r.audio,media:r.media,fromBase:(r.fromBase||[]).length};"
+                                    L"['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
                                     L"function(k){var v=r[k];if(v&&(typeof v!=='object'||Object.keys(v).length))"
                                     L"o[k]=v;});return JSON.stringify(o);})(window.sceneReport)",
                                     &on_report);
@@ -511,8 +510,7 @@ static HRESULT STDMETHODCALLTYPE on_crash_invoke(ICoreWebView2ProcessFailedEvent
 static BOOL ours(const WCHAR *uri)
 {
     return str_starts(uri, L"https://" HOST L"/") ||
-           (w.scene && (str_starts(uri, L"https://" HOST_PLAYER L"/") || str_starts(uri, L"https://" HOST_ASSETS L"/") ||
-                        str_starts(uri, L"https://" HOST_FONTS L"/")));
+           (w.scene && (str_starts(uri, L"https://" HOST_PLAYER L"/") || str_starts(uri, L"https://" HOST_FONTS L"/")));
 }
 
 /* Offline: anything but the page's own folder gets "403 Blocked". The
@@ -818,9 +816,7 @@ static void configure(void)
         (w.scene && (FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
                          wv3, HOST_PLAYER, w.player, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS)) ||
                      FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
-                         wv3, HOST_FONTS, w.fonts, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW)) ||
-                     (w.assets[0] && FAILED(ICoreWebView2_3_SetVirtualHostNameToFolderMapping(
-                                         wv3, HOST_ASSETS, w.assets, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW)))))) {
+                         wv3, HOST_FONTS, w.fonts, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW))))) {
         log_line(L"web: this WebView2 is too old to show local pages");
         RELEASE(wv3);
         quit(WEB_EXIT_FAILED);
@@ -830,8 +826,8 @@ static void configure(void)
     if (w.scene) {
         wsprintfW(url,
                   L"https://" HOST_PLAYER L"/player.html?scene=https://" HOST L"/&fonts=https://" HOST_FONTS
-                  L"/&ultra=%u%s",
-                  w.ultra ? 1 : 0, w.assets[0] ? L"&assets=https://" HOST_ASSETS L"/" : L"");
+                  L"/&ultra=%u",
+                  w.ultra ? 1 : 0);
         if (w.cap_out) { /* play up to then and stop */
             UINT ms = (UINT)(w.cap_at * 1000.0 + 0.5);
             wsprintfW(url + str_len(url), L"&at=%u.%03u", ms / 1000, ms % 1000);
@@ -1127,8 +1123,6 @@ static int run(void)
     if (w.scene) {
         w.online = FALSE; /* a scene never needs the internet */
         scene_settings(FALSE);
-        if (!we_assets_dir(w.assets))
-            w.assets[0] = 0; /* the player says what it misses */
         n = GetWindowsDirectoryW(w.fonts, MAX_PATH);
         if (!n || n >= MAX_PATH - 8)
             str_copy(w.fonts, L"C:\\Windows", MAX_PATH);

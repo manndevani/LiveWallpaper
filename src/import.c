@@ -4,7 +4,7 @@
  *     { "type": "video", "file": "clip.mp4", "title": "...", "general": {...} }
  *   Types are "video", "scene", "web" and "application" (any case). Video,
  *   web and scene are taken (pages and scenes are shown by the web helper,
- *   web.h; a scene only when Wallpaper Engine is installed, see we_scene),
+ *   web.h; see we_scene for scenes),
  *   and programs aren't run.
  * Lively: <folder or .zip>\LivelyInfo.json, e.g.
  *     { "Title": "...", "Type": 7, "FileName": "clip.mp4", "IsAbsolutePath": false }
@@ -243,8 +243,8 @@ static void say(WCHAR *why, int max, const WCHAR *text) { str_copy(why, text, ma
 
 /* A scene: its scene file (project.json's "file", e.g. scene.json) is either
    loose in the folder or inside a package of the same name, scene.pkg. The
-   scene player (docs/SCENES.md) uses Wallpaper Engine's own assets folder
-   when it is installed (wefind.h) and its own files otherwise
+   scene player (docs/SCENES.md) uses its own versions of the files scenes
+   take from Wallpaper Engine's assets folder, never that folder itself
    (docs/BASE_FILES.md). The wallpaper is then the project.json itself
    (KIND_SCENE). */
 static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WCHAR *why, int max)
@@ -473,8 +473,7 @@ static BOOL zip_package(const WCHAR *dir, WCHAR *pkg, WCHAR *prefix, BOOL *livel
 
 /* A Lively or Wallpaper Engine package in a .zip. Windows' own tar.exe
    takes out only the description first, so a package livewall can't show
-   (a Wallpaper Engine scene, which can be hundreds of MB, on a PC without
-   Wallpaper Engine) is never unpacked; then the one file it names, or all
+   is never unpacked; then the one file it names, or all
    of it for a web page or scene, which need the files beside them. */
 static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
 {

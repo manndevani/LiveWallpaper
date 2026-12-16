@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Free, open-source live wallpaper for Windows 10, 11 and Linux.</b><br>
-  Animated, video, GIF, web page and Wallpaper Engine wallpapers behind your desktop icons.
+  Plays your Wallpaper Engine scenes from the Steam Workshop, plus animated, video, GIF and web page wallpapers, behind your desktop icons.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 - 🪶 **Small.** One 920 KB file. No admin rights, no account.
 - 🧠 **Light.** The built-in wallpapers use about 3 MB of memory. Videos, web pages and scenes use more ([numbers](#how-much-memory-it-uses)).
 - 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
-- 🎨 **Plays Wallpaper Engine scenes** on Windows, with or without Wallpaper Engine installed ([how close it gets](docs/SCENE_RESULTS.md)).
+- 🎨 **Plays Wallpaper Engine scenes.** Bring your Steam Workshop scenes along: 48 of the 62 we tested look the same as in Wallpaper Engine, and Wallpaper Engine doesn't need to be installed ([see below](#wallpaper-engine-scenes)).
 - 🆓 **Free forever.** MIT licence. No ads, no tracking.
 
 ## Get started
@@ -51,7 +51,15 @@ Five animated wallpapers come built in, and they loop with no visible jump. *Rip
   </tr>
 </table>
 
-**From Wallpaper Engine and Lively:** drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring them all in. Videos, GIFs, pictures, web pages and scenes work, with their own settings under *Customize*. Of 62 scenes we tested, 48 look the same as in Wallpaper Engine ([full results](docs/SCENE_RESULTS.md)). Scenes are built partly from files that come with Wallpaper Engine. If it is installed, livewall reads those files (it never changes them). If not, livewall uses its own versions instead, so the scene still plays. A few scenes then look a little different, because some particle pictures and fonts are livewall's own, not Wallpaper Engine's ([details](docs/BASE_FILES.md)). Application wallpapers are programs, so livewall doesn't run them.
+## Wallpaper Engine scenes
+
+livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, with its own scene player.
+
+- **How close it gets:** we compared 62 Workshop scenes frame by frame with Wallpaper Engine itself. 43 look the same, 5 more differ only as much as Wallpaper Engine differs from itself between two runs, and 14 still differ in some way ([every result](docs/SCENE_RESULTS.md)).
+- **What plays:** pictures and effects, particles, puppet animation with moving arms and legs, 3D models, text and clocks, scene scripts, the mouse, music on your PC, and each scene's own settings under *Customize*.
+- **No Wallpaper Engine needed:** scenes are built partly from files that come with Wallpaper Engine. livewall has its own versions of all of them and never reads Wallpaper Engine's folder, so a scene plays the same with or without Wallpaper Engine. A few particle pictures and fonts are livewall's own, which makes a few scenes look a little different ([details](docs/BASE_FILES.md)).
+- **How to add them:** drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring them all in. Wallpaper Engine's videos, GIFs, pictures and web pages work too, and so do Lively wallpapers. Application wallpapers are programs, so livewall doesn't run them.
+- **Cost:** a scene runs in Microsoft Edge's built-in browser, so it uses more memory than livewall's own wallpapers ([numbers](#how-much-memory-it-uses)).
 
 **Community wallpapers:** the **Community** tab has free wallpapers shared in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
 

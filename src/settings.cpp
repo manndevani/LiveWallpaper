@@ -21,7 +21,6 @@
 #include "update.h"
 #include "props.h"
 #include "crash.h"
-#include "wefind.h"
 #include <dxgi.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -84,7 +83,7 @@ enum {
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
-    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SWE, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
+    ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -2225,17 +2224,8 @@ void draw_scenes(float x, float y, float w)
          L"is on screen, and nothing leaves this PC.",
          R(x, y, x + w, y + 72), s.th.sub);
     y += 78;
-    static WCHAR assets[MAX_PATH];
-    link_row(x, y, w, L"Wallpaper Engine",
-             !we_assets_dir(assets) ? L"Not found \x203A" : cfg.we_folder[0] ? L"Chosen \x203A" : L"Found \x203A",
-             ID_SWE);
-    y += 28;
-    para(L"Scenes play without it. When Wallpaper Engine is installed, scenes use its own files and look "
-         L"closer to it. livewall finds it through Steam, or choose its folder here.",
-         R(x, y, x + w, y + 54), s.th.sub);
     /* The inspector has no room below a scene's rows, so the report lives here, where scene options
        are opened from; it reports the scene on screen. */
-    y += 62;
     link_row(x, y, w, L"Looks different?", L"Report it \x203A", ID_SREPORT);
 }
 
@@ -2909,41 +2899,6 @@ struct AddReport {
     bool web_asked, web_ok; /* asked once per batch: add web pages? */
     bool scene_asked, scene_ok; /* and scenes */
 };
-
-/* "Where is Wallpaper Engine?": a folder picker, for a copy Steam doesn't
-   list (wefind.h). Saved as [scene] we_folder; true if a usable one was chosen. */
-bool pick_we_folder()
-{
-    IFileOpenDialog *dlg = nullptr;
-    bool ok = false;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
-        return false;
-    FILEOPENDIALOGOPTIONS o = 0;
-    dlg->GetOptions(&o);
-    dlg->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    dlg->SetTitle(L"Choose Wallpaper Engine's folder (wallpaper_engine)");
-    while (!ok && SUCCEEDED(dlg->Show(s.hwnd))) {
-        IShellItem *it = nullptr;
-        PWSTR path = nullptr;
-        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-            if (str_len(path) < MAX_PATH && we_folder_ok(path)) {
-                str_copy(cfg.we_folder, path, MAX_PATH);
-                we_forget();
-                apply(false);
-                ok = true;
-            } else {
-                MessageBoxW(s.hwnd,
-                            L"That isn't Wallpaper Engine's folder. Choose the folder named wallpaper_engine, "
-                            L"the one that has an \"assets\" folder in it.",
-                            L"livewall", MB_ICONINFORMATION);
-            }
-            CoTaskMemFree(path);
-        }
-        RELEASE(it);
-    }
-    RELEASE(dlg);
-    return ok;
-}
 
 /* Measured on a 1080p desktop (docs/FINDINGS.md, 2026-11-23): what a web
    page wallpaper costs next to livewall's own kinds. */
@@ -3629,8 +3584,6 @@ void activate(int id)
         apply(false);
     } else if (id == ID_SREPORT) {
         scene_report();
-    } else if (id == ID_SWE) {
-        pick_we_folder();
     } else if (id == ID_ROT) {
         s.rot = true;
         s.custom = false;

@@ -1167,7 +1167,7 @@ Eighteen scenes were added to the four already tested, all subscribed from the W
 
 ## Scenes in livewall: finding Wallpaper Engine, the helper, sound and cost (2026-12-11)
 
-**Finding Wallpaper Engine's folder** (`wefind.c`):
+**Finding Wallpaper Engine's folder** (`wefind.c`, removed 2026-12-16 when livewall stopped reading that folder; kept here as a fact about Steam):
 - Steam writes an uninstall entry for every game: `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 431960`, value `InstallLocation` (431960 is Wallpaper Engine's Steam app id). On this PC it points at `C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine`.
 - When that is missing: `HKCU\Software\Valve\Steam` `SteamPath`, then `steamapps\libraryfolders.vdf`, whose `"path"` entries (backslashes doubled) are the libraries; the game is in `<library>\steamapps\common\wallpaper_engine`.
 - A folder counts only if it holds `assets\shaders\common.h`, the file every scene shader includes.

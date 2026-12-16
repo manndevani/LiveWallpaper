@@ -410,7 +410,7 @@ Still open:
 - The rest of the "Accuracy" list.
 
 Closed (2026-12-13):
-- Wallpaper Engine in a folder Steam doesn't list: Settings, *Scene options*, *Wallpaper Engine* (a folder picker; config.ini `[scene] we_folder`), and an import refused for that reason offers the same picker, then tries again.
+- Wallpaper Engine's own folder is never read (since 2026-12-16): the player uses its own versions of the files scenes take from it (BASE_FILES.md).
 - Cost at 4K and graphics memory: FINDINGS.md "Scenes in livewall: cost".
 
 ## Accuracy: how close to Wallpaper Engine

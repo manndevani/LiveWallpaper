@@ -2,7 +2,7 @@
 // (its assets folder): the plain picture and particle shaders, the shared include files their own
 // shaders use, textures and the script helper classes. Written by us from how those files behave
 // (docs/BASE_FILES.md), never pasted whole, so a scene plays without Wallpaper Engine installed. The
-// one exception is the random pictures, which are their data (base_random.bin). The player uses one only where the scene and Wallpaper Engine's folder have none.
+// one exception is the random pictures, which are their data (base_random.bin). The player uses one wherever the scene has none; it never reads Wallpaper Engine's folder.
 //
 // BASE_FILES: path (as a scene asks for it, "shaders/common.h") -> text.
 // BASE_TEXTURES: material name ("util/noise") -> () => { w, h, rgba: Uint8Array, flags, nomip, fmt, sheet,

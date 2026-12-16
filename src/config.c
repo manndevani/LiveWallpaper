@@ -61,7 +61,6 @@ BOOL config_load(Config *c)
     c->scene_ultra = get_uint(path, L"scene", L"ultra", 0, 0, 1);
     c->scene_sound = get_uint(path, L"scene", L"sound", 0, 0, 1);
     c->scene_media = get_uint(path, L"scene", L"media", 0, 0, 1);
-    GetPrivateProfileStringW(L"scene", L"we_folder", L"", c->we_folder, MAX_PATH, path);
 
     n = get_uint(path, L"pause_apps", L"count", 0, 0, PAUSE_APP_MAX);
     c->pause_app_count = 0;
@@ -150,7 +149,7 @@ void config_save(const Config *c)
     put_uint(path, L"scene", L"ultra", c->scene_ultra ? 1 : 0);
     put_uint(path, L"scene", L"sound", c->scene_sound ? 1 : 0);
     put_uint(path, L"scene", L"media", c->scene_media ? 1 : 0);
-    WritePrivateProfileStringW(L"scene", L"we_folder", c->we_folder[0] ? c->we_folder : NULL, path);
+    WritePrivateProfileStringW(L"scene", L"we_folder", NULL, path); /* gone since 0.9.1: scenes never read Wallpaper Engine's folder */
 
     WritePrivateProfileStringW(L"pause_apps", NULL, NULL, path);
     if (c->pause_app_count) {

@@ -8,7 +8,7 @@
 #     -Exe      livewall.exe with -scenetest (default: build\livewall.exe)
 #     -Wait     seconds Wallpaper Engine shows the scene before it is captured (default 8)
 #     -MoreOptions  more player options for a second livewall frame at the same time, scored too (MAE opt),
-#               e.g. 'base=1': drawn with livewall's own base files only (docs/BASE_FILES.md)
+#               e.g. 'ultra=1'
 #
 # Per scene:
 #   1. Wallpaper Engine shows it in a window (asked for Width x Height; see below) and one frame is
