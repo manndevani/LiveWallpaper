@@ -823,7 +823,19 @@ static void configure(void)
         return;
     }
     RELEASE(wv3);
+    /* A scene asks the browser to keep its memory low: Windows takes back what
+       the page isn't using, and the browser drops what it can rebuild. On three
+       heavy scenes this halved the memory after two minutes (Angel 217 -> 134 MB,
+       Momo Ayase 153 -> 61, Pixels 219 -> 132) for 0.5-2% more of one core, the
+       same graphics work, no reads from disk and the same picture (FINDINGS.md,
+       2026-12-16). Web pages weren't measured, so they are left as they are.
+       An older runtime without the setting simply keeps its memory. */
     if (w.scene) {
+        ICoreWebView2_19 *v19 = NULL;
+        if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &IID_ICoreWebView2_19, (void **)&v19))) {
+            ICoreWebView2_19_put_MemoryUsageTargetLevel(v19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            RELEASE(v19);
+        }
         wsprintfW(url,
                   L"https://" HOST_PLAYER L"/player.html?scene=https://" HOST L"/&fonts=https://" HOST_FONTS
                   L"/&ultra=%u",

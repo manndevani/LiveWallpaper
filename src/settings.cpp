@@ -2904,8 +2904,9 @@ struct AddReport {
    page wallpaper costs next to livewall's own kinds. */
 #define WEB_MEMORY_TEXT L"about 100 MB of memory, and more for a busy page,"
 #define NATIVE_MEMORY_TEXT L"about 3 MB (a video, about 14 MB)"
-/* Measured 2026-12-11 at 1920x1080 on six Workshop scenes: 102 to 341 MB (docs/FINDINGS.md). */
-#define SCENE_MEMORY_TEXT L"about 100 to 350 MB of memory,"
+/* Measured 2026-12-16 at 1920x1080 on four heavy Workshop scenes with the browser asked to keep its
+   memory low: 61 to 138 MB after two minutes, up to 390 MB before (docs/FINDINGS.md). */
+#define SCENE_MEMORY_TEXT L"about 60 to 140 MB of memory once it has settled (up to 390 MB in its first minute),"
 
 /* Web pages aren't made for livewall: they run in Microsoft Edge's
    built-in browser, which costs far more. Say so first, once per batch. */

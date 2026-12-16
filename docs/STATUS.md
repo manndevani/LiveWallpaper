@@ -258,6 +258,9 @@ SignPath's conditions: the build must be verifiable from source, each signing ne
 - [ ] AMD GPUs. There is no vendor-specific code (standard D3D11 at feature level 10_0+, DXVA through Media Foundation), but it has only run on Intel and NVIDIA so far.
 - [ ] Windows on ARM (Snapdragon). The release is x64 only, so it would run under emulation; untested.
 
+- **Scenes use half the memory** (2026-12-16, FINDINGS.md "WebView2's memory settings on scenes"): the web helper asks WebView2 to keep a scene's memory low (`MemoryUsageTargetLevel` low). Four heavy scenes settle at 61–138 MB after two minutes instead of 153–392 MB, for 0.5–2% more of one core, the same graphics work, no reads from disk and the same picture. Three browser switches were tried and gave little. README, Settings' add dialog and the memory chart now say 60–140 MB once settled, up to 390 MB in the first minute. Web pages are not changed (not measured). Linux has no scenes yet, so nothing to match there.
+- **Galactic Emperor's music panel** (found 2026-12-16): its cover box and progress bar fade in after about a minute in livewall, because its scripts fail at start (a missing layer, no texture animation on the play icon, the parent of a top-level layer). Not yet compared with Wallpaper Engine after a minute.
+
 ## Known limitations
 
 - The engine's window spans the box around the screens it shows. With three screens where only the middle one has its own wallpaper, the engine still draws under the middle one (hidden by the copy's window).

@@ -99,14 +99,14 @@ Click a wallpaper to apply it. Adjust speed, brightness, frame rate and fit, giv
 | Built-in animated | about 3 MB | about 60 MB |
 | Video (1080p to 4K) | 12–25 MB | 150–300 MB |
 | Web page | about 95 MB | about 85 MB |
-| Wallpaper Engine scene | 100–380 MB | 250–560 MB |
+| Wallpaper Engine scene | 60–140 MB, after up to 390 MB in its first minute | 250–560 MB |
 
 Paused, it gives its memory back to Windows. The bottom of the Settings window shows what the wallpaper uses right now.
 
 <details>
 <summary><b>Charts</b></summary>
 
-<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 100 to 380 MB" width="760"></p>
+<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 60 to 140 MB once settled" width="760"></p>
 
 <p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 250 to 560 MB" width="760"></p>
 

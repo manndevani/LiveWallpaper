@@ -1492,3 +1492,23 @@ Checked the same day: none of the 62 Workshop scenes on this PC uses any of it. 
 - The random pictures (`util/noise`, `clouds_256`, `perlin_256`) can be matched in kind but not value by value: our noise has the same spread (74 levels), no link between neighbours and a quarter of its values in each quarter. Clouds and perlin have the same mean, spread and smoothness. Scenes that place things by sampling them (3491889918, 3402234131, 3521337568) still differ by 3.7–9.6, because each value falls elsewhere. Shipping Wallpaper Engine's own (the user's choice) brought those scenes to 2.3, 0.4 and the drawn particles' share; all 62 scenes without Wallpaper Engine's folder: 60 within 2.5, total 23.5. Noise's channels 2 and 3 equal channels 1 and 0 read (37, 17) away in all but 1039 and 522 of 65536 values.
 - Fonts from Wallpaper Engine's folder, replaced by Windows fonts (20 tried on every scene that uses each): Atami looks most like Franklin Gothic Medium; Alcubierre, Monofur and CursedTimer like Courier New; 8bitOperatorPlus8 and summer85 like Calibri. The gain is small (text is a small part of most frames).
 - The scene player's log line cuts long reports short, so a list in it (shaderErrors) may have no end. `basecheck.ps1` now finds failures in a cut-off list too, after a renamed shader failed unseen in one run.
+
+## WebView2's memory settings on scenes (2026-12-16, same machine, 1920×1080, 30 fps cap)
+
+Measured with the web helper alone (`-web 100 - 0 30 <project.json>`, a throw-away APPDATA), a test build that could switch each setting through environment variables (not kept). Memory is the private working set of the helper and every WebView2 process under it; graphics memory is `GPU Process Memory` dedicated plus shared.
+
+- **Browser switches gave little.** After 25 s, against 224 / 251 / 241 MB (Angel 3402234131, Momo Ayase 3358993827, Pixels 3122339805): no spare page process (`--disable-features=SpareRendererForSitePerProcess`) 209 / 251 / 243; the network part inside the browser process (`--enable-features=NetworkServiceInProcess2`, one process fewer) 204 / 248 / 254; a smaller young-object area for scripts (`--js-flags=--max-semi-space-size=1`) 176 / 244 / 244. Graphics memory did not change with any of them. None is used.
+- **`ICoreWebView2_19::put_MemoryUsageTargetLevel(LOW)` halves a scene's memory once it settles.** Microsoft describes it for inactive pages: the browser drops what it can rebuild and lets Windows take back pages it isn't using. Over two minutes (memory at the end; processor as % of one core; 3D engine busy):
+
+  | Scene | Memory | Processor | 3D busy |
+  |---|---|---|---|
+  | Angel | 217 → 134 MB | 15.1 → 15.6% | 36.7 → 37.1% |
+  | Momo Ayase | 153 → 61 MB | 9.2 → 9.7% | 25.6 → 27.2% |
+  | Pixels | 219 → 132 MB | 17.6 → 19.6% | 16.0 → 16.0% |
+  | Galactic Emperor (3554354268), real build | 392 → 132 MB | 22.0 → 18.3% | 36.1 → 34.8% |
+  | Angel, real build | 217 → 138 MB | 15.7 → 17.5% | 35.0 → 27.0% |
+
+  Page faults per second rose (Angel 100 → 708, Pixels about 1,100 → 2,500): pages taken back and touched again come back from RAM; pages read from disk stayed at 0–3 a second for the whole PC. The 3D engine kept working, so the scenes kept drawing. At 25 s the memory is still the old one: the browser gives it back within the first two minutes, so the README gives both numbers.
+- **Same picture.** Each scene drawn at 8 s (and Galactic Emperor at 60 and 120 s) with and without the setting: Angel identical; Momo 0.071 and Pixels 1.17, against 0.071 and 1.37 between two runs without it.
+- Used for scenes only; web pages were not measured. An older runtime without `ICoreWebView2_19` keeps its memory.
+- **Not the setting:** on Galactic Emperor the music player's cover box and white progress bar fade in after about a minute (seen live by the user, and in renders with and without the setting at 60 and 120 s). Its scripts fail in livewall at start: `thisScene.getLayer("playerbackgroundprogbarexception")` finds no such layer, `thisLayer.getTextureAnimation()` is null for the play icon, and the progress bar's `thisLayer.getParent().getParent()` asks for the parent of a top-level layer (livewall answers null). What Wallpaper Engine does with these, and whether it shows the panel after a minute, is not known yet.
