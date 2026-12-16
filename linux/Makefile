@@ -2,14 +2,14 @@
 # development files for wayland-client, wayland-egl, wayland-protocols, egl,
 # glesv2, x11, and libxrandr and libmpv (headers only: both are loaded at runtime).
 #
-#   make            -> build/livewall
+#   make            -> build/livewall (and build/livewall.debug, for reading crash reports)
 #   make install    -> ~/.local/bin/livewall (PREFIX=/usr/local for everyone)
 
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local
 BUILD   := build
 PKGS    := wayland-client wayland-egl egl glesv2 x11
-CFLAGS  ?= -O2
+CFLAGS  ?= -O2 -g
 VERSION := $(shell sed -n 's/^\#define LW_VERSION_STR "\(.*\)"/\1/p' ../src/version.h)
 CFLAGS  += -DLW_VERSION='"$(VERSION)"' -std=c11 -D_GNU_SOURCE -Wall -Wextra -I$(BUILD) $(shell pkg-config --cflags $(PKGS) mpv)
 LDLIBS  := $(shell pkg-config --libs $(PKGS)) -ldl -lm
@@ -20,11 +20,12 @@ SCANNER      := $(shell pkg-config --variable=wayland_scanner wayland-scanner 2>
 GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
        $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c
-SRC := main.c config.c apps.c gl.c import.c media.c png.c wayland.c x11.c
+SRC := main.c config.c apps.c crash.c gl.c import.c media.c png.c wayland.c x11.c
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o
 
 $(BUILD)/livewall: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
+	objcopy --only-keep-debug $@ $(BUILD)/livewall.debug  # for reading crash reports: addr2line -f -e livewall.debug 0x...
 	strip $@
 
 $(BUILD)/%.o: %.c lw.h $(GEN) | $(BUILD)

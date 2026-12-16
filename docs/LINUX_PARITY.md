@@ -19,6 +19,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 - A live lock screen wallpaper (Windows: screen saver; Linux: swaylock-plugin).
 - Still pictures of any wallpaper (`-snapshot`, `-lock-picture`).
 - Wallpaper Engine and Lively video, GIF and picture wallpapers, as a folder or a `.zip` (2026-12-16; Linux: `-set <folder|zip>`), with the same rules: only the description and the one file it names are taken out of a `.zip`, the file must be inside the package, and scenes, web pages and programs are refused with the reason. `-list` shows the package's title beside its file. Linux needs `unzip` or `bsdtar` for a `.zip`.
+- Crash reports (2026-12-16): the same report (no names of files or folders), the newest 5 kept, the engine started again if it ran at least 60 s and hasn't stopped more than 3 times this hour, and a way to send it as a GitHub issue the user reads first. Windows tells in Settings and its tray; Linux with a desktop notification and `livewall -report [open]`. Windows also saves a minidump; Linux leaves that to the system's own core dumps. A stack overflow on a thread the graphics driver started can't be reported on Linux (its handler needs a stack of its own, set per thread); the system still records it.
 
 ## Missing on Linux, to catch up
 
@@ -26,7 +27,6 @@ Ordered from small and engine-only to large.
 
 | Windows feature | Linux today | Notes |
 |---|---|---|
-| Crash reports | Missing | Windows saves a report and restarts the wallpaper |
 | Decoding in a sandboxed helper | libmpv runs inside the engine | Windows decodes videos and pictures in a locked-down helper process (SAFETY.md) |
 | Web page wallpapers (offline by default, their settings, frame cap) | Missing | Needs a browser engine: WebKitGTK |
 | Wallpaper Engine scenes | Missing | The scene player is a web page, so it needs the web page support first; the player brings its own versions of the files scenes take from Wallpaper Engine (BASE_FILES.md) |

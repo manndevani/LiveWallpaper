@@ -106,12 +106,19 @@ jobs:
           tar=livewall-$version-linux-x64.tar.gz
           tar -C build/package -czf build/$tar livewall
           echo "tar=$tar" >> $GITHUB_OUTPUT
+          # The debug file, kept with the release (not in the download): with it,
+          # addr2line -f -e livewall.debug <offset> reads a crash report's "livewall+0x...".
+          sym=livewall-$version-linux-x64-symbols.tar.gz
+          tar -C linux/build -czf build/$sym livewall.debug
+          echo "sym=$sym" >> $GITHUB_OUTPUT
 
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: build/${{ steps.package.outputs.tar }}
+          path: |
+            build/${{ steps.package.outputs.tar }}
+            build/${{ steps.package.outputs.sym }}
 
   release:
     if: github.ref_type == 'tag'

@@ -413,6 +413,7 @@ static bool copy_done(void)
 static int engine_run(bool lockbg, bool startup, const char *screen, bool paused)
 {
     lock_bg = lockbg;
+    crash_watch(lockbg ? "lock" : screen ? "screen" : "engine");
     if (screen) {
         snprintf(E.screen, sizeof E.screen, "%s", screen);
         E.user_paused = paused;
@@ -834,7 +835,9 @@ static void usage(void)
          "\nPause while a program is in front (X11, Sway, Hyprland):\n"
          "  livewall -pause-apps         show the list\n"
          "  livewall -pause-apps add|remove <program>   e.g. blender, steam\n"
-         "\n  livewall -updates on|off     the once-a-day check for a new version (asks GitHub)");
+         "\n  livewall -updates on|off     the once-a-day check for a new version (asks GitHub)\n"
+         "  livewall -report [open]      the newest report of livewall stopping unexpectedly\n"
+         "                               (open: a GitHub page with it filled in, sent only if you press Submit)");
 }
 
 static int set_and_reload(Config *c);
@@ -990,6 +993,8 @@ int main(int argc, char **argv)
     if (!*cmd || !strcmp(cmd, "startup")) return engine_run(false, !strcmp(cmd, "startup"), NULL, false);
     if (!strcmp(cmd, "screen") && argc > 2) /* started by the engine for a screen with its own wallpaper */
         return engine_run(false, false, argv[2], argc > 3 && !strcmp(argv[3], "1"));
+    if (!strcmp(cmd, "crash")) return crash_run(argc, argv); /* started by a part that has just faulted */
+    if (!strcmp(cmd, "report")) return crash_report(argc > 2 && !strcmp(argv[2], "open"));
     if (!strcmp(cmd, "screens")) {
         char ids[SCREEN_MAX][SCREEN_ID];
         int n = list_screens(ids);

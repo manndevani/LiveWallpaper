@@ -167,7 +167,7 @@ livewall never draws its own lock screen and never checks passwords. It plugs in
 
 ## Linux (`linux/`, since 2026-11-20)
 
-A separate, small C program (~110 KB) with the same ideas as the Windows engine. It doesn't share code with `src/`, only the config format and the shaders.
+A separate, small C program (~135 KB) with the same ideas as the Windows engine. It doesn't share code with `src/`, only the config format and the shaders.
 
 | File | Responsibility |
 |---|---|
@@ -179,6 +179,8 @@ A separate, small C program (~110 KB) with the same ideas as the Windows engine.
 | `wayland.c` | One wlr-layer-shell surface per monitor on the *background* layer, on the monitors `screen_wanted()` names (by `wl_output` v4 name). Draws only after the compositor's frame callback, so it stops by itself when hidden |
 | `x11.c` | One `_NET_WM_WINDOW_TYPE_DESKTOP` window over the box around the wanted monitors (XRandR 1.5 `XRRGetMonitors`, loaded with `dlopen`), kept below. "Covered" = the active window is fullscreen or maximized |
 | `png.c` | Tiny PNG writer for `-snapshot` |
+| `import.c` | Wallpaper Engine (`project.json`) and Lively (`LivelyInfo.json`) packages, as a folder or a `.zip`, turned into the video, GIF or picture they show (Windows' `import.c` rules) |
+| `crash.c` | Crash reports: `crash_watch()` (a signal handler on its own stack, set first thing in the engine, a screen's copy and the lock screen part), the `-crash` helper (report, notification, start again) and `-report` |
 
 - The shaders live in `shaders/glsl/` and are GLSL ES 1.00 twins of `src/shaders/*.hlsl`. `pos` is in pixels with y down, like Direct3D, so the two versions match line for line. Android and macOS will use the same files.
 - Commands talk to the running engine with signals: they write `config.ini` and send `SIGHUP` (reload), `SIGUSR1` (pause), `SIGUSR2` (resume) or `SIGTERM` (quit). The pid file is `$XDG_RUNTIME_DIR/livewall.pid`, held with `flock`.

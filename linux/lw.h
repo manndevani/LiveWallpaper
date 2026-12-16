@@ -154,6 +154,11 @@ typedef enum { IMPORT_NONE, IMPORT_OK, IMPORT_UNSUPPORTED, IMPORT_BROKEN } Impor
 ImportResult import_resolve(const char *path, char *out, size_t cap, char *why, size_t whycap);
 bool import_title(const char *file, char *out, size_t cap); /* the package's title, if file came from one */
 
+/* crash.c - crash reports (the Windows version's crash.c, same rules). */
+void crash_watch(const char *role);       /* "engine", "screen" or "lock": first thing in that part */
+int crash_run(int argc, char **argv);    /* livewall -crash <pid> <part> <seconds>: started by a part that faulted */
+int crash_report(bool open_page);        /* livewall -report [open] */
+
 /* apps.c - which program is in front (Pause for apps). */
 int app_in_front(const Config *c, const Backend *b); /* index into c->app, or -1 */
 
