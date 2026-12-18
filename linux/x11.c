@@ -294,5 +294,5 @@ static void x_shutdown(void)
 }
 
 const Backend x11_backend = {
-    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_end, x_covered, x_waiting, x_focused_pid, place, x_screens, x_pointer, x_shutdown,
+    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_covered, x_waiting, x_focused_pid, place, x_screens, x_pointer, x_shutdown,
 };

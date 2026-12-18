@@ -112,6 +112,7 @@ static BOOL start(const WCHAR *exe, WCHAR *cmd, PSID sid, HANDLE *inherit, UINT 
     caps.AppContainerSid = sid; /* and no capabilities: no network, no libraries */
     memset(&si, 0, sizeof si);
     si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = QUIET_START;
     si.lpAttributeList = attrs;
     ok = UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof caps, NULL, NULL) &&
          UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, n * sizeof(HANDLE), NULL, NULL) &&

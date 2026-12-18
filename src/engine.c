@@ -71,6 +71,8 @@ static struct {
 
     HANDLE timer;
     LONGLONG qpf, interval, due, last;
+    LONGLONG fade_saved, fade_start, fade_last; /* the fade between wallpapers (gfx.fade): when saved, when the new one first drew (0 = not yet), its last frame */
+    double fade_done;                         /* seconds of the fade shown so far */
     double anim; /* seconds of animation */
 
     BOOL running, user_paused, covered, locked, display_off, on_battery;
@@ -220,15 +222,125 @@ static UINT want_scale(void) { return e.info.full_res ? 1 : cfg.scale; }
 
 /* ---- drawing ----------------------------------------------------------- */
 
-static void render(BOOL advance, BOOL force)
+/* A change of wallpaper fades from the old one's last frame to the new one
+   over FADE_S, as Windows' own slideshow does, instead of a hard cut. The
+   fade waits for the new one's first frame (a video's helper needs a moment
+   to start), and gives up after FADE_WAIT_S. */
+#define FADE_S 0.5
+#define FADE_WAIT_S 5.0
+
+static void update_state(void);
+
+#ifdef LW_TEST_FADE
+/* Test builds: log every fade frame, and keep every presented frame (the
+   last REC_N) with its time. 1.5 s after the first fade ends they are saved
+   to %APPDATA%\livewall\rec\NNNN.png, with times.txt (ms after the change),
+   to make a recording of it. */
+BOOL gfx_test_grab(BYTE *dst, SIZE_T cap, UINT *w, UINT *h);
+#define REC_N 150
+#define REC_CAP ((SIZE_T)1920 * 1080 * 4)
+static BYTE *rec_px[REC_N];
+static LONGLONG rec_t[REC_N];
+static UINT rec_next, rec_count, test_fade_n;
+static LONGLONG rec_stop, rec_change;
+static BOOL rec_done;
+static void test_fade(float opacity, LONGLONG now)
+{
+    log_line(L"fade test: %u ms after the change, opacity %u%%", (UINT)((now - e.fade_saved) * 1000 / e.qpf),
+             (UINT)(opacity * 100.0f + 0.5f));
+    if (opacity <= 0.0f && !rec_stop && !rec_done) {
+        rec_stop = now + e.qpf * 3 / 2;
+        rec_change = e.fade_saved;
+    }
+}
+static void test_record(LONGLONG now)
+{
+    static WCHAR p[MAX_PATH], dir[MAX_PATH];
+    static char line[64];
+    UINT w = 0, h = 0, i, slot;
+    HANDLE f;
+    DWORD put;
+    if (rec_done)
+        return;
+    slot = rec_next;
+    if (!rec_px[slot])
+        rec_px[slot] = (BYTE *)mem_alloc(REC_CAP);
+    if (gfx_test_grab(rec_px[slot], REC_CAP, &w, &h)) {
+        rec_t[slot] = now;
+        rec_next = (rec_next + 1) % REC_N;
+        if (rec_count < REC_N)
+            rec_count++;
+    }
+    if (!rec_stop || now < rec_stop)
+        return;
+    rec_done = TRUE;
+    app_dir(dir);
+    str_cat(dir, L"\\rec", MAX_PATH);
+    CreateDirectoryW(dir, NULL);
+    wsprintfW(p, L"%s\\times.txt", dir);
+    f = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    for (i = 0; i < rec_count; i++) {
+        slot = (rec_next + REC_N - rec_count + i) % REC_N;
+        wsprintfW(p, L"%s\\%04u.png", dir, i);
+        preview_save_png(p, w, h, rec_px[slot]);
+        wsprintfA(line, "%d\r\n", (int)((rec_t[slot] - rec_change) * 1000 / e.qpf));
+        if (f != INVALID_HANDLE_VALUE)
+            WriteFile(f, line, (DWORD)lstrlenA(line), &put, NULL);
+    }
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+    log_line(L"fade test: saved %u frames to %s", rec_count, dir);
+}
+#else
+#define test_fade(o, t) ((void)0)
+#define test_record(t) ((void)0)
+#endif
+
+static void fade_end(void)
+{
+    if (!gfx.fade)
+        return;
+    gfx_fade_free();
+    if (!e.info.animated)
+        update_state(); /* a still picture: no more frames to draw */
+}
+
+/* Lays the old frame over the new one, more see-through each frame. A frame
+   that came late (the PC was busy) moves the fade on by FADE_STEP_S at most,
+   so a stall can't turn the fade into a cut. */
+#define FADE_STEP_S 0.1
+
+static void fade_over(LONGLONG now)
+{
+    double x, dt;
+    if (!e.fade_start) {
+        e.fade_start = now;
+        e.fade_done = 0;
+    } else {
+        dt = (double)(now - e.fade_last) / (double)e.qpf;
+        e.fade_done += dt < FADE_STEP_S ? dt : FADE_STEP_S;
+    }
+    e.fade_last = now;
+    x = e.fade_done / FADE_S;
+    if (x >= 1.0) {
+        test_fade(0.0f, now);
+        fade_end();
+        return;
+    }
+    gfx_fade_draw((float)(1.0 - x * x * (3.0 - 2.0 * x))); /* smoothstep: eases in and out */
+    test_fade((float)(1.0 - x * x * (3.0 - 2.0 * x)), now);
+}
+
+/* Draws one frame into the back buffer, brightness included. FALSE: the
+   source had nothing new (a video between frames) or nothing yet. */
+static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
 {
     LARGE_INTEGER now;
     FrameInfo f;
     double dt;
 
-    if (!e.src || !gfx.sc)
-        return;
     QueryPerformanceCounter(&now);
+    *at = now.QuadPart;
     if (advance) {
         dt = (double)(now.QuadPart - e.last) / (double)e.qpf;
         if (dt < 0 || dt > 0.25)
@@ -266,12 +378,29 @@ static void render(BOOL advance, BOOL force)
         }
     }
 
+    gfx.dimmed = FALSE;
+    if (!e.src->draw(&f, force))
+        return FALSE;
+    gfx_dim(1.0f - cfg.brightness / 100.0f);
+    return TRUE;
+}
+
+static void render(BOOL advance, BOOL force)
+{
+    LONGLONG now;
+    BOOL fading = gfx.fade != NULL;
+
+    if (!e.src || !gfx.sc)
+        return;
     if (e.src == &src_shader)
         gfx_time_begin();
-    gfx.dimmed = FALSE;
-    if (e.src->draw(&f, force)) {
+    /* Once the fade has begun every tick draws, also between a video's
+       frames (force takes its last one again), so the fade stays smooth. */
+    if (draw_frame(advance, force || (fading && e.fade_start), &now)) {
         HRESULT hr;
-        gfx_dim(1.0f - cfg.brightness / 100.0f);
+        if (fading)
+            fade_over(now);
+        test_record(now);
         gfx_time_end();
         hr = gfx_present();
 #ifdef LW_TEST_LOST
@@ -287,6 +416,8 @@ static void render(BOOL advance, BOOL force)
             e.frames++;
     } else {
         gfx_time_end(); /* nothing drawn: the timing covers an empty frame */
+        if (fading && !e.fade_start && (double)(now - e.fade_saved) / (double)e.qpf > FADE_WAIT_S)
+            fade_end(); /* the new one never drew: don't keep the copy */
     }
 }
 
@@ -335,6 +466,7 @@ static BOOL web_start(void)
               cfg.fps, cfg.current);
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
+    si.dwFlags = QUIET_START;
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi))
         return FALSE;
     CloseHandle(pi.hThread);
@@ -380,7 +512,7 @@ static void update_state(void)
     }
     if (e.web && !e.web_told)
         web_tell();
-    run = st == ST_RUNNING && e.src && e.info.animated;
+    run = st == ST_RUNNING && e.src && (e.info.animated || gfx.fade);
     if (run != e.running) {
         if (run) {
             LARGE_INTEGER now;
@@ -395,6 +527,7 @@ static void update_state(void)
         } else {
             LARGE_INTEGER now;
             CancelWaitableTimer(e.timer);
+            gfx_fade_free(); /* paused mid-fade: the next frame shows the new one alone */
             QueryPerformanceCounter(&now);
             e.idle_since = now.QuadPart;
         }
@@ -588,7 +721,18 @@ static void load_source(BOOL fallback)
     const WCHAR *id = cfg.current;
     const Source *s = NULL;
     Kind k = kind_of(id);
+    LONGLONG at;
 
+    /* The old wallpaper's last frame, for the fade. Only while it plays: a
+       paused one would have no frames to fade with. */
+    gfx_fade_free();
+    if (e.src && e.running && gfx.sc && draw_frame(FALSE, TRUE, &at) && gfx_fade_save()) {
+        e.fade_saved = at;
+        e.fade_start = 0;
+#ifdef LW_TEST_FADE
+        test_fade_n++;
+#endif
+    }
     if (e.src) {
         e.src->close();
         e.parked = FALSE;
@@ -613,10 +757,16 @@ static void load_source(BOOL fallback)
         fallback = TRUE;
     /* A -screen copy draws pictures itself: Windows' wallpaper is the
        engine's, behind every screen. */
-    if (!fallback && k == KIND_IMAGE && !e.screen[0] && go_still())
+    /* Windows (a picture) or the page helper (its own window) shows these:
+       there is nothing here to fade into. */
+    if (!fallback && k == KIND_IMAGE && !e.screen[0] && go_still()) {
+        gfx_fade_free();
         return;
-    if (!fallback && KIND_IN_HELPER(k) && go_web())
+    }
+    if (!fallback && KIND_IN_HELPER(k) && go_web()) {
+        gfx_fade_free();
         return;
+    }
     e.still = FALSE;
     if (!gfx.dev && !gfx_init(cfg.low_power)) {
         update_state(); /* the poll tries again */
@@ -856,6 +1006,7 @@ static void kid_start(int i, BOOL paused)
     wsprintfW(cmd, L"\"%s\" -" SCREEN_FLAG L" \"%s\" %u %u", exe, kids[i].id, GetCurrentProcessId(), paused ? 1 : 0);
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
+    si.dwFlags = QUIET_START;
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         log_line(L"could not start the copy for screen %s (%u)", kids[i].id, GetLastError());
         return;
@@ -1333,7 +1484,7 @@ static void tray_menu(void)
            lock screen settings. A separate process asks for admin rights. */
         config_load(&cfg);
         if (cfg.grace_before[0])
-            spawn_self(L"-" GRACE_RESTORE_FLAG);
+            spawn_self_quiet(L"-" GRACE_RESTORE_FLAG);
         deskwall_restore(); /* the user's own Windows background */
         DestroyWindow(e.msg);
     }
@@ -1393,7 +1544,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_TIMER:
         if (w == BOOT_TIMER) {
             KillTimer(h, BOOT_TIMER);
-            spawn_self(L"-bootstill");
+            spawn_self_quiet(L"-bootstill");
             return 0;
         }
         if (w == UPDATE_TIMER) {
@@ -1401,7 +1552,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
                the chance, also on a PC that sleeps instead of restarting. */
             SetTimer(h, UPDATE_TIMER, UPDATE_EVERY_MS, NULL);
             if (cfg.update_check)
-                spawn_self(L"-" UPDATE_FLAG);
+                spawn_self_quiet(L"-" UPDATE_FLAG);
             return 0;
         }
         if (w == 2) {

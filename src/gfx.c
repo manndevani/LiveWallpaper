@@ -4,6 +4,7 @@
 #include <dxgi1_6.h>
 #include "vs.h"
 #include "ps_dim.h"
+#include "ps_fade.h"
 
 Gfx gfx;
 Fit source_fit = FIT_COVER;
@@ -145,6 +146,7 @@ BOOL gfx_init(BOOL low_power)
     if (!gfx.fac ||
         FAILED(ID3D11Device_CreateVertexShader(gfx.dev, g_vs, sizeof g_vs, NULL, &gfx.vs)) ||
         FAILED(ID3D11Device_CreatePixelShader(gfx.dev, g_ps_dim, sizeof g_ps_dim, NULL, &gfx.ps_dim)) ||
+        FAILED(ID3D11Device_CreatePixelShader(gfx.dev, g_ps_fade, sizeof g_ps_fade, NULL, &gfx.ps_fade)) ||
         FAILED(ID3D11Device_CreateBuffer(gfx.dev, &bd, NULL, &gfx.cb)) ||
         FAILED(ID3D11Device_CreateSamplerState(gfx.dev, &sd, &gfx.samp)) ||
         FAILED(ID3D11Device_CreateBlendState(gfx.dev, &bl, &gfx.blend))) {
@@ -191,6 +193,8 @@ void gfx_free(void)
         times[i].pending = FALSE;
     }
     time_open = FALSE;
+    gfx_fade_free();
+    RELEASE(gfx.ps_fade);
     RELEASE(gfx.blend);
     RELEASE(gfx.samp);
     RELEASE(gfx.cb);
@@ -404,6 +408,86 @@ void gfx_clear(void)
     if (gfx.rtv)
         ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, gfx.rtv, black);
 }
+
+/* One texture the size of the back buffer, made at a change and freed when
+   the fade ends: nothing is kept or allocated while a wallpaper plays. */
+BOOL gfx_fade_save(void)
+{
+    D3D11_TEXTURE2D_DESC d;
+    ID3D11Texture2D *t = NULL;
+    gfx_fade_free();
+    if (!gfx.backbuf)
+        return FALSE;
+    ID3D11Texture2D_GetDesc(gfx.backbuf, &d);
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    d.CPUAccessFlags = 0;
+    d.MiscFlags = 0;
+    if (FAILED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)))
+        return FALSE;
+    gfx_unbind();
+    ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)t, (ID3D11Resource *)gfx.backbuf);
+    if (FAILED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &gfx.fade)))
+        gfx.fade = NULL;
+    RELEASE(t); /* the view keeps it */
+    return gfx.fade != NULL;
+}
+
+void gfx_fade_draw(float opacity)
+{
+    static const float factor[4] = {0, 0, 0, 0};
+    static ID3D11ShaderResourceView *const none = NULL;
+    FrameConsts c;
+    if (!gfx.fade || !gfx.rtv || opacity <= 0.0f)
+        return;
+    memset(&c, 0, sizeof c);
+    c.res[0] = (float)gfx.bw;
+    c.res[1] = (float)gfx.bh;
+    c.dim = opacity > 1.0f ? 1.0f : opacity;
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, gfx.blend, factor, 0xFFFFFFFF);
+    gfx_draw(gfx.ps_fade, gfx.fade, &c);
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, factor, 0xFFFFFFFF);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 0, 1, &none);
+}
+
+void gfx_fade_free(void) { RELEASE(gfx.fade); }
+
+#ifdef LW_TEST_FADE
+/* Test builds only: the back buffer as it is now into dst (cap bytes), BGRA. */
+BOOL gfx_test_grab(BYTE *dst, SIZE_T cap, UINT *w, UINT *h)
+{
+    static ID3D11Texture2D *t;
+    static UINT tw, th;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m;
+    UINT y;
+    if (!gfx.backbuf)
+        return FALSE;
+    ID3D11Texture2D_GetDesc(gfx.backbuf, &d);
+    *w = d.Width;
+    *h = d.Height;
+    if (!dst || (SIZE_T)d.Width * d.Height * 4 > cap)
+        return FALSE;
+    if (!t || tw != d.Width || th != d.Height) {
+        RELEASE(t);
+        d.Usage = D3D11_USAGE_STAGING;
+        d.BindFlags = 0;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        d.MiscFlags = 0;
+        if (FAILED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)))
+            return FALSE;
+        tw = d.Width;
+        th = d.Height;
+    }
+    ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)t, (ID3D11Resource *)gfx.backbuf);
+    if (FAILED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)t, 0, D3D11_MAP_READ, 0, &m)))
+        return FALSE;
+    for (y = 0; y < th; y++)
+        memcpy(dst + (SIZE_T)y * tw * 4, (BYTE *)m.pData + (SIZE_T)y * m.RowPitch, tw * 4);
+    ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)t, 0);
+    return TRUE;
+}
+#endif
 
 HRESULT gfx_present(void) { return gfx.sc ? IDXGISwapChain1_Present(gfx.sc, 0, 0) : E_FAIL; }
 

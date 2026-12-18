@@ -24,6 +24,11 @@
 #define MSG_RELOAD L"livewall.reload"   /* registered message: config.ini changed */
 #define MSG_STATUS L"livewall.status"   /* registered message: returns packed status */
 #define MSG_PAUSE L"livewall.pause"     /* registered message: wParam 0 resume, 1 pause, 2 toggle */
+/* STARTUPINFO.dwFlags for a process livewall starts on its own (helpers, the
+   copy for each screen, background checks). Without it Windows shows the
+   "starting" cursor next to the mouse for up to a few seconds each time, for
+   example on every video change (GitHub issue #2). */
+#define QUIET_START STARTF_FORCEOFFFEEDBACK
 
 #ifdef __cplusplus
 #define RELEASE(p) do { if (p) { (p)->Release(); (p) = NULL; } } while (0)

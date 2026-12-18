@@ -33,6 +33,7 @@ static DWORD WINAPI start_helper(void *unused)
               (DWORD)(a >> 32), (DWORD)a, g_role, (DWORD)((GetTickCount64() - g_start) / 1000));
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
+    si.dwFlags = QUIET_START;
     if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         CloseHandle(pi.hThread);
         WaitForSingleObject(pi.hProcess, 120 * 1000); /* it ends this process once the dump is saved */
@@ -384,7 +385,7 @@ int crash_run(const WCHAR *args)
     WritePrivateProfileStringW(L"crash", L"told", L"0", ini);
 
     if (restart)
-        spawn_self(L"-" AUTOSTART_FLAG);
+        spawn_self_quiet(L"-" AUTOSTART_FLAG);
     return 0;
 }
 

@@ -35,6 +35,8 @@ typedef struct {
     ID3D11RenderTargetView *rtv;
     ID3D11VertexShader *vs;
     ID3D11PixelShader *ps_dim;
+    ID3D11PixelShader *ps_fade;
+    ID3D11ShaderResourceView *fade; /* the last frame before a change, while it fades out (gfx_fade_*) */
     ID3D11BlendState *blend;
     ID3D11Buffer *cb;
     ID3D11SamplerState *samp;
@@ -69,6 +71,12 @@ void gfx_fit(UINT cw, UINT ch, Fit fit, float out[4]);
 void gfx_draw(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const FrameConsts *c);
 void gfx_dim(float amount); /* darken the frame: 0 none, 1 black */
 void gfx_clear(void);
+/* The fade between two wallpapers: save copies the frame just drawn (call
+   it before present; the swap chain discards the back buffer after), draw
+   lays it over the new frame at opacity 0..1, free lets it go. */
+BOOL gfx_fade_save(void);
+void gfx_fade_draw(float opacity);
+void gfx_fade_free(void);
 void gfx_unbind(void);
 HRESULT gfx_present(void);
 

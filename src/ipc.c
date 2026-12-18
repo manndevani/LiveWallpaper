@@ -72,7 +72,7 @@ const WCHAR *status_text(EngineStatus s)
     }
 }
 
-BOOL spawn_self(const WCHAR *args)
+static BOOL spawn(const WCHAR *args, DWORD flags)
 {
     static WCHAR cmd[MAX_PATH + 64];
     WCHAR exe[MAX_PATH];
@@ -83,9 +83,13 @@ BOOL spawn_self(const WCHAR *args)
     wsprintfW(cmd, L"\"%s\" %s", exe, args);
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
+    si.dwFlags = flags;
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
         return FALSE;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return TRUE;
 }
+
+BOOL spawn_self(const WCHAR *args) { return spawn(args, 0); }
+BOOL spawn_self_quiet(const WCHAR *args) { return spawn(args, QUIET_START); }

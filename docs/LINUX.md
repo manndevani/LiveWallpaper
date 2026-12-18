@@ -61,6 +61,8 @@ exec-once = /path/to/livewall -startup   # Hyprland
 
 The wait starts again whenever you pick a wallpaper yourself, and a change waits while the wallpaper is paused, so it happens when you can see it.
 
+Every change, by hand or by itself, fades from the old wallpaper to the new one over half a second. A video waits a moment for its first frame, showing the old wallpaper's last frame until then.
+
 **Pause for apps**: the wallpaper pauses while one of these programs is the window in front, for example a game or a video editor.
 
 | Command | What it does |

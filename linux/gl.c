@@ -298,3 +298,80 @@ void dim_draw(float brightness)
     quad();
     glDisable(GL_BLEND);
 }
+
+/* ---- the fade between two wallpapers (main.c) ---------------------------- */
+
+/* One texture per surface, made at a change and deleted when the fade ends:
+   nothing is kept while a wallpaper plays. The old frame is drawn straight
+   into it, not copied from the surface: a copy needs the surface's colour
+   format to match (Mesa's 10-bit surfaces don't), drawing works with any. */
+static GLuint fade_tex[FADE_MAX], fade_fbo;
+
+int fade_target(int i, int w, int h)
+{
+    if (i < 0 || i >= FADE_MAX) return -1;
+    if (!fade_fbo) glGenFramebuffers(1, &fade_fbo);
+    if (!fade_tex[i]) glGenTextures(1, &fade_tex[i]);
+    glBindTexture(GL_TEXTURE_2D, fade_tex[i]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER, fade_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fade_tex[i], 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteTextures(1, &fade_tex[i]);
+        fade_tex[i] = 0;
+        return -1;
+    }
+    return (int)fade_fbo;
+}
+
+/* Over the whole surface, whatever size it was drawn at; its brightness was
+   applied when it was drawn. */
+void fade_draw(int i, float opacity)
+{
+    static GLuint prog;
+    static GLint u_a;
+    if (i < 0 || i >= FADE_MAX || !fade_tex[i] || opacity <= 0.0f) return;
+    if (!prog) {
+        static const char *fs =
+            "precision mediump float;\n"
+            "varying vec2 uv;\n"
+            "uniform sampler2D t;\n"
+            "uniform float a;\n"
+            "void main() { gl_FragColor = vec4(texture2D(t, uv).rgb, a); }\n";
+        prog = link(&fs, 1);
+        u_a = glGetUniformLocation(prog, "a");
+    }
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(prog);
+    glUniform1f(u_a, opacity > 1.0f ? 1.0f : opacity);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, fade_tex[i]);
+    quad();
+    glDisable(GL_BLEND);
+}
+
+bool fade_any(void)
+{
+    for (int i = 0; i < FADE_MAX; i++)
+        if (fade_tex[i]) return true;
+    return false;
+}
+
+void fade_free(void)
+{
+    for (int i = 0; i < FADE_MAX; i++)
+        if (fade_tex[i]) {
+            glDeleteTextures(1, &fade_tex[i]);
+            fade_tex[i] = 0;
+        }
+    if (fade_fbo) {
+        glDeleteFramebuffers(1, &fade_fbo);
+        fade_fbo = 0;
+    }
+}

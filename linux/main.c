@@ -196,13 +196,89 @@ typedef struct {
     double anim, last;
     char screen[SCREEN_ID]; /* a screen copy (-screen): the one screen it draws; "" for the engine */
     bool screen_gone;       /* the copy's screen has no wallpaper of its own any more */
+    bool fade_on, fade_began; /* the fade between wallpapers (gl.c): copies saved; the new one has drawn */
+    double fade_saved, fade_last, fade_done; /* when saved, its last frame, seconds of it shown */
 } Engine;
 
 static Engine E;
 static const Backend *B;
 
+/* A change of wallpaper fades from the old one's last frame to the new one
+   over FADE_S, as on Windows (engine.c), instead of a hard cut. The fade waits
+   for the new one's first frame (a video's helper needs a moment to start)
+   and gives up after FADE_WAIT_S. A frame that came late moves it on by
+   FADE_STEP_S at most, so a busy moment can't turn it into a cut. */
+#define FADE_S 0.5
+#define FADE_WAIT_S 5.0
+#define FADE_STEP_S 0.1
+
+/* The wallpaper as it is now, on surface i (already current), into fbo
+   (0: the surface itself). */
+static void draw_one(int i, int w, int h, double now, int fbo)
+{
+    Frame f = {0};
+    f.time = E.anim;
+    f.phase = phase_at(E.anim);
+    B->pointer(i, &f, now);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
+    if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
+    else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution));
+    glViewport(0, 0, w, h);
+    dim_draw(E.cfg.brightness / 100.0f);
+    if (fbo) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void fade_stop(void)
+{
+    fade_free();
+    E.fade_on = false;
+}
+
+/* The old wallpaper's last frame on each screen. Only while it plays: a
+   paused one has no frames to fade with. */
+static void fade_start(void)
+{
+    double now = now_s();
+    bool any = false;
+    fade_stop();
+    if (!B || E.paused || !(E.shader || (E.kind == KIND_MEDIA && media_ready()))) return;
+    for (int i = 0; i < B->outputs() && i < FADE_MAX; i++) {
+        int w, h;
+        if (!B->target(i, &w, &h)) continue;
+        int fbo = fade_target(i, w, h); /* drawn again: the last one was swapped away */
+        if (fbo < 0) continue;
+        draw_one(i, w, h, now, fbo);
+        any = true;
+    }
+    if (!any) return;
+    E.fade_on = true;
+    E.fade_began = false;
+    E.fade_saved = now;
+}
+
+/* How much of the old frame shows in this frame: 1 at first, 0 when done. */
+static float fade_opacity(double now)
+{
+    if (!E.fade_on) return 0.0f;
+    if (!E.fade_began) {
+        E.fade_began = true;
+        E.fade_done = 0;
+    } else {
+        double dt = now - E.fade_last;
+        E.fade_done += dt < FADE_STEP_S ? dt : FADE_STEP_S;
+    }
+    E.fade_last = now;
+    double x = E.fade_done / FADE_S;
+    if (x >= 1.0) {
+        fade_stop();
+        return 0.0f;
+    }
+    return (float)(1.0 - x * x * (3.0 - 2.0 * x)); /* smoothstep: eases in and out */
+}
+
 static void open_wallpaper(void)
 {
+    fade_start();
     eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_egl_ctx); /* GL objects are shared by every surface */
     shader_free(E.shader);
     E.shader = NULL;
@@ -222,17 +298,12 @@ static void open_wallpaper(void)
 
 static void draw_all(double now)
 {
+    float fade = fade_opacity(now);
     for (int i = 0; i < B->outputs(); i++) {
         int w, h;
         if (!B->begin(i, &w, &h)) continue;
-        Frame f = {0};
-        f.time = E.anim;
-        f.phase = phase_at(E.anim);
-        B->pointer(i, &f, now);
-        if (E.kind == KIND_MEDIA) media_draw(0, w, h, true);
-        else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution));
-        glViewport(0, 0, w, h);
-        dim_draw(E.cfg.brightness / 100.0f);
+        draw_one(i, w, h, now, 0);
+        if (fade > 0.0f) fade_draw(i, fade);
         B->end(i);
     }
 }
@@ -462,6 +533,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             if (p != E.paused || app != E.app) {
                 E.paused = p;
                 E.app = app;
+                if (p) fade_stop(); /* paused mid-fade: the next frame shows the new one alone */
                 if (E.kind == KIND_MEDIA) media_pause(p);
                 lw_log(p ? "paused%s%s%s%s%s%s" : "running", E.user_paused ? " (by you)" : "",
                        covered ? " (desktop covered)" : "", battery ? " (on battery)" : "",
@@ -484,7 +556,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         }
         /* Shaders tick on a timer; media draws when mpv has a new frame.
            The timer is off while paused or while the compositor holds us. */
-        bool want_timer = !E.paused && E.kind != KIND_MEDIA && E.shader && !B->waiting();
+        /* While fading, media ticks too: a picture has no more frames to come. */
+        bool want_timer = !E.paused && ((E.kind != KIND_MEDIA && E.shader) || E.fade_on) && !B->waiting();
         if (want_timer != timer_on) { arm(tfd, want_timer ? 1.0 / E.cfg.fps : 0); timer_on = want_timer; E.last = now; }
 
         if (!B->dispatch(false)) break;
@@ -528,7 +601,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 E.anim += (now - E.last) * E.cfg.speed / 100.0;
                 if (E.anim > 86400.0) E.anim -= 86400.0;
                 E.last = now;
-                draw_all(now);
+                if (E.kind != KIND_MEDIA || media_ready()) draw_all(now);
+                else if (E.fade_on && now - E.fade_saved > FADE_WAIT_S) fade_stop(); /* the new one never drew */
             }
         }
         if (pf[3].revents & (POLLIN | POLLHUP | POLLERR)) {

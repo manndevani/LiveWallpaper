@@ -25,7 +25,8 @@ BOOL engine_start(void);
 #define ENGINE_STOP_BY_USER 1
 void engine_stop(BOOL by_user);
 const WCHAR *status_text(EngineStatus s);
-BOOL spawn_self(const WCHAR *args);
+BOOL spawn_self(const WCHAR *args); /* something the user asked for: Windows shows the "starting" cursor */
+BOOL spawn_self_quiet(const WCHAR *args); /* background work: no "starting" cursor (QUIET_START) */
 
 #ifdef __cplusplus
 }

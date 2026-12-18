@@ -26,7 +26,7 @@ static struct {
     int sock;            /* -1: no helper */
     pid_t pid;
     Fit fit;
-    bool picture, new_frame, closing_helper;
+    bool picture, new_frame, closing_helper, ready; /* ready: a frame has arrived */
     int gen, w, h, shown; /* the buffers' generation and size; the buffer held now (-1: none) */
     bool shm;
     GLuint tex[BUFFERS]; /* dma-bufs: one texture each; shared memory: tex[0] only */
@@ -212,7 +212,7 @@ static void handle(const DecMsg *m, int *fds, int nfds)
             }
             S.shown = m->index;
         }
-        S.new_frame = true;
+        S.new_frame = S.ready = true;
         if (S.picture) S.closing_helper = true; /* the picture is here: its helper isn't needed */
     }
 }
@@ -296,5 +296,7 @@ void media_close(void)
 {
     end_helper();
     drop_buffers();
-    S.new_frame = S.closing_helper = false;
+    S.new_frame = S.closing_helper = S.ready = false;
 }
+
+bool media_ready(void) { return S.ready; }

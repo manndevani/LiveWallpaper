@@ -107,6 +107,15 @@ Shader *shader_load(const char *id);    /* builtin:<name> or a .glsl/.frag file 
 void shader_draw(Shader *s, int w, int h, const Frame *f, int scale);
 void shader_free(Shader *s);
 void dim_draw(float brightness);        /* darkens what is already drawn */
+/* The fade between two wallpapers (main.c): fade_target gives a framebuffer
+   to draw surface i's old frame into (-1 if it can't; bind 0 after),
+   fade_draw lays it over the new frame at opacity 0..1, fade_free lets every
+   copy go. */
+#define FADE_MAX 8
+int  fade_target(int i, int w, int h);
+void fade_draw(int i, float opacity);
+bool fade_any(void);
+void fade_free(void);
 
 /* media.c - libmpv. All functions are safe to call when libmpv is missing. */
 /* media.c - videos, GIFs and pictures, decoded by the helper (decoder.c). */
@@ -115,6 +124,7 @@ int  media_fd(void);                    /* poll() this while a file is open; -1 
 void media_service(void);               /* call when media_fd() is readable */
 void media_draw(int fbo, int w, int h, bool flip_y);
 bool media_has_frame(void);             /* consume the "new frame" flag */
+bool media_ready(void);                 /* the first frame is here */
 void media_pause(bool pause);
 void media_seek(double sec);
 void media_close(void);
@@ -158,6 +168,7 @@ typedef struct {
                                           Returns false when the connection to the desktop is gone. */
     int  (*outputs)(void);             /* number of surfaces to draw */
     bool (*begin)(int i, int *w, int *h); /* make surface i current; false = skip it now */
+    bool (*target)(int i, int *w, int *h); /* make surface i current even between frames (to copy it, not to swap) */
     void (*end)(int i);                 /* swap */
     bool (*covered)(void);             /* a fullscreen/maximized window hides the desktop */
     bool (*waiting)(void);             /* every surface is waiting for the compositor (hidden) */

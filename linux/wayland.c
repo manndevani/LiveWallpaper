@@ -284,14 +284,19 @@ static void frame_done(void *d, struct wl_callback *cb, uint32_t t)
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
 
-static bool w_begin(int i, int *w, int *h)
+static bool w_target(int i, int *w, int *h)
 {
     Out *o = &out[i];
-    if (!o->configured || !o->egl_surf || o->frame_cb) return false;
+    if (!o->configured || !o->egl_surf) return false;
     if (!eglMakeCurrent(g_egl_dpy, o->egl_surf, o->egl_surf, g_egl_ctx)) return false;
     *w = o->w * o->scale;
     *h = o->h * o->scale;
     return true;
+}
+
+static bool w_begin(int i, int *w, int *h)
+{
+    return !out[i].frame_cb && w_target(i, w, h);
 }
 
 static void w_end(int i)
@@ -405,5 +410,5 @@ static void w_shutdown(void)
 }
 
 const Backend wayland_backend = {
-    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_end, w_covered, w_waiting, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_pointer, w_shutdown,
+    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, w_covered, w_waiting, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_pointer, w_shutdown,
 };

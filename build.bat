@@ -16,7 +16,7 @@ set SH=src\shaders
 rem Shaders are compiled now and embedded, so the app never needs the HLSL compiler
 rem (except for user-supplied .hlsl files).
 fxc /nologo /T vs_4_0 /E vs_main /O3 /Vn g_vs /Fh build\vs.h %SH%\fullscreen.hlsl >nul || exit /b 1
-for %%s in (aurora dunes nightsky ripples glowgrid blit dim) do (
+for %%s in (aurora dunes nightsky ripples glowgrid blit dim fade) do (
     fxc /nologo /T ps_4_0 /E ps_main /O3 /I %SH% /Vn g_ps_%%s /Fh build\ps_%%s.h %SH%\%%s.hlsl >nul || exit /b 1
 )
 

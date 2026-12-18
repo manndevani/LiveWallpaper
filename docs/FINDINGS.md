@@ -1532,3 +1532,18 @@ Measured with the web helper alone (`-web 100 - 0 30 <project.json>`, a throw-aw
 - **Snapshots of a playing video aren't repeatable unless paused before the seek**: the helper may have no free buffer for the frame a seek ends on, and shows a later one (1 of 24 runs). `-snapshot` now pauses first: 0 of 12.
 - **Cost of the shared-memory path**, live engine in headless Sway, d3d12 on the Intel UHD, a 1920×1080 30 fps H.264 video, 20 s, two runs: before (in the engine) 6% of one core, 338–341 MB (PSS); now engine 5% + helper 11%, 87–88 + 294–296 MB. The extra ~10% is reading each frame back from the card and uploading it again; the extra ~45 MB is the helper's own graphics driver and libmpv.
 - Matching the old in-process picture: 37–47 dB PSNR on the same frame (the helper draws at the video's size and the engine scales it, where libmpv used to scale it straight to the screen).
+
+## The "starting" cursor on every video change (2026-12-18, GitHub issue #2)
+
+- A user reported the spinning "app starting" cursor next to the mouse each time the video wallpaper changed.
+- Cause: Windows shows that cursor whenever a program starts a windowed (GUI-subsystem) process, unless `STARTUPINFO.dwFlags` has `STARTF_FORCEOFFFEEDBACK` (0x80). It stays until the new process first calls `GetMessage`, or up to a few seconds. livewall starts a locked-down helper for every video and picture (`sandbox.c`), the web helper, a copy per screen and background checks, and none of them set the flag.
+- Fix: `QUIET_START` (`common.h`) on every process livewall starts by itself, and `spawn_self_quiet()` for the background ones (`-bootstill`, `-update`, grace restore, autostart repair, the crash reporter). What the user asked for (Settings, Add, the update page) still shows the cursor, as Windows programs normally do. CPython made the same change for its worker processes (python/cpython#118293, 3.13).
+- Not reproduced on screen here: sampling `GetCursorInfo` while starting a 4 s window-less test exe never saw `IDC_APPSTARTING`, with or without the flag, because the mouse was over another app's window (text and hand cursors) at the time.
+- Linux: `fork`/`exec` has no such cursor (desktops only show one for launches through a `.desktop` file with `StartupNotify`), so nothing to match.
+
+## Fading between wallpapers (2026-12-18, GitHub issue #2)
+
+- **A new video takes 0.3–0.45 s to show its first frame** after the change (test copy on this PC, 1280×720 H.264, both cards' default choice): the helper has to start and decode. Shaders draw within a frame. The fade starts on the first new frame, so before it the old wallpaper's last frame stays still on screen.
+- **The back buffer can't be read after present** (`FLIP_DISCARD`), and on Linux the swapped surface is undefined too, so the old frame is drawn once more at the change and kept (Windows: `CopyResource` into a texture; Linux: drawn straight into a texture through a framebuffer object).
+- **Mesa's surfaces under Sway in WSL are 10 bits per colour** (`GL_IMPLEMENTATION_COLOR_READ_TYPE` = `GL_UNSIGNED_INT_2_10_10_10_REV`), and `glCopyTexImage2D` from them into an 8-bit texture fails with `GL_INVALID_OPERATION`. Drawing into the texture works with any surface format.
+- **A frame can come very late at a change** (here up to 470 ms, mostly test code saving PNGs, but a busy PC does the same). Timing the fade by the clock alone turned such a fade into a cut (100% → 1% in one step), so one frame moves it on by 0.1 s at most.
