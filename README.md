@@ -123,7 +123,7 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox, offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
-**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes can read the sound and song title playing on your PC, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
+**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes can read the sound and song title playing on your PC, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux: `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 

@@ -83,7 +83,7 @@ This works on X11 desktops, Sway and Hyprland. KDE Plasma on Wayland and some ot
 
 A plain `livewall -set` puts one wallpaper on every screen again. Each screen with its own wallpaper runs as a second livewall process, so a video on one screen and a shader on another play side by side. This needs a desktop that names its screens: on Wayland through version 4 of the screen protocol (tested on Sway), and on X11 through XRandR 1.5, which current X servers have. `livewall -screens` says if yours doesn't.
 
-**New versions**: once a day livewall asks GitHub for the latest version number, and shows a desktop notification once when a newer one is out (through `notify-send`, if it is installed). Nothing about you or your PC is sent. Turn it off with `livewall -updates off`.
+**New versions**: once a day livewall asks GitHub for the latest version number, and shows a desktop notification once when a newer one is out (through `notify-send`, if it is installed). Nothing about you or your PC is sent. Turn it off with `livewall -updates off`. `livewall -updates check` asks right away and says what it found.
 
 **If livewall stops unexpectedly**, it writes a short report to `~/.config/livewall/crashes` (the newest 5 are kept), shows a desktop notification, and starts the wallpaper again if it had been running for a minute or more (at most 3 times an hour). `livewall -report` shows the newest report; `livewall -report open` opens a GitHub issue with it filled in, which is sent only if you press Submit. The report holds the livewall and Linux versions, your desktop's name, what went wrong and where in the program: no names of your files or folders.
 

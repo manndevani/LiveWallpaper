@@ -72,7 +72,7 @@ enum {
     ID_FPS = 60,      /* + index */
     ID_QUALITY = 70,  /* + index */
     ID_FIT = 80,      /* + index */
-    ID_FOLDER = 90, ID_GET_UPDATE, ID_UNDO, ID_VERSION, ID_CRASH_REPORT, ID_CRASH_DISMISS,
+    ID_FOLDER = 90, ID_GET_UPDATE, ID_UNDO, ID_VERSION, ID_CRASH_REPORT, ID_CRASH_DISMISS, ID_CHECK_UPDATE,
     ID_TAB = 100,     /* + 0 desktop, 1 lock screen */
     ID_LOCK_ON = 110, ID_LOCK_SAME, ID_LOCK_SECURE, ID_LOCK_PICTURE, ID_LOCK_PREVIEW, ID_LOCK_HOTKEY, ID_LOCK_GRACE,
     ID_LOCK_WAIT = 120, /* + index */
@@ -116,6 +116,7 @@ const int COMMUNITY = 5; /* the filter that shows the gallery */
 #define WM_APP_GINSTALL (WM_APP + 6) /* wParam: index, lParam: ok */
 #define WM_APP_ENDEDIT (WM_APP + 7)  /* the text box of a page setting lost focus */
 #define WM_APP_UIA_PRESS (WM_APP + 8) /* wParam: a control a screen reader pressed */
+#define WM_APP_UPDATE (WM_APP + 9)    /* wParam: what "Check now" found (UpdateResult) */
 
 /* What a screen reader is told a control is (UI Automation, see "screen readers"). */
 enum Role : BYTE { RB_BUTTON, RB_TOGGLE, RB_RADIO, RB_TAB, RB_SLIDER, RB_ITEM };
@@ -124,6 +125,7 @@ struct Hit {
     D2D1_RECT_F r;
     int id;
     bool sel;      /* the chosen one of its group (keyboard focus lands here first) */
+    bool scrolls;  /* in the right panel's scrolling part (s.iview) */
     bool on;       /* a switch that is on, the chosen choice, the wallpaper showing */
     Role role;
     WCHAR name[96];  /* what a screen reader says */
@@ -179,6 +181,10 @@ struct State {
     UINT uia_state, uia_ids;
     int filter;
     float scroll, scroll_max;
+    /* The right panel's settings scroll when they don't fit (draw_inspector). */
+    float iscroll, iscroll_max, ibottom;
+    D2D1_RECT_F iview; /* where they scroll; empty when nothing does */
+    bool iclip;        /* drawing inside iview: hits made now scroll */
     D2D1_RECT_F grid;
     D2D1_RECT_F slider[2 + PROP_MAX]; /* track rects for drag math: speed, brightness, page settings */
     EngineInfo engine;
@@ -196,6 +202,7 @@ struct State {
     LockState lock;      /* Windows' screen saver settings */
     bool grace_zero;     /* Windows asks for the password with no 5 s grace period */
     WCHAR update[16];    /* a newer version seen by the last check, or "" (update.h) */
+    int ucheck;          /* "Check now": 0 not asked, 1 checking, 2 up to date, 3 couldn't check */
     WCHAR crash[80];     /* livewall stopped unexpectedly: the report's name, or "" (crash.h) */
 
     /* Why the chosen custom shader can't be shown (see current_problem). */
@@ -721,11 +728,14 @@ void hit(D2D1_RECT_F r, int id)
         s.hits[s.nhits].r = r;
         s.hits[s.nhits].id = id;
         s.hits[s.nhits].sel = false;
+        s.hits[s.nhits].scrolls = s.iclip;
         s.hits[s.nhits].on = false;
         s.hits[s.nhits].role = RB_BUTTON;
         s.hits[s.nhits].name[0] = 0;
         s.hits[s.nhits].value[0] = 0;
         s.nhits++;
+        if (s.iclip && r.bottom > s.ibottom)
+            s.ibottom = r.bottom;
     }
 }
 
@@ -768,7 +778,7 @@ void hit_label(Role role, const WCHAR *name, const WCHAR *more = nullptr, bool o
 int hit_at(float x, float y)
 {
     for (int i = s.nhits - 1; i >= 0; i--) /* last drawn is on top */
-        if (inside(s.hits[i].r, x, y))
+        if (inside(s.hits[i].r, x, y) && (!s.hits[i].scrolls || inside(s.iview, x, y)))
             return s.hits[i].id;
     return 0;
 }
@@ -1106,6 +1116,44 @@ DWORD WINAPI install_thread(LPVOID param)
     PostMessageW(job->hwnd, WM_APP_GINSTALL, (WPARAM)job->index, ok);
     mem_free(job);
     return 0;
+}
+
+/* ---- "Check now" for a new version (update.h) ---- */
+
+DWORD WINAPI update_thread(LPVOID param)
+{
+    PostMessageW((HWND)param, WM_APP_UPDATE, (WPARAM)update_check(), 0);
+    return 0;
+}
+
+void check_update()
+{
+    if (s.ucheck == 1)
+        return;
+    HANDLE t = CreateThread(nullptr, 64 * 1024, update_thread, s.hwnd, 0, nullptr);
+    if (!t)
+        return;
+    CloseHandle(t);
+    s.ucheck = 1;
+    invalidate();
+}
+
+void uia_say(const WCHAR *t);
+
+void update_checked(UpdateResult r)
+{
+    WCHAR said[64];
+    s.ucheck = r == UPDATE_FAILED ? 3 : 2;
+    if (!update_available(s.update))
+        s.update[0] = 0;
+    if (s.update[0]) {
+        update_told(); /* seen here: the tray needn't say it again */
+        wsprintfW(said, L"Version %s is out", s.update);
+    } else {
+        str_copy(said, r == UPDATE_FAILED ? L"Couldn't reach GitHub to check" : L"You have the latest version", 64);
+    }
+    uia_say(said);
+    invalidate();
 }
 
 void gallery_load()
@@ -2303,6 +2351,8 @@ bool is_prop_slider(int id)
     return s.props && i >= 0 && i < s.props->count && s.props->p[i].type == PROP_SLIDER;
 }
 
+void draw_desktop(float x, float y, float w);
+
 void draw_inspector()
 {
     float x0 = LEFT_W, x = LEFT_W + 16, w = SIDE - 32;
@@ -2334,10 +2384,36 @@ void draw_inspector()
         s.custom = false;
     }
 
+    /* The wallpaper's settings, under the tabs: they scroll when they don't
+       fit, as the library does. */
+    D2D1_RECT_F view = R(x0, 14 + TABS, W, H - FOOT);
+    s.iview = view;
+    s.iclip = true;
+    s.ibottom = view.top;
+    s.rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_ALIASED);
+    draw_desktop(x, view.top - s.iscroll, w);
+    s.rt->PopAxisAlignedClip();
+    s.iclip = false;
+    float max = s.ibottom + s.iscroll + 12 - view.bottom; /* the last control, and a margin */
+    s.iscroll_max = max > 0 ? max : 0;
+    if (s.iscroll > s.iscroll_max) { /* fewer settings than before (another kind of wallpaper) */
+        s.iscroll = s.iscroll_max;
+        invalidate();
+    }
+    if (s.iscroll_max > 0) { /* thin scrollbar, as the library's */
+        float vh = view.bottom - view.top;
+        float bar_h = vh * vh / (vh + s.iscroll_max);
+        float by = view.top + (vh - bar_h) * (s.iscroll / s.iscroll_max);
+        fill(R(W - 6, by + 2, W - 3, by + bar_h - 2), s.th.line, 1.5f);
+    }
+}
+
+/* The Desktop tab's own view: the wallpaper showing and its settings, from y down. */
+void draw_desktop(float x, float y, float w)
+{
     int cur = current_index();
     EngineStatus st = s.engine.status;
     bool running = st != ST_NOT_RUNNING;
-    float y = 14 + TABS;
 
     /* Status badge + type tag. */
     D2D1_COLOR_F dc = st == ST_RUNNING || st == ST_STILL ? s.th.ok
@@ -2403,6 +2479,21 @@ void draw_inspector()
     toggle(x, y, w, L"Use power-saving graphics", cfg.low_power != 0, ID_IGPU);
     y += 24;
     toggle(x, y, w, L"Tell me about new versions", cfg.update_check != 0, ID_UPDATES);
+    y += 24;
+    { /* asks GitHub now (update_check), and says what it found */
+        WCHAR uv[32];
+        if (s.ucheck == 1)
+            str_copy(uv, L"Checking\x2026", 32);
+        else if (s.update[0])
+            wsprintfW(uv, L"Get %s \x203A", s.update);
+        else if (s.ucheck == 2)
+            str_copy(uv, L"Up to date", 32);
+        else if (s.ucheck == 3)
+            str_copy(uv, L"Couldn't check \x203A", 32);
+        else
+            str_copy(uv, L"Check now \x203A", 32);
+        link_row(x, y, w, L"Updates", uv, ID_CHECK_UPDATE);
+    }
     y += 30;
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 10;
@@ -2842,6 +2933,7 @@ void paint()
     s.rt->Clear(s.th.bg);
     s.nhits = 0;
     s.tile_n = 0;
+    s.iview = D2D1_RECT_F{};
     draw_filters();
     draw_grid();
     draw_inspector();
@@ -2850,7 +2942,11 @@ void paint()
         for (int i = 0; i < s.nhits; i++)
             if (s.hits[i].id == s.focus) {
                 D2D1_RECT_F r = s.hits[i].r;
+                if (s.hits[i].scrolls)
+                    s.rt->PushAxisAlignedClip(s.iview, D2D1_ANTIALIAS_MODE_ALIASED);
                 outline(R(r.left - 2, r.top - 2, r.right + 2, r.bottom + 2), s.th.text, 6, 2);
+                if (s.hits[i].scrolls)
+                    s.rt->PopAxisAlignedClip();
                 break;
             }
     if (s.rt->EndDraw() == D2DERR_RECREATE_TARGET)
@@ -3548,8 +3644,10 @@ void activate(int id)
         crash_forget();
         s.crash[0] = 0;
         invalidate();
-    } else if (id == ID_GET_UPDATE) {
+    } else if (id == ID_GET_UPDATE || (id == ID_CHECK_UPDATE && s.update[0] && s.ucheck != 1)) {
         ShellExecuteW(s.hwnd, L"open", UPDATE_PAGE, nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (id == ID_CHECK_UPDATE) {
+        check_update();
     } else if (id == ID_UPDATES) {
         cfg.update_check = !cfg.update_check;
         apply(false);
@@ -3679,6 +3777,16 @@ void focus_set(int id)
     int k = tile_index(id);
     if (k >= 0)
         tile_show(k);
+    for (int i = 0; i < s.nhits; i++) /* a setting scrolled out of sight: bring it in */
+        if (s.hits[i].id == id && s.hits[i].scrolls) {
+            D2D1_RECT_F r = s.hits[i].r;
+            if (r.top < s.iview.top + 6)
+                s.iscroll -= s.iview.top + 6 - r.top;
+            else if (r.bottom > s.iview.bottom - 6)
+                s.iscroll += r.bottom - (s.iview.bottom - 6);
+            s.iscroll = clampf(s.iscroll, 0, s.iscroll_max);
+            break;
+        }
     invalidate();
 }
 
@@ -4645,6 +4753,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         } else if (inside(s.grid, dip(p.x), dip(p.y))) {
             s.scroll = clampf(s.scroll - GET_WHEEL_DELTA_WPARAM(w) / 120.0f * 60.0f, 0, s.scroll_max);
             invalidate();
+        } else if (inside(s.iview, dip(p.x), dip(p.y)) && s.iscroll_max > 0) {
+            s.iscroll = clampf(s.iscroll - GET_WHEEL_DELTA_WPARAM(w) / 120.0f * 48.0f, 0, s.iscroll_max);
+            invalidate();
         }
         return 0;
     }
@@ -4719,6 +4830,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_APP_GINSTALL:
         gallery_installed((int)w, l != 0);
+        return 0;
+    case WM_APP_UPDATE:
+        update_checked((UpdateResult)w);
         return 0;
     case WM_DESTROY:
         uia_close();

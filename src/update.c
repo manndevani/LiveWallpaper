@@ -80,12 +80,42 @@ static BOOL tag_name(const char *t, DWORD n, WCHAR *out, int cap)
     return FALSE;
 }
 
-int update_run(const WCHAR *args)
+/* Asks GitHub for the latest release and writes [update] checked and latest. */
+UpdateResult update_check(void)
 {
-    WCHAR p[MAX_PATH], tag[32], told[16], num[16];
+    WCHAR p[MAX_PATH], tag[32], num[16];
     BYTE *body = NULL;
     DWORD len = 0;
-    UINT ver, day = today();
+    UINT ver;
+
+    ini(p);
+    if (!net_get_https(L"api.github.com", L"/repos/manndevani/LiveWallpaper/releases/latest",
+                       L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28", &body, &len,
+                       ANSWER_MAX))
+        return UPDATE_FAILED; /* offline, or no release yet */
+    ver = tag_name((const char *)body, len, tag, 32) ? update_parse(tag) : 0;
+    mem_free(body);
+    wsprintfW(num, L"%u", today());
+    WritePrivateProfileStringW(L"update", L"checked", num, p);
+    if (!ver)
+        return UPDATE_FAILED;
+    wsprintfW(num, L"%u.%u.%u", ver >> 16, (ver >> 8) & 255, ver & 255);
+    WritePrivateProfileStringW(L"update", L"latest", num, p);
+    return ver > UPDATE_THIS ? UPDATE_NEWER : UPDATE_LATEST;
+}
+
+void update_told(void)
+{
+    WCHAR p[MAX_PATH], latest[16];
+    ini(p);
+    GetPrivateProfileStringW(L"update", L"latest", L"", latest, 16, p);
+    WritePrivateProfileStringW(L"update", L"told", latest, p);
+}
+
+int update_run(const WCHAR *args)
+{
+    WCHAR p[MAX_PATH], told[16], latest[16];
+    UINT ver;
     HWND engine;
 
     while (*args == ' ')
@@ -98,27 +128,23 @@ int update_run(const WCHAR *args)
     ini(p);
     if (!GetPrivateProfileIntW(L"update", L"check", 1, p))
         return 0; /* turned off in Settings */
-    if (GetPrivateProfileIntW(L"update", L"checked", 0, p) == (int)day)
-        return 0; /* once a day is plenty */
-    if (!net_get_https(L"api.github.com", L"/repos/manndevani/LiveWallpaper/releases/latest",
-                       L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28", &body, &len,
-                       ANSWER_MAX))
-        return 1; /* offline, or no release yet: try again at the next round */
-    ver = tag_name((const char *)body, len, tag, 32) ? update_parse(tag) : 0;
-    mem_free(body);
-    wsprintfW(num, L"%u", day);
-    WritePrivateProfileStringW(L"update", L"checked", num, p);
-    if (!ver)
-        return 1;
-    wsprintfW(num, L"%u.%u.%u", ver >> 16, (ver >> 8) & 255, ver & 255);
-    WritePrivateProfileStringW(L"update", L"latest", num, p);
-    if (ver <= UPDATE_THIS)
+    if (GetPrivateProfileIntW(L"update", L"checked", 0, p) == (int)today())
+        return 0; /* once a day is plenty (Settings' "Check now" asks any time) */
+    switch (update_check()) {
+    case UPDATE_FAILED:
+        return 1; /* try again at the next round */
+    case UPDATE_LATEST:
         return 0;
+    default:
+        break;
+    }
+    GetPrivateProfileStringW(L"update", L"latest", L"", latest, 16, p);
+    ver = update_parse(latest);
     GetPrivateProfileStringW(L"update", L"told", L"", told, 16, p);
     if (update_parse(told) >= ver)
         return 0; /* already told about this one (or a newer one) */
     engine = engine_window();
     if (engine && PostMessageW(engine, RegisterWindowMessageW(MSG_UPDATE), ver, 0))
-        WritePrivateProfileStringW(L"update", L"told", num, p);
+        update_told();
     return 0;
 }

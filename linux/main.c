@@ -799,26 +799,34 @@ static void update_fn(Config *c, void *arg)
     if (u->told) snprintf(c->update_told, sizeof c->update_told, "%s", u->latest);
 }
 
-static int update_run(void)
+/* now: livewall -updates check, asked by the user: at once, whatever the
+   setting and the last check, and says what it found. */
+static int update_run(bool now)
 {
     static char body[512 << 10];
     Config c;
     signal(SIGCHLD, SIG_DFL);
     config_load(&c);
-    if (!c.update_check) return 0;          /* turned off: livewall -updates off */
+    if (!now && !c.update_check) return 0;          /* turned off: livewall -updates off */
     unsigned day = config_day();
-    if (c.update_checked == day) return 0;  /* once a day is plenty */
+    if (!now && c.update_checked == day) return 0;  /* once a day is plenty */
     char *curl[] = {"curl", "-fsSL", "--max-time", "20", "-H", "Accept: application/vnd.github+json", RELEASES_API, NULL};
     char *wget[] = {"wget", "-q", "-T", "20", "-O", "-", "--header=Accept: application/vnd.github+json", RELEASES_API, NULL};
     if (!run_capture(curl, body, sizeof body) && !run_capture(wget, body, sizeof body)) {
         lw_log("update check: no answer from GitHub (offline, or neither curl nor wget is installed)");
+        if (now) fprintf(stderr, "livewall: couldn't reach GitHub to check (offline, or neither curl nor wget is installed)\n");
         return 1; /* try again at the next round */
     }
     UpdateNote u = {.day = day};
     char tag[32];
     unsigned ver = tag_name(body, tag, sizeof tag) ? version_parse(tag) : 0;
     if (ver) snprintf(u.latest, sizeof u.latest, "%u.%u.%u", ver >> 16, (ver >> 8) & 255, ver & 255);
-    if (ver > version_parse(LW_VERSION) && version_parse(c.update_told) < ver) {
+    if (now) {
+        if (!ver) fprintf(stderr, "livewall: GitHub's answer had no version in it\n");
+        else if (ver > version_parse(LW_VERSION)) printf("Version %s is out. You have %s. Get it from %s\n", u.latest, LW_VERSION, RELEASES_PAGE);
+        else printf("You have the latest version (%s)\n", LW_VERSION);
+        u.told = ver > version_parse(LW_VERSION); /* seen now: no notification about it later */
+    } else if (ver > version_parse(LW_VERSION) && version_parse(c.update_told) < ver) {
         char text[256];
         snprintf(text, sizeof text, "Version %s is ready. You have %s. Get it from github.com/manndevani/LiveWallpaper/releases",
                  u.latest, LW_VERSION);
@@ -828,7 +836,7 @@ static int update_run(void)
         lw_log("new version %s (you have %s)%s", u.latest, LW_VERSION, u.told ? "" : "; no desktop notification (notify-send missing or failed)");
     }
     config_edit(update_fn, &u);
-    return 0;
+    return now && !ver ? 1 : 0;
 }
 
 /* ---- commands ----------------------------------------------------------- */
@@ -897,6 +905,7 @@ static void usage(void)
          "  livewall -pause-apps         show the list\n"
          "  livewall -pause-apps add|remove <program>   e.g. blender, steam\n"
          "\n  livewall -updates on|off     the once-a-day check for a new version (asks GitHub)\n"
+         "  livewall -updates check      check for a new version now\n"
          "  livewall -report [open]      the newest report of livewall stopping unexpectedly\n"
          "                               (open: a GitHub page with it filled in, sent only if you press Submit)");
 }
@@ -1071,8 +1080,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(cmd, "update")) {
         if (argc > 2 && !strcmp(argv[2], "open")) { execlp("xdg-open", "xdg-open", RELEASES_PAGE, (char *)NULL); return 1; }
-        return update_run();
+        return update_run(false);
     }
+    /* Writes its answer itself (config_edit), so not under the lock below. */
+    if (!strcmp(cmd, "updates") && argc > 2 && !strcmp(argv[2], "check")) return update_run(true);
     /* A command that changes settings holds the config lock until it ends (a
        moment), so it never loses a change the engine makes at the same time. */
     static const char *writers[] = {"set", "lock-set", "speed", "brightness", "fps", "resolution", "fit",
