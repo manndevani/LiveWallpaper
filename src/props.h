@@ -38,6 +38,7 @@ typedef struct {
     int nopt;
     PropOption opt[PROP_OPT_MAX];
     WCHAR folder[64], filter[64]; /* PROP_FILE (Lively's folderDropdown) */
+    WCHAR cond[160];              /* Wallpaper Engine's "condition", e.g. "use_image.value" (props_shown) */
 } Prop;
 
 typedef struct {
@@ -57,6 +58,20 @@ void props_set(const WCHAR *page, const WCHAR *key, const WCHAR *lit);
 void props_reset(const WCHAR *page);
 /* The user's values as a JSON object of JSON texts, {"speed":"7"}. Returns its length. */
 int props_user_json(const WCHAR *page, WCHAR *out, int cap);
+/* The same for the page itself: a file the user picked for a Wallpaper Engine
+   "file" setting is given as base + key + "/" + a hash of its path + its extension, the address
+   the web helper serves it at (web.c), not as a path on this PC. */
+int props_page_json(const WCHAR *page, WCHAR *out, int cap, const WCHAR *base);
+/* The file the user picked for Wallpaper Engine "file" setting key, if any. */
+BOOL props_picked_file(const WCHAR *page, const WCHAR *key, WCHAR *path);
+/* A Wallpaper Engine file setting (a file chosen with Windows' dialog), not
+   Lively's list of the files in one of the page's folders. */
+#define PROP_PICKS_FILE(ps, p) (!(ps)->lively && (p).type == PROP_FILE && !(p).folder[0])
+
+/* Whether setting i applies now: its Wallpaper Engine "condition" holds for
+   the other settings' current values. A condition livewall can't read shows
+   the setting (never hide one by mistake). */
+BOOL props_shown(const Props *ps, int i);
 
 /* A JSON string's text (FALSE if lit isn't a string). */
 BOOL prop_text(const WCHAR *lit, WCHAR *out, int cap);

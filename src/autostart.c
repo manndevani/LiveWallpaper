@@ -4,7 +4,11 @@
 #include "common.h"
 #include "autostart.h"
 
+#if defined(LW_TEST_SCREENS) || defined(LW_TEST_INSTALL)
+#define TASK L"livewall_test" /* a test copy leaves the user's own task alone (2026-12-19) */
+#else
 #define TASK L"livewall"
+#endif
 #define XML_CAP 6000
 
 static BOOL schtasks(const WCHAR *args)

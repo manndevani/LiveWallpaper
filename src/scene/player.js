@@ -1354,7 +1354,17 @@ function draw(mat, target, ctx) {
 
 // Our own small shader for putting a finished layer on the scene; tintMat is the same times the layer
 // colour and opacity (g_Color4).
-let copyMat = null, tintMat = null;
+let copyMat = null, tintMat = null, behindMat = null;
+// What is on the screen under a layer, into its effect picture: colour only, alpha 0. Wallpaper Engine starts a
+// text layer's effects from it (checked with edited copies of 3663841730; FINDINGS.md "Text layers with effects").
+function makeBehindMaterial() {
+  const sh = {
+    name: 'livewall-behind', combos: {}, uniforms: {},
+    vs: 'attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nuniform mat4 g_EffectTextureProjectionMatrix;\nvarying vec4 v_Screen;\nvoid main() { v_Screen = mul(vec4(a_Position.xy, 0.0, 1.0), g_EffectTextureProjectionMatrix); gl_Position = vec4(a_Position.xy, 0.0, 1.0); }\n',
+    fs: 'uniform sampler2D g_Texture0;\nvarying vec4 v_Screen;\nvoid main() { gl_FragColor = vec4(texSample2D(g_Texture0, v_Screen.xy / v_Screen.w * 0.5 + 0.5).rgb, 0.0); }\n',
+  };
+  return { name: sh.name, prog: program(sh, {}), fixed: new Map(), units: [], loaded: [], blending: 'normal' };
+}
 function makeCopyMaterial(tint) {
   const sh = {
     name: tint ? 'livewall-tint' : 'livewall-copy', combos: {}, uniforms: {},
@@ -1434,7 +1444,7 @@ async function load() {
   scene.general = scene.general || {};
   const g = scene.general;
   if (!g.orthogonalprojection) await loadCameraPath(scene.camera);
-  copyMat = makeCopyMaterial(); tintMat = makeCopyMaterial(true);
+  copyMat = makeCopyMaterial(); tintMat = makeCopyMaterial(true); behindMat = makeBehindMaterial();
   if (bloomOn() || changeable(g.bloom)) { await loadBloom(g); if (bool(g.hdr, false)) await loadHdrBloom(); }
 
   // Layers that other layers read as "_rt_imageLayerComposite_<id>_a" are made even when hidden.
@@ -2516,6 +2526,7 @@ function drawLayer(L, proj, cam) {
   // A layer whose texture is marked "no smoothing" keeps that through its effect pictures: Wallpaper Engine
   // draws it sharp when stretched (checked on Dino Run with the scroll effect; FINDINGS.md).
   const point = !!(t0 && t0.nearest);
+  const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]));
   let prev = takeTemp(bw, bh);
   setFilter(prev, point);
   gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
@@ -2533,9 +2544,14 @@ function drawLayer(L, proj, cam) {
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: texturesFor(L.base, L, null), color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
   } else if (L.textLayer) {                               // the text, coloured, is what the effects work on
-    if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
-    draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: bg ? 'translucent' : 'normal', over: L.vars });
+    // The effects work on the letters drawn over what is on the screen under them, with the alpha of the
+    // letters alone, as Wallpaper Engine does: an effect that makes the background opaque shows that background
+    // (3663841730's clock: edge glow with "Background alpha" 1 showed no box in WE, livewall a white one).
+    // The letters go on translucent, as every one of WE's font materials (materials/fonts/basefont*.json).
+    if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
+    else draw(behindMat, prev, { mvp: IDENTITY, fxTex, tex: [frameCopy()], blend: 'normal' });
+    draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: 'translucent', over: L.vars });
   } else if (t0) {
     // Wallpaper Engine puts the layer colour and opacity on the picture before the effects run, not on
     // their result (checked with edited light shafts copies: colour 0.569 and a shader adding 0.3 gave
@@ -2548,7 +2564,6 @@ function drawLayer(L, proj, cam) {
     draw(tintMat, prev, { mvp: IDENTITY, tex: [t0], color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
   }
   const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, 2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]));
   const fxTexInv = invert4(fxTex);
   // Wallpaper Engine draws the last effect pass straight onto the screen, so it reads its input at the
   // layer's size on screen, not at the picture's (checked on Dino Run's grass: one scroll effect keeps

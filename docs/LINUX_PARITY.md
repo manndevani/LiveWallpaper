@@ -28,9 +28,9 @@ Ordered from small and engine-only to large.
 
 | Windows feature | Linux today | Notes |
 |---|---|---|
-| Web page wallpapers (offline by default, their settings, frame cap) | Missing | Needs a browser engine: WebKitGTK |
+| Web page wallpapers (offline by default, their settings with conditions and picked files, the mouse, music, frame cap) | Missing | Needs a browser engine: WebKitGTK. Mouse: WebKitGTK has no DevTools call like WebView2's `Input.dispatchMouseEvent`, so the nearest is sending synthetic GDK events to the web view, which needs its own test for the desktop's drag |
 | Wallpaper Engine scenes | Missing | The scene player is a web page, so it needs the web page support first; the player brings its own versions of the files scenes take from Wallpaper Engine (BASE_FILES.md) |
-| Settings window (gallery, Customize, Lock screen, keyboard, screen readers, high contrast, memory counter, undo) | Commands only | The largest piece. Needs a choice of toolkit |
+| Settings window (gallery, the wallpaper's settings from its author, Playback rules and App settings views, Lock screen, keyboard, screen readers, high contrast, memory counter, undo) | Commands only | The largest piece. Needs a choice of toolkit |
 | Tray icon | Missing | StatusNotifierItem; not every desktop shows one |
 | Community gallery (download, signature check) | Missing | Comes with the Settings window |
 

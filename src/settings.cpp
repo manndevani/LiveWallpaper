@@ -78,12 +78,14 @@ enum {
     ID_LOCK_WAIT = 120, /* + index */
     ID_GSHARE = 130, ID_GRETRY,
     ID_SCREENS = 140,
-    ID_CUSTOM = 150, ID_CBACK, ID_CRESET, /* the page's own settings (props.h) */
+    ID_CRESET = 150,  /* "Reset" for the wallpaper's settings from its author (props.h) */
     ID_APPS = 160, ID_ABACK, ID_AADD, /* the "Pause for apps" panel */
     ID_AREMOVE = 170, /* + index (PAUSE_APP_MAX) */
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
     ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
+    ID_RULES = 210, ID_RUBACK, ID_WEB_SOUND, /* the "Playback rules" panel: when and how the wallpaper plays */
+    ID_APPSET = 220, ID_APBACK,              /* the "App settings" panel: livewall itself (the gear) */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -225,16 +227,16 @@ struct State {
 
     bool apps;           /* the "Pause for apps" panel is open */
     bool rot;            /* the "Change wallpaper" panel is open: a card click adds or removes it */
-    bool scenes;         /* the "Scenes" panel is open */
+    bool scenes;         /* the "Scenes" panel is open (from Playback rules) */
+    bool rules;          /* the "Playback rules" panel is open */
+    bool appset;         /* the "App settings" panel is open (the gear) */
 
-    /* The Customise panel: a web page's own settings (props.h). */
-    bool custom;         /* the panel is open */
+    /* The wallpaper's settings from its author (props.h), shown in the
+       Desktop view under "From the author". */
     Props *props;        /* loaded for props_for, on the heap (it is large) */
     WCHAR props_for[MAX_PATH];
     bool props_has;      /* that page has settings to show */
     bool props_stale;    /* read them again (the window came back to the front) */
-    int pfirst;          /* first row shown */
-    bool pmore;          /* rows below the last one shown */
     HWND edit;           /* text box for a text setting, while typing */
     int edit_row;
     bool edit_cancel;
@@ -1629,7 +1631,6 @@ bool props_ready(const WCHAR *page)
             s.props = (Props *)mem_alloc(sizeof(Props));
         s.props_has = s.props && props_load(page, s.props);
         str_copy(s.props_for, page, MAX_PATH);
-        s.pfirst = 0;
     }
     return s.props_has;
 }
@@ -1729,46 +1730,20 @@ void draw_prop(int i, float x, float y, float w)
         wsprintfW(v, L"#%06X", c);
         text(v, R(sw.right + 8, box.top, in.right, box.bottom), s.f_label, s.th.text);
     } else {
-        bool menu = p.type == PROP_CHOICE || p.type == PROP_FILE;
+        bool picks = PROP_PICKS_FILE(s.props, p);
+        bool menu = p.type == PROP_CHOICE || (p.type == PROP_FILE && !picks);
         if (p.type == PROP_CHOICE)
             str_copy(v, choice_label(p), PROP_LIT);
         else
             prop_text(p.lit, v, PROP_LIT);
+        if (picks) /* the file's name, or how to choose one */
+            str_copy(v, v[0] ? path_file(v) : L"Choose\x2026", PROP_LIT);
         text(v, R(in.left, box.top, in.right - (menu ? 16 : 0), box.bottom), s.f_small, s.th.text);
         if (menu)
             text(L"\xE70D", R(in.right - 12, box.top, in.right, box.bottom), s.f_icon_s, s.th.sub);
     }
     hit(box, id);
     hit_label(RB_BUTTON, p.label, v);
-}
-
-void draw_custom(float x, float y, float w)
-{
-    bool changed = false;
-    for (int i = 0; i < s.props->count; i++)
-        if (lstrcmpW(s.props->p[i].lit, s.props->p[i].def))
-            changed = true;
-    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_CBACK, false);
-    button(R(x + w - 84, y, x + w, y + 28), L"\xE72C", L"Reset", ID_CRESET, false, changed);
-    y += 38;
-    text(wall_name(s.props_for), R(x, y, x + w, y + 24), s.f_title, s.th.text);
-    y += 26;
-    text(L"Settings from its author", R(x, y, x + w, y + 18), s.f_label, s.th.faint);
-    y += 24;
-    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
-    y += 8;
-    float bottom = H - FOOT - 22;
-    if (s.pfirst >= s.props->count)
-        s.pfirst = 0;
-    int i = s.pfirst;
-    for (; i < s.props->count && y + prop_height(s.props->p[i]) <= bottom; i++) {
-        draw_prop(i, x, y, w);
-        y += prop_height(s.props->p[i]);
-    }
-    s.pmore = i < s.props->count;
-    if (s.pmore || s.pfirst > 0)
-        text(s.pmore ? L"Scroll for more \x2193" : L"\x2191 More above", R(x, bottom, x + w, H - FOOT - 4), s.f_label,
-             s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 
 /* Keeps the value (or forgets it, if it is the page's default) and has the
@@ -1853,6 +1828,40 @@ void pick_file(int i)
     UINT c = popup_at(ID_PROP + i, m);
     if (c && prop_quote(names[c - 1], p.lit, PROP_LIT))
         prop_commit(i);
+}
+
+/* A Wallpaper Engine file setting: Windows' file dialog, for the kind of
+   file the page asks for ("fileType": image or video). The page gets the
+   file through the web helper (web.c serve_picked), never its path. */
+void pick_we_file(int i)
+{
+    Prop &p = s.props->p[i];
+    IFileOpenDialog *dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return;
+    static const COMDLG_FILTERSPEC images[] = {{L"Pictures", L"*.jpg;*.jpeg;*.png;*.gif;*.webp;*.bmp"}};
+    static const COMDLG_FILTERSPEC videos[] = {{L"Videos", L"*.mp4;*.webm;*.mov"}};
+    static const COMDLG_FILTERSPEC any[] = {{L"All files", L"*.*"}};
+    bool video = str_ieq(p.filter, L"video");
+    FILEOPENDIALOGOPTIONS o = 0;
+    dlg->SetFileTypes(1, str_ieq(p.filter, L"image") ? images : video ? videos : any);
+    dlg->GetOptions(&o);
+    dlg->SetOptions(o | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    dlg->SetTitle(p.label);
+    if (SUCCEEDED(dlg->Show(s.hwnd))) {
+        IShellItem *it = nullptr;
+        PWSTR path = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            if (str_len(path) < MAX_PATH && prop_quote(path, p.lit, PROP_LIT))
+                prop_commit(i);
+            else
+                MessageBoxW(s.hwnd, L"That file's location is too long. Move it to a shorter folder and choose it again.",
+                            L"livewall", MB_OK | MB_ICONINFORMATION);
+            CoTaskMemFree(path);
+        }
+        RELEASE(it);
+    }
+    RELEASE(dlg);
 }
 
 /* Windows' own color dialog, loaded only when asked for. */
@@ -1956,6 +1965,8 @@ void activate_prop(int i)
         pick_color(i);
     } else if (p.type == PROP_TEXT) {
         start_edit(i);
+    } else if (PROP_PICKS_FILE(s.props, p)) {
+        pick_we_file(i);
     } else if (p.type == PROP_FILE) {
         pick_file(i);
     }
@@ -2352,6 +2363,8 @@ bool is_prop_slider(int id)
 }
 
 void draw_desktop(float x, float y, float w);
+void draw_rules(float x, float y, float w);
+void draw_appset(float x, float y, float w);
 
 void draw_inspector()
 {
@@ -2359,7 +2372,22 @@ void draw_inspector()
     fill(R(x0, 0, W, H - FOOT), s.th.panel, 0);
     line(x0 + 0.5f, 0, x0 + 0.5f, H - FOOT, s.th.line);
 
-    segmented(x, 14, w, kTabLabel, 2, s.tab, ID_TAB);
+    /* The tabs, and the gear for livewall's own settings beside them (Windows
+       apps keep app settings apart from what they show). */
+    segmented(x, 14, w - 38, kTabLabel, 2, s.tab, ID_TAB);
+    {
+        D2D1_RECT_F g = R(x + w - 30, 14, x + w, 42);
+        fill(g, s.appset ? s.th.accent : s.hover == ID_APPSET ? s.th.hover : s.th.card, 4);
+        if (!s.appset)
+            outline(g, s.th.line, 4);
+        text(L"\xE713", g, s.f_icon_s, s.appset ? s.th.on_accent : s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
+        hit(g, ID_APPSET);
+        hit_label(RB_BUTTON, L"App settings", nullptr, s.appset);
+    }
+    if (s.appset) {
+        draw_appset(x, 14 + TABS, w);
+        return;
+    }
     if (s.tab == 1) {
         draw_lock(x, 14 + TABS, w);
         return;
@@ -2376,12 +2404,9 @@ void draw_inspector()
         draw_scenes(x, 14 + TABS, w);
         return;
     }
-    if (s.custom) {
-        if (KIND_IN_HELPER(kind_of(desk_wall())) && props_ready(desk_wall())) {
-            draw_custom(x, 14 + TABS, w);
-            return;
-        }
-        s.custom = false;
+    if (s.rules) {
+        draw_rules(x, 14 + TABS, w);
+        return;
     }
 
     /* The wallpaper's settings, under the tabs: they scroll when they don't
@@ -2458,7 +2483,52 @@ void draw_desktop(float x, float y, float w)
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 10;
 
-    /* Toggles. */
+    /* The wallpaper's settings from its author, those that apply now (a
+       setting can depend on another: props_shown). */
+    if (KIND_IN_HELPER(kind_of(desk_wall())) && props_ready(desk_wall())) {
+        bool changed = false;
+        for (int i = 0; i < s.props->count; i++)
+            if (lstrcmpW(s.props->p[i].lit, s.props->p[i].def))
+                changed = true;
+        text(L"From the author", R(x, y, x + w, y + 20), s.f_label, s.th.sub);
+        if (changed) {
+            const WCHAR *label = L"Reset";
+            float lw = text_width(label, s.f_small);
+            D2D1_RECT_F r = R(x + w - lw - 12, y - 2, x + w, y + 20);
+            if (s.hover == ID_CRESET)
+                fill(r, s.th.hover, 4);
+            text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
+            hit(r, ID_CRESET);
+            hit_label(RB_BUTTON, L"Reset the settings from its author");
+        }
+        y += 26;
+        for (int i = 0; i < s.props->count; i++) {
+            if (!props_shown(s.props, i))
+                continue;
+            draw_prop(i, x, y, w);
+            y += prop_height(s.props->p[i]);
+        }
+        y += 4;
+        line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+        y += 10;
+    }
+
+    /* When and how it plays: its own panel. */
+    {
+        WCHAR fv[24];
+        wsprintfW(fv, L"%u fps \x203A", cfg.fps <= 15 ? 15u : cfg.fps <= 30 ? 30u : 60u);
+        link_row(x, y, w, L"Playback rules", fv, ID_RULES);
+    }
+    y += 26;
+}
+
+/* "Playback rules": when the wallpaper pauses, changes, and how it is drawn. */
+void draw_rules(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_RUBACK, false);
+    y += 38;
+    text(L"Playback rules", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 32;
     toggle(x, y, w, L"Pause when covered", cfg.pause_covered != 0, ID_COVERED);
     y += 24;
     toggle(x, y, w, L"Pause on battery", cfg.pause_battery != 0, ID_BATTERY);
@@ -2473,7 +2543,45 @@ void draw_desktop(float x, float y, float w)
     }
     y += 24;
     link_row(x, y, w, L"Change wallpaper", rot_summary(), ID_ROT);
-    y += 24;
+    y += 30;
+    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+    y += 10;
+
+    text(L"Frames per second, at most", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
+    y += 22;
+    int fsel = cfg.fps <= 15 ? 0 : cfg.fps <= 30 ? 1 : 2;
+    segmented(x, y, w, kFpsLabel, 3, fsel, ID_FPS);
+    y += 36;
+    Kind k = kind_of(desk_wall());
+    if (k == KIND_VIDEO || k == KIND_GIF || k == KIND_IMAGE) {
+        text(L"Fit to screen", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
+        y += 20;
+        segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
+    } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
+        text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
+        y += 20;
+        segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
+    } else if (k == KIND_SCENE) { /* a scene never goes online (web.c) */
+        link_row(x, y, w, L"Scene options", scenes_summary(), ID_SCENES);
+    } else {
+        toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
+        y += 24;
+        /* the same switch as the scenes' (config.ini [scene] sound): web.c reads it for both */
+        toggle(x, y, w, L"React to sound on this PC", cfg.scene_sound != 0, ID_WEB_SOUND);
+        y += 28;
+        para(L"For pages that move with music. livewall listens only while such a page is on screen, and the "
+             L"sound never leaves this PC.",
+             R(x, y, x + w, y + 72), s.th.sub);
+    }
+}
+
+/* "App settings" (the gear): livewall itself, whatever wallpaper shows. */
+void draw_appset(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_APBACK, false);
+    y += 38;
+    text(L"App settings", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 32;
     toggle(x, y, w, L"Start with Windows", s.autostart, ID_AUTOSTART);
     y += 24;
     toggle(x, y, w, L"Use power-saving graphics", cfg.low_power != 0, ID_IGPU);
@@ -2493,44 +2601,6 @@ void draw_desktop(float x, float y, float w)
         else
             str_copy(uv, L"Check now \x203A", 32);
         link_row(x, y, w, L"Updates", uv, ID_CHECK_UPDATE);
-    }
-    y += 30;
-    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
-    y += 10;
-
-    /* Performance. */
-    text(L"Frames per second, at most", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
-    y += 22;
-    int fsel = cfg.fps <= 15 ? 0 : cfg.fps <= 30 ? 1 : 2;
-    segmented(x, y, w, kFpsLabel, 3, fsel, ID_FPS);
-    y += 36;
-    Kind k = kind_of(desk_wall());
-    if (k == KIND_VIDEO || k == KIND_GIF || k == KIND_IMAGE) {
-        text(L"Fit to screen", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
-        y += 20;
-        segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
-    } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
-        text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
-        y += 20;
-        segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
-    } else {
-        text(k == KIND_SCENE ? L"Scene" : L"Web page", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
-        if (props_ready(desk_wall())) { /* it came with settings of its own */
-            const WCHAR *label = L"Customize \x203A";
-            float lw = text_width(label, s.f_small);
-            D2D1_RECT_F r = R(x + w - lw - 12, y - 3, x + w, y + 19);
-            if (s.hover == ID_CUSTOM)
-                fill(r, s.th.hover, 4);
-            text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
-            hit(r, ID_CUSTOM);
-            hit_label(RB_BUTTON, k == KIND_SCENE ? L"Customize the scene" : L"Customize the web page");
-        }
-        y += 22;
-        if (k == KIND_SCENE) { /* a scene never goes online (web.c) */
-            link_row(x, y, w, L"Scene options", scenes_summary(), ID_SCENES);
-        } else {
-            toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
-        }
     }
 }
 
@@ -3538,8 +3608,7 @@ void activate(int id)
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.rot) {
         rot_toggle(item_id((UINT)(id - ID_CARD)));
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
-        s.custom = false;
-        s.apps = false;
+        s.apps = s.scenes = s.rules = s.appset = false;
         set_desk_wall(item_id((UINT)(id - ID_CARD)));
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
@@ -3651,23 +3720,29 @@ void activate(int id)
     } else if (id == ID_UPDATES) {
         cfg.update_check = !cfg.update_check;
         apply(false);
-    } else if (id == ID_CUSTOM) {
-        s.custom = true;
-        s.pfirst = 0;
+    } else if (id == ID_RULES) {
+        s.rules = true;
         invalidate();
-    } else if (id == ID_CBACK) {
-        s.custom = false;
+    } else if (id == ID_RUBACK) {
+        s.rules = false;
         invalidate();
+    } else if (id == ID_APPSET) {
+        s.appset = !s.appset;
+        invalidate();
+    } else if (id == ID_APBACK) {
+        s.appset = false;
+        invalidate();
+    } else if (id == ID_WEB_SOUND) {
+        cfg.scene_sound = !cfg.scene_sound;
+        apply(false);
     } else if (id == ID_APPS) {
         s.apps = true;
-        s.custom = false;
         invalidate();
     } else if (id == ID_ABACK) {
         s.apps = false;
         invalidate();
     } else if (id == ID_SCENES) {
         s.scenes = true;
-        s.custom = false;
         invalidate();
     } else if (id == ID_SBACK) {
         s.scenes = false;
@@ -3685,7 +3760,6 @@ void activate(int id)
         scene_report();
     } else if (id == ID_ROT) {
         s.rot = true;
-        s.custom = false;
         invalidate();
     } else if (id == ID_RBACK) {
         s.rot = false;
@@ -3858,7 +3932,8 @@ void slider_key(int id, UINT vk)
 /* Opening a panel moves focus into it; Back returns it to the row that opened it. */
 void press(int id)
 {
-    static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_SCENES, ID_SBACK}, {ID_CUSTOM, ID_CBACK}};
+    static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_SCENES, ID_SBACK},
+                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}};
     activate(id);
     for (UINT i = 0; i < sizeof pair / sizeof pair[0]; i++) {
         if (id == pair[i][0])
@@ -3885,12 +3960,16 @@ bool on_key(UINT vk)
         return true;
     }
     if (vk == VK_ESCAPE) {
-        if (s.tab == 0 && s.apps)
+        if (s.appset)
+            press(ID_APBACK);
+        else if (s.tab == 0 && s.apps)
             press(ID_ABACK);
         else if (s.tab == 0 && s.rot)
             press(ID_RBACK);
-        else if (s.tab == 0 && s.custom)
-            press(ID_CBACK);
+        else if (s.tab == 0 && s.scenes)
+            press(ID_SBACK);
+        else if (s.tab == 0 && s.rules)
+            press(ID_RUBACK);
         else
             DestroyWindow(s.hwnd);
         return true;
@@ -4736,24 +4815,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         note_input();
         POINT p = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(h, &p);
-        if (s.custom && dip(p.x) >= LEFT_W && dip(p.y) < H - FOOT) { /* the Customise panel's rows */
-            if (s.edit)
-                SetFocus(h);
-            int d = GET_WHEEL_DELTA_WPARAM(w), n = (d < 0 ? -d : d) / 120;
-            for (n = n ? n : 1; n > 0; n--) { /* a row per notch; pmore is known after drawing */
-                if (d > 0 && s.pfirst > 0)
-                    s.pfirst--;
-                else if (d < 0 && s.pmore)
-                    s.pfirst++;
-                else
-                    break;
-                paint();
-            }
-            invalidate();
-        } else if (inside(s.grid, dip(p.x), dip(p.y))) {
+        if (inside(s.grid, dip(p.x), dip(p.y))) {
             s.scroll = clampf(s.scroll - GET_WHEEL_DELTA_WPARAM(w) / 120.0f * 60.0f, 0, s.scroll_max);
             invalidate();
         } else if (inside(s.iview, dip(p.x), dip(p.y)) && s.iscroll_max > 0) {
+            if (s.edit) /* a text box over a setting doesn't scroll with it: keep what was typed */
+                SetFocus(h);
             s.iscroll = clampf(s.iscroll - GET_WHEEL_DELTA_WPARAM(w) / 120.0f * 48.0f, 0, s.iscroll_max);
             invalidate();
         }

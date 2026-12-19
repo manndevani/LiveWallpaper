@@ -452,6 +452,80 @@ int props_user_json(const WCHAR *page, WCHAR *out, int cap)
     return o.n;
 }
 
+typedef struct {
+    Out o;
+    const Props *ps;
+    const WCHAR *base;
+} PageOut;
+
+/* FNV-1a, as ini() names a page's section. */
+static DWORD hash_text(const WCHAR *t)
+{
+    DWORD h = 2166136261u;
+    for (; *t; t++) {
+        h ^= *t;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static void add_page(const WCHAR *key, const WCHAR *lit, void *ctx)
+{
+    PageOut *po = (PageOut *)ctx;
+    WCHAR url[PROP_LIT];
+    int i;
+    for (i = 0; po->ps && i < po->ps->count; i++)
+        if (str_ieq(po->ps->p[i].key, key) && PROP_PICKS_FILE(po->ps, po->ps->p[i])) {
+            WCHAR path[PROP_LIT];
+            if (!prop_text(lit, path, PROP_LIT) || !path[0])
+                break; /* nothing picked: the default */
+            /* a name of its own for each file picked, so a new pick is a new address */
+            wsprintfW(url, L"%s%s/%08x%s", po->base, po->ps->p[i].key, hash_text(path), path_ext(path));
+            if (prop_quote(url, path, PROP_LIT)) {
+                add_user(key, path, &po->o);
+                return;
+            }
+        }
+    add_user(key, lit, &po->o);
+}
+
+int props_page_json(const WCHAR *page, WCHAR *out, int cap, const WCHAR *base)
+{
+    PageOut po;
+    Props *ps = (Props *)mem_alloc(sizeof(Props));
+    po.ps = ps && props_load(page, ps) ? ps : NULL;
+    po.base = base;
+    po.o.o = out;
+    po.o.n = 0;
+    po.o.cap = cap;
+    po.o.full = FALSE;
+    put(&po.o, L"{");
+    each_user(page, add_page, &po);
+    put(&po.o, L"}");
+    mem_free(ps);
+    if (po.o.full) {
+        str_copy(out, L"{}", cap);
+        return 2;
+    }
+    return po.o.n;
+}
+
+BOOL props_picked_file(const WCHAR *page, const WCHAR *key, WCHAR *path)
+{
+    Props *ps = (Props *)mem_alloc(sizeof(Props));
+    BOOL ok = FALSE;
+    int i;
+    path[0] = 0;
+    if (ps && props_load(page, ps))
+        for (i = 0; i < ps->count; i++)
+            if (!lstrcmpW(ps->p[i].key, key) && PROP_PICKS_FILE(ps, ps->p[i])) {
+                ok = prop_text(ps->p[i].lit, path, MAX_PATH) && path[0];
+                break;
+            }
+    mem_free(ps);
+    return ok;
+}
+
 static void use_user(const WCHAR *key, const WCHAR *lit, void *ctx)
 {
     Props *ps = (Props *)ctx;
@@ -515,6 +589,10 @@ static void read_entry(J *j, Prop *p, WCHAR *type, double *order, BOOL lively)
             str_read(j, p->folder, 64);
         else if (!lstrcmpW(k, L"filter"))
             str_read(j, p->filter, 64);
+        else if (!lstrcmpW(k, L"fileType") && !lively)
+            str_read(j, p->filter, 64); /* "image" or "video" (PROP_PICKS_FILE) */
+        else if (!lstrcmpW(k, L"condition") && !lively)
+            str_read(j, p->cond, 160);
         else if (!lstrcmpW(k, L"options") && !lively && open_obj(j, '[')) {
             while (next_item(j)) { /* Wallpaper Engine: [{"label":..,"value":..}] */
                 PropOption *o = p->nopt < PROP_OPT_MAX ? &p->opt[p->nopt] : NULL;
@@ -564,6 +642,7 @@ static BOOL type_of(const WCHAR *t, BOOL lively, Prop *p)
         {L"slider", TRUE, PROP_SLIDER},  {L"checkbox", TRUE, PROP_BOOL},    {L"color", TRUE, PROP_COLOR},
         {L"dropdown", TRUE, PROP_CHOICE}, {L"textbox", TRUE, PROP_TEXT},    {L"label", TRUE, PROP_LABEL},
         {L"folderDropdown", TRUE, PROP_FILE},
+        {L"file", FALSE, PROP_FILE}, /* Wallpaper Engine: a file the user picks (PROP_PICKS_FILE) */
     };
     int i;
     for (i = 0; i < (int)(sizeof map / sizeof map[0]); i++)
@@ -658,4 +737,221 @@ BOOL props_load(const WCHAR *page, Props *ps)
     for (i = 0; i < ps->count && ps->p[i].type == PROP_LABEL; i++)
         ;
     return i < ps->count; /* something to set, not only labels */
+}
+
+/* ---- conditions ------------------------------------------------------------
+   Wallpaper Engine writes a setting's "condition" as a small JavaScript
+   expression over the other settings, e.g. "more_colors.value && !colorful.value"
+   or "audio.value == true". Read here: name.value, true, false, numbers,
+   strings, !, ==, !=, ===, !==, <, >, <=, >=, &&, || and brackets, with
+   JavaScript's loose comparison and truthiness. Anything else is an error,
+   and the setting is shown. */
+typedef struct {
+    int kind; /* 0 number, 1 text, 2 true/false */
+    double n;
+    WCHAR s[PROP_LIT];
+} CVal;
+
+typedef struct {
+    const WCHAR *p;
+    const Props *ps;
+    BOOL bad;
+} Cond;
+
+static void c_ws(Cond *c)
+{
+    while (*c->p == ' ' || *c->p == '\t')
+        c->p++;
+}
+
+static BOOL c_eat(Cond *c, const WCHAR *t)
+{
+    int n = str_len(t);
+    c_ws(c);
+    if (CompareStringOrdinal(c->p, n, t, n, FALSE) != CSTR_EQUAL)
+        return FALSE;
+    c->p += n;
+    return TRUE;
+}
+
+static BOOL c_word(WCHAR ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'; }
+
+static double c_num(const CVal *v) { return v->kind == 1 ? prop_num(v->s) : v->n; }
+
+static BOOL c_truthy(const CVal *v) { return v->kind == 1 ? v->s[0] != 0 : v->n != 0; }
+
+/* A setting's value (its JSON) as a value here. */
+static void c_from_lit(const WCHAR *lit, CVal *v)
+{
+    if (prop_text(lit, v->s, PROP_LIT)) {
+        v->kind = 1;
+    } else if (!lstrcmpW(lit, L"true") || !lstrcmpW(lit, L"false")) {
+        v->kind = 2;
+        v->n = lit[0] == 't';
+    } else {
+        v->kind = 0;
+        v->n = prop_num(lit);
+    }
+}
+
+static void c_or(Cond *c, CVal *v);
+
+static void c_primary(Cond *c, CVal *v)
+{
+    WCHAR name[64];
+    int n = 0, i;
+    v->kind = 0;
+    v->n = 0;
+    v->s[0] = 0;
+    c_ws(c);
+    if (c_eat(c, L"(")) {
+        c_or(c, v);
+        if (!c_eat(c, L")"))
+            c->bad = TRUE;
+        return;
+    }
+    if (*c->p == '\'' || *c->p == '"') {
+        WCHAR q = *c->p++;
+        while (*c->p && *c->p != q && n < PROP_LIT - 1)
+            v->s[n++] = *c->p++;
+        v->s[n] = 0;
+        if (*c->p != q)
+            c->bad = TRUE;
+        else
+            c->p++;
+        v->kind = 1;
+        return;
+    }
+    if ((*c->p >= '0' && *c->p <= '9') || *c->p == '-' || *c->p == '.') {
+        WCHAR t[32];
+        while (n < 31 && ((*c->p >= '0' && *c->p <= '9') || *c->p == '-' || *c->p == '.'))
+            t[n++] = *c->p++;
+        t[n] = 0;
+        v->n = prop_num(t);
+        return;
+    }
+    while (c_word(*c->p) && n < 63)
+        name[n++] = *c->p++;
+    name[n] = 0;
+    if (!n) {
+        c->bad = TRUE;
+        return;
+    }
+    if (!lstrcmpW(name, L"true") || !lstrcmpW(name, L"false")) {
+        v->kind = 2;
+        v->n = name[0] == 't';
+        return;
+    }
+    if (!c_eat(c, L".value") || c_word(*c->p)) {
+        c->bad = TRUE;
+        return;
+    }
+    for (i = 0; i < c->ps->count; i++)
+        if (!lstrcmpW(c->ps->p[i].key, name)) {
+            c_from_lit(c->ps->p[i].lit, v);
+            return;
+        }
+    c->bad = TRUE; /* a setting livewall didn't read (a file, a button) */
+}
+
+static void c_unary(Cond *c, CVal *v)
+{
+    if (c_eat(c, L"!") ) {
+        c_unary(c, v);
+        v->n = !c_truthy(v);
+        v->kind = 2;
+        return;
+    }
+    c_primary(c, v);
+}
+
+/* JavaScript's loose ==: text with text as text, anything else as numbers. */
+static BOOL c_equal(const CVal *a, const CVal *b)
+{
+    if (a->kind == 1 && b->kind == 1)
+        return !lstrcmpW(a->s, b->s);
+    return c_num(a) == c_num(b);
+}
+
+static void c_cmp(Cond *c, CVal *v)
+{
+    static const WCHAR *const ops[] = {L"===", L"!==", L"==", L"!=", L"<=", L">=", L"<", L">"};
+    CVal *r;
+    int op;
+    c_unary(c, v);
+    for (op = 0; op < 8; op++)
+        if (c_eat(c, ops[op]))
+            break;
+    if (op == 8)
+        return;
+    r = (CVal *)mem_alloc(sizeof(CVal)); /* off the stack (no __chkstk) */
+    if (!r) {
+        c->bad = TRUE;
+        return;
+    }
+    c_unary(c, r);
+    switch (op) {
+    case 0: case 2: v->n = c_equal(v, r); break;
+    case 1: case 3: v->n = !c_equal(v, r); break;
+    case 4: v->n = c_num(v) <= c_num(r); break;
+    case 5: v->n = c_num(v) >= c_num(r); break;
+    case 6: v->n = c_num(v) < c_num(r); break;
+    default: v->n = c_num(v) > c_num(r); break;
+    }
+    v->kind = 2;
+    mem_free(r);
+}
+
+static void c_and(Cond *c, CVal *v)
+{
+    CVal *r;
+    c_cmp(c, v);
+    while (!c->bad && c_eat(c, L"&&")) {
+        r = (CVal *)mem_alloc(sizeof(CVal));
+        if (!r) {
+            c->bad = TRUE;
+            return;
+        }
+        c_cmp(c, r);
+        v->n = c_truthy(v) && c_truthy(r);
+        v->kind = 2;
+        mem_free(r);
+    }
+}
+
+static void c_or(Cond *c, CVal *v)
+{
+    CVal *r;
+    c_and(c, v);
+    while (!c->bad && c_eat(c, L"||")) {
+        r = (CVal *)mem_alloc(sizeof(CVal));
+        if (!r) {
+            c->bad = TRUE;
+            return;
+        }
+        c_and(c, r);
+        v->n = c_truthy(v) || c_truthy(r);
+        v->kind = 2;
+        mem_free(r);
+    }
+}
+
+BOOL props_shown(const Props *ps, int i)
+{
+    Cond c;
+    CVal *v;
+    BOOL yes;
+    if (i < 0 || i >= ps->count || !ps->p[i].cond[0])
+        return TRUE;
+    v = (CVal *)mem_alloc(sizeof(CVal));
+    if (!v)
+        return TRUE;
+    c.p = ps->p[i].cond;
+    c.ps = ps;
+    c.bad = FALSE;
+    c_or(&c, v);
+    c_ws(&c);
+    yes = c.bad || *c.p || c_truthy(v); /* unreadable: shown */
+    mem_free(v);
+    return yes;
 }

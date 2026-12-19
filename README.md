@@ -56,7 +56,7 @@ Five animated wallpapers come built in, and they loop with no visible jump. *Rip
 livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, with its own scene player.
 
 - **How close it gets:** we compared 62 Workshop scenes frame by frame with Wallpaper Engine itself. 43 look the same, 5 more differ only as much as Wallpaper Engine differs from itself between two runs, and 14 still differ in some way ([every result](docs/SCENE_RESULTS.md)).
-- **What plays:** pictures and effects, particles, puppet animation with moving arms and legs, 3D models, text and clocks, scene scripts, the mouse, music on your PC, and each scene's own settings under *Customize*.
+- **What plays:** pictures and effects, particles, puppet animation with moving arms and legs, 3D models, text and clocks, scene scripts, the mouse, music on your PC, and each scene's own settings, shown in Settings under *From the author*.
 - **No Wallpaper Engine needed:** scenes are built partly from files that come with Wallpaper Engine. livewall has its own versions of all of them and never reads Wallpaper Engine's folder, so a scene plays the same with or without Wallpaper Engine. A few particle pictures and fonts are livewall's own, which makes a few scenes look a little different ([details](docs/BASE_FILES.md)).
 - **How to add them:** drag a wallpaper's folder or `.zip` onto Settings, or drop Steam's whole Workshop folder to bring them all in. Wallpaper Engine's videos, GIFs, pictures and web pages work too, and so do Lively wallpapers. Application wallpapers are programs, so livewall doesn't run them.
 - **Cost:** a scene runs in Microsoft Edge's built-in browser, so it uses more memory than livewall's own wallpapers ([numbers](#how-much-memory-it-uses)).
@@ -67,7 +67,9 @@ livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, wi
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. Adjust speed, brightness, frame rate and fit, give each monitor its own wallpaper, or let **Change wallpaper** move on by itself.
+Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, brightness, and the settings its author made, such as colours or a picture of your own. **Playback rules** holds when it pauses, frame rate and fit, and **Change wallpaper**, which moves on by itself. The gear holds livewall's own settings. You can also give each monitor its own wallpaper.
+
+- **Web pages and the mouse:** a web page wallpaper sees the mouse move over the desktop and a left click on an empty part of it or an icon, as in Wallpaper Engine. Clicks on windows stay with the windows, and the desktop still drags and selects as usual.
 
 - **Smooth changes:** a new wallpaper fades in over half a second, whether you pick it or **Change wallpaper** moves on. A video waits a moment for its first frame, showing the old wallpaper's last frame until then. Pictures are shown by Windows itself, and web pages and scenes have a window of their own, so changes to and from these are instant.
 - **Smart pausing:** it stops when nobody can see it (a window or game covers the screen, an app you listed under **Pause for apps** is in use, the PC is locked) and, if you want, on battery.
@@ -123,7 +125,7 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox, offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
-**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes can read the sound and song title playing on your PC, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
+**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** under the gear in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes and web pages can read the sound playing on your PC, and scenes the song title, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux: `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 

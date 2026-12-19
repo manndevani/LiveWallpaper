@@ -35,6 +35,7 @@
 /* Scenes only: the player and Windows' fonts. */
 #define HOST_PLAYER L"player.livewall"
 #define HOST_FONTS L"fonts.livewall"
+#define HOST_FILES L"file.livewall" /* files the user picked for the page's settings (serve_picked) */
 
 static const IID kEnvDone = {0x4e8a3389, 0xc9d8, 0x4bd2, {0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d}};
 static const IID kCtlDone = {0x6c4819f3, 0xc9b7, 0x4260, {0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c}};
@@ -80,6 +81,10 @@ static struct {
     BOOL media;    /* [scene] media: the user lets scenes show what another app is playing */
     BOOL asks;     /* the scene has media callbacks (its report says so) */
     BOOL watching; /* nowplaying is running and feeding the player */
+    BOOL tracking; /* MOUSE_TIMER runs */
+    BOOL was_down; /* the left button was down at the last poll */
+    BOOL sent_down; /* a press went to the page; its release must follow */
+    POINT last;    /* the cursor at the last poll, screen coordinates */
     WCHAR player[MAX_PATH], fonts[MAX_PATH];
     UINT polls;    /* REPORT_TIMER ticks since the page loaded */
     BOOL reported; /* the report is in the log */
@@ -192,6 +197,7 @@ HANDLER(on_request, ICoreWebView2WebResourceRequestedEventHandler, kResReq, ICor
 HANDLER(on_suspend, ICoreWebView2TrySuspendCompletedHandler, kSuspendDone, HRESULT hr, BOOL ok)
 HANDLER(on_report, ICoreWebView2ExecuteScriptCompletedHandler, kScriptDone, HRESULT hr, LPCWSTR json)
 HANDLER(on_capture, ICoreWebView2CapturePreviewCompletedHandler, kCaptureDone, HRESULT hr)
+HANDLER(on_hears, ICoreWebView2ExecuteScriptCompletedHandler, kScriptDone, HRESULT hr, LPCWSTR json)
 
 /* After a scene loads, the player's report (window.sceneReport) is asked for
    every REPORT_MS until it says it is ready, and written to the log once:
@@ -202,7 +208,9 @@ HANDLER(on_capture, ICoreWebView2CapturePreviewCompletedHandler, kCaptureDone, H
 #define REPORT_MS 250
 #define REPORT_GIVE_UP (120 * 1000 / REPORT_MS)
 #define CAPTURE_TIMER 3 /* a snapshot that takes longer than this gives up */
-#define AUDIO_TIMER 4   /* hands the newest sound spectrum to the player */
+#define AUDIO_TIMER 4   /* hands the newest sound spectrum to the player or page */
+#define MOUSE_TIMER 5   /* passes the mouse on to the page (mouse_tick) */
+#define PAGE_AUDIO_HZ 30 /* Wallpaper Engine hands pages sound about 30 times a second */
 #define CAPTURE_GIVE_UP_MS (150 * 1000)
 
 static BOOL find_text(const WCHAR *s, const WCHAR *what)
@@ -216,13 +224,14 @@ static BOOL find_text(const WCHAR *s, const WCHAR *what)
 
 static UINT screen_hz(void);
 static WCHAR *cat(WCHAR *o, const WCHAR *s);
+static void mouse_update(void);
 
 /* The PC's sound goes to the player only while it can make a difference:
    the user allowed it, the scene uses it, and it is on screen. Stopping hands
    the player silence, so nothing stays raised. */
 static void sound_update(void)
 {
-    BOOL want = w.scene && w.sound && w.hears && !w.paused && w.wv && !w.cap_out;
+    BOOL want = w.sound && w.hears && !w.paused && w.wv && !w.cap_out;
     if (want == w.listening)
         return;
     if (want && !audiocap_start())
@@ -230,12 +239,16 @@ static void sound_update(void)
     w.listening = want;
     if (want) {
         UINT hz = w.fps && w.fps < screen_hz() ? w.fps : screen_hz(); /* as often as the scene draws */
+        if (!w.scene && hz > PAGE_AUDIO_HZ)
+            hz = PAGE_AUDIO_HZ;
         SetTimer(w.wnd, AUDIO_TIMER, 1000 / (hz ? hz : 60), NULL);
         log_line(L"web: listening to the sound this PC plays");
     } else {
         audiocap_stop();
         KillTimer(w.wnd, AUDIO_TIMER);
-        ICoreWebView2_ExecuteScript(w.wv, L"window.livewallAudio&&livewallAudio([])", NULL);
+        ICoreWebView2_ExecuteScript(w.wv, w.scene ? L"window.livewallAudio&&livewallAudio([])"
+                                                  : L"window.__livewall_audio&&__livewall_audio(new Array(128).fill(0))",
+                                    NULL);
     }
 }
 
@@ -272,7 +285,7 @@ static void sound_tick(void)
     int i;
     if (!w.listening || !audiocap_read(v))
         return;
-    o = js + wsprintfW(js, L"window.livewallAudio&&livewallAudio([");
+    o = js + wsprintfW(js, w.scene ? L"window.livewallAudio&&livewallAudio([" : L"window.__livewall_audio&&__livewall_audio([");
     for (i = 0; i < AUDIOCAP_VALUES; i++) {
         float x = v[i] > 0.0f ? v[i] : 0.0f;
         o += wsprintfW(o, i ? L",%u" : L"%u", x < 1000.0f ? (UINT)(x * 1.0e6f + 0.5f) : 1000000000u);
@@ -361,6 +374,19 @@ static HRESULT STDMETHODCALLTYPE on_report_invoke(ICoreWebView2ExecuteScriptComp
     return S_OK;
 }
 
+/* A web page's answer to "did you ask for the PC's sound?" (page_sound). */
+static HRESULT STDMETHODCALLTYPE on_hears_invoke(ICoreWebView2ExecuteScriptCompletedHandler *self, HRESULT hr,
+                                                 LPCWSTR json)
+{
+    (void)self;
+    if (SUCCEEDED(hr) && json && !lstrcmpW(json, L"true") && !w.hears) {
+        w.hears = TRUE;
+        log_line(L"web: the page listens to sound");
+        sound_update();
+    }
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE on_capture_invoke(ICoreWebView2CapturePreviewCompletedHandler *self, HRESULT hr)
 {
     BOOL ok;
@@ -440,7 +466,12 @@ static HRESULT STDMETHODCALLTYPE on_nav_invoke(ICoreWebView2NavigationCompletedE
         log_line(L"web: %s did not load", w.file);
     }
     w.loaded = TRUE;
+    if (!w.scene && w.hears) { /* a new page has to ask again */
+        w.hears = FALSE;
+        sound_update();
+    }
     apply_brightness();
+    mouse_update();
     if (w.scene || w.cap_out) {
         w.polls = 0;
         w.reported = FALSE;
@@ -513,9 +544,131 @@ static BOOL ours(const WCHAR *uri)
            (w.scene && (str_starts(uri, L"https://" HOST_PLAYER L"/") || str_starts(uri, L"https://" HOST_FONTS L"/")));
 }
 
+/* https://file.livewall/<key>/<hash>.<ext>: the file the user picked in
+   Settings for the page's Wallpaper Engine "file" setting <key>, and nothing
+   else (props_picked_file). The page gets this address in place of the path
+   (props_page_json); the hash makes a new pick a new address. A picture is
+   sent whole (up to FILE_WHOLE); a video asks for parts ("Range"), and gets
+   at most FILE_PART at a time, so a large video is never held in memory. */
+#define FILE_WHOLE (64u * 1024 * 1024)
+#define FILE_PART (4u * 1024 * 1024)
+static const WCHAR *file_type(const WCHAR *path)
+{
+    static const WCHAR *const t[][2] = {
+        {L".jpg", L"image/jpeg"}, {L".jpeg", L"image/jpeg"}, {L".png", L"image/png"},  {L".gif", L"image/gif"},
+        {L".webp", L"image/webp"}, {L".bmp", L"image/bmp"},  {L".svg", L"image/svg+xml"}, {L".mp4", L"video/mp4"},
+        {L".webm", L"video/webm"}, {L".mov", L"video/quicktime"}, {L".mp3", L"audio/mpeg"}, {L".ogg", L"audio/ogg"},
+    };
+    UINT i;
+    for (i = 0; i < sizeof t / sizeof t[0]; i++)
+        if (str_ieq(path_ext(path), t[i][0]))
+            return t[i][1];
+    return L"application/octet-stream";
+}
+
+/* "bytes=<from>-[<to>]": the part asked for. FALSE if there is no such header. */
+static BOOL range_of(ICoreWebView2WebResourceRequest *req, ULONGLONG *from, ULONGLONG *to)
+{
+    ICoreWebView2HttpRequestHeaders *h = NULL;
+    LPWSTR v = NULL;
+    const WCHAR *p;
+    BOOL ok = FALSE;
+    if (req && SUCCEEDED(ICoreWebView2WebResourceRequest_get_Headers(req, &h)) &&
+        SUCCEEDED(ICoreWebView2HttpRequestHeaders_GetHeader(h, L"Range", &v)) && v && str_starts(v, L"bytes=")) {
+        p = v + 6;
+        *from = 0;
+        *to = (ULONGLONG)-1;
+        if (*p >= '0' && *p <= '9') {
+            for (; *p >= '0' && *p <= '9'; p++)
+                *from = *from * 10 + (ULONGLONG)(*p - '0');
+            if (*p == '-') {
+                ok = TRUE;
+                if (p[1] >= '0' && p[1] <= '9')
+                    for (*to = 0, p++; *p >= '0' && *p <= '9'; p++)
+                        *to = *to * 10 + (ULONGLONG)(*p - '0');
+            }
+        }
+    }
+    CoTaskMemFree(v);
+    RELEASE(h);
+    return ok;
+}
+
+static void serve_picked(const WCHAR *uri, ICoreWebView2WebResourceRequest *req,
+                         ICoreWebView2WebResourceRequestedEventArgs *args)
+{
+    static WCHAR key[64], path[MAX_PATH], head[320];
+    const WCHAR *k = uri + str_len(L"https://" HOST_FILES L"/");
+    ICoreWebView2WebResourceResponse *resp = NULL;
+    IStream *st = NULL;
+    HGLOBAL mem = NULL;
+    HANDLE f;
+    LARGE_INTEGER size, at;
+    ULONGLONG from = 0, to = 0, total = 0;
+    BOOL part = FALSE;
+    DWORD got = 0, len = 0;
+    int n = 0, status = 404;
+    while (k[n] && k[n] != '/' && n < 63) {
+        key[n] = k[n];
+        n++;
+    }
+    key[n] = 0;
+    if (props_picked_file(w.file, key, path)) {
+        f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= 0xFFFFFFFFLL) { /* up to 4 GB */
+                total = (ULONGLONG)size.QuadPart;
+                part = range_of(req, &from, &to) || total > FILE_WHOLE; /* too big to send whole: its start */
+                if (!part)
+                    to = total - 1;
+                if (to >= total)
+                    to = total - 1;
+                if (part && to - from + 1 > FILE_PART && from < total)
+                    to = from + FILE_PART - 1;
+                if (from < total) {
+                    len = (DWORD)(to - from + 1);
+                    at.QuadPart = (LONGLONG)from;
+                    if (SetFilePointerEx(f, at, NULL, FILE_BEGIN) && (mem = GlobalAlloc(GMEM_MOVEABLE, len)) != NULL) {
+                        void *p = GlobalLock(mem);
+                        BOOL ok = p && ReadFile(f, p, len, &got, NULL) && got == len;
+                        GlobalUnlock(mem);
+                        if (!ok || FAILED(CreateStreamOnHGlobal(mem, TRUE, &st))) {
+                            GlobalFree(mem);
+                            st = NULL;
+                        }
+                    }
+                } else {
+                    status = 416; /* asked for a part past the end */
+                }
+            }
+            CloseHandle(f);
+        }
+    }
+    if (st)
+        status = part ? 206 : 200;
+    n = wsprintfW(head, L"Content-Type: %s\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n"
+                        L"Access-Control-Allow-Origin: *",
+                  file_type(path));
+    if (status == 206 || status == 416) { /* sizes fit 32 bits (the 4 GB limit above) */
+        if (status == 206)
+            wsprintfW(head + n, L"\r\nContent-Range: bytes %u-%u/%u", (UINT)from, (UINT)to, (UINT)total);
+        else
+            wsprintfW(head + n, L"\r\nContent-Range: bytes */%u", (UINT)total);
+    }
+    if (SUCCEEDED(ICoreWebView2Environment_CreateWebResourceResponse(
+            w.env, st, status, status == 200 ? L"OK" : status == 206 ? L"Partial Content" : status == 416 ? L"Range Not Satisfiable" : L"Not Found",
+            head, &resp)))
+        ICoreWebView2WebResourceRequestedEventArgs_put_Response(args, resp);
+    if (!st && status != 416)
+        log_line(L"web: the file picked for the page's setting \"%s\" can't be read", key);
+    RELEASE(resp);
+    RELEASE(st);
+}
+
 /* Offline: anything but the page's own folder gets "403 Blocked". The
    browser's traffic also goes to a proxy that isn't there (web_run), which
-   covers what this event doesn't see, such as WebSockets. */
+   covers what this event doesn't see, such as WebSockets. A picked file is
+   served first, online or not (serve_picked). */
 static HRESULT STDMETHODCALLTYPE on_request_invoke(ICoreWebView2WebResourceRequestedEventHandler *self,
                                                    ICoreWebView2 *sender, ICoreWebView2WebResourceRequestedEventArgs *args)
 {
@@ -525,7 +678,10 @@ static HRESULT STDMETHODCALLTYPE on_request_invoke(ICoreWebView2WebResourceReque
     (void)self;
     (void)sender;
     if (SUCCEEDED(ICoreWebView2WebResourceRequestedEventArgs_get_Request(args, &req)) &&
-        SUCCEEDED(ICoreWebView2WebResourceRequest_get_Uri(req, &uri)) && uri && !ours(uri) &&
+        SUCCEEDED(ICoreWebView2WebResourceRequest_get_Uri(req, &uri)) && uri &&
+        str_starts(uri, L"https://" HOST_FILES L"/") && !w.scene) {
+        serve_picked(uri, req, args);
+    } else if (uri && !w.online && !ours(uri) &&
         SUCCEEDED(ICoreWebView2Environment_CreateWebResourceResponse(w.env, NULL, 403, L"Blocked", L"", &resp))) {
         static BOOL said;
         ICoreWebView2WebResourceRequestedEventArgs_put_Response(args, resp);
@@ -622,6 +778,99 @@ static void frame_cap(void)
     ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
 
+/* Wallpaper Engine's sound call for every web page: the page hands in its
+   callbacks, and sound_tick calls them with 128 values (64 left, 64 right,
+   bass to treble), as Wallpaper Engine does. Capture starts only once a page
+   has asked (check asks it, on_hears answers) and [scene] sound allows it. */
+static void page_sound(void)
+{
+    static const WCHAR js[] =
+        L"(function(){var c=[];window.wallpaperRegisterAudioListener=function(f){if(typeof f==='function')c.push(f);};"
+        L"Object.defineProperty(window,'__livewall_hears',{get:function(){return c.length>0;}});"
+        L"Object.defineProperty(window,'__livewall_audio',{value:function(a){for(var i=0;i<c.length;i++)"
+        L"{try{c[i](a);}catch(e){setTimeout(function(){throw e;});}}}});})();";
+    if (!w.scene)
+        ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
+}
+
+/* ---- the mouse ------------------------------------------------------------
+   The page sits behind the desktop icons, so Windows never sends it the
+   mouse. While it shows, the cursor and left button are polled at the page's
+   frame rate (no hook) and handed to the page with the DevTools call
+   Input.dispatchMouseEvent: real (trusted) mouse and pointer events that
+   never touch a window, so the desktop keeps its own clicks and drags.
+   Posting mouse messages to WebView2's window (as Lively does) let WebView2
+   take the desktop's mouse capture; WebView2's visual hosting put a window
+   of its own over the page (FINDINGS.md "Mouse for web pages"). Moves while
+   the cursor is over the desktop and this page; a press only when it starts
+   there; its release always, wherever it is. Like Wallpaper Engine: no right
+   button, wheel or keyboard. Points are in CSS pixels. */
+enum { MOUSE_MOVE, MOUSE_DOWN, MOUSE_UP };
+
+static void mouse_send(int what, BOOL held, POINT c)
+{
+    static const WCHAR *const type[] = {L"mouseMoved", L"mousePressed", L"mouseReleased"};
+    static WCHAR json[192];
+    UINT dpi = GetDpiForWindow(w.wnd);
+    BOOL button = what != MOUSE_MOVE || held;
+    if (!dpi)
+        dpi = 96;
+    wsprintfW(json, L"{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"%s\",\"buttons\":%d,\"clickCount\":%d}",
+              type[what], MulDiv(c.x, 96, (int)dpi), MulDiv(c.y, 96, (int)dpi), button ? L"left" : L"none", held ? 1 : 0,
+              button ? 1 : 0);
+    ICoreWebView2_CallDevToolsProtocolMethod(w.wv, L"Input.dispatchMouseEvent", json, NULL);
+}
+
+static void mouse_tick(void)
+{
+    POINT pt, c;
+    RECT r;
+    BOOL down, over, moved;
+    GetCursorPos(&pt);
+    down = (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
+    c = pt;
+    ScreenToClient(w.wnd, &c);
+    GetClientRect(w.wnd, &r);
+    over = PtInRect(&r, c) && desktop_under(pt);
+    moved = pt.x != w.last.x || pt.y != w.last.y;
+    if (moved && (over || w.sent_down))
+        mouse_send(MOUSE_MOVE, w.sent_down, c);
+    if (down && !w.was_down && over) {
+        mouse_send(MOUSE_DOWN, TRUE, c);
+        w.sent_down = TRUE;
+    } else if (!down && w.sent_down) {
+        mouse_send(MOUSE_UP, FALSE, c);
+        w.sent_down = FALSE;
+    }
+    w.was_down = down;
+    w.last = pt;
+}
+
+static void mouse_update(void)
+{
+    BOOL want = w.wv && w.loaded && !w.paused && !w.cap_out;
+    UINT hz;
+    POINT c;
+    if (want == w.tracking)
+        return;
+    w.tracking = want;
+    if (want) {
+        hz = w.fps && w.fps < screen_hz() ? w.fps : screen_hz();
+        if (hz > 60)
+            hz = 60;
+        w.was_down = TRUE; /* a button already held when we start is not a press here */
+        SetTimer(w.wnd, MOUSE_TIMER, 1000 / (hz ? hz : 60), NULL);
+    } else {
+        KillTimer(w.wnd, MOUSE_TIMER);
+        if (w.sent_down) {
+            c = w.last;
+            ScreenToClient(w.wnd, &c);
+            mouse_send(MOUSE_UP, FALSE, c);
+        }
+        w.sent_down = FALSE;
+    }
+}
+
 /* Appends s to o; returns the new end. */
 static WCHAR *cat(WCHAR *o, const WCHAR *s)
 {
@@ -660,8 +909,34 @@ static WCHAR *cat_esc(WCHAR *o, const WCHAR *text, int n)
    The script keeps window.__livewall_props(json) for later changes
    (send_props): it tells the page only what changed, as those apps do. The
    file's text and the user's values go in as strings for JSON.parse, so
-   nothing in them runs. Wallpaper Engine's sound and random-file calls do
-   nothing here, so pages that call them keep working. */
+   nothing in them runs. Wallpaper Engine's random-file call does nothing
+   here, so pages that call it keep working; its sound call is page_sound's. */
+/* Wallpaper Engine hands a "file" setting's value as a path, and pages add
+   "file:///" in front (WebGL Fluid: url("file:///" + value)). A page on
+   https may not load file:///, so the value is our address instead
+   (serve_picked), and this script, run before the page's own, drops the
+   "file:///" put in front of it wherever pages set an address. Measured
+   2026-12-19 with WebGL Fluid's background picture (docs/FINDINGS.md). */
+static const WCHAR kFileShim[] =
+    L"(function(){var R=/file:\\/\\/\\/(?=https:\\/\\/" HOST_FILES L"\\/)/g;"
+    L"function f(v){return typeof v==='string'?v.replace(R,''):v;}"
+    L"function wrap(o,k){var d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,k)))o=Object.getPrototypeOf(o);"
+    L"if(!d||!d.set)return;"
+    L"Object.defineProperty(o,k,{configurable:true,enumerable:d.enumerable,get:d.get,"
+    L"set:function(v){d.set.call(this,f(v));}});}"
+    L"var C=CSSStyleDeclaration.prototype;wrap(C,'cssText');var sp=C.setProperty;C.setProperty=function(n,v,p){return sp.call(this,n,f(v),p);};"
+    L"[HTMLImageElement,HTMLMediaElement,HTMLSourceElement,HTMLScriptElement].forEach(function(T){wrap(T.prototype,'src');});"
+    L"var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){return sa.call(this,n,f(v));};"
+    L"var fe=window.fetch;if(fe)window.fetch=function(u,o){return fe.call(this,f(u),o);};"
+    L"var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=f(u);"
+    L"return xo.apply(this,arguments);};"
+    /* style.background and the like aren't setters in Chromium (it looks them
+       up by name), so the style attribute they change is fixed as it changes,
+       before the next frame is drawn. */
+    L"new MutationObserver(function(l){l.forEach(function(r){var e=r.target,v=e.getAttribute('style');"
+    L"if(v&&v.indexOf('file:///https://" HOST_FILES L"/')>=0)e.setAttribute('style',f(v));});})"
+    L".observe(document,{attributes:true,attributeFilter:['style'],subtree:true});})();";
+
 static void page_properties(void)
 {
     static const WCHAR common[] =
@@ -670,8 +945,7 @@ static void page_properties(void)
         L"function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}"
         L"function oops(e){setTimeout(function(){throw e;});}";
     static const WCHAR we_head[] =
-        L"(function(){window.wallpaperRegisterAudioListener=function(){};"
-        L"window.wallpaperRequestRandomFileForProperty=function(){};var P,D={},on=false;try{P=JSON.parse(\"";
+        L"(function(){window.wallpaperRequestRandomFileForProperty=function(){};var P,D={},on=false;try{P=JSON.parse(\"";
     static const WCHAR we_mid[] =
         L"\");P=(P.general&&P.general.properties)||{};}catch(e){return;}"
         L"for(var k in P)if(P[k]&&typeof P[k]==='object')D[k]=P[k].value;";
@@ -718,7 +992,7 @@ static void page_properties(void)
     user = (WCHAR *)mem_alloc(65536 * sizeof(WCHAR));
     js = (WCHAR *)mem_alloc(((SIZE_T)n * 6 + 65536 * 6 + 4096) * sizeof(WCHAR));
     if (user && js) {
-        u = props_user_json(w.file, user, 65536);
+        u = props_page_json(w.file, user, 65536, L"https://" HOST_FILES L"/");
         hz = screen_hz();
         if (lively)
             str_copy(tail, lively_tail, 1024);
@@ -732,6 +1006,8 @@ static void page_properties(void)
         o = cat_esc(o, user, u);
         cat(o, tail);
         ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
+        if (!lively)
+            ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, kFileShim, NULL);
         w.props = TRUE;
         log_line(L"web: the page's own settings: %s", file);
     }
@@ -752,7 +1028,7 @@ static void send_props(void)
     user = (WCHAR *)mem_alloc(65536 * sizeof(WCHAR));
     js = (WCHAR *)mem_alloc((65536 * 6 + 128) * sizeof(WCHAR));
     if (user && js) {
-        u = props_user_json(w.file, user, 65536);
+        u = props_page_json(w.file, user, 65536, L"https://" HOST_FILES L"/");
         o = cat(js, head);
         o = cat_esc(o, user, u);
         cat(o, L"\")");
@@ -796,15 +1072,19 @@ static void configure(void)
     ICoreWebView2_add_NewWindowRequested(w.wv, &on_popup, &tok);
     ICoreWebView2_add_NavigationStarting(w.wv, &on_go, &tok);
     ICoreWebView2_add_ProcessFailed(w.wv, &on_crash, &tok);
-    if (!w.online) {
+    if (!w.online)
         ICoreWebView2_AddWebResourceRequestedFilter(w.wv, L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    else if (!w.scene)
+        ICoreWebView2_AddWebResourceRequestedFilter(w.wv, L"https://" HOST_FILES L"/*",
+                                                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    if (!w.online || !w.scene)
         ICoreWebView2_add_WebResourceRequested(w.wv, &on_request, &tok);
-    }
     if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv4, (void **)&wv4))) {
         ICoreWebView2_4_add_DownloadStarting(wv4, &on_download, &tok);
         RELEASE(wv4);
     }
     frame_cap();
+    page_sound();
     page_properties();
 
     /* A scene's folders are read by the player's page, from another host: they
@@ -866,6 +1146,7 @@ static void set_paused(BOOL paused)
     w.paused = paused;
     sound_update();
     media_update();
+    mouse_update();
     if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv19, (void **)&wv19))) {
         ICoreWebView2_19_put_MemoryUsageTargetLevel(wv19, paused ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
                                                                  : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
@@ -890,11 +1171,14 @@ static void scene_settings(BOOL tell)
 {
     static Config c;
     BOOL ultra;
-    if (!w.scene)
-        return;
     config_load(&c);
+    w.sound = c.scene_sound != 0; /* web pages hear sound under the same switch */
+    if (!w.scene) {
+        if (tell)
+            sound_update();
+        return;
+    }
     ultra = c.scene_ultra != 0;
-    w.sound = c.scene_sound != 0;
     w.media = c.scene_media != 0;
     if (tell) {
         sound_update();
@@ -939,6 +1223,9 @@ static void check(void)
     if (!EqualRect(&rc, &mine))
         SetWindowPos(w.wnd, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
     desktop_keep_order(w.wnd, w.icons, w.one);
+    /* page_sound: has the page asked for the sound yet? (pages may ask late) */
+    if (!w.scene && w.sound && !w.hears && w.loaded && !w.paused && w.wv && !w.cap_out)
+        ICoreWebView2_ExecuteScript(w.wv, L"window.__livewall_hears===true", &on_hears);
 }
 
 static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -965,7 +1252,9 @@ static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         fit_view();
         return 0;
     case WM_TIMER:
-        if (wp == AUDIO_TIMER) {
+        if (wp == MOUSE_TIMER) {
+            mouse_tick();
+        } else if (wp == AUDIO_TIMER) {
             sound_tick();
         } else if (wp == REPORT_TIMER) {
             report_tick();
@@ -1132,9 +1421,9 @@ static int run(void)
     str_copy(w.dir, w.file, MAX_PATH);
     w.dir[path_file(w.dir) - w.dir] = 0;
     w.scene = kind_of(w.file) == KIND_SCENE;
+    scene_settings(FALSE);
     if (w.scene) {
         w.online = FALSE; /* a scene never needs the internet */
-        scene_settings(FALSE);
         n = GetWindowsDirectoryW(w.fonts, MAX_PATH);
         if (!n || n >= MAX_PATH - 8)
             str_copy(w.fonts, L"C:\\Windows", MAX_PATH);

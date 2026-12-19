@@ -522,7 +522,7 @@ Still open from this test:
 
 **How to find the cause of a difference (learned 2026-12-10, from the vortex orb):**
 - Reading Wallpaper Engine's program for the parts you suspect can show they match and still miss the cause: the orb's two suspect operators matched step for step, and the cause was elsewhere. Read the program to learn *how* something works once the test has said *where* the difference is.
-- Ask Wallpaper Engine directly: make small edited copies of the scene, each with one thing removed or changed, capture each in Wallpaper Engine and in livewall, and see which change makes the gap go away or stay. Five or six captures found what a day of reading did not.
+- Ask Wallpaper Engine directly: make small edited copies of the scene, each with one thing removed or changed, capture each in Wallpaper Engine and in livewall, and see which change makes the gap go away or stay. Five or six captures found what a day of reading did not. `node tools/scenetest/variant.js <scene.pkg> <new scene.pkg> <edit.js>` makes such a copy: it rewrites only `scene.json` inside the package, through a small edit function; put the result beside a copy of `project.json` and run the scene test on the folder.
 - Make the copies split questions in two. Plain sprites instead of trails separate "wrong place" from "wrong size"; turning a feature off shows whether it is involved at all.
 - Measure the one property in question, not the whole-frame score: ring brightness against distance from the centre, or the width of a line in pixels. A whole-frame score mixes everything and random particles add noise to it.
 - Change one value over a range (scale 0.3 and 0.557, size 0.1, 0.36 and 1) to get the rule (1 ÷ scale), not just "bigger".

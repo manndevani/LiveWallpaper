@@ -51,7 +51,7 @@ Cooper also lists what makes software "polite". The ones that matter most here:
 5. **Prevent errors:** files that can't be shown are refused when added, with the reason, not when they fail later.
 6. **Recognition over recall:** thumbnails, not file names; lists of open apps, not typing an exe name.
 7. **Shortcuts for experienced users:** Ctrl+Alt+L, the tray menu, the command line, and keyboard use of Settings (Tab, arrows, Enter, Esc, Ctrl+Tab).
-8. **Show only what matters:** rarely used options live one level down (Pause for apps, Change wallpaper, a web page's Customize panel). This is *progressive disclosure*: it works only if the hidden options have good defaults.
+8. **Show only what matters:** rarely used options live one level down (Playback rules, Pause for apps, Change wallpaper, App settings behind the gear). This is *progressive disclosure*: it works only if the hidden options have good defaults.
 9. **Errors in plain words, with a way forward:** say what went wrong and what to do.
 10. **Help where it's needed:** a short sentence at the top of each panel, the README for the rest.
 

@@ -4,5 +4,5 @@
 
 #define LW_VERSION_MAJOR 0
 #define LW_VERSION_MINOR 9
-#define LW_VERSION_PATCH 4
-#define LW_VERSION_STR "0.9.4"
+#define LW_VERSION_PATCH 5
+#define LW_VERSION_STR "0.9.5"
