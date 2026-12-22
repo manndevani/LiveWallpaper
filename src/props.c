@@ -15,7 +15,7 @@ WCHAR *props_read(const WCHAR *file, int *n)
     if (f == INVALID_HANDLE_VALUE)
         return NULL;
     size = GetFileSize(f, NULL);
-    text = size && size < 256 * 1024 ? (char *)mem_alloc(size) : NULL;
+    text = size && size < PROPS_FILE_MAX ? (char *)mem_alloc(size) : NULL;
     if (text && ReadFile(f, text, size, &got, NULL) && got == size) {
         skip = size >= 3 && (BYTE)text[0] == 0xEF && (BYTE)text[1] == 0xBB && (BYTE)text[2] == 0xBF ? 3 : 0;
         *n = MultiByteToWideChar(CP_UTF8, 0, text + skip, (int)size - skip, NULL, 0);
@@ -679,7 +679,8 @@ static void we_label(const WCHAR *text, int n, Prop *p)
 BOOL props_load(const WCHAR *page, Props *ps)
 {
     WCHAR file[MAX_PATH], key[64], type[32], *text;
-    double order[PROP_MAX], o;
+    static double order[PROP_MAX]; /* too big for the stack (no __chkstk) */
+    double o;
     int n, i, k;
     J j;
     Prop *p;

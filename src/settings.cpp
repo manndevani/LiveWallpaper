@@ -64,7 +64,7 @@ const UINT THUMB_W = 320, THUMB_H = 200; /* thumbnail render size, pixels */
 enum {
     ID_CARD = 1000,   /* + item index */
     ID_REMOVE = 2000, /* + library index */
-    ID_ADD = 10,
+    ID_ADD = 10, ID_ADD_DIR, /* the Add tile, and its "Choose a folder" link */
     ID_FILTER = 20,   /* + filter index */
     ID_PAUSE = 30, ID_ENGINE,
     ID_SPEED = 40, ID_BRIGHT,
@@ -165,7 +165,7 @@ struct State {
     IDWriteInlineObject *ellipsis;
     Theme th;
     float zoom; /* Windows' text size, as far as the window still fits the screen */
-    Hit hits[200];
+    Hit hits[200 + PROP_MAX]; /* a page can have PROP_MAX settings of its own */
     int nhits, hover, pressed, drag;
     /* Keyboard: the control with focus (a hit id) and whether its ring shows
        (only once the keyboard is used; a click hides it). The grid's tiles in
@@ -177,7 +177,7 @@ struct State {
     /* Screen readers: the root of the window's UI Automation tree (made when
        one first asks), and what they were last told, to tell them changes. */
     IRawElementProviderSimple *uia_root;
-    Hit uia_hits[200]; /* the controls as last painted (uia_snapshot) */
+    Hit uia_hits[200 + PROP_MAX]; /* the controls as last painted (uia_snapshot) */
     int uia_n;
     int uia_focus;
     UINT uia_state, uia_ids;
@@ -1434,6 +1434,7 @@ void draw_grid()
         s.tile_id[s.tile_n++] = ID_CARD + (int)order[k];
     }
     s.tile_id[s.tile_n++] = ID_ADD;
+    s.tile_id[s.tile_n++] = ID_ADD_DIR;
     s.tile_ch = ch;
     UINT rows = (tiles + COLS - 1) / COLS;
     float content = PADG + rows * ch + (rows - 1) * GAP + PADG;
@@ -1460,10 +1461,22 @@ void draw_grid()
             float cy = y + ch / 2;
             text(L"\xE710", R(x, cy - 30, x + cw, cy - 8), s.f_icon, s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
             text(L"Add wallpaper", R(x, cy - 6, x + cw, cy + 12), s.f_small, s.th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            text(L"or drop files here", R(x + 4, cy + 12, x + cw - 4, cy + 28), s.f_small, s.th.faint,
+            text(L"or drop files or folders here", R(x + 4, cy + 12, x + cw - 4, cy + 28), s.f_small, s.th.faint,
                  DWRITE_TEXT_ALIGNMENT_CENTER);
             hit(clip, ID_ADD);
             hit_label(RB_BUTTON, L"Add wallpaper");
+            { /* a wallpaper's folder (Wallpaper Engine, Lively): Windows' file dialog can't pick both */
+                const WCHAR *label = L"Choose a folder\x2026";
+                float lw = text_width(label, s.f_small);
+                D2D1_RECT_F r = R(x + (cw - lw) / 2 - 6, cy + 32, x + (cw + lw) / 2 + 6, cy + 52);
+                if (r.top >= clip.top && r.bottom <= clip.bottom) {
+                    if (s.hover == ID_ADD_DIR)
+                        fill(r, s.th.hover, 4);
+                    text(label, r, s.f_small, s.th.link, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    hit(r, ID_ADD_DIR);
+                    hit_label(RB_BUTTON, L"Add a wallpaper's folder");
+                }
+            }
             continue;
         }
 
@@ -3214,6 +3227,57 @@ void drop_files(HDROP drop)
         MessageBeep(MB_ICONWARNING); /* not a video, picture, GIF or shader */
 }
 
+/* Steam's Wallpaper Engine folder, if there is one, in a file dialog's side list. */
+void add_workshop_place(IFileOpenDialog *dlg)
+{
+    static WCHAR ws[MAX_PATH];
+    IShellItem *place = nullptr;
+    if (import_workshop_dir(ws) && SUCCEEDED(SHCreateItemFromParsingName(ws, nullptr, IID_PPV_ARGS(&place)))) {
+        dlg->AddPlace(place, FDAP_TOP);
+        RELEASE(place);
+    }
+}
+
+/* The paths picked in a dialog, added (add_paths). */
+void add_picked(IFileOpenDialog *dlg)
+{
+    IShellItemArray *items = nullptr;
+    if (FAILED(dlg->GetResults(&items)))
+        return;
+    DWORD n = 0;
+    static PWSTR picked[64];
+    UINT k = 0;
+    items->GetCount(&n);
+    for (DWORD i = 0; i < n && k < 64; i++) {
+        IShellItem *it = nullptr;
+        if (SUCCEEDED(items->GetItemAt(i, &it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &picked[k])))
+            k++;
+        RELEASE(it);
+    }
+    RELEASE(items);
+    add_paths(picked, k);
+    for (UINT i = 0; i < k; i++)
+        CoTaskMemFree(picked[i]);
+}
+
+/* "Choose a folder": a Wallpaper Engine or Lively wallpaper's folder, or a
+   folder of them such as Steam's Workshop folder (add_one looks one level
+   down), so nobody has to find the .json inside. */
+void add_folders()
+{
+    IFileOpenDialog *dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
+        return;
+    FILEOPENDIALOGOPTIONS o = 0;
+    add_workshop_place(dlg);
+    dlg->GetOptions(&o);
+    dlg->SetOptions(o | FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    dlg->SetTitle(L"Add a wallpaper's folder");
+    if (SUCCEEDED(dlg->Show(s.hwnd)))
+        add_picked(dlg);
+    RELEASE(dlg);
+}
+
 void add_files()
 {
     IFileOpenDialog *dlg = nullptr;
@@ -3221,45 +3285,21 @@ void add_files()
         return;
     static const COMDLG_FILTERSPEC types[] = {
         {L"Wallpapers", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;"
-                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.glsl;*.frag;*.html;*.htm;project.json;LivelyInfo.json;*.zip"},
+                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.glsl;*.frag;*.html;*.htm;project.json;LivelyInfo.json;*.zip;*.rar;*.7z"},
         {L"Videos", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi"},
         {L"Images and GIFs", L"*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.jxr"},
         {L"Shaders (HLSL, GLSL)", L"*.hlsl;*.fx;*.glsl;*.frag"},
-        {L"Wallpaper Engine and Lively", L"project.json;LivelyInfo.json;*.zip"},
+        {L"Wallpaper Engine and Lively", L"project.json;LivelyInfo.json;*.zip;*.rar;*.7z"},
         {L"Web pages", L"*.html;*.htm"},
     };
     FILEOPENDIALOGOPTIONS o = 0;
     dlg->SetFileTypes(6, types);
-    { /* Steam's Wallpaper Engine folder, if there is one, in the dialog's side list */
-        static WCHAR ws[MAX_PATH];
-        IShellItem *place = nullptr;
-        if (import_workshop_dir(ws) && SUCCEEDED(SHCreateItemFromParsingName(ws, nullptr, IID_PPV_ARGS(&place)))) {
-            dlg->AddPlace(place, FDAP_TOP);
-            RELEASE(place);
-        }
-    }
+    add_workshop_place(dlg);
     dlg->GetOptions(&o);
     dlg->SetOptions(o | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
     dlg->SetTitle(L"Add wallpapers");
-    if (SUCCEEDED(dlg->Show(s.hwnd))) {
-        IShellItemArray *items = nullptr;
-        if (SUCCEEDED(dlg->GetResults(&items))) {
-            DWORD n = 0;
-            static PWSTR picked[64];
-            UINT k = 0;
-            items->GetCount(&n);
-            for (DWORD i = 0; i < n && k < 64; i++) {
-                IShellItem *it = nullptr;
-                if (SUCCEEDED(items->GetItemAt(i, &it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &picked[k])))
-                    k++;
-                RELEASE(it);
-            }
-            RELEASE(items);
-            add_paths(picked, k);
-            for (UINT i = 0; i < k; i++)
-                CoTaskMemFree(picked[i]);
-        }
-    }
+    if (SUCCEEDED(dlg->Show(s.hwnd)))
+        add_picked(dlg);
     RELEASE(dlg);
 }
 
@@ -3654,6 +3694,8 @@ void activate(int id)
         ShellExecuteW(s.hwnd, L"open", GALLERY_SHARE_URL, nullptr, nullptr, SW_SHOWNORMAL);
     } else if (id == ID_ADD) {
         add_files();
+    } else if (id == ID_ADD_DIR) {
+        add_folders();
     } else if (id == ID_SCREENS) {
         pick_screen();
     } else if (id >= ID_FILTER && id < ID_FILTER + FILTERS) {
@@ -3815,7 +3857,7 @@ int row_of(int id)
 /* Controls that form one Tab stop: the id of the group. */
 int group_of(int id)
 {
-    if ((id >= ID_CARD && id < ID_REMOVE) || id == ID_ADD || (id >= ID_GCARD && id < ID_GCARD + GALLERY_MAX) ||
+    if ((id >= ID_CARD && id < ID_REMOVE) || id == ID_ADD || id == ID_ADD_DIR || (id >= ID_GCARD && id < ID_GCARD + GALLERY_MAX) ||
         id == ID_GSHARE)
         return ID_CARD;
     int row = row_of(id);

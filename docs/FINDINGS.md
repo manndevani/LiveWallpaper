@@ -1575,3 +1575,9 @@ Measured with the web helper alone (`-web 100 - 0 30 <project.json>`, a throw-aw
 
 - A video element asks for a picked file in parts, with a `Range: bytes=<from>-` header, through WebResourceRequested like any request. Answering 206 with `Content-Range` and at most 4 MB per answer played a 30 s, 11 MB MP4 and let it jump to 25 s; nothing larger than the part is read. Pictures (64 MB at most) go whole.
 - The address has to change when the user picks another file: the page script tells the page only what changed (the same address is no change), and the browser may keep the old file. livewall names it by a hash of the path and sends `Cache-Control: no-store`.
+
+## Wallpapers reposted outside the Workshop (2026-12-20, VSThemes)
+
+- Sites that repost Workshop wallpapers (vsthemes.org) pack the wallpaper's folder in a .rar, with their own PDFs and a link beside it. Windows' own `tar.exe` (libarchive) lists and unpacks these .rar files, member names and `*/project.json` patterns included, the same as a .zip.
+- A Wallpaper Engine page can have hundreds of settings: Customizable Module Visualizer has 336 in a project.json of 317 KB (200 KB without spaces). It ships with every part switched off, so it is black until the user turns parts on, in Wallpaper Engine too.
+- A visualizer page draws nothing in silence (bars of height 0), so a black snapshot of one says nothing: test it with a made-up signal handed to `wallpaperRegisterAudioListener`'s callback. `-snapshot` of a web page gives the page's preview picture, not the page; `-scenetest` renders the page.

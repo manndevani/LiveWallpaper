@@ -193,7 +193,7 @@ static BOOL j_get(const char *text, int len, const char *key, WCHAR *out, int ca
 
 /* ---- files ------------------------------------------------------------- */
 
-#define JSON_MAX (256 * 1024)
+#define JSON_MAX (4 * 1024 * 1024) /* project.json can list hundreds of settings (317 KB seen) */
 
 static BOOL read_small(const WCHAR *path, char **text, int *len) { return file_read(path, JSON_MAX, text, len); }
 
@@ -550,6 +550,18 @@ static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
 
 /* ---- public ------------------------------------------------------------- */
 
+/* The archives Windows' own tar.exe (libarchive) opens. Packages are shared
+   as .rar and .7z too (sites that repost Workshop wallpapers use .rar). */
+static BOOL is_archive(const WCHAR *path)
+{
+    static const WCHAR *const ext[] = {L".zip", L".rar", L".7z"};
+    UINT i;
+    for (i = 0; i < sizeof ext / sizeof ext[0]; i++)
+        if (str_ieq(path_ext(path), ext[i]))
+            return TRUE;
+    return FALSE;
+}
+
 ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whymax)
 {
     static WCHAR dir[MAX_PATH], probe[MAX_PATH];
@@ -561,7 +573,7 @@ ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whyma
     } else if (str_ieq(name, L"project.json") || str_ieq(name, L"LivelyInfo.json")) {
         str_copy(dir, path, MAX_PATH);
         dir[name - path] = 0;
-    } else if (str_ieq(path_ext(path), L".zip")) {
+    } else if (is_archive(path)) {
         return from_zip(path, out, why, whymax);
     } else {
         return IMPORT_NONE;

@@ -2,7 +2,7 @@
  * version's src/import.c:
  *   - Wallpaper Engine: a folder with project.json. "video" gives its video.
  *   - Lively: a folder with LivelyInfo.json. Video, GIF and picture give their file.
- *   - Either as a .zip (the package at the top or in one folder of it). Only
+ *   - Either as a .zip, .rar or .7z (the package at the top or in one folder of it). Only
  *     the description is taken out first, then only the one file it names,
  *     so a big package livewall can't show is never unpacked.
  * The file a package names must stay inside its folder. Web pages and
@@ -19,7 +19,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define JSON_MAX (256 * 1024)
+#define JSON_MAX (4 * 1024 * 1024) /* project.json can list hundreds of settings (317 KB seen) */
 
 /* ---- a little JSON: the top-level value of one key ------------------------ */
 
@@ -249,12 +249,25 @@ static ImportResult from_lively_dir(const char *dir, char *out, size_t cap, char
 
 /* ---- zips ---------------------------------------------------------------- */
 
-/* Unpacks the named members of zip into dir with unzip, else bsdtar. A name
-   that isn't in the zip is not an error. False if neither tool is there. */
+static bool is_zip(const char *path)
+{
+    size_t n = strlen(path);
+    return n > 4 && !strcasecmp(path + n - 4, ".zip");
+}
+
+/* .zip, .rar or .7z: what bsdtar (libarchive) opens, as Windows' tar.exe does. */
+static bool is_archive(const char *path)
+{
+    const char *e = strrchr(path, '.');
+    return e && strchr(e, '/') == NULL && (!strcasecmp(e, ".zip") || !strcasecmp(e, ".rar") || !strcasecmp(e, ".7z"));
+}
+
+/* Unpacks the named members of zip into dir with unzip (a .zip), else bsdtar.
+   A name that isn't in it is not an error. False if no tool for it is there. */
 static bool unpack(const char *zip, const char *dir, const char *const *members, int n)
 {
     const char *argv[16];
-    bool use_unzip = on_path("unzip");
+    bool use_unzip = is_zip(zip) && on_path("unzip");
     if (!use_unzip && !on_path("bsdtar")) return false;
     int a = 0;
     if (use_unzip) { argv[a++] = "unzip"; argv[a++] = "-o"; argv[a++] = "-qq"; argv[a++] = zip; }
@@ -309,7 +322,7 @@ static bool zip_package(const char *dir, char *pkg, char *prefix, bool *lively)
 static ImportResult from_zip(const char *zip, char *out, size_t cap, char *why, size_t wcap)
 {
     char dir[PATH_LEN], pkg[PATH_LEN], prefix[PATH_LEN], file[PATH_LEN], member[PATH_LEN], path[PATH_LEN];
-    /* $XDG_DATA_HOME/livewall/imported/<zip name without .zip> (Windows: %APPDATA%\livewall\imported) */
+    /* $XDG_DATA_HOME/livewall/imported/<archive name without its extension> (Windows: %APPDATA%\livewall\imported) */
     const char *x = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
     if (x && *x) snprintf(dir, sizeof dir, "%s", x);
     else { snprintf(dir, sizeof dir, "%s/.local", home ? home : "."); mkdir(dir, 0755); strncat(dir, "/share", sizeof dir - strlen(dir) - 1); }
@@ -321,13 +334,14 @@ static ImportResult from_zip(const char *zip, char *out, size_t cap, char *why, 
     const char *name = strrchr(zip, '/');
     name = name ? name + 1 : zip;
     size_t n = strlen(dir);
-    snprintf(dir + n, sizeof dir - n, "/%.*s", (int)(strlen(name) - 4), name);
+    snprintf(dir + n, sizeof dir - n, "/%.*s", (int)(strrchr(name, '.') - name), name); /* without .zip, .rar or .7z */
     mkdir(dir, 0755);
 
     static const char *const descs[] = {"LivelyInfo.json", "project.json", "*/LivelyInfo.json", "*/project.json"};
     if (!unpack(zip, dir, descs, 4)) {
         rmdir(dir);
-        say(why, wcap, "it is a .zip, and opening one needs unzip (or bsdtar) installed");
+        say(why, wcap, is_zip(zip) ? "it is a .zip, and opening one needs unzip (or bsdtar) installed"
+                                   : "it is a .rar or .7z, and opening one needs bsdtar (libarchive-tools) installed");
         return IMPORT_BROKEN;
     }
     bool lively, absolute;
@@ -371,7 +385,7 @@ ImportResult import_resolve(const char *path, char *out, size_t cap, char *why, 
     out[0] = why[0] = 0;
     if (is_dir(path)) snprintf(dir, sizeof dir, "%s", path);
     else if (!strcasecmp(name, "project.json") || !strcasecmp(name, "LivelyInfo.json")) snprintf(dir, sizeof dir, "%.*s", (int)(name - path), path);
-    else if (strlen(name) > 4 && !strcasecmp(name + strlen(name) - 4, ".zip")) return from_zip(path, out, cap, why, wcap);
+    else if (is_archive(name)) return from_zip(path, out, cap, why, wcap);
     else return IMPORT_NONE;
     join(probe, sizeof probe, dir, "project.json");
     if (is_file(probe)) return from_wallpaper_engine(dir, out, cap, why, wcap);

@@ -17,7 +17,10 @@
 extern "C" {
 #endif
 
-#define PROP_MAX 40
+/* Wallpaper Engine pages can have hundreds of settings (Customizable Module
+   Visualizer: 336, in a project.json of 317 KB). A Prop is about 4 KB. */
+#define PROP_MAX 400
+#define PROPS_FILE_MAX (4 * 1024 * 1024) /* the largest settings file read */
 #define PROP_OPT_MAX 16
 #define PROP_LIT 200 /* a value as JSON */
 
@@ -49,7 +52,7 @@ typedef struct {
 
 /* The page's settings file, if it has one. */
 BOOL props_file(const WCHAR *page, WCHAR *file, BOOL *lively);
-/* A small text file (under 256 KB, UTF-8) as UTF-16 on the heap; NULL if missing. */
+/* A text file (under PROPS_FILE_MAX, UTF-8) as UTF-16 on the heap; NULL if missing. */
 WCHAR *props_read(const WCHAR *file, int *n);
 /* The settings Settings can show, with the user's values. FALSE if none. */
 BOOL props_load(const WCHAR *page, Props *out);
