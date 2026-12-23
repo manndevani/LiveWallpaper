@@ -2,6 +2,8 @@ package io.github.manndevani.livewall;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.widget.Checkable;
 import android.widget.LinearLayout;
 
@@ -9,6 +11,7 @@ import android.widget.LinearLayout;
 public final class Card extends LinearLayout implements Checkable {
     private static final int[] CHECKED = {android.R.attr.state_checked};
     private boolean checked;
+    private CharSequence hold; // what pressing and holding does; null: nothing
 
     public Card(Context c, AttributeSet a) { super(c, a); }
 
@@ -18,6 +21,20 @@ public final class Card extends LinearLayout implements Checkable {
         if (on == checked) return;
         checked = on;
         refreshDrawableState();
+    }
+
+    void setHold(CharSequence what) {
+        hold = what;
+    }
+
+    /** For screen readers: whether it is the chosen one, and what holding it does. */
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo i) {
+        super.onInitializeAccessibilityNodeInfo(i);
+        i.setSelected(checked);
+        i.removeAction(AccessibilityAction.ACTION_LONG_CLICK);
+        i.setLongClickable(hold != null);
+        if (hold != null) i.addAction(new AccessibilityAction(AccessibilityAction.ACTION_LONG_CLICK.getId(), hold));
     }
 
     @Override

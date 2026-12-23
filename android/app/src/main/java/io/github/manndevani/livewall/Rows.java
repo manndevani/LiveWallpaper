@@ -1,6 +1,7 @@
 package io.github.manndevani.livewall;
 
 import android.app.Activity;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -39,14 +40,13 @@ final class Rows {
         int now = Native.get(key);
         bar.setMax((to - from) / step);
         bar.setProgress((now - from) / step);
-        bar.setContentDescription(activity.getText(label));
-        value.setText(activity.getString(R.string.percent, now));
+        show(bar, value, label, now);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private final Runnable save = () -> Native.set(key, from + bar.getProgress() * step);
 
             @Override
             public void onProgressChanged(SeekBar b, int p, boolean user) {
-                value.setText(activity.getString(R.string.percent, from + p * step));
+                show(bar, value, label, from + p * step);
                 b.removeCallbacks(save);
                 if (user) b.postDelayed(save, 100); // not for every point on the way
             }
@@ -56,17 +56,30 @@ final class Rows {
         });
     }
 
+    /** The slider's value, on the screen and for screen readers, which would otherwise read how far along it is. */
+    private void show(SeekBar bar, TextView value, int label, int now) {
+        String text = activity.getString(R.string.percent, now), name = activity.getString(label);
+        value.setText(text);
+        if (Build.VERSION.SDK_INT >= 30) {
+            bar.setContentDescription(name);
+            bar.setStateDescription(text);
+        } else {
+            bar.setContentDescription(name + ", " + text);
+        }
+    }
+
     void choice(int label, String key, int names, int[] values) {
         Spinner s = labelled(R.layout.row_choice, label).findViewById(R.id.control);
         ArrayAdapter<CharSequence> a = ArrayAdapter.createFromResource(activity, names, android.R.layout.simple_spinner_item);
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         s.setAdapter(a);
-        s.setContentDescription(activity.getText(label));
         int now = Native.get(key);
         for (int i = 0; i < values.length; i++) if (values[i] == now) s.setSelection(i, false);
+        s.setContentDescription(activity.getString(label) + ", " + s.getSelectedItem());
         s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> p, View v, int i, long id) {
+                s.setContentDescription(activity.getString(label) + ", " + a.getItem(i));
                 if (Native.get(key) != values[i]) Native.set(key, values[i]);
             }
 

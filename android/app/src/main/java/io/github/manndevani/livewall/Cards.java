@@ -20,6 +20,7 @@ final class Cards extends BaseAdapter {
 
     static final class Item {
         String id, name = "", kind = "";
+        CharSequence hold; // what pressing and holding its card does; null: nothing
         Bitmap picture;
     }
 
@@ -67,8 +68,9 @@ final class Cards extends BaseAdapter {
 
     @Override
     public View getView(int i, View old, ViewGroup parent) {
-        View v = old != null ? old : activity.getLayoutInflater().inflate(R.layout.card, parent, false);
+        Card v = (Card) (old != null ? old : activity.getLayoutInflater().inflate(R.layout.card, parent, false));
         Item c = items.get(i);
+        v.setHold(c.hold);
         v.<ImageView>findViewById(R.id.picture).setImageBitmap(c.picture);
         v.<TextView>findViewById(R.id.name).setText(c.name);
         v.<TextView>findViewById(R.id.kind).setText(c.kind);

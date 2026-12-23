@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
     private void add(String id) {
         Cards.Item c = new Cards.Item();
         c.id = id;
+        if (Native.builtin(id) < 0) c.hold = getText(R.string.remove);
         cards.items.add(c);
         work.execute(() -> {
             Cards.Item found = Cards.read(this, id, Cards.PICTURE_W, Cards.PICTURE_H);

@@ -102,6 +102,7 @@ public final class GalleryActivity extends Activity {
             Cards.Item c = new Cards.Item();
             c.id = it.id;
             c.name = it.name;
+            c.hold = getText(R.string.gallery_hold);
             c.kind = about(it);
             cards.items.add(c);
             pictures.execute(() -> {

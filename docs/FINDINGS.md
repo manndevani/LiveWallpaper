@@ -1687,3 +1687,10 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - A test copy at 1920×1080 with a limit of 30 went through ten wallpapers (six built-in ones, a shader file, two videos and a GIF), one every 1.1 s, 500 changes, twice. Private memory of the engine: 148.4 MB on average over the first hundred changes and 148.6 MB over the last in one run; 149.4 and 153.7 in the other, where it moved between 144 and 158 MB from start to end. Handles 405 to 422, threads 10 to 17, GDI and USER objects steady.
 - **Not explained:** right after a change the status sometimes says "running" with 0 frames a second: 10 of 500 in the first run (8 within half a minute), 2 of 500 in the second, 0 of 90 in a third. The two of the second run came just after Windows Update had installed something. The first run did not record the reason.
 - A run where the covered desktop pauses the wallpaper proves nothing about memory: ask `livewall.status` for state 1 and a frame rate at every step.
+
+## Testing with TalkBack on a virtual phone (2026-12-23)
+
+- `adb shell input` goes past TalkBack: its swipes and taps reach the app as if TalkBack were off. The emulator's `event mouse` did nothing and `sendevent` is refused. `adb shell uinput -` works: it makes a touchscreen from lines of JSON (register, delay, inject), and its touches go through TalkBack like a finger's.
+- What it says is in the log once its own Developer settings have "Log output level" on VERBOSE: lines with `Speaking fragment text=`.
+- Double-tap and hold needs a long second press (2.5 s worked, 0.9 s counted as a double-tap).
+- A `Spinner` with a `contentDescription` no longer says its value, so the value has to be part of the description. A `SeekBar` says how far along it is, not the app's number; `setStateDescription` (Android 11 and later) replaces that.

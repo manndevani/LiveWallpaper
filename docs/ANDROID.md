@@ -81,7 +81,7 @@ After that, decide on web pages and scenes from measurements.
 
 Also checked: touch, light and dark, sideways, a restart of the phone, Android's preview, and the release build.
 
-**Not checked:** a real phone (battery, heat, smoothness, other graphics chips), ARM, Android 9 to 14, different wallpapers' surfaces on home and lock screen at once, TalkBack. (Large text, a tablet's size and Android 15: see "Checked later".)
+**Not checked:** a real phone (battery, heat, smoothness, other graphics chips), ARM, Android 9 to 14, different wallpapers' surfaces on home and lock screen at once. (TalkBack, large text, a tablet's size and Android 15: see "Checked later".)
 
 ## Step 2: results (2026-12-23, the same virtual phone)
 
@@ -144,6 +144,14 @@ Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `andr
 - **Files that can't be used:** the message only said "this file", also when eight were picked. Now it has a line for each, with its name and whether it is damaged or this phone can't play its kind.
 - **HDR10 video:** refused, as the virtual phones have no decoder for it. Playing one needs a real phone.
 - **Android 15:** first start, setting the wallpaper, the community, the same large files; with the screen off no processor time at all. VP9 took 38 ms a frame there instead of 33, on a phone that had just started.
+
+**With TalkBack 16 on Android 16 (2026-12-23):** all four screens and the menu for pressing and holding were gone through by its gestures, reading what it spoke from its log. Every control is reached and named. Fixed:
+- The chosen wallpaper wasn't announced; now "selected", also right after choosing.
+- The drop-down lists never said their value ("Frames per second, at most, drop down list"); now they do.
+- The sliders were read three times, and Speed at 100 % would have been read as 43 % (how far along the slider is). Now once, with the value shown.
+- Pressing and holding was offered on the built-in wallpapers, where it does nothing; on the others it now says what it does.
+
+Not checked: TalkBack on Android 9 and 10 (there a slider also reads how far along it is), setting livewall as the wallpaper with it (Android's own screen), the file picker (also Android's), what is said during a download.
 
 ## Testing
 

@@ -78,6 +78,7 @@
 
     <string name="gallery">Community</string>
     <string name="gallery_hint">Made by other people. Tap one to download and use it. Press and hold to report or hide it.</string>
+    <string name="gallery_hold">report or hide it</string>
     <string name="gallery_report">Report and hide this wallpaper</string>
     <string name="gallery_report_what">What is wrong with this wallpaper?</string>
     <string name="gallery_hide">Hide everything by %1$s</string>
