@@ -190,6 +190,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          # Not the Android app yet: add it here for its first public release
+          # (docs/STATUS.md, "Releasing").
+          pattern: "{windows,linux}"
           path: dist
           merge-multiple: true
 
