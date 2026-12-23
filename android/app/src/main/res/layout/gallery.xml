@@ -58,6 +58,16 @@
         android:verticalSpacing="8dp" />
 
     <Button
+        android:id="@+id/unhide"
+        style="@android:style/Widget.DeviceDefault.Button.Borderless"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:minHeight="48dp"
+        android:text="@string/gallery_unhide"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/share"
         style="@android:style/Widget.DeviceDefault.Button.Borderless"
         android:layout_width="match_parent"

@@ -132,6 +132,8 @@ Also checked: the gallery without internet, and again after it is back; removing
 - **Not checked:** the job on GitHub itself; the filled-in page in a phone's browser; reading a report of a crash in the C code; and everything only a real phone can show.
 - **Gap:** the app doesn't say when there is a new version.
 
+**For the Play Store (2026-12-23):** in the Community screen, press and hold a wallpaper to report and hide it, or to hide everything by its author (kept in `gallery/hidden.txt`; *Show hidden wallpapers again* undoes it). Settings has a link to the [privacy page](PRIVACY.md). On the virtual phone: reporting opened the browser and hid the wallpaper, hiding the author emptied the list, and showing them again brought both back. The bundle was signed with a throwaway key; a wrong password makes no file. Not checked: the filled-in report page itself, TalkBack in the new menu, a bundle signed with the real key.
+
 Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `android/`. The version comes from `src/version.h`.
 
 ## Testing
@@ -167,7 +169,7 @@ Android installs an update only over an app signed with the same key. Whoever ha
 2. Copy the folder to a second safe place.
 3. On GitHub, in the repository: Settings → Secrets and variables → Actions → New repository secret. `ANDROID_KEYSTORE` is the first key as text (the tool copies it), `ANDROID_KEYSTORE_PASSWORD` the password. The upload key doesn't go there.
 
-**When the app goes to the Play Store:** Google makes a signing key of its own unless told otherwise. Then someone with the app from GitHub couldn't update from the store, or the other way round. To avoid that, give Google `livewall-android.jks` (Play Console, "Change key", before the first public release). The store also wants an app bundle (`.aab`), which GitHub's build doesn't make yet.
+**When the app goes to the Play Store:** Google makes a signing key of its own unless told otherwise. Then someone with the app from GitHub couldn't update from the store, or the other way round. To avoid that, give Google `livewall-android.jks` (Play Console, "Change key", before the first public release). The store also wants an app bundle (`.aab`): `tools/android-bundle.ps1` makes and signs it. All the steps, texts and form answers: [PLAY_STORE.md](PLAY_STORE.md).
 
 **Done 2026-12-23:** both keys are made and both secrets are on GitHub. Not checked yet: a build that signs with them. The app's certificate must have this SHA-256 fingerprint (`apksigner verify --print-certs`; it isn't secret):
 `0721411255599399e94602b90faa52eb0e4848966190243f9c6bb454664c10ba`

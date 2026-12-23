@@ -38,6 +38,7 @@
         <item>Show all of it</item>
         <item>Stretch</item>
     </string-array>
+    <string name="privacy">Privacy</string>
     <string name="report">Report a problem</string>
     <string name="report_what">What happened, and what did you expect?</string>
     <string name="version">Version %1$s</string>
@@ -75,7 +76,11 @@
     </integer-array>
 
     <string name="gallery">Community</string>
-    <string name="gallery_hint">Made by other people. Tap one to download and use it.</string>
+    <string name="gallery_hint">Made by other people. Tap one to download and use it. Press and hold to report or hide it.</string>
+    <string name="gallery_report">Report and hide this wallpaper</string>
+    <string name="gallery_report_what">What is wrong with this wallpaper?</string>
+    <string name="gallery_hide">Hide everything by %1$s</string>
+    <string name="gallery_unhide">Show hidden wallpapers again</string>
     <string name="gallery_loading">Loading…</string>
     <string name="gallery_unreached">Couldn\'t reach the gallery. Check your internet connection and try again.</string>
     <string name="gallery_untrusted">The gallery\'s list doesn\'t carry the right signature, so nothing from it is shown. Please try again later.</string>

@@ -1,0 +1,25 @@
+livewall puts a moving wallpaper on your phone and stops drawing it whenever you can't see it.
+
+It's free and open source, with no ads, no account and no tracking.
+
+SIX ANIMATED WALLPAPERS
+Aurora, Dunes, Night Sky, Wave, Ripples and Glow Grid. They loop with no visible jump. Ripples and Glow Grid react to your touch.
+
+YOUR OWN
+Add videos, GIFs and pictures from your phone. livewall opens only the files you pick and never uploads them. If you write shaders, you can add those too.
+
+COMMUNITY WALLPAPERS
+Free wallpapers shared by other people. A person checks each one before it is listed. You can report a wallpaper or hide everything by its author.
+
+EASY ON THE BATTERY
+• Draws nothing while an app covers the wallpaper or the screen is off
+• Pauses while Battery Saver is on, if you like
+• You choose the most frames per second: 15, 30 or 60
+
+MADE YOURS
+• Speed and brightness
+• Fill the screen, show all of it, or stretch
+• Changes by itself, from every 5 minutes to once a day, with a soft fade
+• On the home screen, and on the lock screen where your phone allows it
+
+livewall is also available for Windows and Linux. The code is public: https://github.com/manndevani/LiveWallpaper

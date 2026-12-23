@@ -17,7 +17,10 @@ android {
         versionCode part('MAJOR') * 10000 + part('MINOR') * 100 + part('PATCH')
         versionName "${part('MAJOR')}.${part('MINOR')}.${part('PATCH')}"
         externalNativeBuild { cmake { arguments "-DLW_VERSION=${versionName}" } }
-        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            debugSymbolLevel 'FULL' // in the Play Store's bundle only: Google's crash reports then name our functions
+        }
     }
     buildTypes {
         release {

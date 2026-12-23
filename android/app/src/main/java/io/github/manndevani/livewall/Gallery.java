@@ -1,5 +1,7 @@
 package io.github.manndevani.livewall;
 
+import android.net.Uri;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -27,6 +29,7 @@ import java.security.spec.ECPublicKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -38,6 +41,7 @@ import java.util.Set;
  */
 final class Gallery {
     static final String SHARE = "https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md";
+    private static final String REPORT = "https://github.com/manndevani/livewall-gallery/issues/new";
     private static final String SITE = "https://manndevani.github.io/livewall-gallery/";
     /** The keys whose signature on signed.txt is accepted: a public P-256 point, x then y. */
     private static final String[] KEYS = {
@@ -80,6 +84,38 @@ final class Gallery {
         }
         out.sort((a, b) -> Integer.compare(b.likes, a.likes)); // equal ones keep the list's order
         return out;
+    }
+
+    /** The page that tells the maintainer about a wallpaper. The user sees it all there and sends it themselves. */
+    static Uri report(Item it, String what) {
+        return Uri.parse(REPORT).buildUpon().appendQueryParameter("title", "Report: " + it.name)
+            .appendQueryParameter("body", what + "\n\n\n\n---\n" + it.id + " by " + it.author + "\n").build();
+    }
+
+    /* What the user doesn't want to see: wallpapers ("id ...") and people ("by ..."), a line each. */
+
+    Set<String> hidden() {
+        try {
+            return new LinkedHashSet<>(java.nio.file.Files.readAllLines(hiddenFile().toPath()));
+        } catch (IOException e) {
+            return new LinkedHashSet<>(); // nothing yet
+        }
+    }
+
+    void hide(Set<String> all) throws IOException {
+        write(hiddenFile(), String.join("\n", all).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private File hiddenFile() {
+        return new File(folder, "hidden.txt");
+    }
+
+    static String line(Item it) {
+        return "id " + it.id;
+    }
+
+    static String lineOfAuthor(Item it) {
+        return "by " + it.author.replaceAll("\\s+", " ");
     }
 
     /** The checked picture. */

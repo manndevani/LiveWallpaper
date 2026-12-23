@@ -2,11 +2,13 @@ package io.github.manndevani.livewall;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.widget.TextView;
 
 /** The settings. */
 public final class SettingsActivity extends Activity {
+    private static final String PRIVACY = "https://github.com/manndevani/LiveWallpaper/blob/main/docs/PRIVACY.md";
     private TextView change;
 
     @Override
@@ -25,6 +27,7 @@ public final class SettingsActivity extends Activity {
         else rows.choice(R.string.fit, "fit", R.array.fit, new int[] {0, 1, 2});
         change = rows.link(R.string.change, v -> startActivity(new Intent(this, ChangeActivity.class)));
         rows.toggle(R.string.saver, "pause_on_battery", null);
+        rows.link(R.string.privacy, v -> Ui.open(this, Uri.parse(PRIVACY)));
         rows.link(R.string.report, v -> Report.open(this)).setText(getString(R.string.version, Report.version(this)));
     }
 

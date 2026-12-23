@@ -3,9 +3,7 @@ package io.github.manndevani.livewall;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
-import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
@@ -62,12 +60,7 @@ final class Report {
         } catch (IOException e) {
             s.setLength(s.length() - 4); // it never crashed
         }
-        Uri page = Uri.parse(PAGE).buildUpon().appendQueryParameter("title", "Android: ").appendQueryParameter("body", s.toString()).build();
-        try {
-            a.startActivity(new Intent(Intent.ACTION_VIEW, page));
-        } catch (ActivityNotFoundException e) {
-            Ui.say(a, R.string.no_browser);
-        }
+        Ui.open(a, Uri.parse(PAGE).buildUpon().appendQueryParameter("title", "Android: ").appendQueryParameter("body", s.toString()).build());
     }
 
     private static File file() {
