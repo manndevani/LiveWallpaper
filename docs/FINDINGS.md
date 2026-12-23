@@ -1664,8 +1664,8 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 
 ## Android live wallpapers (2026-12-23, Android 16 virtual phone)
 
-- **Aurora and Ripples have no fine detail:** drawn at a quarter of the size each way (270×600 for 1080×2400) and stretched, they differ from full size by at most 2 of 255, at three moments each. The display hardware does the stretching (`ANativeWindow_setBuffersGeometry`). At half size Dunes was off by up to 40 of 255, Night Sky 42 and Glow Grid 151, so these stay at full size (`soft` in `g_builtins`). Wave: at half size at most 2 of 255 at four moments, at a quarter 3, so half.
-- Compiled size of the built-in shaders on Windows, a rough guide to their cost (`fxc`, instruction slots): Ripples 43, Glow Grid 49, Wave 56, Aurora 81, Dunes 122, Night Sky 167.
+- **Aurora and Ripples have no fine detail:** drawn at a quarter of the size each way (270×600 for 1080×2400) and stretched, they differ from full size by at most 2 of 255, at three moments each. The display hardware does the stretching (`ANativeWindow_setBuffersGeometry`). At half size Dunes was off by up to 40 of 255, Night Sky 42 and Glow Grid 151, so these stay at full size (`soft` in `g_builtins`). Wave has sharp edges, so full size too.
+- Compiled size of the built-in shaders on Windows, a rough guide to their cost (`fxc`, instruction slots): Ripples 43, Glow Grid 49, Wave 66, Aurora 81, Dunes 122, Night Sky 167.
 - **Time the next frame from the refresh the last one was for, not from now.** With `Surface.setFrameRate(30)` Android answers an app only at every second refresh of 60, so being a little late once skipped a whole one: 50.8 ms a frame instead of 33.3.
 - Virtual phones are busy for minutes after starting or installing (Google's own services). Frame times measured then are wrong: 39 ms against 33 ms once the load was below 60 % of one core.
 - The window in a process of its own (`android:process`) keeps what it loads out of the wallpaper's: 52 MB with both in one after opening the app, 33 to 40 MB apart.
