@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=livewall
+GenericName=Live wallpaper
+Comment=Choose and set up a moving wallpaper
+TryExec=@BIN@/livewall-settings
+Exec="@BIN@/livewall-settings"
+Icon=livewall
+Terminal=false
+Categories=Settings;DesktopSettings;GTK;
+Keywords=wallpaper;background;desktop;video;animated;
+StartupWMClass=livewall-settings

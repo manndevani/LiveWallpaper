@@ -33,6 +33,7 @@ typedef struct {
     struct wl_callback *frame_cb;
     int w, h;          /* surface size, logical pixels */
     bool configured;
+    bool missed;       /* skipped while waiting for the compositor */
     bool done;         /* the output's first description has arrived */
     char id[SCREEN_ID];
 } Out;
@@ -296,6 +297,7 @@ static bool w_target(int i, int *w, int *h)
 
 static bool w_begin(int i, int *w, int *h)
 {
+    out[i].missed = out[i].frame_cb != NULL;
     return !out[i].frame_cb && w_target(i, w, h);
 }
 
@@ -309,6 +311,13 @@ static void w_end(int i)
 }
 
 static bool w_covered(void) { return false; } /* handled by frame callbacks */
+
+static bool w_missed(void)
+{
+    for (int i = 0; i < n_out; i++)
+        if (out[i].missed && !out[i].frame_cb) return true;
+    return false;
+}
 
 static bool w_waiting(void)
 {
@@ -410,5 +419,5 @@ static void w_shutdown(void)
 }
 
 const Backend wayland_backend = {
-    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, w_covered, w_waiting, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_pointer, w_shutdown,
+    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_pointer, w_shutdown,
 };

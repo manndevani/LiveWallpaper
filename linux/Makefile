@@ -1,9 +1,14 @@
 # livewall for Linux. Needs: a C compiler, pkg-config, wayland-scanner and the
 # development files for wayland-client, wayland-egl, wayland-protocols, egl,
-# glesv2, x11, and libxrandr and libmpv (headers only: both are loaded at runtime).
+# glesv2, x11, and libxrandr, libmpv and libdbus-1 (headers only: they are
+# loaded at runtime).
+# livewall-web (web pages and scenes) also needs webkit2gtk-4.1 and
+# gtk-layer-shell; livewall-settings (the Settings window) needs gtk+-3.0.
+# What can't be built is left out, and said.
 #
 #   make            -> build/livewall (and build/livewall.debug, for reading crash reports)
-#   make install    -> ~/.local/bin/livewall (PREFIX=/usr/local for everyone)
+#                      build/livewall-web and build/livewall-settings
+#   make install    -> ~/.local/bin (PREFIX=/usr/local for everyone)
 
 CC      ?= cc
 PREFIX  ?= $(HOME)/.local
@@ -11,22 +16,73 @@ BUILD   := build
 PKGS    := wayland-client wayland-egl egl glesv2 x11
 CFLAGS  ?= -O2 -g
 VERSION := $(shell sed -n 's/^\#define LW_VERSION_STR "\(.*\)"/\1/p' ../src/version.h)
-CFLAGS  += -DLW_VERSION='"$(VERSION)"' -std=c11 -D_GNU_SOURCE -Wall -Wextra -I$(BUILD) $(shell pkg-config --cflags $(PKGS) mpv)
+CFLAGS  += -DLW_VERSION='"$(VERSION)"' -std=c11 -D_GNU_SOURCE -Wall -Wextra -I$(BUILD) $(shell pkg-config --cflags $(PKGS) mpv dbus-1)
 LDLIBS  := $(shell pkg-config --libs $(PKGS)) -ldl -lm
 
 WL_PROTOCOLS := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 SCANNER      := $(shell pkg-config --variable=wayland_scanner wayland-scanner 2>/dev/null || echo wayland-scanner)
 
+WEB_PKGS     := webkit2gtk-4.1 gtk-layer-shell-0 gtk+-wayland-3.0 gtk+-x11-3.0 wayland-client fontconfig
+HAVE_WEB     := $(shell pkg-config --exists $(WEB_PKGS) && echo yes)
+SET_PKGS     := gtk+-3.0 x11
+HAVE_SET     := $(shell pkg-config --exists $(SET_PKGS) && echo yes)
+
 GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
        $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c
-SRC := main.c config.c apps.c crash.c decoder.c gl.c import.c media.c png.c wayland.c x11.c
+SRC := main.c bus.c config.c ctl.c apps.c crash.c decoder.c gl.c import.c json.c kwin.c media.c page.c png.c props.c tray.c wayland.c x11.c
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o
+WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/player.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
+
+SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
+           $(BUILD)/page.o $(BUILD)/props.o
+
+all: $(BUILD)/livewall $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
+ifneq ($(HAVE_WEB),yes)
+	@echo "livewall-web (web pages and scenes) was not built: it needs the development files of webkit2gtk-4.1 and gtk-layer-shell"
+endif
+ifneq ($(HAVE_SET),yes)
+	@echo "livewall-settings (the Settings window) was not built: it needs the development files of GTK 3"
+endif
 
 $(BUILD)/livewall: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 	objcopy --only-keep-debug $@ $(BUILD)/livewall.debug  # for reading crash reports: addr2line -f -e livewall.debug 0x...
 	strip $@
+
+$(BUILD)/livewall-web: $(WEB_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $(WEB_OBJ) $(shell pkg-config --libs $(WEB_PKGS)) -ldl -lm -lpthread
+	strip $@
+
+$(BUILD)/livewall-settings: $(SET_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $(SET_OBJ) $(shell pkg-config --libs $(SET_PKGS)) -ldl -lm
+	strip $@
+
+$(BUILD)/settings.o $(BUILD)/gallery.o: CFLAGS += $(shell pkg-config --cflags $(SET_PKGS)) -Wno-deprecated-declarations
+$(BUILD)/settings.o $(BUILD)/gallery.o: gallery.h
+$(BUILD)/settings.o: props.h
+$(BUILD)/files.S: ../docs/images/logo.png livewall-settings.desktop | $(BUILD)
+	{ echo '.section .rodata'; echo '.global icon_start, icon_end, entry_start, entry_end'; \
+	  echo 'icon_start: .incbin "../docs/images/logo.png"'; echo 'icon_end:'; \
+	  echo 'entry_start: .incbin "livewall-settings.desktop"'; echo 'entry_end:'; \
+	  echo '.section .note.GNU-stack,"",%progbits'; } > $@
+$(BUILD)/files.o: $(BUILD)/files.S
+	$(CC) -c -o $@ $<
+
+$(BUILD)/tray.o $(BUILD)/kwin.o $(BUILD)/bus.o: CFLAGS += -Os  # small rather than fast: they only answer now and then
+$(BUILD)/tray.o $(BUILD)/kwin.o $(BUILD)/bus.o: bus.h
+$(BUILD)/web.o $(BUILD)/playing.o: CFLAGS += $(shell pkg-config --cflags $(WEB_PKGS)) -Wno-deprecated-declarations -Wno-pedantic
+$(BUILD)/web.o: ../src/page_js.h sound.h playing.h
+$(BUILD)/playing.o: playing.h
+$(BUILD)/sound.o: sound.h ../src/spectrum.h
+$(BUILD)/import.o $(BUILD)/props.o $(BUILD)/json.o: json.h
+$(BUILD)/props.o: props.h
+$(BUILD)/spectrum.o: ../src/spectrum.c ../src/spectrum.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(BUILD)/player.S: player.sh $(wildcard ../src/scene/*) | $(BUILD)
+	sh player.sh ../src/scene > $@
+$(BUILD)/player.o: $(BUILD)/player.S
+	$(CC) -c -o $@ $<
 
 $(BUILD)/%.o: %.c lw.h $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -49,10 +105,17 @@ $(BUILD)/xdg-shell-protocol.c: | $(BUILD)
 $(BUILD):
 	mkdir -p $@
 
-install: $(BUILD)/livewall
+install: all
 	install -Dm755 $(BUILD)/livewall $(DESTDIR)$(PREFIX)/bin/livewall
+	$(if $(HAVE_WEB),install -Dm755 $(BUILD)/livewall-web $(DESTDIR)$(PREFIX)/bin/livewall-web)
+ifeq ($(HAVE_SET),yes)
+	install -Dm755 $(BUILD)/livewall-settings $(DESTDIR)$(PREFIX)/bin/livewall-settings
+	install -Dm644 ../docs/images/logo.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/512x512/apps/livewall.png
+	mkdir -p $(DESTDIR)$(PREFIX)/share/applications
+	sed 's|@BIN@|$(PREFIX)/bin|g' livewall-settings.desktop > $(DESTDIR)$(PREFIX)/share/applications/livewall-settings.desktop
+endif
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: install clean
+.PHONY: all install clean

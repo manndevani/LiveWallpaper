@@ -1,6 +1,7 @@
 /* main.c - livewall for Linux: commands, the engine loop, -snapshot.
  *
  *   livewall                     start the wallpaper (if it isn't running)
+ *   livewall -settings           open the Settings window (livewall-settings, settings.c)
  *   livewall -startup            same, used by the autostart entry
  *   livewall -set <id|file>      switch wallpaper (builtin:aurora, a video, a .glsl…)
  *   livewall -list               show the built-in wallpapers and your library
@@ -85,68 +86,6 @@ bool egl_setup(EGLenum platform, void *native)
     return true;
 }
 
-/* ---- single instance ---------------------------------------------------- */
-
-static void pid_path(char *out, size_t n)
-{
-    const char *rt = getenv("XDG_RUNTIME_DIR");
-    if (rt && *rt) snprintf(out, n, "%s/livewall.pid", rt);
-    else snprintf(out, n, "%s/livewall.pid", config_dir());
-}
-
-static pid_t running_pid(void)
-{
-    char path[PATH_LEN];
-    pid_path(path, sizeof path);
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return 0;
-    pid_t pid = 0;
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0) { flock(fd, LOCK_UN); close(fd); return 0; } /* stale */
-    char buf[32] = {0};
-    if (read(fd, buf, sizeof buf - 1) > 0) pid = (pid_t)atoi(buf);
-    close(fd);
-    return pid;
-}
-
-static int lock_fd = -1;
-
-static bool take_lock(void)
-{
-    char path[PATH_LEN];
-    pid_path(path, sizeof path);
-    lock_fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) != 0) return false;
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%d\n", (int)getpid());
-    if (ftruncate(lock_fd, 0) == 0 && write(lock_fd, buf, (size_t)n) != n) return false;
-    return true;
-}
-
-static void signal_engine(int sig)
-{
-    pid_t pid = running_pid();
-    if (pid > 0) kill(pid, sig);
-}
-
-/* ---- autostart (XDG: works on KDE, GNOME on X11, XFCE, Cinnamon, MATE…) ---- */
-
-static void set_autostart(bool on)
-{
-    char dir[PATH_LEN], path[PATH_LEN + 32], exe[PATH_MAX] = {0};
-    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(dir, sizeof dir, "%s/autostart", x);
-    else snprintf(dir, sizeof dir, "%s/.config/autostart", h ? h : ".");
-    snprintf(path, sizeof path, "%s/livewall.desktop", dir);
-    if (!on) { unlink(path); return; }
-    mkdir(dir, 0755);
-    if (readlink("/proc/self/exe", exe, sizeof exe - 1) <= 0) return;
-    FILE *f = fopen(path, "w");
-    if (!f) return;
-    fprintf(f, "[Desktop Entry]\nType=Application\nName=livewall\nComment=Live wallpaper\n"
-               "Exec=\"%s\" -startup\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n", exe);
-    fclose(f);
-}
-
 /* ---- battery ------------------------------------------------------------ */
 
 static bool on_battery(void)
@@ -196,7 +135,11 @@ typedef struct {
     double anim, last;
     char screen[SCREEN_ID]; /* a screen copy (-screen): the one screen it draws; "" for the engine */
     bool screen_gone;       /* the copy's screen has no wallpaper of its own any more */
+    bool page_shown;        /* a web page or scene is on the screens (page.c): ours aren't needed */
+    double page_left;       /* when a page gave way to another kind of wallpaper */
     bool fade_on, fade_began; /* the fade between wallpapers (gl.c): copies saved; the new one has drawn */
+    int frames, draw_w, draw_h; /* since frames_from, and the size of the last (engine_rate) */
+    double frames_from;
     double fade_saved, fade_last, fade_done; /* when saved, its last frame, seconds of it shown */
 } Engine;
 
@@ -212,6 +155,8 @@ static const Backend *B;
 #define FADE_WAIT_S 5.0
 #define FADE_STEP_S 0.1
 
+static bool screen_mine(const char *id);
+
 /* The wallpaper as it is now, on surface i (already current), into fbo
    (0: the surface itself). */
 static void draw_one(int i, int w, int h, double now, int fbo)
@@ -223,9 +168,28 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
     else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution));
+    if (!i && !fbo) {
+        int s = E.kind == KIND_MEDIA ? 1 : pick_scale(w, h, E.cfg.resolution);
+        E.frames++;
+        E.draw_w = (w + s - 1) / s;
+        E.draw_h = (h + s - 1) / s;
+    }
     glViewport(0, 0, w, h);
     dim_draw(E.cfg.brightness / 100.0f);
     if (fbo) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+/* On KDE: is every screen this process shows behind a window? */
+static bool kwin_hides_all(void)
+{
+    char ids[SCREEN_MAX][SCREEN_ID];
+    int n = kwin_pid() < 0 ? 0 : B->screens(ids, SCREEN_MAX), mine = 0;
+    for (int k = 0; k < n; k++) {
+        if (!screen_mine(ids[k])) continue;
+        if (!kwin_hides(ids[k])) return false;
+        mine++;
+    }
+    return mine > 0;
 }
 
 static void fade_stop(void)
@@ -241,7 +205,7 @@ static void fade_start(void)
     double now = now_s();
     bool any = false;
     fade_stop();
-    if (!B || E.paused || !(E.shader || (E.kind == KIND_MEDIA && media_ready()))) return;
+    if (!B || E.paused || KIND_IN_PAGE(kind_of(E.cfg.current)) || !(E.shader || (E.kind == KIND_MEDIA && media_ready()))) return;
     for (int i = 0; i < B->outputs() && i < FADE_MAX; i++) {
         int w, h;
         if (!B->target(i, &w, &h)) continue;
@@ -276,6 +240,17 @@ static float fade_opacity(double now)
     return (float)(1.0 - x * x * (3.0 - 2.0 * x)); /* smoothstep: eases in and out */
 }
 
+/* Tells the page's helper which screens are this process's. */
+static void page_screens_update(void)
+{
+    char ids[SCREEN_MAX][SCREEN_ID];
+    int n = B->screens(ids, SCREEN_MAX), k = 0;
+    if (!n) { page_screens(ids, 0); return; } /* a desktop that doesn't name them: all */
+    for (int i = 0; i < n; i++)
+        if (screen_mine(ids[i]) && k++ != i) memcpy(ids[k - 1], ids[i], SCREEN_ID);
+    if (k) page_screens(ids, k); /* none: every screen is unplugged, or about to have its own */
+}
+
 static void open_wallpaper(void)
 {
     fade_start();
@@ -283,17 +258,34 @@ static void open_wallpaper(void)
     shader_free(E.shader);
     E.shader = NULL;
     media_close();
+    if (KIND_IN_PAGE(E.kind)) { page_leave(); E.page_left = now_s(); } /* it stays until the new one has drawn */
     E.kind = kind_of(E.cfg.current);
+    if (!KIND_IN_PAGE(E.kind) && E.page_shown) {
+        E.page_shown = false;
+        B->refresh(); /* our own surfaces again */
+    }
     if (E.kind == KIND_SHADER || E.kind == KIND_CUSTOM_SHADER) {
         E.shader = shader_load(E.cfg.current);
         if (!E.shader) lw_log("could not show %s", E.cfg.current);
     } else if (E.kind == KIND_MEDIA) {
         if (!media_open(E.cfg.current, E.cfg.fit)) lw_log("could not show %s", E.cfg.current);
+    } else if (KIND_IN_PAGE(E.kind)) {
+        page_pause(E.paused);
+        page_screens_update();
+        if (!page_open(E.cfg.current)) lw_log("could not show %s", E.cfg.current);
     } else {
         lw_log("unknown wallpaper %s", E.cfg.current);
     }
     if (E.screen[0]) lw_log("wallpaper on %s: %s", E.screen, E.cfg.current);
     else lw_log("wallpaper: %s", E.cfg.current);
+}
+
+/* Is the chosen wallpaper working? (Settings says so if not.) */
+static bool can_draw(void)
+{
+    if (KIND_IN_PAGE(E.kind)) return page_running();
+    if (E.kind == KIND_MEDIA) return media_ready() || media_fd() >= 0;
+    return E.shader != NULL;
 }
 
 static void draw_all(double now)
@@ -305,17 +297,24 @@ static void draw_all(double now)
         draw_one(i, w, h, now, 0);
         if (fade > 0.0f) fade_draw(i, fade);
         B->end(i);
+        if (page_old() && !KIND_IN_PAGE(E.kind)) page_drop_old(); /* the new wallpaper is there */
     }
 }
 
-static void arm(int tfd, double interval)
+#define HELD_S 0.5 /* no frame for longer than this: we were held, not just waiting for the screen */
+
+/* The next frame at `due` and then every `interval` seconds; 0 turns the timer off. */
+static void arm(int tfd, double interval, double due)
 {
     struct itimerspec it = {0};
     if (interval > 0) {
-        long ns = (long)(interval * 1e9);
+        long ns = (long)(interval * 1e9), first = (long)((due - now_s()) * 1e9);
+        if (first > ns) first = ns;
+        if (first < 1) first = 1; /* due already; 0 would turn it off */
         it.it_interval.tv_sec = ns / 1000000000L;
         it.it_interval.tv_nsec = ns % 1000000000L;
-        it.it_value = it.it_interval;
+        it.it_value.tv_sec = first / 1000000000L;
+        it.it_value.tv_nsec = first % 1000000000L;
     }
     timerfd_settime(tfd, 0, &it, NULL);
 }
@@ -334,12 +333,16 @@ static void load_config(void)
     }
 }
 
-bool screen_wanted(const char *id)
+/* Does this process show the wallpaper on that screen? */
+static bool screen_mine(const char *id)
 {
     if (lock_bg) return true;                       /* the lock screen: every screen */
     if (E.screen[0]) return !strcmp(id, E.screen);  /* a copy: its own screen only */
     return !screen_wall_of(&E.cfg, id);             /* the engine: the screens without their own */
 }
+
+/* Does the backend need a surface there? Not under a page. */
+bool screen_wanted(const char *id) { return !E.page_shown && screen_mine(id); }
 
 /* ---- Change wallpaper (rotation), as on Windows (ARCHITECTURE.md) -------- */
 
@@ -420,12 +423,14 @@ static Copy copies[SCREEN_MAX];
 static void copies_sync(double now)
 {
     int st;
-    for (pid_t p; (p = waitpid(-1, &st, WNOHANG)) > 0; ) /* copies and the -update helper */
+    for (pid_t p; (p = waitpid(-1, &st, WNOHANG)) > 0; ) { /* copies, helpers and -update */
+        page_reaped(p, st);
         for (int i = 0; i < SCREEN_MAX; i++)
             if (copies[i].pid == p) {
                 copies[i].pid = 0;
                 lw_log("the wallpaper on %s stopped", copies[i].id);
             }
+    }
     char ids[SCREEN_MAX][SCREEN_ID];
     int n = B->screens(ids, SCREEN_MAX);
     for (int i = 0; i < SCREEN_MAX; i++) { /* stop the ones no longer wanted */
@@ -447,7 +452,7 @@ static void copies_sync(double now)
         }
         if (!c && !(c = free_slot)) continue;
         if (!c->id[0]) memcpy(c->id, ids[k], SCREEN_ID);
-        if (c->pid > 0 || now - c->starts[0] < 60) continue; /* running, or 3 starts in the last minute */
+        if (c->pid > 0 || (c->starts[0] > 0 && now - c->starts[0] < 60)) continue; /* running, or 3 starts in the last minute */
         memmove(c->starts, c->starts + 1, 2 * sizeof c->starts[0]);
         c->starts[2] = now;
         c->pid = spawn_self("-screen", c->id, E.user_paused ? "1" : "0");
@@ -490,11 +495,11 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     sigset_t set;
     sigemptyset(&set);
     sigaddset(&set, SIGHUP); sigaddset(&set, SIGTERM); sigaddset(&set, SIGINT);
-    sigaddset(&set, SIGUSR1); sigaddset(&set, SIGUSR2);
+    sigaddset(&set, SIGUSR1); sigaddset(&set, SIGUSR2); sigaddset(&set, SIGURG);
     sigprocmask(SIG_BLOCK, &set, NULL);
     if (!lockbg && !screen) {
-        if (running_pid() > 0) return 0; /* already running: nothing to do */
-        if (!take_lock()) return 0;
+        if (engine_pid(NULL) > 0) return 0; /* already running: nothing to do */
+        if (!engine_lock()) return 0;
         bool first = !config_load(&E.cfg);
         if (first) config_save(&E.cfg);
         if (first && E.cfg.autostart) set_autostart(true);
@@ -520,13 +525,16 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     open_wallpaper();
     E.last = now_s();
     E.app = -1;
+    if (!lockbg && !screen) tray_open(&E.cfg);
+    if (!lockbg && B == &wayland_backend) kwin_open(E.screen);
+    double due = E.last; /* when the next frame is */
     double next_poll = 0, next_update = E.last + 180; /* as on Windows: 3 minutes after start, then every 6 hours */
     bool timer_on = false, quit = false;
 
     while (!quit) {
         double now = now_s();
         if (now >= next_poll) {
-            bool covered = E.cfg.pause_covered && B->covered();
+            bool covered = E.cfg.pause_covered && (B->covered() || kwin_hides_all());
             bool battery = E.cfg.pause_battery && on_battery();
             int app = lockbg ? -1 : app_in_front(&E.cfg, B);
             bool p = E.user_paused || covered || battery || app >= 0;
@@ -535,21 +543,31 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 E.app = app;
                 if (p) fade_stop(); /* paused mid-fade: the next frame shows the new one alone */
                 if (E.kind == KIND_MEDIA) media_pause(p);
+                page_pause(p);
                 lw_log(p ? "paused%s%s%s%s%s%s" : "running", E.user_paused ? " (by you)" : "",
                        covered ? " (desktop covered)" : "", battery ? " (on battery)" : "",
                        app >= 0 ? " (" : "", app >= 0 ? E.cfg.app_label[app] : "", app >= 0 ? " in use)" : "");
             }
+            if (!screen && !lockbg) {
+                EngineState st = !can_draw() ? ENGINE_ERROR : E.user_paused ? ENGINE_PAUSED : covered ? ENGINE_COVERED :
+                                 battery ? ENGINE_BATTERY : app >= 0 ? ENGINE_APP : ENGINE_RUNNING;
+                engine_say(st);
+                tray_state(st, E.user_paused);
+            }
             if (rot_due() && rotate_now()) {
                 load_config();
+                tray_config();
                 open_wallpaper();
                 if (E.kind == KIND_MEDIA) media_pause(E.paused);
                 timer_on = false;
-                if (E.kind != KIND_MEDIA) draw_all(now);
+                if (E.shader) draw_all(now);
             }
             if (!lockbg && !screen && now >= next_update) {
                 next_update = now + 6 * 3600;
                 if (E.cfg.update_check) spawn_self("-update", NULL, NULL);
             }
+            if (KIND_IN_PAGE(E.kind)) page_screens_update(); /* one was plugged in, or got its own wallpaper */
+            else if (page_old() && now - E.page_left > FADE_WAIT_S) page_drop_old(); /* the new one never drew */
             if (screen && copy_done()) break;
             if (!screen && !lockbg) copies_sync(now);
             next_poll = now + 0.5;
@@ -557,13 +575,21 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* Shaders tick on a timer; media draws when mpv has a new frame.
            The timer is off while paused or while the compositor holds us. */
         /* While fading, media ticks too: a picture has no more frames to come. */
-        bool want_timer = !E.paused && ((E.kind != KIND_MEDIA && E.shader) || E.fade_on) && !B->waiting();
-        if (want_timer != timer_on) { arm(tfd, want_timer ? 1.0 / E.cfg.fps : 0); timer_on = want_timer; E.last = now; }
+        bool want_timer = !E.paused && (E.shader || E.fade_on) && !B->waiting();
+        if (want_timer != timer_on) {
+            /* On Wayland it goes off and on around every frame, so it goes on
+               from when the next frame is due: starting over here would add the
+               compositor's answer time to every frame (24 a second for 30). */
+            arm(tfd, want_timer ? 1.0 / E.cfg.fps : 0, due);
+            timer_on = want_timer;
+            if (want_timer && now - E.last > HELD_S) E.last = now; /* paused or hidden: the animation stood still */
+        }
 
         if (!B->dispatch(false)) break;
-        struct pollfd pf[4] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}}; /* -1: not polled */
+        struct pollfd pf[7] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}, {page_fd(), POLLIN, 0},
+                               {tray_fd(), tray_events(), 0}, {kwin_fd(), kwin_events(), 0}}; /* -1: not polled */
         int timeout = (int)((next_poll - now) * 1000) + 1;
-        if (poll(pf, 4, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
+        if (poll(pf, 7, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
         now = now_s();
 
         /* A closed connection (the desktop or the locker went away) ends the
@@ -572,26 +598,40 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         if (pf[1].revents & POLLIN) {
             struct signalfd_siginfo si;
             if (read(sfd, &si, sizeof si) == sizeof si) {
-                if (!screen && !lockbg && si.ssi_signo != SIGTERM && si.ssi_signo != SIGINT)
+                if (!screen && !lockbg && si.ssi_signo != SIGTERM && si.ssi_signo != SIGINT && si.ssi_signo != SIGURG)
                     copies_signal((int)si.ssi_signo); /* reload, pause and resume reach every screen */
                 if (si.ssi_signo == SIGHUP) {
                     char old[PATH_LEN];
                     Fit old_fit = E.cfg.fit;
                     bool old_rot = E.cfg.rot_on;
-                    int old_every = E.cfg.rot_every;
+                    int old_every = E.cfg.rot_every, old_fps = E.cfg.fps;
+                    bool old_net = E.cfg.web_internet;
                     snprintf(old, sizeof old, "%s", E.cfg.current);
                     load_config();
+                    tray_config();
                     B->refresh();
                     /* The user chose a wallpaper or changed the timing: a full wait from now. */
                     if (!lock_bg && !screen && E.cfg.rot_on && (strcmp(old, E.cfg.current) || !old_rot || old_every != E.cfg.rot_every))
                         rot_touch();
-                    if (strcmp(old, E.cfg.current) || (E.kind == KIND_MEDIA && old_fit != E.cfg.fit)) open_wallpaper();
+                    if (strcmp(old, E.cfg.current) || (!KIND_IN_PAGE(E.kind) && !can_draw()) || /* or try again: the file may be repaired */
+                        (E.kind == KIND_MEDIA && old_fit != E.cfg.fit) ||
+                        /* a page is given these when it starts, as on Windows */
+                        (KIND_IN_PAGE(E.kind) && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
+                    else if (KIND_IN_PAGE(E.kind)) page_reload();
                     if (E.kind == KIND_MEDIA) media_pause(E.paused);
                     timer_on = false; /* re-arm with the new fps */
                     next_poll = 0;
-                    if (E.kind != KIND_MEDIA) draw_all(now);
+                    if (E.shader) draw_all(now);
                 } else if (si.ssi_signo == SIGUSR1) { E.user_paused = true; next_poll = 0; }
                 else if (si.ssi_signo == SIGUSR2) { E.user_paused = false; next_poll = 0; }
+                else if (si.ssi_signo == SIGURG) { /* Settings is open: how many frames since it last asked? */
+                    double since = now - E.frames_from;
+                    if (since > 0.4) {
+                        engine_rate_say(since < 3 && !E.paused ? (int)(E.frames / since + 0.5) : 0, E.draw_w, E.draw_h);
+                        E.frames = 0;
+                        E.frames_from = now;
+                    }
+                }
                 else quit = true;
             }
         }
@@ -601,21 +641,38 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 E.anim += (now - E.last) * E.cfg.speed / 100.0;
                 if (E.anim > 86400.0) E.anim -= 86400.0;
                 E.last = now;
+                due += 1.0 / E.cfg.fps;
+                if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
                 if (E.kind != KIND_MEDIA || media_ready()) draw_all(now);
                 else if (E.fade_on && now - E.fade_saved > FADE_WAIT_S) fade_stop(); /* the new one never drew */
             }
         }
         if (pf[3].revents & (POLLIN | POLLHUP | POLLERR)) {
             media_service();
-            if (media_has_frame() && !E.paused) draw_all(now);
         }
+        /* A frame that comes while paused or hidden is kept: a picture has only the one. */
+        if (E.kind == KIND_MEDIA && !E.paused && !B->waiting() && (media_has_frame() || (media_still() && B->missed && B->missed()))) draw_all(now);
+        if (pf[4].revents & (POLLIN | POLLHUP | POLLERR)) {
+            PageEvent ev = page_service();
+            if (ev != PAGE_NOTHING) {
+                page_drop_old();
+                E.page_shown = ev == PAGE_SHOWN;
+                B->refresh(); /* shown: our surfaces go, the page covers them */
+            }
+        }
+        if (pf[6].revents && kwin_service()) next_poll = 0;
+        /* The next one is written to config.ini; read it as any other choice. */
+        if (pf[5].revents && tray_service() && rotate_now()) kill(getpid(), SIGHUP);
     }
 
     if (!screen) {
         copies_signal(SIGTERM);
         lw_log("exiting");
     }
+    tray_close();
+    kwin_close();
     media_close();
+    page_close();
     B->shutdown();
     return 0;
 }
@@ -640,6 +697,13 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
 {
     Kind k = kind_of(id);
     if (k == KIND_UNKNOWN) { fprintf(stderr, "livewall: unknown wallpaper %s\n", id); return 1; }
+    if (KIND_IN_PAGE(k)) {
+        char why[512];
+        if (!page_usable(why, sizeof why)) { fprintf(stderr, "livewall: %s\n", why); return 1; }
+        int r = page_snapshot(id, out, at, w, h);
+        if (r) fprintf(stderr, "livewall: no picture of the page (see ~/.config/livewall/livewall.log)\n");
+        return r;
+    }
     if (!egl_setup(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY) &&
         !egl_setup(0, EGL_DEFAULT_DISPLAY)) {
         fprintf(stderr, "livewall: no OpenGL ES available\n");
@@ -703,6 +767,21 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
     return ok ? 0 : 1;
 }
 
+/* livewall -check <shader file>: can it be shown? Prints why not, for its
+   author and for Settings. */
+static int check(const char *file)
+{
+    if (kind_of(file) != KIND_CUSTOM_SHADER) { puts("not a shader file"); return 1; }
+    if (!egl_setup(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY) && !egl_setup(0, EGL_DEFAULT_DISPLAY)) {
+        puts("the graphics driver isn't available");
+        return 1;
+    }
+    Shader *s = shader_load(file);
+    if (!s) { puts(shader_why()); return 1; }
+    shader_free(s);
+    return 0;
+}
+
 /* ---- lock screen -------------------------------------------------------- */
 /* livewall never asks for or checks a password: locking is always done by a
    real screen locker. With swaylock-plugin the locker draws the password
@@ -747,31 +826,6 @@ static int lock_now(int argc, char **argv)
 #define RELEASES_API "https://api.github.com/repos/manndevani/LiveWallpaper/releases/latest"
 #define RELEASES_PAGE "https://github.com/manndevani/LiveWallpaper/releases/latest"
 
-/* Runs argv[0] from PATH and keeps up to cap-1 bytes of what it prints.
-   True if it ran and ended with exit code 0. */
-static bool run_capture(char *const argv[], char *out, size_t cap)
-{
-    int p[2];
-    if (pipe(p) < 0) return 0;
-    pid_t pid = fork();
-    if (pid == 0) {
-        dup2(p[1], 1);
-        int null = open("/dev/null", O_RDWR);
-        if (null >= 0) { dup2(null, 0); dup2(null, 2); }
-        close(p[0]);
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-    close(p[1]);
-    size_t got = 0;
-    for (ssize_t r; pid > 0 && got < cap - 1 && (r = read(p[0], out + got, cap - 1 - got)) > 0; ) got += (size_t)r;
-    close(p[0]);
-    int st = 0;
-    if (pid > 0) waitpid(pid, &st, 0);
-    out[got] = 0;
-    return pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
-}
-
 /* The top-level "tag_name" of GitHub's answer. */
 static bool tag_name(const char *t, char *out, size_t cap)
 {
@@ -812,7 +866,7 @@ static int update_run(bool now)
     if (!now && c.update_checked == day) return 0;  /* once a day is plenty */
     char *curl[] = {"curl", "-fsSL", "--max-time", "20", "-H", "Accept: application/vnd.github+json", RELEASES_API, NULL};
     char *wget[] = {"wget", "-q", "-T", "20", "-O", "-", "--header=Accept: application/vnd.github+json", RELEASES_API, NULL};
-    if (!run_capture(curl, body, sizeof body) && !run_capture(wget, body, sizeof body)) {
+    if (!run_capture(curl, body, sizeof body, NULL) && !run_capture(wget, body, sizeof body, NULL)) {
         lw_log("update check: no answer from GitHub (offline, or neither curl nor wget is installed)");
         if (now) fprintf(stderr, "livewall: couldn't reach GitHub to check (offline, or neither curl nor wget is installed)\n");
         return 1; /* try again at the next round */
@@ -832,7 +886,7 @@ static int update_run(bool now)
                  u.latest, LW_VERSION);
         char *note[] = {"notify-send", "-a", "livewall", "A new version of livewall is out", text, NULL};
         char sink[64];
-        u.told = on_path("notify-send") && run_capture(note, sink, sizeof sink);
+        u.told = on_path("notify-send") && run_capture(note, sink, sizeof sink, NULL);
         lw_log("new version %s (you have %s)%s", u.latest, LW_VERSION, u.told ? "" : "; no desktop notification (notify-send missing or failed)");
     }
     config_edit(update_fn, &u);
@@ -870,12 +924,25 @@ static bool resolve_id(const char *arg, char *id, size_t n)
     }
 }
 
+/* May id become a wallpaper? Says why not. */
+static bool can_show(const char *id, const char *as_typed)
+{
+    char why[512];
+    Kind k = kind_of(id);
+    if (k == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", as_typed); return false; }
+    if (KIND_IN_PAGE(k) && !page_usable(why, sizeof why)) { fprintf(stderr, "livewall: %s\n", why); return false; }
+    if (k == KIND_WEB) puts("This is a web page: it runs its own code while it is on. It can't use the internet unless you\n"
+                            "allow it (livewall -web-internet on). Only use pages you trust.");
+    return true;
+}
+
 static void usage(void)
 {
     puts("livewall " LW_VERSION " - live wallpaper\n\n"
          "  livewall                     start the wallpaper\n"
-         "  livewall -set <id|file>      switch wallpaper (see -list), or a video, GIF, picture or .glsl file,\n"
-         "                               or a Wallpaper Engine or Lively wallpaper (its folder or .zip)\n"
+         "  livewall -settings           open the Settings window\n"
+         "  livewall -set <id|file>      switch wallpaper (see -list), or a video, GIF, picture, web page (.html) or\n"
+         "                               .glsl file, or a Wallpaper Engine or Lively wallpaper (its folder or archive)\n"
          "  livewall -list               show the built-in wallpapers and your library\n"
          "  livewall -speed <10-400>     animation speed in percent\n"
          "  livewall -brightness <10-100>\n"
@@ -889,6 +956,7 @@ static void usage(void)
          "  livewall -lock-set <id|file|same>   the lock screen wallpaper (same = as the desktop)\n"
          "  livewall -lock-picture [out.png] [WxH]   a still picture of it, for swaylock -i or hyprlock\n"
          "  livewall -snapshot <id|file> <out.png> [seconds] [WxH]\n"
+         "  livewall -check <file>       can this shader be shown? Says why not\n"
          "\nA wallpaper per screen:\n"
          "  livewall -screens            show the screens and their wallpapers\n"
          "  livewall -set <id|file> -screen <name>   just this screen (e.g. DP-1)\n"
@@ -901,6 +969,15 @@ static void usage(void)
          "  livewall -change every <minutes>|signin\n"
          "  livewall -change order|shuffle\n"
          "  livewall -change next        the next one now\n"
+         "\nWeb pages and scenes (they need WebKitGTK):\n"
+         "  livewall -page               the settings the wallpaper comes with, and their values\n"
+         "  livewall -page <setting> <value>      change one (-page <setting> default: put it back)\n"
+         "  livewall -page reset         put them all back\n"
+         "                               (add -screen <name> for a screen with its own wallpaper)\n"
+         "  livewall -web-internet on|off   let web pages use the internet (off: they can't)\n"
+         "  livewall -react-to-sound on|off let pages and scenes move with the sound this PC plays\n"
+         "  livewall -show-playing on|off   let scenes show the song another app plays\n"
+         "  livewall -ultra on|off       Ultra glow for scenes made for it (uses more graphics power)\n"
          "\nPause while a program is in front (X11, Sway, Hyprland):\n"
          "  livewall -pause-apps         show the list\n"
          "  livewall -pause-apps add|remove <program>   e.g. blender, steam\n"
@@ -942,7 +1019,7 @@ static int change_cmd(Config *c, int argc, char **argv)
         if (!resolve_id(argv[3], id, sizeof id)) return 1;
         int at = rot_index(c, id);
         if (!strcmp(a, "add")) {
-            if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", argv[3]); return 1; }
+            if (!can_show(id, argv[3])) return 1;
             if (at < 0 && c->rot_count >= ROT_MAX) { fprintf(stderr, "livewall: the list holds %d wallpapers\n", ROT_MAX); return 1; }
             if (at < 0) snprintf(c->rot[c->rot_count++], PATH_LEN, "%s", id);
             if (strncmp(id, "builtin:", 8)) lib_add(c, id);
@@ -991,10 +1068,28 @@ static int pause_apps_cmd(Config *c, int argc, char **argv)
     return 0;
 }
 
+/* livewall -page [<setting> <value>|<setting> default|reset] [-screen <name>] */
+static int page_cmd(Config *c, int argc, char **argv)
+{
+    const char *page = c->current;
+    if (argc > 3 && (!strcmp(argv[argc - 2], "-screen") || !strcmp(argv[argc - 2], "--screen"))) {
+        page = screen_wall_of(c, argv[argc - 1]);
+        if (!page) { fprintf(stderr, "livewall: %s has no wallpaper of its own (see livewall -screens)\n", argv[argc - 1]); return 1; }
+        argc -= 2;
+    }
+    if (argc == 3 && !strcmp(argv[2], "reset")) page_put(c, page, NULL, NULL);
+    else if (argc == 4) {
+        if (!props_set(c, page, argv[2], strcmp(argv[3], "default") ? argv[3] : NULL)) return 1;
+    } else if (argc != 2) { usage(); return 1; }
+    if (argc > 2) set_and_reload(c);
+    if (!KIND_IN_PAGE(kind_of(page)) || !props_show(c, page)) puts("This wallpaper has no settings of its own.");
+    return 0;
+}
+
 static int set_and_reload(Config *c)
 {
     config_save(c);
-    signal_engine(SIGHUP);
+    engine_signal(SIGHUP);
     return 0;
 }
 
@@ -1012,7 +1107,7 @@ static int list_screens(char ids[][SCREEN_ID])
 static int set_screen(Config *c, const char *screen, const char *what)
 {
     char ids[SCREEN_MAX][SCREEN_ID], id[PATH_LEN];
-    int n = list_screens(ids), at = -1;
+    int n = list_screens(ids);
     bool connected = false;
     for (int k = 0; k < n; k++) connected |= !strcmp(ids[k], screen);
     if (!connected) {
@@ -1021,36 +1116,14 @@ static int set_screen(Config *c, const char *screen, const char *what)
         fprintf(stderr, n > 0 ? "\n" : "none with a name (see livewall -screens)\n");
         return 1;
     }
-    for (int i = 0; i < c->screen_count; i++) if (!strcmp(c->screen_id[i], screen)) at = i;
     if (!strcmp(what, "same")) { /* back to the wallpaper of the other screens */
-        if (at >= 0) {
-            memmove(c->screen_id[at], c->screen_id[at + 1], (size_t)(c->screen_count - at - 1) * SCREEN_ID);
-            memmove(c->screen_wall[at], c->screen_wall[at + 1], (size_t)(c->screen_count - at - 1) * PATH_LEN);
-            c->screen_count--;
-        }
+        screen_put(c, screen, NULL, ids, n);
         return set_and_reload(c);
     }
     if (!resolve_id(what, id, sizeof id)) return 1;
-    if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", what); return 1; }
+    if (!can_show(id, what)) return 1;
     if (strncmp(id, "builtin:", 8)) lib_add(c, id);
-    if (at < 0) {
-        if (c->screen_count >= SCREEN_MAX) { fprintf(stderr, "livewall: at most %d screens can have their own wallpaper\n", SCREEN_MAX); return 1; }
-        at = c->screen_count++;
-        snprintf(c->screen_id[at], SCREEN_ID, "%s", screen);
-    }
-    snprintf(c->screen_wall[at], PATH_LEN, "%s", id);
-    /* As on Windows: if every screen now has its own, the first one's becomes
-       the main wallpaper, so the engine always has something to show. */
-    bool all_own = true;
-    for (int k = 0; k < n; k++) all_own &= screen_wall_of(c, ids[k]) != NULL;
-    if (all_own) {
-        int f = -1;
-        for (int i = 0; i < c->screen_count; i++) if (!strcmp(c->screen_id[i], ids[0])) f = i;
-        memmove(c->current, c->screen_wall[f], strlen(c->screen_wall[f]) + 1); /* same struct: no snprintf */
-        memmove(c->screen_id[f], c->screen_id[f + 1], (size_t)(c->screen_count - f - 1) * SCREEN_ID);
-        memmove(c->screen_wall[f], c->screen_wall[f + 1], (size_t)(c->screen_count - f - 1) * PATH_LEN);
-        c->screen_count--;
-    }
+    if (!screen_put(c, screen, id, ids, n)) { fprintf(stderr, "livewall: at most %d screens can have their own wallpaper\n", SCREEN_MAX); return 1; }
     return set_and_reload(c);
 }
 
@@ -1066,6 +1139,12 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "crash")) return crash_run(argc, argv); /* started by a part that has just faulted */
     if (!strcmp(cmd, "decode")) return decoder_run();         /* started by media.c, sandboxed */
     if (!strcmp(cmd, "report")) return crash_report(argc > 2 && !strcmp(argv[2], "open"));
+    if (!strcmp(cmd, "settings")) { /* the window: a program of its own (settings.c) */
+        execlp(sibling("livewall-settings"), "livewall-settings", (char *)NULL);
+        fprintf(stderr, "livewall: the Settings window needs livewall-settings, which comes in the same download as livewall.\n"
+                        "Keep the files in one folder. Everything can also be set with commands (livewall -help).\n");
+        return 1;
+    }
     if (!strcmp(cmd, "screens")) {
         char ids[SCREEN_MAX][SCREEN_ID];
         int n = list_screens(ids);
@@ -1087,18 +1166,19 @@ int main(int argc, char **argv)
     /* A command that changes settings holds the config lock until it ends (a
        moment), so it never loses a change the engine makes at the same time. */
     static const char *writers[] = {"set", "lock-set", "speed", "brightness", "fps", "resolution", "fit",
-                                    "autostart", "change", "pause-apps", "updates"};
+                                    "autostart", "change", "pause-apps", "updates", "page", "web-internet",
+                                    "react-to-sound", "show-playing", "ultra"};
     for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
         if (!strcmp(cmd, writers[i])) { config_lock(); break; }
     if (!strcmp(cmd, "help") || !strcmp(cmd, "h") || !strcmp(cmd, "version")) { usage(); return 0; }
     if (!strcmp(cmd, "quit")) {
-        pid_t pid = running_pid();
+        pid_t pid = engine_pid(NULL);
         if (pid <= 0) return 0;
         kill(pid, SIGTERM);
-        for (int i = 0; i < 50 && running_pid() > 0; i++) usleep(100000);
+        for (int i = 0; i < 50 && engine_pid(NULL) > 0; i++) usleep(100000);
         return 0;
     }
-    if (!strcmp(cmd, "pause") || !strcmp(cmd, "resume")) { signal_engine(!strcmp(cmd, "pause") ? SIGUSR1 : SIGUSR2); return 0; }
+    if (!strcmp(cmd, "pause") || !strcmp(cmd, "resume")) { engine_signal(!strcmp(cmd, "pause") ? SIGUSR1 : SIGUSR2); return 0; }
     if (!strcmp(cmd, "list")) {
         config_load(&c);
         for (int i = 0; i < g_builtin_count; i++)
@@ -1123,7 +1203,7 @@ int main(int argc, char **argv)
         if (!lock && argc > 4 && (!strcmp(argv[3], "-screen") || !strcmp(argv[3], "--screen")))
             return set_screen(&c, argv[4], argv[2]);
         if (!resolve_id(argv[2], id, sizeof id)) return 1;
-        if (kind_of(id) == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", argv[2]); return 1; }
+        if (!can_show(id, argv[2])) return 1;
         if (!lock) c.screen_count = 0; /* as "All screens" on Windows: every screen shows it */
         if (lock) snprintf(c.lock, sizeof c.lock, "%s", id);
         else snprintf(c.current, sizeof c.current, "%s", id);
@@ -1135,6 +1215,13 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "lockbg")) return engine_run(true, false, NULL, false);
     if (!strcmp(cmd, "change")) { config_load(&c); return change_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "pause-apps")) { config_load(&c); return pause_apps_cmd(&c, argc, argv); }
+    if (!strcmp(cmd, "page")) { config_load(&c); return page_cmd(&c, argc, argv); }
+    if ((!strcmp(cmd, "web-internet") || !strcmp(cmd, "react-to-sound") || !strcmp(cmd, "show-playing") || !strcmp(cmd, "ultra")) && argc > 2) {
+        config_load(&c);
+        *(!strcmp(cmd, "web-internet") ? &c.web_internet : !strcmp(cmd, "ultra") ? &c.scene_ultra :
+          !strcmp(cmd, "show-playing") ? &c.scene_media : &c.scene_sound) = !strcmp(argv[2], "on");
+        return set_and_reload(&c);
+    }
     if (!strcmp(cmd, "updates") && argc > 2) {
         config_load(&c);
         c.update_check = !strcmp(argv[2], "on");
@@ -1145,17 +1232,12 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "lock-picture")) {
         /* A still picture of the lock wallpaper, for lockers that take a
            picture (swaylock -i, hyprlock's background path). */
-        char out[PATH_LEN], dir[PATH_LEN];
+        char out[PATH_LEN], dir[PATH_LEN - 16];
         int w = 1920, h = 1080;
         config_load(&c);
         if (argc > 2) snprintf(out, sizeof out, "%s", argv[2]);
         else {
-            const char *x = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
-            if (x && *x) snprintf(dir, sizeof dir, "%s", x);
-            else snprintf(dir, sizeof dir, "%s/.cache", home ? home : ".");
-            mkdir(dir, 0700); /* ~/.cache (or XDG_CACHE_HOME) may not exist yet */
-            strncat(dir, "/livewall", sizeof dir - strlen(dir) - 1);
-            mkdir(dir, 0755);
+            if (!user_dir("XDG_CACHE_HOME", ".cache", "livewall", dir, sizeof dir)) return 1;
             snprintf(out, sizeof out, "%s/lock.png", dir);
         }
         if (argc > 3) sscanf(argv[3], "%dx%d", &w, &h);
@@ -1182,9 +1264,9 @@ int main(int argc, char **argv)
         config_load(&c);
         c.autostart = !strcmp(argv[2], "on");
         set_autostart(c.autostart);
-        config_save(&c);
-        return 0;
+        return set_and_reload(&c); /* the tray's menu shows it */
     }
+    if (!strcmp(cmd, "check") && argc > 2) return check(argv[2]);
     if (!strcmp(cmd, "snapshot") && argc > 3) {
         char id[PATH_LEN];
         if (!resolve_id(argv[2], id, sizeof id)) return 1;

@@ -564,7 +564,7 @@ function findScripts() {
   const out = [];
   const add = (holder, where, b) => {
     const s = holder && holder.script;
-    if (typeof s === 'string') out.push({ ...b, src: s, saved: holder.scriptproperties || null, where, value: holder.value, off: new Set() });
+    if (typeof s === 'string') out.push({ ...b, src: s, saved: holder.scriptproperties || null, where, value: holder.value, holder, off: new Set() });
   };
   for (const [k, v] of Object.entries(scene.general || {})) add(v, 'scene.' + k, { kind: 'general', key: k });
   for (const n of nodes) {
@@ -679,13 +679,18 @@ function thisObjectOf(b) {
     const api = layerApi(b.node);
     return Object.create(api, { getAnimation: { value: name => api.getAnimation(name == null ? b.key : name) } });
   }
-  if (b.kind === 'override') return b.node.L && b.node.L.particle ? particleInstanceApi(b.node.L.particle) : {};
+  // The same for a script on an effect's or a particle system's value: 3078285611's cover starts its fade so.
+  const withAnimation = api => Object.create(api, { getAnimation: { value: name => {
+    const a = animated.find(a => name == null ? a.x === b.holder : a.node === b.node && (a.an.name === name || a.where === name));
+    return a ? animationApi(a.an) : null;
+  } } });
+  if (b.kind === 'override') return b.node.L && b.node.L.particle ? withAnimation(particleInstanceApi(b.node.L.particle)) : {};
   if (b.kind === 'general') return sceneApi;
   if (b.kind === 'animlayer') { const l = animationLayerOf(b.node, b.index); return l ? animationLayerApi(l) : {}; }
   const fx = effectOf(b);
   if (b.kind === 'effect') return fx ? effectApi(fx) : {};
   const p = fx && fx.passes[b.pass];
-  return p && p.mat ? materialApi(p.mat) : {};
+  return p && p.mat ? withAnimation(materialApi(p.mat)) : {};
 }
 
 // Called once the scene is loaded: run each module's top level, then init(), then the settings.
@@ -794,31 +799,34 @@ function coverColours(px) {
   return { primary, secondary, tertiary, text, highContrast };
 }
 // The helper sends the cover's file bytes (base64); the page decodes them as they are.
-async function coverEvent(data) {
+async function coverEvent(data, newest) {   // data: none for a song without a cover; newest(): false once a later one has come (null then)
+  const none = { kind: 'thumbnail', hasThumbnail: false, done: true };
+  if (!data) { setCover(null); return none; }
   try {
     const bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
     const bmp = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const cv = new OffscreenCanvas(bmp.width, bmp.height), cx = cv.getContext('2d', { willReadFrequently: true });
     cx.drawImage(bmp, 0, 0);
     bmp.close();
-    setSystemTexture('$mediaThumbnail', cv);        // the cover itself, for passes that sample it
-    return { kind: 'thumbnail', hasThumbnail: true, ...coverColours(cx.getImageData(0, 0, cv.width, cv.height).data) };
+    if (!newest()) return null;
+    setCover(cv);                                   // the cover itself, for passes that sample it
+    return { kind: 'thumbnail', hasThumbnail: true, done: true, ...coverColours(cx.getImageData(0, 0, cv.width, cv.height).data) };
   } catch (e) {
     noteOnce('media cover: ' + (e && e.message || e));
-    setSystemTexture('$mediaThumbnail', null);
-    return { kind: 'thumbnail', hasThumbnail: false };
+    if (!newest()) return null;
+    setCover(null);
+    return none;
   }
 }
 const media = { last: null, cover: 0 };
 window.livewallMedia = function (m) {
   const e = m && MEDIA_EVENTS[m.kind];
   if (!e) return;
-  if (m.kind === 'thumbnail' && m.data) {          // decoded first; a newer cover wins over a slower older one
+  if (m.kind === 'thumbnail' && !m.done) {          // decoded first; a newer cover wins over a slower older one
     const n = ++media.cover;
-    coverEvent(m.data).then(c => { if (n === media.cover) livewallMedia(c); });
+    coverEvent(m.data, () => n === media.cover).then(c => { if (c) livewallMedia(c); });
     return;
   }
-  if (m.kind === 'thumbnail') media.cover++;
   // Kept per kind, so a scene that starts later still hears the current state.
   const kept = (media.last || []).filter(x => x.kind !== m.kind);
   media.last = m.kind === 'status' && !m.enabled ? [m] : kept.concat([m]);

@@ -28,6 +28,7 @@
 #include "props.h"
 #include "scenepack.h"
 #include "web.h"
+#include "page_js.h"
 #include <objbase.h> /* "interface", which WebView2.h uses */
 #include "../third_party/webview2/WebView2.h"
 
@@ -340,12 +341,7 @@ static void report_tick(void)
         return;
     }
     if (w.scene)
-        ICoreWebView2_ExecuteScript(w.wv,
-                                    L"(function(r){if(!r||!r.ready)return'';var o={layers:r.layers,drawn:r.drawn,"
-                                    L"ms:r.ms,audio:r.audio,media:r.media,fromBase:(r.fromBase||[]).length};"
-                                    L"['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach("
-                                    L"function(k){var v=r[k];if(v&&(typeof v!=='object'||Object.keys(v).length))"
-                                    L"o[k]=v;});return JSON.stringify(o);})(window.sceneReport)",
+        ICoreWebView2_ExecuteScript(w.wv, L"" PAGE_JS_SCENE_REPORT,
                                     &on_report);
     else if (w.cap_out && w.polls * REPORT_MS >= (UINT)(w.cap_at * 1000))
         capture();
@@ -442,11 +438,7 @@ static void apply_brightness(void)
     if (!w.wv || !w.loaded)
         return;
     wsprintfW(js,
-              L"(function(){var d=document.getElementById('__livewall_dim');"
-              L"if(!d){d=document.createElement('div');d.id='__livewall_dim';"
-              L"d.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;background:#000;pointer-events:none;"
-              L"z-index:2147483647';(document.body||document.documentElement).appendChild(d);}"
-              L"d.style.opacity='%u.%02u';})();",
+              L"" PAGE_JS_DIM,
               dim / 100, dim % 100);
     ICoreWebView2_ExecuteScript(w.wv, js, NULL);
 }
@@ -767,13 +759,7 @@ static void frame_cap(void)
     static WCHAR js[1024];
     if (!w.fps || w.fps >= screen_hz())
         return;
-    wsprintfW(js,
-              L"(function(){var I=1000/%u,raf=window.requestAnimationFrame.bind(window),q=new Map(),n=0,on=false,"
-              L"next=0;function pump(t){if(t<next-2){raf(pump);return;}next=Math.max(next+I,t+I-2);on=false;"
-              L"var l=Array.from(q.values());q.clear();"
-              L"for(var i=0;i<l.length;i++){try{l[i](t);}catch(e){setTimeout(function(){throw e;});}}}"
-              L"window.requestAnimationFrame=function(f){var k=++n;q.set(k,f);if(!on){on=true;raf(pump);}return k;};"
-              L"window.cancelAnimationFrame=function(k){q.delete(k);};})();",
+    wsprintfW(js, L"" PAGE_JS_CAP,
               w.fps);
     ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
@@ -784,11 +770,7 @@ static void frame_cap(void)
    has asked (check asks it, on_hears answers) and [scene] sound allows it. */
 static void page_sound(void)
 {
-    static const WCHAR js[] =
-        L"(function(){var c=[];window.wallpaperRegisterAudioListener=function(f){if(typeof f==='function')c.push(f);};"
-        L"Object.defineProperty(window,'__livewall_hears',{get:function(){return c.length>0;}});"
-        L"Object.defineProperty(window,'__livewall_audio',{value:function(a){for(var i=0;i<c.length;i++)"
-        L"{try{c[i](a);}catch(e){setTimeout(function(){throw e;});}}}});})();";
+    static const WCHAR js[] = L"" PAGE_JS_SOUND;
     if (!w.scene)
         ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
@@ -917,67 +899,19 @@ static WCHAR *cat_esc(WCHAR *o, const WCHAR *text, int n)
    (serve_picked), and this script, run before the page's own, drops the
    "file:///" put in front of it wherever pages set an address. Measured
    2026-12-19 with WebGL Fluid's background picture (docs/FINDINGS.md). */
-static const WCHAR kFileShim[] =
-    L"(function(){var R=/file:\\/\\/\\/(?=https:\\/\\/" HOST_FILES L"\\/)/g;"
-    L"function f(v){return typeof v==='string'?v.replace(R,''):v;}"
-    L"function wrap(o,k){var d;while(o&&!(d=Object.getOwnPropertyDescriptor(o,k)))o=Object.getPrototypeOf(o);"
-    L"if(!d||!d.set)return;"
-    L"Object.defineProperty(o,k,{configurable:true,enumerable:d.enumerable,get:d.get,"
-    L"set:function(v){d.set.call(this,f(v));}});}"
-    L"var C=CSSStyleDeclaration.prototype;wrap(C,'cssText');var sp=C.setProperty;C.setProperty=function(n,v,p){return sp.call(this,n,f(v),p);};"
-    L"[HTMLImageElement,HTMLMediaElement,HTMLSourceElement,HTMLScriptElement].forEach(function(T){wrap(T.prototype,'src');});"
-    L"var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){return sa.call(this,n,f(v));};"
-    L"var fe=window.fetch;if(fe)window.fetch=function(u,o){return fe.call(this,f(u),o);};"
-    L"var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=f(u);"
-    L"return xo.apply(this,arguments);};"
-    /* style.background and the like aren't setters in Chromium (it looks them
-       up by name), so the style attribute they change is fixed as it changes,
-       before the next frame is drawn. */
-    L"new MutationObserver(function(l){l.forEach(function(r){var e=r.target,v=e.getAttribute('style');"
-    L"if(v&&v.indexOf('file:///https://" HOST_FILES L"/')>=0)e.setAttribute('style',f(v));});})"
-    L".observe(document,{attributes:true,attributeFilter:['style'],subtree:true});})();";
+static const WCHAR kFileShim[] = L"" PAGE_JS_FILES(L"https:\\/\\/" HOST_FILES L"\\/", L"https://" HOST_FILES L"/");
 
 static void page_properties(void)
 {
-    static const WCHAR common[] =
-        L"function want(O,k){if(O&&Object.prototype.hasOwnProperty.call(O,k)){try{return JSON.parse(O[k]);}"
-        L"catch(e){}}return D[k];}"
-        L"function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}"
-        L"function oops(e){setTimeout(function(){throw e;});}";
-    static const WCHAR we_head[] =
-        L"(function(){window.wallpaperRequestRandomFileForProperty=function(){};var P,D={},on=false;try{P=JSON.parse(\"";
-    static const WCHAR we_mid[] =
-        L"\");P=(P.general&&P.general.properties)||{};}catch(e){return;}"
-        L"for(var k in P)if(P[k]&&typeof P[k]==='object')D[k]=P[k].value;";
-    static const WCHAR we_set[] =
-        L"function set(O,tell){var c={},n=0;for(var k in P){if(!P[k]||typeof P[k]!=='object')continue;"
-        L"var v=want(O,k);if(!same(v,P[k].value)){P[k].value=v;c[k]=P[k];n++;}}"
-        L"var l=window.wallpaperPropertyListener;"
-        L"if(tell&&n&&l&&l.applyUserProperties)try{l.applyUserProperties(c);}catch(e){oops(e);}}"
-        L"try{set(JSON.parse(\"";
-    static const WCHAR we_tail[] =
-        L"\"),false);}catch(e){}"
-        L"Object.defineProperty(window,'__livewall_props',{value:function(s){try{set(JSON.parse(s),on);}catch(e){}}});"
-        L"window.addEventListener('load',function(){setTimeout(function(){on=true;var l=window.wallpaperPropertyListener;"
-        L"if(!l)return;try{if(l.applyGeneralProperties)l.applyGeneralProperties({fps:%u});}catch(e){oops(e);}"
-        L"try{if(l.applyUserProperties)l.applyUserProperties(P);}catch(e){oops(e);}},0);});})();";
-    static const WCHAR lively_head[] = L"(function(){var P,D={},on=false;try{P=JSON.parse(\"";
-    static const WCHAR lively_mid[] =
-        L"\");}catch(e){return;}"
-        L"function skip(p){return !p||typeof p!=='object'||p.type==='button'||p.type==='label';}"
-        L"for(var k in P)if(!skip(P[k]))D[k]=P[k].value;"
-        L"function tell(k){var p=P[k],v=p.value;if(p.type==='folderDropdown')v=v?(p.folder?p.folder+'/':'')+v:null;"
-        L"if(typeof window.livelyPropertyListener==='function')try{window.livelyPropertyListener(k,v);}"
-        L"catch(e){oops(e);}}";
-    static const WCHAR lively_set[] =
-        L"function set(O,t){for(var k in P){if(skip(P[k]))continue;var v=want(O,k);"
-        L"if(!same(v,P[k].value)){P[k].value=v;if(t)tell(k);}}}"
-        L"try{set(JSON.parse(\"";
-    static const WCHAR lively_tail[] =
-        L"\"),false);}catch(e){}"
-        L"Object.defineProperty(window,'__livewall_props',{value:function(s){try{set(JSON.parse(s),on);}catch(e){}}});"
-        L"window.addEventListener('load',function(){setTimeout(function(){on=true;"
-        L"for(var k in P)if(!skip(P[k]))tell(k);},0);});})();";
+    static const WCHAR common[] = L"" PAGE_JS_PROPS_COMMON;
+    static const WCHAR we_head[] = L"" PAGE_JS_WE_HEAD;
+    static const WCHAR we_mid[] = L"" PAGE_JS_WE_MID;
+    static const WCHAR we_set[] = L"" PAGE_JS_WE_SET;
+    static const WCHAR we_tail[] = L"" PAGE_JS_WE_TAIL;
+    static const WCHAR lively_head[] = L"" PAGE_JS_LIVELY_HEAD;
+    static const WCHAR lively_mid[] = L"" PAGE_JS_LIVELY_MID;
+    static const WCHAR lively_set[] = L"" PAGE_JS_LIVELY_SET;
+    static const WCHAR lively_tail[] = L"" PAGE_JS_LIVELY_TAIL;
     static WCHAR file[MAX_PATH], tail[1024];
     WCHAR *text, *user, *js, *o;
     int n = 0, u;
@@ -1020,7 +954,7 @@ static void page_properties(void)
    script tells the page what changed. */
 static void send_props(void)
 {
-    static const WCHAR head[] = L"window.__livewall_props&&window.__livewall_props(\"";
+    static const WCHAR head[] = L"" PAGE_JS_PROPS_AGAIN;
     WCHAR *user, *js, *o;
     int u;
     if (!w.wv || !w.props)

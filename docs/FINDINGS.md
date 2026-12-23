@@ -1581,3 +1581,73 @@ Measured with the web helper alone (`-web 100 - 0 30 <project.json>`, a throw-aw
 - Sites that repost Workshop wallpapers (vsthemes.org) pack the wallpaper's folder in a .rar, with their own PDFs and a link beside it. Windows' own `tar.exe` (libarchive) lists and unpacks these .rar files, member names and `*/project.json` patterns included, the same as a .zip.
 - A Wallpaper Engine page can have hundreds of settings: Customizable Module Visualizer has 336 in a project.json of 317 KB (200 KB without spaces). It ships with every part switched off, so it is black until the user turns parts on, in Wallpaper Engine too.
 - A visualizer page draws nothing in silence (bars of height 0), so a black snapshot of one says nothing: test it with a made-up signal handed to `wallpaperRegisterAudioListener`'s callback. `-snapshot` of a web page gives the page's preview picture, not the page; `-scenetest` renders the page.
+
+## An open menu stops the frames (2026-12-22)
+
+- `TrackPopupMenu` runs its own message loop until the menu closes. It delivers messages and `WM_TIMER`, but the engine's frames come from a waitable timer in the main loop, so none were drawn: 30 → 0 fps for as long as the tray menu was open. With the menu on a thread of its own (and a hidden owner window made on that thread) it stays at 29-30.
+- A posted `WM_TRAY` with `WM_RBUTTONUP` does open the tray menu in a test copy, and `WM_KEYDOWN` posted to its `#32768` window (arrows, Enter, Esc) works it, so the menu can be tested from a script. Clicking elsewhere to close it can't: that needs the foreground, which a script doesn't have.
+
+## Screen readers ask from another thread (2026-12-22)
+
+- A UI Automation provider that only says `ProviderOptions_ServerSideProvider` is asked on threads of UI Automation's own. `GetFocus()` there is NULL, so `HasKeyboardFocus` was false for every control in Settings, although the focus announcements arrived. With `ProviderOptions_UseComThreading` as well, a window on an STA thread is asked on that thread, and the answer is right.
+- The check of 2026-12-06 read names, roles and events but not `HasKeyboardFocus`, so it missed this. Read it too when testing a drawn control.
+
+## Web pages on Linux: a trial with WebKitGTK (2026-12-22, WSL 2, Ubuntu 26.04, WebKitGTK 2.52.6)
+
+A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall code. Asked: does a page show behind the windows, does it get the mouse, does the scene player run?
+
+- **Behind the windows:** yes on Wayland (headless Sway, layer-shell background layer) and X11 (Xvfb, a window with the desktop type hint).
+- **Mouse:** yes on both, with no synthetic events: the page got every move and the click. Headless Sway has no pointer of its own, so the test needs a virtual one (`zwlr_virtual_pointer_v1`). Not tried: an X11 desktop that draws icons in a window over ours.
+- **The scene player runs unchanged**: WebGL 2, the FreeType wasm, the files through three URI schemes of our own (`webkit_web_context_register_uri_scheme`, marked secure and CORS-enabled). No shader, script or frame errors in five Workshop scenes. The same moment (`at=5&clock=…&seed=1`, 1280x720) against `livewall.exe -scenetest`: Bunk 43.0 dB / SSIM 0.993, 4K SCI-FI Black Hole 43.1 / 0.999, TRiGGERPHiSH 37.9 / 0.989, Shin Godzilla 27.5 / 0.989 (its clock text was 5:30 off: WSL runs in UTC, set `TZ`). Edgerunner-Lucy was only looked at playing, not scored.
+- **WSL's graphics driver can lock itself.** On Mesa's D3D12 driver the page process sometimes stops for good (Lucy: every time, alone, on both cards): the main thread waits on a mutex inside `libgallium` while no other thread holds one. The software driver never did it (7 runs). D3D12 is the driver only WSL uses, so test heavy scenes on `llvmpipe` (about 1-2 frames a second for the heaviest) or a real Linux PC. A page that stops answering must still be noticed and restarted.
+- WebKit hides the graphics card's name from pages (`Apple GPU` always); look for `libd3d12core` in `/proc/<pid>/maps` to see what draws.
+- **WSL plays sound through the PC's speakers.** Scenes with music are heard by the user: set `PULSE_SERVER=unix:/nonexistent` in tests and mute the view.
+- Settled the same day (next section): the internet is off, the frame cap and music work. Still open: WebKit's sandbox with a real graphics card, speed and memory on a real PC.
+
+## Building web pages into the Linux version (2026-12-22, WSL 2, Ubuntu 26.04, WebKitGTK 2.52.6)
+
+- **Videos don't play from our own addresses.** WebKitGTK's player (GStreamer) opens `http` and `blob` only: `<video src>` from a registered scheme ends with error 4 even with every decoder installed. The same file as a blob plays. A blob holds the whole file in memory.
+- **`webkit_web_view_get_snapshot` leaves WebGL black.** A `GtkOffscreenWindow`'s own surface has it.
+- **WebKit has no pause.** `SIGSTOP` to the `WebKitWebProcess` works: no processor time (126 ticks in 2 s before), the last picture stays, and it goes on after `SIGCONT`. In the sandbox it is not our direct child (bwrap is between), so it is found through `/proc`. Its name there is cut to 15 letters.
+- **Wayland, covered:** a `wl_surface.frame` request with a commit on our own window is not answered behind a fullscreen window, and is answered at once when the window can be seen again.
+- **X11, faking a window manager in a test:** `_NET_ACTIVE_WINDOW` must have the type WINDOW; `xprop -f … 32x` writes a CARDINAL, which livewall rightly ignores.
+- **Running `wsl -- bash -c "…"` expands `$name` twice**, once outside: a loop's variable arrived empty and the test seemed to pass. Put tests in a script file.
+
+## A GTK 3 window on Linux (2026-12-22, WSL 2, Ubuntu 26.04, GTK 3.24.52)
+
+- GTK 3 themes have no colour named `theme_link_color`; an unknown name draws text nearly white, with no warning. `theme_selected_bg_color` mixed with `theme_fg_color` reads well in light and dark.
+- A `box-shadow` outside a flow box child isn't cleared when the style goes: a line stays behind. An `inset` one is.
+- `gtk_widget_show_all()` on a widget marked `no_show_all` does nothing, for its children too: show the children one by one.
+- An ellipsized label still asks for its whole text as its natural width, which widens every tile of a homogeneous flow box; `max-width-chars` stops that.
+- `Atk-CRITICAL … ATK_IS_STATE_SET` and `g_object_unref` warnings while a screen reader is connected come from `libatk-bridge` answering for a widget that has just closed (backtrace), not from the program.
+- Newer gdk-pixbuf loads pictures in small sandboxed helper processes (`glycin`), which stay while the window is open.
+- Testing: each `dbus-run-session` needs its own `XDG_RUNTIME_DIR` *before* it starts, or parallel runs share one accessibility socket and break each other. `_NET_CLIENT_LIST` must have the type WINDOW, like `_NET_ACTIVE_WINDOW`.
+
+## Tray icons on Linux (2026-12-22)
+
+- A panel shows an icon that registers with `org.kde.StatusNotifierWatcher`. The specification says little about versions, and panels differ: some ask for all properties at once (`GetAll`), some one by one (`Get`), so both must work. The menu is a second interface, `com.canonical.dbusmenu`; a panel that can't show it calls `ContextMenu` instead.
+- In a dbusmenu label `_` marks a key: double it. D-Bus text must be valid UTF-8, and Linux file names needn't be.
+- `dbus_bus_get` may start a bus of its own when there is none: check `DBUS_SESSION_BUS_ADDRESS` and `$XDG_RUNTIME_DIR/bus` first. libdbus also ends the program when the bus goes away, unless `dbus_connection_set_exit_on_disconnect(FALSE)`.
+- Testing Wayland with a real mouse and keyboard: Sway with `WLR_BACKENDS=x11 WLR_RENDERER=pixman` inside Xvfb, driven by `xdotool`. End each Sway before the next run in the same folder: an old one that ends later deletes the new one's `wayland-1` socket, and programs then say "cannot open display". Escape doesn't close Waybar's menu; a click elsewhere does.
+
+## What is playing, on Linux (2026-12-22)
+
+- MPRIS players announce every change (`PropertiesChanged`) except the position: `Position` must be asked for, and a jump arrives as the `Seeked` signal. A player's signals come from its unique bus name (`:1.42`), so keep the owner of each `org.mpris.MediaPlayer2.*` name.
+- `playerctld` is a player that repeats the others: skip it. Some players send `xesam:artist` as plain text where the standard says a list.
+- Shader compilers write errors their own way: `0:12(5): error: …` (Mesa, seen here), `0(12) : error C1008: …` (NVIDIA) and `ERROR: 0:12: …` (others), the last two from their documentation, not seen. Handing over the source as one text keeps the line numbers simple.
+- `SIGURG` is ignored by default, so sending it to an older engine does no harm; `SIGUSR1` or a real-time signal would end it.
+- **WebKitGTK announces a page that plays sound as an MPRIS player**, muted or not, some seconds after the sound starts (`org.mpris.MediaPlayer2.org.webkit.app-….Sandboxed.instance-…`, the page's title as the song). Switching its `MediaSessionEnabled` feature off doesn't stop it. Setting `DBUS_SESSION_BUS_ADDRESS=disabled:` before WebKit starts does; our own connection then needs the address saved first.
+
+## The previous cover in scenes (2026-12-22)
+
+- Read from wallpaper64.exe (0x1401A3D6B): at each change of the cover the program gives `$mediaThumbnail` a new name, and `$mediaPreviousThumbnail` the name it had before, if there was one. Before the first change the slot keeps the picture in the scene's own file.
+- Scenes put the previous cover on top with a `multiply` value that an animation takes from 1 to 0 in a second; `mediaThumbnailChanged` starts it with `thisObject.getAnimation()` (no name: the animation of the value the script is on).
+
+## The first real Linux PC (2026-12-22, Kubuntu 26.04.1, Plasma 6.6 on Wayland, Intel UHD)
+
+- **KWin answers `wl_surface.frame` for covered windows too.** Its `Item::collectItems` takes every visible item on the screen and doesn't look at what covers it (read in KWin 6.6's source). Behind a full-screen Konsole livewall still drew 22 frames a second. Sway sends no answer there, so "pausing needs no code on Wayland" is true for wlroots desktops only.
+- **What KWin lets others ask:** `org_kde_plasma_window_management` (every window's state) goes only to programs whose desktop file asks for it in `X-KDE-Wayland-Interfaces`. A KWin script can be loaded over D-Bus (`org.kde.KWin`, `/Scripting`, `loadScript`) and can call back with `callDBus`; `kwin.c` does this (2026-12-23).
+- **A frame timer must not start over after the compositor's answer.** Ours was set to 1/fps from when the answer came, so each frame took 1/fps plus the wait: 24 a second for 30, 53 for 60. The wait was also left out of the animation's clock, so it ran slow (95 % in headless Sway). Now the next frame's time is kept and only a gap over 0.5 s counts as having been held. X11 has no such wait and was right.
+- **A live Linux sets the PC's clock to UTC.** Back in Windows the clock was 5½ hours behind (India), and `make` then skipped changed files because the old objects looked newer.
+- **Scripts in KWin 6.6 (2026-12-23).** `loadScript` answers with the number of loaded scripts, which can equal the number of one that is still there after another was unloaded, so `/Scripting/Script<n>` may be someone else's: use `start`, which runs every script not yet running. `unloadScript` takes effect only after KWin's next round of events; `loadScript` answers -1 until then.
+- **Testing on KDE without KDE:** `kwin_wayland --virtual --output-count 2 --no-lockscreen --socket <name>` on a private bus (`dbus-launch`) runs in WSL and shows the same faults as the real desktop. `kwin-wayland` alone is 38 MB; there is no panel or desktop window.

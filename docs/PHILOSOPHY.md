@@ -114,11 +114,11 @@ ISO/IEC 25010 lists what "quality" means for software. Using its headings as a c
 | Does the job (functional suitability) | Shaders, videos, GIFs, pictures, web pages, imports, a wallpaper per screen, lock screen, rotation. |
 | Speed and lightness (performance efficiency) | The core promise; measured and recorded. |
 | Plays well with others (compatibility) | Lives inside Explorer's desktop; restores Windows' settings; pauses for games and chosen apps. |
-| Easy to use (usability) | Good for mouse, keyboard and screen-reader users (screen readers checked through UI Automation, not yet heard with Narrator). Follows high contrast themes and Windows' text size (section 7). |
+| Easy to use (usability) | Good for mouse, keyboard and screen-reader users (heard with Narrator on 2026-12-22). Follows high contrast themes and Windows' text size (section 7). |
 | Keeps working (reliability) | Recovers from Explorer restarts, GPU loss and failed files. If a part of livewall itself stops, it saves a report, starts the wallpaper again and tells the user once, who can send the report (section 7). |
 | Safe (security) | Never runs a wallpaper's programs; videos and web pages are sandboxed; signed gallery. Not code-signed yet (refused for now). |
 | Easy to change (maintainability) | Small C files, one config file, docs kept current. |
-| Runs elsewhere (portability) | Windows 10/11; Linux from the command line; macOS and Android planned. |
+| Runs elsewhere (portability) | Windows 10/11; Linux with the same Settings window (2026-12-22); macOS and Android planned. |
 
 ## 6. How a new feature is decided
 

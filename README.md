@@ -123,13 +123,13 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Is there sound?** No. Every wallpaper is muted. Some scenes can move with the music playing on your PC, but only if you turn on **React to sound on this PC** in *Scene options*; the sound never leaves your PC.
 
-**Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox, offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
+**Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox (on Linux: WebKit's, where the system allows it), offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
 **What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** under the gear in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes and web pages can read the sound playing on your PC, and scenes the song title, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
 
-**Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux: `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
+**Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux also `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 
-**Does it run on Linux?** Yes, on Sway, Hyprland, KDE Plasma 6 and X11 desktops, from the command line, for now without web pages or Wallpaper Engine scenes ([Linux guide](docs/LINUX.md)). macOS and Android are planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
+**Does it run on Linux?** Yes, on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window, and web pages and Wallpaper Engine scenes too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). macOS and Android are planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
 
 ## Support livewall
 

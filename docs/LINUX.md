@@ -1,13 +1,13 @@
 # livewall on Linux
 
-The same five animated wallpapers as on Windows, plus your own videos, GIFs, pictures and shaders, drawn behind your windows. Like on Windows, it stops drawing when nobody can see it.
+The same five animated wallpapers as on Windows, plus your own videos, GIFs, pictures, web pages, shaders and Wallpaper Engine scenes, drawn behind your windows. Like on Windows, it stops drawing when nobody can see it.
 
 ## Which desktops work
 
 | Desktop | Works? | Notes |
 |---|---|---|
 | Sway, Hyprland, river, Wayfire, niri, labwc and other wlroots-style desktops | ✅ | Pauses by itself when a fullscreen window covers it or you switch to another workspace. |
-| KDE Plasma 6 (Wayland) | ✅ | |
+| KDE Plasma 6 (Wayland) | ✅ | Pauses when every screen has a fullscreen or maximized window. For this, livewall adds a small script to KDE's window manager while it runs; it only reads which windows are open. |
 | X11 desktops (XFCE, MATE, Cinnamon, KDE on X11, i3, Openbox…) | ✅ | Pauses when the active window is fullscreen or maximized. If your desktop shows icons, livewall may cover them. |
 | GNOME | ❌ | GNOME doesn't let apps draw behind the windows. |
 
@@ -18,7 +18,14 @@ The same five animated wallpapers as on Windows, plus your own videos, GIFs, pic
    - Ubuntu, Debian, Mint: `sudo apt install libmpv2`
    - Fedora: `sudo dnf install mpv-libs`
    - Arch: `sudo pacman -S mpv`
-3. Run `./livewall`. It starts drawing and adds itself to your desktop's startup programs.
+3. For web pages and Wallpaper Engine scenes, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web` in the same folder as `livewall`:
+   - Ubuntu, Debian, Mint: `sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0`
+   - Fedora: `sudo dnf install webkit2gtk4.1 gtk-layer-shell`
+   - Arch: `sudo pacman -S webkit2gtk-4.1 gtk-layer-shell`
+
+   Pages with videos in them also need GStreamer's decoders (Ubuntu: `gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav`).
+4. For the Settings window, keep `livewall-settings` in the same folder too. It needs **GTK 3**, which nearly every desktop has.
+5. Run `./livewall-settings` (or `./livewall` for the wallpaper alone). The wallpaper starts and adds itself to your desktop's startup programs, and **livewall** appears in your applications menu.
 
 On Sway or Hyprland, the startup entry isn't read; add a line to your config instead:
 
@@ -27,15 +34,35 @@ exec /path/to/livewall -startup          # Sway
 exec-once = /path/to/livewall -startup   # Hyprland
 ```
 
-## Use it
+## Settings window
+
+Open **livewall** from the applications menu, or run `livewall -settings`. It looks and works like the one on Windows:
+
+- Click a wallpaper to use it. There is no Save button.
+- Add your own with **Add wallpaper**, or drop files or folders on the window. The ✕ on a card (or the Delete key) takes it out of the list; your file stays, and **Undo** brings it back.
+- On the right: pause, stop, speed, brightness, the settings a page or scene comes with, playback rules, and changing the wallpaper by itself.
+- **Community** shows wallpapers shared by others. Each download is checked against a signed list (this needs GnuTLS, which most systems have, and `curl` or `wget`).
+- **Lock screen** chooses the wallpaper for `livewall -lock`, and can make a still picture of it.
+
+## Tray icon
+
+While livewall runs, its icon is in the panel's tray. Click it for Settings, or right-click for the menu: choose a wallpaper, pause, start with the desktop, or exit.
+
+KDE Plasma, Xfce, Cinnamon, MATE, LXQt and Waybar can show it (Waybar needs its `tray` module). Sway's own bar shows the icon without the menu, so there a right click opens Settings too. Where there is no tray, livewall works the same without the icon.
+
+Everything can also be done with commands:
+
+## Commands
 
 | Command | What it does |
 |---|---|
 | `livewall` | Start the wallpaper |
+| `livewall -settings` | Open the Settings window |
 | `livewall -list` | Show the built-in wallpapers and your own files |
 | `livewall -set dunes` | Switch to a built-in wallpaper |
 | `livewall -set ~/Videos/rain.mp4` | Use your own video, GIF, picture or shader (`.glsl`, or a `.hlsl` made for Windows) |
-| `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively video, GIF or picture wallpaper: its folder, its `project.json` or `LivelyInfo.json`, or its `.zip` (opening a `.zip` needs `unzip` or `bsdtar`). Scenes and web pages are refused for now, with the reason |
+| `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively wallpaper (scene, web page, video, GIF or picture): its folder, its `project.json` or `LivelyInfo.json`, or its `.zip`, `.rar` or `.7z` (a `.zip` needs `unzip` or `bsdtar`, the others `bsdtar`) |
+| `livewall -set ~/page/index.html` | A web page (see [Web pages and scenes](#web-pages-and-scenes)) |
 | `livewall -speed 150` | Animation speed in percent (10–400) |
 | `livewall -brightness 70` | Darken the wallpaper (10–100) |
 | `livewall -fps 30` | Frame rate cap |
@@ -71,7 +98,7 @@ Every change, by hand or by itself, fades from the old wallpaper to the new one 
 | `livewall -pause-apps remove blender` | Take it off the list |
 | `livewall -pause-apps` | Show the list |
 
-This works on X11 desktops, Sway and Hyprland. KDE Plasma on Wayland and some other Wayland desktops don't tell other programs which window is in front, so there the list does nothing (the log says so).
+This works on X11 desktops, Sway, Hyprland and KDE Plasma 6. Some other Wayland desktops don't tell other programs which window is in front, so there the list does nothing (the log says so).
 
 **A wallpaper per screen**:
 
@@ -88,6 +115,28 @@ A plain `livewall -set` puts one wallpaper on every screen again. Each screen wi
 **If livewall stops unexpectedly**, it writes a short report to `~/.config/livewall/crashes` (the newest 5 are kept), shows a desktop notification, and starts the wallpaper again if it had been running for a minute or more (at most 3 times an hour). `livewall -report` shows the newest report; `livewall -report open` opens a GitHub issue with it filled in, which is sent only if you press Submit. The report holds the livewall and Linux versions, your desktop's name, what went wrong and where in the program: no names of your files or folders.
 
 Settings are kept in `~/.config/livewall/config.ini`, and problems are written to `~/.config/livewall/livewall.log`.
+
+## Web pages and scenes
+
+| Command | What it does |
+|---|---|
+| `livewall -page` | Show the settings the wallpaper comes with, and their values |
+| `livewall -page speed 12` | Change one (`-page speed default` puts it back) |
+| `livewall -page reset` | Put them all back |
+| `livewall -web-internet on`, `off` | Let web pages use the internet (off to start with; scenes never can) |
+| `livewall -react-to-sound on`, `off` | Let pages and scenes move with the sound your PC plays (off to start with; needs PulseAudio's or PipeWire's libpulse) |
+| `livewall -show-playing on`, `off` | Let scenes show the song another app plays: its name, artist and cover (off to start with). livewall asks your players only while such a scene is on screen, and nothing leaves your PC |
+| `livewall -check <file>` | Can this shader be shown? Says why not, with the line |
+| `livewall -ultra on`, `off` | Ultra glow, for scenes made for it (uses more graphics power) |
+
+Add `-screen <name>` to `-page` for a screen with its own wallpaper.
+
+- A page sees the mouse over the desktop, plays no sound, and can't open windows, download files or leave its own page.
+- It can read only the files in its own folder and the ones you pick for its settings.
+- It stops completely while you can't see it, and starts again if it stops responding.
+- It runs in WebKit's sandbox if `bubblewrap` and `xdg-dbus-proxy` are installed and your system lets ordinary programs use them. Ubuntu 24.04 and newer may not. livewall then says so when you set the page, and the page runs without that extra protection: only use pages you trust.
+
+Not on Linux yet: scenes that show the name and cover of the song that is playing leave that part empty.
 
 ## Lock screen
 
@@ -136,13 +185,15 @@ Shadertoy shaders work almost unchanged on Linux, because both use GLSL: save on
 ## Build from source
 
 ```
-sudo apt install build-essential pkg-config libwayland-dev wayland-protocols libegl-dev libgles-dev libx11-dev libmpv-dev
+sudo apt install build-essential pkg-config libwayland-dev wayland-protocols libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libdbus-1-dev
+sudo apt install libwebkit2gtk-4.1-dev libgtk-layer-shell-dev   # for web pages and scenes
+sudo apt install libgtk-3-dev   # for the Settings window (comes with the line above)
 make -C linux
 ```
 
-The result is `linux/build/livewall` (about 80 KB).
+The result is `linux/build/livewall` (about 185 KB) and `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
 
 ## Uninstall
 
 1. `livewall -autostart off`, then `livewall -quit`
-2. Delete the `livewall` file and `~/.config/livewall`
+2. Delete the `livewall`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`

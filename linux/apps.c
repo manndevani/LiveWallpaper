@@ -4,7 +4,8 @@
  *   - X11: _NET_ACTIVE_WINDOW and its _NET_WM_PID (x11.c, Backend.focused_pid).
  *   - Hyprland: "j/activewindow" on its command socket gives the pid.
  *   - Sway (and i3-compatible IPC): GET_TREE, the node with "focused": true.
- *   - Other Wayland desktops (KDE Plasma, river, niri…) don't tell other
+ *   - KDE Plasma: our script in KWin says it (kwin.c).
+ *   - Other Wayland desktops (river, niri…) don't tell other
  *     programs which window is in front; there the list does nothing, and
  *     the log says so once.
  * Asked only while the list isn't empty, on the engine's 500 ms poll. */
@@ -165,8 +166,9 @@ int app_in_front(const Config *c, const Backend *b)
     int pid = b->focused_pid ? b->focused_pid() : -1;
     if (pid < 0) pid = hyprland_pid();
     if (pid < 0) pid = sway_pid();
+    if (pid < 0) pid = kwin_pid();
     if (pid < 0) {
-        if (!told) lw_log("Pause for apps: this desktop doesn't tell which window is in front (works on X11, Sway and Hyprland)");
+        if (!told) lw_log("Pause for apps: this desktop doesn't tell which window is in front (works on X11, Sway, Hyprland and KDE Plasma)");
         told = true;
         return -1;
     }

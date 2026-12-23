@@ -347,6 +347,14 @@ async function uploadMips(t, mips, clamp) {
   return { tex, w, h, fmt, levels, nearest: !!nearest };
 }
 
+// A new cover (or none: null). The one before stays as "$mediaPreviousThumbnail", which scenes fade from
+// (wallpaper64.exe 0x1401A3D6B: at each change it hands the last cover on under that name).
+function setCover(src) {
+  const cur = '$mediaThumbnail', prev = '$mediaPreviousThumbnail', t = SYSTEM_TEXTURES.get(cur);
+  setSystemTexture(prev, null);
+  if (t) { SYSTEM_TEXTURES.delete(cur); SYSTEM_TEXTURES.set(prev, t); }
+  setSystemTexture(cur, src);
+}
 // Textures the program supplies by name: a pass's `usertextures` entry of type "system" puts one in its
 // slot (3554354268's cover frame binds "$mediaThumbnail" to slot 1 of a blend effect). Kept up to date
 // by setSystemTexture; until one is set the slot is blank.

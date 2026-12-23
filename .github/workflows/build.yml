@@ -79,7 +79,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential pkg-config libwayland-dev wayland-protocols \
-            libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libegl-mesa0 ffmpeg
+            libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libdbus-1-dev libegl-mesa0 ffmpeg \
+            libwebkit2gtk-4.1-dev libgtk-layer-shell-dev libgtk-3-dev xvfb
 
       - name: Build
         run: make -C linux -j4
@@ -88,7 +89,7 @@ jobs:
         run: |
           size=$(stat -c %s linux/build/livewall)
           echo "livewall: $size bytes"
-          [ "$size" -le 204800 ] || { echo "livewall grew past 200 KB"; exit 1; }
+          [ "$size" -le 225280 ] || { echo "livewall grew past 220 KB"; exit 1; }
           for w in aurora dunes nightsky ripples glowgrid; do
             linux/build/livewall -snapshot $w /tmp/$w.png 9 320x180
             [ -s /tmp/$w.png ] || { echo "$w did not render"; exit 1; }
@@ -99,6 +100,14 @@ jobs:
           linux/build/livewall -snapshot /tmp/clip.mp4 /tmp/clip.png 1 320x180 || true
           grep "video helper" ~/.config/livewall/livewall.log || true
           [ -s /tmp/clip.png ] || { echo "the video did not render"; cat ~/.config/livewall/livewall.log; exit 1; }
+          # A web page, through livewall-web.
+          echo '<body style="background:#06c"></body>' > /tmp/page.html
+          xvfb-run -a linux/build/livewall -snapshot /tmp/page.html /tmp/page.png 1 320x180 || true
+          [ -s /tmp/page.png ] || { echo "the web page did not render"; cat ~/.config/livewall/livewall.log; exit 1; }
+          # The Settings window opens and stays open (124: timeout had to close it).
+          mkdir -p ~/.config/livewall && printf '[update]\ncheck=0\n' > ~/.config/livewall/config.ini
+          code=0; xvfb-run -a timeout 8 linux/build/livewall-settings || code=$?
+          [ "$code" = 124 ] || { echo "the Settings window closed by itself ($code)"; exit 1; }
 
       - name: Package
         id: package
@@ -106,7 +115,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=dev-${GITHUB_SHA::7}; fi
           dir=build/package/livewall
           mkdir -p $dir/examples
-          cp linux/build/livewall README.md LICENSE $dir
+          cp linux/build/livewall linux/build/livewall-web linux/build/livewall-settings README.md LICENSE $dir
           cp examples/plasma.glsl $dir/examples
           tar=livewall-$version-linux-x64.tar.gz
           tar -C build/package -czf build/$tar livewall

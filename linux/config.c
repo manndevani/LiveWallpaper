@@ -8,6 +8,7 @@
 #include <strings.h>
 #include <stdarg.h>
 #include <time.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <fcntl.h>
@@ -30,19 +31,25 @@ float phase_at(double t)
     return (float)(cyc * 6.283185307179586);
 }
 
+bool user_dir(const char *env, const char *fallback, const char *sub, char *out, size_t cap)
+{
+    const char *x = getenv(env), *h = getenv("HOME");
+    int n = x && *x ? snprintf(out, cap, "%s/%s", x, sub) : snprintf(out, cap, "%s/%s/%s", h ? h : ".", fallback, sub);
+    if (n < 0 || (size_t)n >= cap) return false;
+    for (char *p = out + 1; ; p++) /* each folder on the way that isn't there yet */
+        if (*p == '/' || !*p) {
+            char was = *p;
+            *p = 0;
+            mkdir(out, 0755);
+            if (!(*p = was)) break;
+        }
+    return access(out, W_OK) == 0;
+}
+
 const char *config_dir(void)
 {
     static char dir[PATH_LEN];
-    if (!dir[0]) {
-        const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-        if (x && *x) snprintf(dir, sizeof dir, "%s/livewall", x);
-        else snprintf(dir, sizeof dir, "%s/.config/livewall", h ? h : ".");
-        char parent[PATH_LEN];
-        snprintf(parent, sizeof parent, "%s", dir);
-        char *slash = strrchr(parent, '/');
-        if (slash) { *slash = 0; mkdir(parent, 0755); }
-        mkdir(dir, 0755);
-    }
+    if (!dir[0]) user_dir("XDG_CONFIG_HOME", ".config", "livewall", dir, sizeof dir);
     return dir;
 }
 
@@ -102,6 +109,7 @@ bool config_load(Config *c)
     defaults(c);
     FILE *f = fopen(path, "r");
     if (!f) return false;
+    size_t pages = 0;
     while (fgets(line, sizeof line, f)) {
         char *s = line, *e;
         while (*s == ' ' || *s == '\t') s++;
@@ -110,6 +118,16 @@ bool config_load(Config *c)
         if (*s == ';' || *s == '#' || !*s) continue;
         if (*s == '[') {
             snprintf(section, sizeof section, "%.*s", (int)strcspn(s + 1, "]"), s + 1);
+            if (strncmp(section, "page.", 5)) continue;
+        }
+        if (!strncmp(section, "page.", 5)) { /* pages' own settings, kept as they are written (page_value) */
+            size_t n = strlen(s);
+            if (pages + n + 2 < sizeof c->pages) {
+                memcpy(c->pages + pages, s, n);
+                pages += n;
+                c->pages[pages++] = '\n';
+                c->pages[pages] = 0;
+            }
             continue;
         }
         char *eq = strchr(s, '=');
@@ -151,6 +169,12 @@ bool config_load(Config *c)
             if (!strcmp(k, "count")) c->screen_count = clampi(n, 0, SCREEN_MAX);
             else if ((i = key_index(k, "id", SCREEN_MAX)) >= 0) snprintf(c->screen_id[i], SCREEN_ID, "%s", v);
             else if ((i = key_index(k, "wall", SCREEN_MAX)) >= 0) snprintf(c->screen_wall[i], PATH_LEN, "%s", v);
+        } else if (!strcmp(section, "web")) {
+            if (!strcmp(k, "internet")) c->web_internet = n != 0;
+        } else if (!strcmp(section, "scene")) {
+            if (!strcmp(k, "ultra")) c->scene_ultra = n != 0;
+            else if (!strcmp(k, "sound")) c->scene_sound = n != 0;
+            else if (!strcmp(k, "media")) c->scene_media = n != 0;
         } else if (!strcmp(section, "update")) {
             if (!strcmp(k, "check")) c->update_check = n != 0;
             else if (!strcmp(k, "checked")) c->update_checked = to_u(v);
@@ -211,8 +235,85 @@ void config_save(const Config *c)
     for (int i = 0; i < c->screen_count; i++) fprintf(f, "id%d=%s\nwall%d=%s\n", i, c->screen_id[i], i, c->screen_wall[i]);
     fprintf(f, "\n[update]\ncheck=%d\nchecked=%u\nlatest=%s\ntold=%s\n",
             c->update_check, c->update_checked, c->update_latest, c->update_told);
+    fprintf(f, "\n[web]\ninternet=%d\n\n[scene]\nultra=%d\nsound=%d\nmedia=%d\n", c->web_internet, c->scene_ultra, c->scene_sound, c->scene_media);
+    if (c->pages[0]) fprintf(f, "\n%s", c->pages);
     fclose(f);
     rename(tmp, path); /* atomic: the engine never reads half a file */
+}
+
+/* ---- pages' own settings: [page.<hash of its path>], as on Windows (props.h) ---- */
+
+static void page_head(const char *page, char *out, size_t cap)
+{
+    unsigned h = 2166136261u; /* FNV-1a */
+    for (const unsigned char *p = (const unsigned char *)page; *p; p++) h = (h ^ *p) * 16777619u;
+    snprintf(out, cap, "[page.%08x]\n", h);
+}
+
+/* The page's section in c->pages, after its [page.…] line, and its end. */
+static char *page_section(const Config *c, const char *page, char **end)
+{
+    char head[32];
+    page_head(page, head, sizeof head);
+    char *s = strstr((char *)c->pages, head);
+    if (!s) return NULL;
+    s += strlen(head);
+    char *e = strstr(s, "\n[page.");
+    *end = e ? e + 1 : s + strlen(s);
+    return s[0] == '[' ? (*end = s) : s; /* an empty section */
+}
+
+/* The next value picked for the page: "key" and its JSON. *at: 0 to start. */
+bool page_next(const Config *c, const char *page, size_t *at, char *key, size_t kcap, char *lit, size_t lcap)
+{
+    char *end, *s = page_section(c, page, &end);
+    if (!s) return false;
+    if (*at) s = (char *)c->pages + *at;
+    while (s < end) {
+        char *nl = memchr(s, '\n', (size_t)(end - s)), *next = nl ? nl + 1 : end;
+        char *eq = memchr(s, '=', (size_t)(next - s));
+        *at = (size_t)(next - c->pages);
+        if (!strncmp(s, "p.", 2) && eq && eq[1] == 'v') {
+            snprintf(key, kcap, "%.*s", (int)(eq - s - 2), s + 2);
+            snprintf(lit, lcap, "%.*s", (int)((nl ? nl : end) - eq - 2), eq + 2);
+            return true;
+        }
+        s = next;
+    }
+    return false;
+}
+
+/* Keeps the value (JSON) for key, forgets it (lit NULL), or forgets them all
+   (key NULL). False if there is no room. */
+bool page_put(Config *c, const char *page, const char *key, const char *lit)
+{
+    char *end, *s = page_section(c, page, &end), head[32], line[PATH_LEN];
+    size_t len = strlen(c->pages);
+    page_head(page, head, sizeof head);
+    if (!key) {
+        if (s) { s -= strlen(head); memmove(s, end, strlen(end) + 1); }
+        return true;
+    }
+    if (!s) {
+        if (!lit) return true;
+        int n = snprintf(c->pages + len, sizeof c->pages - len, "%spath=%s\n", head, page);
+        if (n < 0 || (size_t)n >= sizeof c->pages - len) { c->pages[len] = 0; return false; }
+        s = page_section(c, page, &end);
+        len += (size_t)n;
+    }
+    size_t k = (size_t)snprintf(line, sizeof line, "p.%s=", key);
+    if (k >= sizeof line) return false;
+    for (char *p = s; p < end; ) { /* the old one goes */
+        char *nl = memchr(p, '\n', (size_t)(end - p)), *next = nl ? nl + 1 : end;
+        if (!strncmp(p, line, k)) { memmove(p, next, strlen(next) + 1); end -= next - p; len -= (size_t)(next - p); continue; }
+        p = next;
+    }
+    if (!lit) return true;
+    int n = snprintf(line + k, sizeof line - k, "v%s\n", lit);
+    if (n < 0 || k + (size_t)n >= sizeof line || len + k + (size_t)n + 1 >= sizeof c->pages) return false;
+    memmove(end + k + n, end, strlen(end) + 1);
+    memcpy(end, line, k + (size_t)n);
+    return true;
 }
 
 int config_lock(void)
@@ -243,6 +344,40 @@ bool config_edit(ConfigEditFn fn, void *arg)
 /* 11644473600 s from 1601-01-01 to 1970-01-01: the Windows version's units. */
 unsigned config_minutes(void) { return (unsigned)(time(NULL) / 60 + 11644473600LL / 60); }
 unsigned config_day(void) { return (unsigned)(time(NULL) / 86400 + 11644473600LL / 86400); }
+
+static void screen_drop(Config *c, int at)
+{
+    size_t rest = (size_t)(c->screen_count - at - 1);
+    memmove(c->screen_id[at], c->screen_id[at + 1], rest * SCREEN_ID);
+    memmove(c->screen_wall[at], c->screen_wall[at + 1], rest * PATH_LEN);
+    c->screen_count--;
+}
+
+bool screen_put(Config *c, const char *screen, const char *id, char ids[][SCREEN_ID], int n)
+{
+    int at = -1;
+    for (int i = 0; i < c->screen_count; i++) if (!strcmp(c->screen_id[i], screen)) at = i;
+    if (!id) {
+        if (at >= 0) screen_drop(c, at);
+        return true;
+    }
+    if (at < 0) {
+        if (c->screen_count >= SCREEN_MAX) return false;
+        at = c->screen_count++;
+        snprintf(c->screen_id[at], SCREEN_ID, "%s", screen);
+    }
+    snprintf(c->screen_wall[at], PATH_LEN, "%s", id);
+    /* As on Windows: if every screen now has its own, the first one's becomes
+       the main wallpaper, so the engine always has something to show. */
+    for (int k = 0; k < n; k++) if (!screen_wall_of(c, ids[k])) return true;
+    for (int i = 0; n > 0 && i < c->screen_count; i++)
+        if (!strcmp(c->screen_id[i], ids[0])) {
+            memmove(c->current, c->screen_wall[i], strlen(c->screen_wall[i]) + 1); /* same struct: no snprintf */
+            screen_drop(c, i);
+            break;
+        }
+    return true;
+}
 
 const char *screen_wall_of(const Config *c, const char *id)
 {
@@ -347,11 +482,48 @@ static bool ends_with(const char *s, const char *ext)
     return a >= b && !strcasecmp(s + a - b, ext);
 }
 
+/* The file rel ("sub/Clip.mp4") under root, in out. Wallpapers are made on
+   Windows, where capitals in names don't matter, so a name that isn't there
+   as written is looked for in any case. */
+bool path_any_case(const char *root, const char *rel, char *out, size_t cap)
+{
+    size_t n = (size_t)snprintf(out, cap, "%s/%s", root, rel);
+    if (n >= cap) return false;
+    if (!access(out, F_OK)) return true;
+    n = (size_t)snprintf(out, cap, "%s", root);
+    while (*rel) {
+        while (*rel == '/') rel++;
+        size_t len = strcspn(rel, "/");
+        if (!len) break;
+        if (n + len + 2 >= cap) return false;
+        snprintf(out + n, cap - n, "/%.*s", (int)len, rel);
+        if (access(out, F_OK)) {
+            out[n] = 0;
+            DIR *d = opendir(out);
+            struct dirent *e;
+            bool found = false;
+            while (d && !found && (e = readdir(d)))
+                if (strlen(e->d_name) == len && !strncasecmp(e->d_name, rel, len)) {
+                    snprintf(out + n, cap - n, "/%s", e->d_name);
+                    found = true;
+                }
+            if (d) closedir(d);
+            if (!found) return false;
+        }
+        n += len + 1;
+        rel += len;
+    }
+    return true;
+}
+
 Kind kind_of(const char *id)
 {
     if (!strncmp(id, "builtin:", 8)) return builtin_find(id) ? KIND_SHADER : KIND_UNKNOWN;
     if (ends_with(id, ".glsl") || ends_with(id, ".frag")) return KIND_CUSTOM_SHADER;
     if (ends_with(id, ".hlsl") || ends_with(id, ".fx")) return KIND_CUSTOM_SHADER; /* Windows' kind, through kHlslNames (gl.c) */
+    if (ends_with(id, ".html") || ends_with(id, ".htm")) return KIND_WEB;
+    const char *name = strrchr(id, '/');
+    if (!strcasecmp(name ? name + 1 : id, "project.json")) return KIND_SCENE;
     return media_kind(id) != MEDIA_NONE ? KIND_MEDIA : KIND_UNKNOWN;
 }
 

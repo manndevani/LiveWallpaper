@@ -26,6 +26,7 @@
 
 #define WM_TRAY (WM_APP + 1)
 #define WM_ROTATE (WM_APP + 2) /* the rotation is due (rotate_now) */
+#define WM_MENU_DONE (WM_APP + 3) /* the tray menu closed. wParam: the command or 0, lParam: the menu */
 #define POLL_MS 500
 #define NO_CLICK 1.0e4f
 
@@ -1411,13 +1412,42 @@ static void menu_label(WCHAR *out, const WCHAR *name, const WCHAR *suffix)
     str_cat(out, suffix, MAX_PATH + 32);
 }
 
+/* An open menu runs a message loop of its own, which would stop the frames:
+   it gets a thread for as long as it is open. */
+static struct {
+    BOOL open;
+    POINT at;
+} menu;
+
+static DWORD WINAPI menu_thread(void *param)
+{
+    HMENU m = (HMENU)param;
+    /* A menu belongs to a window of the thread that shows it. */
+    HWND h = CreateWindowExW(WS_EX_TOOLWINDOW, L"Static", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL,
+                             GetModuleHandleW(NULL), NULL);
+    UINT cmd = 0;
+    if (h) {
+        SetForegroundWindow(h); /* else a click elsewhere wouldn't close the menu */
+        cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, menu.at.x, menu.at.y, 0, h, NULL);
+        if (cmd)
+            SetForegroundWindow(e.msg); /* stay in front, so a window we open now does too */
+        DestroyWindow(h);
+    }
+    PostMessageW(e.msg, WM_MENU_DONE, cmd, (LPARAM)m);
+    return 0;
+}
+
 static void tray_menu(void)
 {
     WCHAR label[MAX_PATH + 32];
-    HMENU m = CreatePopupMenu();
-    UINT i, cur = 0, cmd;
-    POINT p;
+    HMENU m;
+    HANDLE t;
+    UINT i, cur = 0;
 
+    if (menu.open)
+        return;
+    GetCursorPos(&menu.at);
+    m = CreatePopupMenu();
     for (i = 0; i < g_builtin_count; i++) {
         menu_label(label, g_builtins[i].name, g_builtins[i].interactive ? L"  \x00B7  interactive" : L"");
         AppendMenuW(m, MF_STRING, CMD_BUILTIN + i, label);
@@ -1449,12 +1479,18 @@ static void tray_menu(void)
     AppendMenuW(m, MF_STRING, CMD_EXIT, L"Exit");
     SetMenuDefaultItem(m, CMD_SETTINGS, FALSE);
 
-    GetCursorPos(&p);
-    SetForegroundWindow(e.msg);
-    cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, 0, e.msg, NULL);
-    PostMessageW(e.msg, WM_NULL, 0, 0);
-    DestroyMenu(m);
+    menu.open = TRUE;
+    t = CreateThread(NULL, 0, menu_thread, m, 0, NULL);
+    if (t)
+        CloseHandle(t);
+    else
+        PostMessageW(e.msg, WM_MENU_DONE, 0, (LPARAM)m);
+}
 
+static void menu_done(HMENU m, UINT cmd)
+{
+    DestroyMenu(m);
+    menu.open = FALSE;
     if (cmd >= CMD_BUILTIN && cmd < CMD_BUILTIN + g_builtin_count) {
         select_wallpaper(g_builtins[cmd - CMD_BUILTIN].id);
     } else if (cmd >= CMD_LIBRARY && cmd < CMD_LIBRARY + cfg.lib_count) {
@@ -1534,6 +1570,9 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     switch (m) {
     case WM_ROTATE:
         rotate_now();
+        return 0;
+    case WM_MENU_DONE:
+        menu_done((HMENU)l, (UINT)w);
         return 0;
     case WM_HOTKEY:
         if (w == 1 && lock_now()) {

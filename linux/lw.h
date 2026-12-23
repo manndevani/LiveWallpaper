@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -27,7 +28,8 @@
 #define SCREEN_MAX 8 /* screens with a wallpaper of their own (as on Windows) */
 #define SCREEN_ID 64 /* a screen's connector name: "DP-1", "HDMI-A-1" */
 
-typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_UNKNOWN } Kind;
+typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_WEB, KIND_SCENE, KIND_UNKNOWN } Kind;
+#define KIND_IN_PAGE(k) ((k) == KIND_WEB || (k) == KIND_SCENE) /* shown by livewall-web (page.c) */
 typedef enum { MEDIA_NONE, MEDIA_VIDEO, MEDIA_GIF, MEDIA_PICTURE } MediaKind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 
@@ -60,6 +62,10 @@ typedef struct {
     /* [screens]: screens with a wallpaper of their own; the rest show current. */
     int screen_count;
     char screen_id[SCREEN_MAX][SCREEN_ID], screen_wall[SCREEN_MAX][PATH_LEN];
+    /* [web] and [scene], as on Windows. sound: pages and scenes may move with
+       the sound this PC plays. media: scenes may show what another app is playing. pages: the [page.…] sections as text (page_next). */
+    bool web_internet, scene_ultra, scene_sound, scene_media;
+    char pages[32768];
 } Config;
 
 typedef struct {
@@ -86,11 +92,34 @@ const char *rot_next(const Config *c);  /* the next usable wallpaper, or NULL */
 unsigned version_parse(const char *s);  /* "v1.2.3" -> 0x010203, 0 if not a release number */
 const char *screen_wall_of(const Config *c, const char *id); /* the screen's own wallpaper, or NULL */
 Kind kind_of(const char *id);
+bool path_any_case(const char *root, const char *rel, char *out, size_t cap); /* rel under root, capitals ignored */
+bool page_next(const Config *c, const char *page, size_t *at, char *key, size_t kcap, char *lit, size_t lcap);
+bool page_put(Config *c, const char *page, const char *key, const char *lit);
 const Builtin *builtin_find(const char *id);
 bool lib_add(Config *c, const char *path);
 void lw_log(const char *fmt, ...);
 bool on_path(const char *prog);
 const char *self_exe(void);             /* this program's path, to start copies of it */
+/* Gives a screen its own wallpaper, or (id NULL) the one of the others back.
+   ids: the n connected screens. False if no more screens can have their own. */
+bool screen_put(Config *c, const char *screen, const char *id, char ids[][SCREEN_ID], int n);
+/* $env/sub, or ~/fallback/sub without that variable, created. */
+bool user_dir(const char *env, const char *fallback, const char *sub, char *out, size_t cap);
+
+/* ctl.c - the running engine, for the commands and the Settings window. */
+typedef enum { ENGINE_OFF, ENGINE_STARTING, ENGINE_RUNNING, ENGINE_PAUSED, ENGINE_COVERED, ENGINE_BATTERY, ENGINE_APP, ENGINE_ERROR } EngineState;
+pid_t engine_pid(EngineState *state);   /* 0 if it isn't running; state may be NULL */
+bool engine_lock(void);                 /* the engine: be the only one */
+void engine_say(EngineState state);     /* the engine: what it is doing, for engine_pid */
+const char *engine_state_text(EngineState s); /* as Settings and the tray say it */
+bool engine_rate(int *fps, int *w, int *h); /* what it draws; also asks it to count again, for the next call */
+void engine_rate_say(int fps, int w, int h); /* the engine: its answer (SIGURG) */
+void engine_signal(int sig);            /* SIGHUP: read config.ini again, SIGUSR1 pause, SIGUSR2 resume, SIGTERM stop */
+void set_autostart(bool on);
+const char *sibling(const char *name);  /* where another of livewall's programs is; good until the next call */
+/* Runs argv[0] from PATH and keeps what it prints, up to cap - 1 bytes, with a
+   0 after it. True if it ended well; false too if it printed more. */
+bool run_capture(char *const argv[], char *out, size_t cap, size_t *len);
 
 /* What a frame needs to know. Mouse and click are in pixels, y down. */
 typedef struct {
@@ -104,6 +133,7 @@ float phase_at(double t);
 /* gl.c - shaders and the fullscreen pass, on whatever context is current. */
 typedef struct Shader Shader;
 Shader *shader_load(const char *id);    /* builtin:<name> or a .glsl/.frag file */
+const char *shader_why(void);           /* why the last shader_load failed, in a short sentence */
 void shader_draw(Shader *s, int w, int h, const Frame *f, int scale);
 void shader_free(Shader *s);
 void dim_draw(float brightness);        /* darkens what is already drawn */
@@ -117,7 +147,6 @@ void fade_draw(int i, float opacity);
 bool fade_any(void);
 void fade_free(void);
 
-/* media.c - libmpv. All functions are safe to call when libmpv is missing. */
 /* media.c - videos, GIFs and pictures, decoded by the helper (decoder.c). */
 bool media_open(const char *path, Fit fit);
 int  media_fd(void);                    /* poll() this while a file is open; -1 if none */
@@ -125,6 +154,7 @@ void media_service(void);               /* call when media_fd() is readable */
 void media_draw(int fbo, int w, int h, bool flip_y);
 bool media_has_frame(void);             /* consume the "new frame" flag */
 bool media_ready(void);                 /* the first frame is here */
+bool media_still(void);                 /* and it is the only one */
 void media_pause(bool pause);
 void media_seek(double sec);
 void media_close(void);
@@ -172,6 +202,7 @@ typedef struct {
     void (*end)(int i);                 /* swap */
     bool (*covered)(void);             /* a fullscreen/maximized window hides the desktop */
     bool (*waiting)(void);             /* every surface is waiting for the compositor (hidden) */
+    bool (*missed)(void);              /* a surface that was skipped can be drawn now */
     int  (*focused_pid)(void);         /* the process of the window in front, 0 if not known */
     void (*refresh)(void);             /* draw again on exactly the screens screen_wanted() names */
     int  (*screens)(char ids[][SCREEN_ID], int max); /* the connected screens */
@@ -188,12 +219,65 @@ int x11_list_screens(char ids[][SCREEN_ID], int max);
 
 MediaKind media_kind(const char *path);
 
+/* page.c - web pages and Wallpaper Engine scenes, shown by a program of their
+   own, livewall-web (web.c), so livewall never needs WebKitGTK. The helper
+   reads config.ini itself; the engine tells it what only the engine knows.
+   One line per message: to the helper "pause 0|1", "reload", "screens <name>…"
+   ("*": all); from it "shown" once the page is on the screens. */
+#define PAGE_EXIT_NO_WEBKIT 127 /* the system couldn't start it: WebKitGTK is missing */
+#define PAGE_EXIT_FAILED 3
+typedef enum { PAGE_NOTHING, PAGE_SHOWN, PAGE_ENDED } PageEvent;
+bool page_open(const char *path);       /* the page before stays until page_drop_old() */
+void page_leave(void);                  /* another kind of wallpaper comes next: same */
+void page_drop_old(void);
+bool page_running(void);
+bool page_old(void);                    /* one is still there from before */
+int  page_fd(void);                     /* poll() this; -1 if none */
+PageEvent page_service(void);
+void page_reaped(int pid, int status);  /* the engine's own waitpid got one of ours */
+void page_pause(bool pause);
+void page_reload(void);                 /* config.ini changed */
+void page_screens(char ids[][SCREEN_ID], int n); /* n 0: every screen; sent only when it changed */
+void page_close(void);
+bool page_usable(char *why, size_t cap); /* can this PC show pages? */
+int  page_snapshot(const char *path, const char *out, double at, int w, int h);
+
+/* props.c - the settings a page or scene comes with (see also props.h). */
+#define PROP_LIT 512 /* a value as JSON */
+bool props_file(const char *page, char *file, size_t cap, bool *lively); /* the page's settings file, if it has one */
+bool props_show(const Config *c, const char *page);     /* prints them; false if it has none */
+bool props_set(Config *c, const char *page, const char *key, const char *value); /* says what is wrong itself */
+char *props_page_json(const Config *c, const char *page, const char *base); /* for the page: {"speed":"7"}, to free();
+                                           a picked file is given as an address under base */
+bool props_picked_file(const Config *c, const char *page, const char *key, char *path, size_t cap);
+
 /* import.c - Wallpaper Engine (project.json) and Lively (LivelyInfo.json)
    packages, as a folder or a .zip, turned into the video, GIF or picture
    they show (the Windows version's import.c, same rules). */
 typedef enum { IMPORT_NONE, IMPORT_OK, IMPORT_UNSUPPORTED, IMPORT_BROKEN } ImportResult;
 ImportResult import_resolve(const char *path, char *out, size_t cap, char *why, size_t whycap);
 bool import_title(const char *file, char *out, size_t cap); /* the package's title, if file came from one */
+bool import_preview(const char *file, char *out, size_t cap); /* the picture a page's or scene's package shows itself with */
+bool import_workshop_id(const char *project_json, char *out, size_t cap); /* its number on Steam's Workshop */
+bool import_workshop_dir(char *out, size_t cap); /* where Steam keeps Wallpaper Engine's Workshop wallpapers */
+
+/* kwin.c - what covers the desktop on KDE Plasma's Wayland session; elsewhere it stays quiet. */
+void kwin_open(const char *screen);       /* screen: the one this copy draws, "" for the engine */
+int  kwin_fd(void);                       /* poll() this for kwin_events(); -1 if none */
+short kwin_events(void);
+bool kwin_service(void);                  /* true: something changed */
+bool kwin_hides(const char *screen);      /* a fullscreen or maximized window is over it */
+int  kwin_pid(void);                      /* the process of the window in front; 0 none, -1 not known */
+void kwin_close(void);
+
+/* tray.c - the icon in the panel's tray, where there is one. */
+void tray_open(const Config *c);          /* c: the engine's settings, read whenever the menu is made */
+int  tray_fd(void);                       /* poll() this for tray_events(); -1 if none */
+short tray_events(void);
+bool tray_service(void);                  /* true: "Next wallpaper" was chosen */
+void tray_config(void);                   /* c has changed */
+void tray_state(EngineState s, bool paused); /* paused: by the user */
+void tray_close(void);
 
 /* crash.c - crash reports (the Windows version's crash.c, same rules). */
 void crash_watch(const char *role);       /* "engine", "screen" or "lock": first thing in that part */

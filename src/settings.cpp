@@ -2627,8 +2627,11 @@ const WCHAR *current_problem()
     if (kind_of(id) != KIND_CUSTOM_SHADER)
         return nullptr;
     if (!str_ieq(s.err_for, id)) {
+        bool was = s.err_has;
         str_copy(s.err_for, id, MAX_PATH);
         s.err_has = shader_problem(id, s.err_text, 240) != FALSE;
+        if (!s.err_has && (was || s.engine.status == ST_ERROR))
+            engine_reload(); /* the file was repaired: show it */
     }
     return s.err_has ? s.err_text : nullptr;
 }
@@ -4108,6 +4111,10 @@ LRESULT CALLBACK edit_proc(HWND h, UINT m, WPARAM w, LPARAM l)
    says "not available" once its control is gone. uiautomationcore.dll is
    loaded only when a screen reader (or another UI Automation client) asks. */
 
+/* Questions are answered on the window's own thread (UseComThreading). On any
+   other, GetFocus() is empty and no control ever says it has the focus. */
+const ProviderOptions kUiaOptions = (ProviderOptions)(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+
 struct UiaApi {
     HMODULE dll;
     LRESULT(WINAPI *ret)(HWND, WPARAM, LPARAM, IRawElementProviderSimple *);
@@ -4283,7 +4290,7 @@ struct UiaElem : IRawElementProviderSimple, IRawElementProviderFragment, IInvoke
     /* IRawElementProviderSimple */
     STDMETHODIMP get_ProviderOptions(ProviderOptions *o) override
     {
-        *o = ProviderOptions_ServerSideProvider;
+        *o = kUiaOptions;
         return S_OK;
     }
     STDMETHODIMP GetPatternProvider(PATTERNID p, IUnknown **o) override
@@ -4494,7 +4501,7 @@ struct UiaRoot : IRawElementProviderSimple, IRawElementProviderFragment, IRawEle
 
     STDMETHODIMP get_ProviderOptions(ProviderOptions *o) override
     {
-        *o = ProviderOptions_ServerSideProvider;
+        *o = kUiaOptions;
         return S_OK;
     }
     STDMETHODIMP GetPatternProvider(PATTERNID, IUnknown **o) override

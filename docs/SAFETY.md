@@ -12,6 +12,7 @@ A live wallpaper runs all day, opens files that other people made, and sits next
 - A livewall wallpaper is only a picture, a GIF, a video or a shader (a short text file of drawing code). livewall never runs a program that comes with a wallpaper, and the gallery doesn't accept programs, scripts or zip files at all.
 - Every gallery file is checked by a computer and then by a person before it is listed: it is opened and drawn by livewall itself, scanned with ClamAV, and videos, GIFs and pictures are rebuilt with ffmpeg so that only the picture data is kept.
 - livewall checks every download against a SHA-256 fingerprint from the gallery list and throws away a file that doesn't match. Downloads go over HTTPS only, and are saved under a name livewall makes itself (lowercase letters, numbers and dashes), so a list entry can't write anywhere else on your PC.
+- The Linux version (2026-12-22) does the same checks: the signature (with the system's GnuTLS; without it the gallery stays closed), the fingerprints, HTTPS only, and its own file names.
 
 - **The list is signed (2026-11-22).** The maintainer signs a short list of each approved wallpaper and the fingerprints of its file and preview (`signed.txt`), with a key kept in Windows' key store on the maintainer's PC. The key can't be copied out, and Windows asks for its password each time it signs. livewall has the public half built in, checks the signature with Windows' own BCrypt, and shows only wallpapers that are on the signed list with the same fingerprints. So even someone who took over the GitHub account couldn't add or change a wallpaper that livewall shows. livewall also remembers the last list it accepted and refuses an older one, so a wallpaper taken off the list can't be brought back by serving an old list.
 
@@ -89,6 +90,8 @@ Releases are built from the public source code by GitHub Actions. The exe is not
 - The page sees only its own folder (served as `https://wallpaper.livewall/`), not the rest of your PC.
 - It can't take itself to another website, open pop-up windows or download files: livewall stops all three (checked with test pages; nothing reached the Downloads folder). Right-click menus, dev tools and sound are off.
 - When the desktop is covered, the page is hidden and suspended, so it stops running.
+
+- **On Linux (2026-12-22)** the same rules hold, with WebKitGTK in its own program (`livewall-web`). The page is offline unless allowed: a filter refuses every request, and behind it the browser is given a dead proxy. It reads only its own folder (links out of it are refused) and files picked for its settings. WebKit's sandbox is used where the system allows it (bubblewrap); where it doesn't, `-set` says so and the page has only the browser engine's own limits.
 
 **Still open.** While it is on screen, a page can use as much processor as it likes. A page you allow online can load things from the internet and send what it knows to a website, like any web page.
 

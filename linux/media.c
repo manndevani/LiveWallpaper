@@ -300,3 +300,5 @@ void media_close(void)
 }
 
 bool media_ready(void) { return S.ready; }
+
+bool media_still(void) { return S.ready && S.picture; }

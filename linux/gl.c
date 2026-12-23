@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 struct Shader {
     GLuint prog;
@@ -45,6 +46,71 @@ static const char *kHlslNames =
     "#define mul(a, b) ((b) * (a))\n"
     "#define static\n";
 
+/* HLSL's casts, "(float)x", don't exist in GLSL: each becomes "float(x)", which
+   is as long, so it is done in place. */
+static bool word(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+static char *spaces(char *p) { return p + strspn(p, " \t\r\n"); }
+
+/* p is at "(float2)": its ')', if a value follows; else NULL. */
+static char *cast_end(char *p)
+{
+    static const char *const types[] = {"float", "int", "uint", "bool"};
+    if (*p != '(') return NULL;
+    p = spaces(p + 1);
+    for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
+        size_t n = strlen(types[i]);
+        if (strncmp(p, types[i], n)) continue;
+        char *q = p + n;
+        q += strspn(q, "1234x");
+        q = spaces(q);
+        if (*q != ')') continue;
+        char next = *spaces(q + 1);
+        return word(next) || (next && strchr("(.-+!~", next)) ? q : NULL;
+    }
+    return NULL;
+}
+
+static char *past_brackets(char *p)
+{
+    int depth = 0;
+    for (; *p; p++) {
+        if (*p == '(' || *p == '[') depth++;
+        else if ((*p == ')' || *p == ']') && !--depth) return p + 1;
+    }
+    return p;
+}
+
+/* Where the value that a cast at p applies to ends: x, -x, f(x).y[2], (a + b), another cast. */
+static char *value_end(char *p)
+{
+    char *c;
+    p = spaces(p);
+    p += strspn(p, "-+!~ ");
+    while ((c = cast_end(p))) { p = spaces(c + 1); p += strspn(p, "-+!~ "); }
+    if (*p == '(') p = past_brackets(p);
+    else while (word(*p) || *p == '.') p++;
+    for (;;) {
+        if (*p == '(' || *p == '[') p = past_brackets(p);
+        else if (*p == '.') { p++; while (word(*p)) p++; }
+        else return p;
+    }
+}
+
+static void hlsl_casts(char *p)
+{
+    while (*p) {
+        char *c, *end;
+        if (p[0] == '/' && p[1] == '/') p += strcspn(p, "\n");
+        else if (p[0] == '/' && p[1] == '*') { end = strstr(p + 2, "*/"); p = end ? end + 2 : p + strlen(p); }
+        else if ((c = cast_end(p))) {
+            end = value_end(c + 1);
+            *c = '(';
+            memmove(p, p + 1, (size_t)(end - p - 1));
+            end[-1] = ')';
+        } else p++;
+    }
+}
+
 static const char *kShadertoyMain =
     "\nvec4 ps_main(vec2 pos)\n"
     "{\n"
@@ -54,6 +120,42 @@ static const char *kShadertoyMain =
     "}\n";
 
 static GLuint quad_vbo;
+static char build_log[2048]; /* what the compiler said last */
+static char why[300];
+
+/* The compiler's first error as "line 12: 'foo' undeclared". Drivers write it
+   their own way: "0:12(5): error: …" (Mesa), "0(12) : error C1008: …" (NVIDIA),
+   "ERROR: 0:12: …" (others). above: the lines before the file's own text;
+   lines: how many it has. */
+static void why_set(int above, int lines)
+{
+    const char *e = strcasestr(build_log, "error"), *from = e ? e : build_log;
+    while (from > build_log && from[-1] != '\n') from--;
+    const char *p = from + strcspn(from, "0123456789\n");
+    int line = 0;
+    p += strspn(p, "0123456789"); /* which piece of source: always the first */
+    if (*p == ':' || *p == '(') {
+        line = atoi(++p);
+        p += strspn(p, "0123456789");
+    }
+    if (!line) p = from;
+    if (e && e >= p) p = e + strcspn(e, ":\n"); /* the text comes after "error" and its code */
+    p += strspn(p, ": )");
+    int n = (int)strcspn(p, "\r\n");
+    line -= above;
+    if (line > 0 && line <= lines) snprintf(why, sizeof why, "line %d: %.*s", line, n, p);
+    else if (lines && line > lines) snprintf(why, sizeof why, "after the last line: %.*s", n, p); /* a missing } or ; */
+    else snprintf(why, sizeof why, "%.*s", n, p);
+}
+
+const char *shader_why(void) { return why; }
+
+static int count_lines(const char *s)
+{
+    int n = 0;
+    for (; *s; s++) n += *s == '\n';
+    return n;
+}
 
 static GLuint compile(GLenum type, const char *const *parts, int n)
 {
@@ -63,16 +165,15 @@ static GLuint compile(GLenum type, const char *const *parts, int n)
     GLint ok = 0;
     glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
     if (!ok) {
-        char log[2048];
-        glGetShaderInfoLog(s, sizeof log, NULL, log);
-        lw_log("shader compile error:\n%s", log);
+        glGetShaderInfoLog(s, sizeof build_log, NULL, build_log);
+        lw_log("shader compile error:\n%s", build_log);
         glDeleteShader(s);
         return 0;
     }
     return s;
 }
 
-static GLuint link(const char *const *fs_parts, int n)
+static GLuint link_program(const char *const *fs_parts, int n)
 {
     GLuint vs = compile(GL_VERTEX_SHADER, &kVS, 1);
     GLuint fs = compile(GL_FRAGMENT_SHADER, fs_parts, n);
@@ -91,9 +192,8 @@ static GLuint link(const char *const *fs_parts, int n)
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) {
-        char log[2048];
-        glGetProgramInfoLog(p, sizeof log, NULL, log);
-        lw_log("shader link error:\n%s", log);
+        glGetProgramInfoLog(p, sizeof build_log, NULL, build_log);
+        lw_log("shader link error:\n%s", build_log);
         glDeleteProgram(p);
         return 0;
     }
@@ -134,18 +234,25 @@ Shader *shader_load(const char *id)
     const Builtin *b = builtin_find(id);
     char *custom = NULL;
     const char *parts[6];
-    int n = 0;
+    int n = 0, own = 1; /* own: which part is the file itself */
+    bool toy = false;
     parts[n++] = SRC_PRELUDE;
     if (b) {
         parts[n++] = b->src;
     } else {
         custom = read_file(id);
-        if (!custom) { lw_log("can't read shader %s", id); return NULL; }
-        size_t len = strlen(id);
-        bool hlsl = (len > 5 && !strcasecmp(id + len - 5, ".hlsl")) || (len > 3 && !strcasecmp(id + len - 3, ".fx"));
-        if (strstr(custom, "mainImage")) {
+        if (!custom) {
+            snprintf(why, sizeof why, access(id, R_OK) ? "the file can't be found or read" : "the file is larger than 1 MB");
+            lw_log("can't read shader %s", id);
+            return NULL;
+        }
+        toy = strstr(custom, "mainImage") != NULL;
+        size_t end = strlen(id);
+        bool hlsl = (end > 5 && !strcasecmp(id + end - 5, ".hlsl")) || (end > 3 && !strcasecmp(id + end - 3, ".fx"));
+        if (toy) {
             parts[n++] = kShadertoy;
-            if (hlsl) parts[n++] = kHlslNames;
+            if (hlsl) { parts[n++] = kHlslNames; hlsl_casts(custom); }
+            own = n;
             parts[n++] = custom;
             parts[n++] = kShadertoyMain;
         } else {
@@ -153,7 +260,20 @@ Shader *shader_load(const char *id)
         }
     }
     parts[n++] = SRC_EPILOGUE;
-    GLuint p = link(parts, n);
+    /* As one text, so every driver counts the lines the same way. */
+    size_t len = 1;
+    for (int i = 0; i < n; i++) len += strlen(parts[i]);
+    char *all = calloc(1, len), *at = all;
+    int above = 0;
+    for (int i = 0; all && i < n; i++) {
+        if (i < own) above += count_lines(parts[i]);
+        at = stpcpy(at, parts[i]);
+    }
+    build_log[0] = 0;
+    GLuint p = all ? link_program((const char *const *)&all, 1) : 0;
+    free(all);
+    if (!p && custom && !toy) snprintf(why, sizeof why, "the file has no mainImage function (see the custom shader guide)");
+    else if (!p) why_set(above, custom ? count_lines(custom) + 1 : 0);
     free(custom);
     if (!p) return NULL;
     Shader *s = calloc(1, sizeof *s);
@@ -193,7 +313,7 @@ static void ensure_low(int w, int h)
             "varying vec2 uv;\n"
             "uniform sampler2D tex;\n"
             "void main() { gl_FragColor = texture2D(tex, uv); }\n";
-        blit_prog = link(&fs, 1);
+        blit_prog = link_program(&fs, 1);
     }
 }
 
@@ -263,7 +383,7 @@ void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y)
             "    bool inside = q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0;\n"
             "    gl_FragColor = inside ? vec4(texture2D(t, q).rgb, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);\n"
             "}\n";
-        prog = link(&fs, 1);
+        prog = link_program(&fs, 1);
         u_scale = glGetUniformLocation(prog, "scale");
         u_flip = glGetUniformLocation(prog, "flip");
     }
@@ -288,7 +408,7 @@ void dim_draw(float brightness)
             "precision mediump float;\n"
             "uniform float a;\n"
             "void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, a); }\n";
-        prog = link(&fs, 1);
+        prog = link_program(&fs, 1);
         u_a = glGetUniformLocation(prog, "a");
     }
     glEnable(GL_BLEND);
@@ -343,7 +463,7 @@ void fade_draw(int i, float opacity)
             "uniform sampler2D t;\n"
             "uniform float a;\n"
             "void main() { gl_FragColor = vec4(texture2D(t, uv).rgb, a); }\n";
-        prog = link(&fs, 1);
+        prog = link_program(&fs, 1);
         u_a = glGetUniformLocation(prog, "a");
     }
     glEnable(GL_BLEND);
