@@ -1,6 +1,6 @@
 # livewall on Android: the plan
 
-Written 2026-12-23. **Step 1 is built (2026-12-23) and works on a virtual phone; no real phone has run it yet.** Steps 2 to 4 are open.
+Written 2026-12-23. **Steps 1 and 2 are built (2026-12-23) and work on a virtual phone; no real phone has run them yet.** Steps 3 and 4 are open.
 
 ## What it is for
 
@@ -26,13 +26,15 @@ The same promise as on Windows and Linux: a free live wallpaper that costs almos
 android/
   app/src/main/java/…   LiveWallpaper (WallpaperService): surface, visibility, touch
                         MainActivity: the app's window, a process of its own (:app)
+                        SettingsActivity: the settings, in the same process as the window
+                        Media, Video: the user's files, shown by the wallpaper; Files: reading them
                         Native: the calls into engine.c
   app/src/debug/        TestPictures: saves each wallpaper as a PNG, to compare with Linux
   app/src/main/cpp/     engine.c (drawing thread, frame timing), CMakeLists.txt: builds linux/gl.c, linux/config.c and shaders/glsl in place
 ```
 
 - **Drawing:** one thread and one OpenGL context for all surfaces (home, lock, preview), EGL and OpenGL ES 2.0, the same `Frame` values as Linux. Nothing is drawn while the wallpaper isn't visible (`onVisibilityChanged`; Android's documentation asks for exactly this).
-- **Videos:** the phone's own video hardware, through Android's player, straight to the surface where that is possible. Always muted. Android decodes in its own locked-down process.
+- **Videos:** the phone's own video hardware (`MediaCodec`), straight to the surface, without the graphics chip, when brightness is 100 % and the video fills or stretches. Dimmed, shown whole, or filling with a stored rotation, it goes through the engine. Only the picture is decoded, never the sound. The decoder is given back after 10 seconds out of sight and goes on at the same place.
 - **Pictures and GIFs:** Android's `ImageDecoder`.
 - **Files:** chosen in the system's picker, which gives access to that one file. No storage permission.
 - **Internet:** no permission at all until the community gallery comes (step 3).
@@ -55,7 +57,7 @@ android/
 ## Steps, each one tested before the next
 
 1. **It runs (done 2026-12-23):** the five animated wallpapers as a real live wallpaper, chosen in a plain list. Compared picture by picture with `livewall -snapshot` on Linux.
-2. **Useful every day:** speed, brightness, frame limit, resolution, Battery Saver; videos, GIFs and pictures.
+2. **Useful every day (done 2026-12-23):** speed, brightness, frame limit, resolution, fit, Battery Saver; videos, GIFs and pictures.
 3. **Level with the desktop:** change by itself, own shaders, the community gallery with the same signature check (this adds the internet permission).
 4. **Beta:** GitHub builds the app and adds it to the release; someone with a real phone tries it first.
 
@@ -76,6 +78,24 @@ After that, decide on web pages and scenes from measurements.
 Also checked: touch, light and dark, sideways, a restart of the phone, Android's preview, and the release build.
 
 **Not checked:** a real phone (battery, heat, smoothness, other graphics chips), ARM, Android 9 to 15, different wallpapers' surfaces on home and lock screen at once, TalkBack, large text, tablets.
+
+## Step 2: results (2026-12-23, the same virtual phone)
+
+| | |
+|---|---|
+| Video, 1080×1920 at 30, straight to the surface | 33.3 ms a frame, none late, also where it starts over; about 5 % of one core in our process |
+| The same at brightness 50 % (through the engine) | 33.3 ms, none late; about 10 % of one core |
+| Frame limit | a 60 frames a second video: 17.1 ms at limit 60, 33.9 at 30; a 30 one: 66.7 at limit 15 |
+| GIF, 10 frames a second | about 3 % of one core |
+| Picture, hidden, screen off, Battery Saver | the drawing thread never wakes |
+| Memory of the wallpaper with a video | 17 MB in the release build, 36 to 47 MB in the debug build |
+| Switching 78 times in a row | open files and threads stay the same (255, 35) |
+
+The frame times and processor use of videos are with this PC's graphics; a real phone's video chip is another matter.
+
+Also checked: adding six files at once, a damaged file (refused with a message), a file that is gone (Aurora is shown, and the file is tried again for about a minute and each time the wallpaper comes into view), a restart of the phone with a video, removing the wallpaper in use, a video with a stored rotation, all three fits, light and dark, sideways, screen off and on, the wallpaper's process ending, and the release build from a first start.
+
+**Not checked:** everything listed under step 1, and also other video formats than H.264, HDR and 4K, very large pictures and GIFs, files from cloud storage. The virtual phone's own faults are in [FINDINGS.md](FINDINGS.md).
 
 Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `android/`. The version comes from `src/version.h`.
 

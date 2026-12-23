@@ -141,6 +141,12 @@ void shader_free(Shader *s);
 int  pick_scale(int w, int h, int res); /* how many times smaller to draw, for the resolution setting */
 void fake_mouse(Frame *f, int w, int h, double at); /* for pictures of an interactive wallpaper */
 void dim_draw(float brightness);        /* darkens what is already drawn */
+/* For a pass of a caller's own over the whole surface: fs is a fragment shader
+   with "varying vec2 uv" (0..1, y up) and without a precision line. */
+GLuint pass_program(const char *fs);
+void pass_draw(void);
+/* How much of the picture (tw x th) a w x h surface shows: uv around the middle times this. */
+void fit_scale(int tw, int th, int w, int h, Fit fit, float *sx, float *sy);
 /* The fade between two wallpapers (main.c): fade_target gives a framebuffer
    to draw surface i's old frame into (-1 if it can't; bind 0 after),
    fade_draw lays it over the new frame at opacity 0..1, fade_free lets every

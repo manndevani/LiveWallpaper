@@ -21,6 +21,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings"
+            android:process=":app" />
+
         <service
             android:name=".LiveWallpaper"
             android:exported="true"

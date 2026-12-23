@@ -7,5 +7,36 @@
     <string name="hint_in_use">livewall is your wallpaper. Tap another to change it.</string>
     <string name="kind_animated">Animated</string>
     <string name="kind_touch">Reacts to touch</string>
+    <string name="kind_picture">Picture</string>
+    <string name="kind_video">Video</string>
+    <string name="kind_gone">File not found</string>
+    <string name="add">Add videos or pictures</string>
+    <string name="remove">Remove from livewall</string>
+    <string name="cant_open">livewall can\'t open this file.</string>
+    <string name="full">There is no room for more files. Remove one first.</string>
+    <string name="no_picker">This phone has no app for choosing files.</string>
+    <string name="settings">Settings</string>
+    <string name="speed">Speed</string>
+    <string name="brightness">Brightness</string>
+    <string name="fps">Frames per second, at most</string>
+    <string name="resolution">Resolution</string>
+    <string name="fit">Fit to screen</string>
+    <string name="saver">Pause while Battery Saver is on</string>
+    <string name="percent">%1$d %%</string>
+    <string-array name="fps">
+        <item>15</item>
+        <item>30</item>
+        <item>60</item>
+    </string-array>
+    <string-array name="resolution">
+        <item>Auto</item>
+        <item>Full</item>
+        <item>Half</item>
+    </string-array>
+    <string-array name="fit">
+        <item>Fill the screen</item>
+        <item>Show all of it</item>
+        <item>Stretch</item>
+    </string-array>
     <string name="no_live_wallpapers">This phone doesn\'t support live wallpapers.</string>
 </resources>

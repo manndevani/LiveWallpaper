@@ -1670,3 +1670,11 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - The window in a process of its own (`android:process`) keeps what it loads out of the wallpaper's: 52 MB with both in one after opening the app, 33 to 40 MB apart.
 - Reading config.ini directly instead of asking the drawing thread did not make the app open measurably faster (four starts, twice each way); kept because the window no longer depends on the graphics.
 - `am force-stop` makes Android drop a live wallpaper and go back to its own picture. To test a restart of the wallpaper, kill the process instead.
+- `AnimatedImageDrawable` drawn by hand names no time for the next frame about once a round, and a GIF then stands still after its first round. Asking again at once keeps it going.
+- **After the phone starts, Android runs the wallpaper before the storage is there:** opening the user's file fails (`Volume external_primary not found`) and works one or a few seconds later. Trying once left Aurora in place of the user's video after every restart; now it is tried again after 1, 2, 4... seconds.
+- Rows made from one layout share their control ids, so Android gave a slider a switch's saved state when it rebuilt the screen (dark mode, turning): a crash. `android:saveEnabled="false"`, as config.ini holds the values.
+- **The virtual phone's own faults, not livewall's:** with the PC's graphics and the emulator's own video decoder, the emulator itself crashed (exit code 139) within two rounds of quick switching between videos and other wallpapers. With Android's software decoder it lasted 66 switches, with `-gpu swiftshader_indirect` 84. It also locked up completely twice (no processor use, its control port closed). An app installed shortly before such an end is gone at the next start: turn the phone off with `reboot -p` to keep it.
+
+## Pictures and videos on Linux were not quite sharp (2026-12-23)
+
+- `precision mediump float` for the coordinates of a whole picture is too coarse in Mesa's d3d12 driver too, not only on phones. Against an exactly calculated picture (1600×1200 shown at 1280×720) the old build was up to 130 of 255 off, with 36,890 pixels off by more than 3; with `highp` the worst is 1. The five animated wallpapers did not change by a single bit.

@@ -1,16 +1,23 @@
 package io.github.manndevani.livewall;
 
 import android.app.WallpaperColors;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Build;
 import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.service.wallpaper.WallpaperService;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
+import java.io.IOException;
 import java.util.ArrayList;
 
 /**
@@ -21,7 +28,16 @@ import java.util.ArrayList;
 public final class LiveWallpaper extends WallpaperService {
     private final ArrayList<View> shown = new ArrayList<>();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Media media = new Media(this, main, this::opened);
+    private final BroadcastReceiver saver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            pause();
+        }
+    };
     private FileObserver settings; // kept: it stops when nothing holds it
+    private String chosen;
+    private WallpaperColors colors;
 
     @Override
     public void onCreate() {
@@ -34,11 +50,15 @@ public final class LiveWallpaper extends WallpaperService {
             }
         };
         settings.startWatching();
+        registerReceiver(saver, new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
+        changed();
     }
 
     @Override
     public void onDestroy() {
         settings.stopWatching();
+        unregisterReceiver(saver);
+        media.stop();
         super.onDestroy();
     }
 
@@ -48,8 +68,48 @@ public final class LiveWallpaper extends WallpaperService {
     }
 
     private void changed() {
-        Native.reload();
+        media.reload();
+        pause();
         for (View v : shown) v.changed();
+        String now = Native.current();
+        if (now.equals(chosen)) return;
+        chosen = now;
+        findColors(now);
+    }
+
+    /** A file opens some time after it was chosen. */
+    private void opened() {
+        for (View v : shown) v.changed();
+        if (colors == null && !media.missing()) findColors(chosen); // it wasn't there the first time
+    }
+
+    private void findColors(String now) {
+        new Thread(() -> {
+            WallpaperColors found = colorsOf(now);
+            main.post(() -> {
+                if (!now.equals(chosen)) return;
+                colors = found;
+                for (View v : shown) v.notifyColorsChanged();
+            });
+        }, "colors").start();
+    }
+
+    /** Battery Saver is on: hold still, unless the user said otherwise. */
+    private void pause() {
+        boolean on = Native.get("pause_on_battery") != 0 && getSystemService(PowerManager.class).isPowerSaveMode();
+        Native.pause(on);
+        media.pause(on);
+    }
+
+    private WallpaperColors colorsOf(String id) {
+        int i = Native.builtin(id);
+        try {
+            if (i < 0) return WallpaperColors.fromBitmap(Files.still(this, Uri.parse(id), 48, 96));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        Bitmap b = Bitmap.createBitmap(48, 96, Bitmap.Config.ARGB_8888);
+        return Native.picture(i, b, MainActivity.PICTURE_AT) ? WallpaperColors.fromBitmap(b) : null;
     }
 
     private final class View extends Engine {
@@ -61,7 +121,7 @@ public final class LiveWallpaper extends WallpaperService {
             super.onCreate(holder);
             setOffsetNotificationsEnabled(false); // it doesn't move with the pages, so don't be told
             shown.add(this);
-            setTouchEventsEnabled(Native.interactive(Native.chosen()));
+            touch();
         }
 
         @Override
@@ -90,18 +150,18 @@ public final class LiveWallpaper extends WallpaperService {
 
         @Override
         public void onSurfaceDestroyed(SurfaceHolder holder) {
-            if (surface != 0) Native.detach(surface);
+            if (surface == 0) return;
+            media.gone(holder.getSurface());
+            Native.detach(surface);
             surface = 0;
         }
 
         @Override
         public void onVisibilityChanged(boolean visible) {
             if (surface == 0) return;
-            if (Build.VERSION.SDK_INT >= 30) { // lets the screen refresh less often while only this moves
-                Surface s = getSurfaceHolder().getSurface();
-                if (s.isValid()) s.setFrameRate(visible ? Native.fps() : 0, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
-            }
             Native.visible(surface, visible);
+            media.visible(getSurfaceHolder().getSurface(), visible);
+            rate();
         }
 
         @Override
@@ -115,13 +175,24 @@ public final class LiveWallpaper extends WallpaperService {
         /** The colors Android builds its own look from. */
         @Override
         public WallpaperColors onComputeColors() {
-            Bitmap b = Bitmap.createBitmap(48, 96, Bitmap.Config.ARGB_8888);
-            return Native.picture(Native.chosen(), b, MainActivity.PICTURE_AT) ? WallpaperColors.fromBitmap(b) : null;
+            return colors;
         }
 
         void changed() {
-            setTouchEventsEnabled(Native.interactive(Native.chosen()));
-            notifyColorsChanged();
+            touch();
+            if (surface != 0) rate();
+        }
+
+        private void touch() {
+            int i = Native.builtin(Native.current());
+            setTouchEventsEnabled(i >= 0 && Native.interactive(i));
+        }
+
+        /** Lets the screen refresh less often while only this moves. */
+        private void rate() {
+            if (Build.VERSION.SDK_INT < 30) return;
+            Surface s = getSurfaceHolder().getSurface();
+            if (s.isValid()) s.setFrameRate(isVisible() ? media.rate() : 0, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
         }
     }
 }

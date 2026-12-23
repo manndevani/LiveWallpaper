@@ -120,6 +120,15 @@ static const char *kShadertoyMain =
     "    return vec4(clamp(c.rgb, 0.0, 1.0), 1.0);\n"
     "}\n";
 
+/* Coordinates across a whole screen: "mediump" is a 16-bit number on phones,
+   too coarse to tell neighbouring pixels of a large picture apart. */
+#define PRECISION \
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" \
+    "precision highp float;\n" \
+    "#else\n" \
+    "precision mediump float;\n" \
+    "#endif\n"
+
 static GLuint quad_vbo;
 static char build_log[2048]; /* what the compiler said last */
 static char why[300];
@@ -214,6 +223,18 @@ static void quad(void)
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
+
+GLuint pass_program(const char *fs)
+{
+    static const char *const precision = PRECISION;
+    /* #extension lines must come before anything else */
+    const char *body = strncmp(fs, "#extension", 10) ? fs : strchr(fs, '\n') + 1;
+    char head[128];
+    snprintf(head, sizeof head, "%.*s", (int)(body - fs), fs);
+    const char *parts[] = {head, precision, body};
+    return link_program(parts, 3);
+}
+void pass_draw(void) { quad(); }
 
 static char *read_file(const char *path)
 {
@@ -310,7 +331,7 @@ static void ensure_low(int w, int h)
     low_h = h;
     if (!blit_prog) {
         static const char *fs =
-            "precision mediump float;\n"
+            PRECISION
             "varying vec2 uv;\n"
             "uniform sampler2D tex;\n"
             "void main() { gl_FragColor = texture2D(tex, uv); }\n";
@@ -388,6 +409,14 @@ void shader_free(Shader *s)
     free(s);
 }
 
+void fit_scale(int tw, int th, int w, int h, Fit fit, float *sx, float *sy)
+{
+    float a = (float)w / (float)h, t = (float)tw / (float)th;
+    *sx = *sy = 1.0f;
+    if (fit == FIT_COVER) { if (a > t) *sy = t / a; else *sx = a / t; }
+    else if (fit == FIT_CONTAIN) { if (a > t) *sx = a / t; else *sy = t / a; }
+}
+
 /* A texture over the whole area, fitted as the user chose: cover (filled,
    cropped), contain (whole, with black bars) or stretch. The texture's rows
    run bottom to top (OpenGL's order); flip_y draws it the other way up. */
@@ -397,7 +426,7 @@ void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y)
     static GLint u_scale, u_flip;
     if (!prog) {
         static const char *fs =
-            "precision mediump float;\n"
+            PRECISION
             "varying vec2 uv;\n"
             "uniform sampler2D t;\n"
             "uniform vec2 scale;\n"
@@ -412,9 +441,8 @@ void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y)
         u_scale = glGetUniformLocation(prog, "scale");
         u_flip = glGetUniformLocation(prog, "flip");
     }
-    float a = (float)w / (float)h, t = (float)tw / (float)th, sx = 1.0f, sy = 1.0f;
-    if (fit == FIT_COVER) { if (a > t) sy = t / a; else sx = a / t; }
-    else if (fit == FIT_CONTAIN) { if (a > t) sx = a / t; else sy = t / a; }
+    float sx, sy;
+    fit_scale(tw, th, w, h, fit, &sx, &sy);
     glUseProgram(prog);
     glUniform2f(u_scale, sx, sy);
     glUniform1f(u_flip, flip_y ? 1.0f : 0.0f);
@@ -483,7 +511,7 @@ void fade_draw(int i, float opacity)
     if (i < 0 || i >= FADE_MAX || !fade_tex[i] || opacity <= 0.0f) return;
     if (!prog) {
         static const char *fs =
-            "precision mediump float;\n"
+            PRECISION
             "varying vec2 uv;\n"
             "uniform sampler2D t;\n"
             "uniform float a;\n"

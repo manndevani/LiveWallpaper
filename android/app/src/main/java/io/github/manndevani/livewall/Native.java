@@ -2,11 +2,12 @@ package io.github.manndevani.livewall;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.SurfaceTexture;
 import android.view.Surface;
 
 import java.io.File;
 
-/** The engine (engine.c). Wallpapers are numbered as in linux/config.c. */
+/** The engine (engine.c). The animated wallpapers are numbered as in linux/config.c. */
 final class Native {
     /** Where config.ini is. */
     static File folder;
@@ -32,14 +33,40 @@ final class Native {
     /** x and y: parts of the surface, 0 to 1. first: the finger just came down. */
     static native void touch(long s, float x, float y, boolean down, boolean first);
 
+    /** config.ini has changed. */
+    static native void reload();
+    /** Shows an animated wallpaper, because the user's file can't be shown. */
+    static native void fallBack();
+    /** Lets go of every surface, so a video can be sent to one directly. */
+    static native void stepAside();
+    static native void pause(boolean on);
+    /** Shows this picture; again for each frame of a GIF. */
+    static native void image(Bitmap b);
+    /** Shows what arrives in this texture, at this size as seen; videoFrame() at each arrival. */
+    static native void video(SurfaceTexture t, int width, int height);
+    static native void videoFrame();
+
     static native int count();
     static native String id(int i);
     static native String name(int i);
     static native boolean interactive(int i);
-    static native int fps();
-    static native int chosen();
-    static native void choose(int i);
-    /** config.ini has changed. */
-    static native void reload();
+
+    /** A setting that is a number, or 0 and 1, by its name in config.ini. */
+    static native int get(String key);
+    static native void set(String key, int value);
+    /** The chosen wallpaper: one of the ids above, or one of the user's files (content://…). */
+    static native String current();
+    static native void choose(String id);
+    /** The user's files. */
+    static native String[] library();
+    static native boolean add(String id);
+    static native void remove(String id);
+
+    /** The number of an animated wallpaper, or -1 for a file. */
+    static int builtin(String id) {
+        for (int i = 0; i < count(); i++) if (id(i).equals(id)) return i;
+        return -1;
+    }
+
     static native boolean picture(int i, Bitmap into, double seconds);
 }
