@@ -7,6 +7,7 @@ umask 077
 tools=$ANDROID_HOME/build-tools/36.1.0
 key=$(mktemp -d)
 trap 'rm -rf "$key"' EXIT
+export PASSWORD=${PASSWORD//[[:space:]]/} # a line break pasted along with it; android-key.ps1 allows no spaces in a password
 base64 -d <<< "$KEYSTORE" > "$key/key.jks"
 java -jar "$tools/lib/apksigner.jar" sign --ks "$key/key.jks" --ks-pass env:PASSWORD --out "$2" "$1"
 java -jar "$tools/lib/apksigner.jar" verify --print-certs "$2"

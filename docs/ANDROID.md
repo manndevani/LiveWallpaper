@@ -171,7 +171,7 @@ Android installs an update only over an app signed with the same key. Whoever ha
 
 **When the app goes to the Play Store:** Google makes a signing key of its own unless told otherwise. Then someone with the app from GitHub couldn't update from the store, or the other way round. To avoid that, give Google `livewall-android.jks` (Play Console, "Change key", before the first public release). The store also wants an app bundle (`.aab`): `tools/android-bundle.ps1` makes and signs it. All the steps, texts and form answers: [PLAY_STORE.md](PLAY_STORE.md).
 
-**Done 2026-12-23:** both keys are made and both secrets are on GitHub. Not checked yet: a build that signs with them. The app's certificate must have this SHA-256 fingerprint (`apksigner verify --print-certs`; it isn't secret):
+**Done 2026-12-23:** both keys are made and both secrets are on GitHub. The first build on GitHub could not sign: "Password is not ASCII", the error a line break saved with the password gives (tried here with a throwaway key). `android-sign.sh` now leaves spaces and line breaks out of the password. Not checked yet: a build that signs with the real key. The app's certificate must have this SHA-256 fingerprint (`apksigner verify --print-certs`; it isn't secret):
 `0721411255599399e94602b90faa52eb0e4848966190243f9c6bb454664c10ba`
 
 From then on every build of `main` and every version tag makes a signed app (`tools/android-sign.sh`). Without the secrets GitHub still builds and checks the app, but publishes no download. Builds of pull requests never get the key.
