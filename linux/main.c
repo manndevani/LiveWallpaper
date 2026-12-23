@@ -138,6 +138,8 @@ typedef struct {
     bool page_shown;        /* a web page or scene is on the screens (page.c): ours aren't needed */
     double page_left;       /* when a page gave way to another kind of wallpaper */
     bool fade_on, fade_began; /* the fade between wallpapers (gl.c): copies saved; the new one has drawn */
+    bool held;                 /* a video's frame waits for the frame cap */
+    double open;               /* when the cap lets the next one be drawn */
     int frames, draw_w, draw_h; /* since frames_from, and the size of the last (engine_rate) */
     double frames_from;
     double fade_saved, fade_last, fade_done; /* when saved, its last frame, seconds of it shown */
@@ -178,6 +180,8 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     dim_draw(E.cfg.brightness / 100.0f);
     if (fbo) glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
+
+#define CAP_SLACK 0.25 /* of a frame: how early one may be drawn, as timers and videos aren't exact */
 
 /* On KDE: is every screen this process shows behind a window? */
 static bool kwin_hides_all(void)
@@ -588,7 +592,9 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         if (!B->dispatch(false)) break;
         struct pollfd pf[7] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}, {page_fd(), POLLIN, 0},
                                {tray_fd(), tray_events(), 0}, {kwin_fd(), kwin_events(), 0}}; /* -1: not polled */
-        int timeout = (int)((next_poll - now) * 1000) + 1;
+        double wake = next_poll;
+        if (E.held && E.kind == KIND_MEDIA && !E.paused && !B->waiting()) wake = fmin(wake, E.open - CAP_SLACK / E.cfg.fps);
+        int timeout = (int)((wake - now) * 1000) + 1;
         if (poll(pf, 7, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
         now = now_s();
 
@@ -651,7 +657,17 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             media_service();
         }
         /* A frame that comes while paused or hidden is kept: a picture has only the one. */
-        if (E.kind == KIND_MEDIA && !E.paused && !B->waiting() && (media_has_frame() || (media_still() && B->missed && B->missed()))) draw_all(now);
+        if (E.kind == KIND_MEDIA && !E.paused && !B->waiting()) {
+            if (media_has_frame() || (media_still() && B->missed && B->missed())) E.held = true;
+            if (E.held && media_ready() && now >= E.open - CAP_SLACK / E.cfg.fps) {
+                E.held = false;
+                E.open += 1.0 / E.cfg.fps; /* in step with the cap, not with when this one came: else 15 would give 20 */
+                /* A slower video, or a pause: one frame of leeway, no more. With none, the
+                   frames after a late one would count as early, and be dropped. */
+                E.open = fmax(E.open, now - 1.0 / E.cfg.fps);
+                draw_all(now);
+            }
+        }
         if (pf[4].revents & (POLLIN | POLLHUP | POLLERR)) {
             PageEvent ev = page_service();
             if (ev != PAGE_NOTHING) {

@@ -1146,7 +1146,7 @@ int decoder_run(const WCHAR *args)
     BOOL seeking = FALSE, want = FALSE, pending = FALSE;
     int drawn;
     LARGE_INTEGER now;
-    LONGLONG shown_at = 0, play_since = 0;
+    LONGLONG open_at = 0, play_since = 0; /* open_at: when the frame cap lets the next frame be drawn */
     BOOL trimmed = FALSE;
     HRESULT hr;
 
@@ -1209,8 +1209,8 @@ int decoder_run(const WCHAR *args)
         if (want || seeking || (!reader && sh->length == 0)) {
             if (!wait || wait > retry)
                 wait = retry; /* try again soon */
-        } else if (pending && sh->fps_cap && shown_at) { /* held back by the frame cap */
-            LONGLONG open = shown_at + qpf.QuadPart * 3 / (4 * (LONGLONG)sh->fps_cap) - now.QuadPart;
+        } else if (pending && sh->fps_cap && open_at) { /* held back by the frame cap */
+            LONGLONG open = open_at - qpf.QuadPart / (4 * (LONGLONG)sh->fps_cap) - now.QuadPart;
             LONGLONG w = open <= 0 ? 1 : open * HNS / qpf.QuadPart;
             if (!wait || w < wait)
                 wait = w;
@@ -1281,15 +1281,22 @@ int decoder_run(const WCHAR *args)
             pending = TRUE;
         if (tex && !seeking) {
             /* The frame cap: with a 60 fps video and the cap at 30, every
-               other frame. The 3/4 leaves room for timer jitter. */
-            if (pending && (!sh->fps_cap || !shown_at ||
-                            now.QuadPart - shown_at >= qpf.QuadPart * 3 / (4 * (LONGLONG)sh->fps_cap)))
+               other frame. A quarter of a frame early is fine, for timer jitter. */
+            if (pending && (!sh->fps_cap || !open_at ||
+                            now.QuadPart >= open_at - qpf.QuadPart / (4 * (LONGLONG)sh->fps_cap)))
                 want = TRUE;
             if (want) {
                 drawn = p_draw();
                 if (drawn == DRAWN) {
                     want = pending = FALSE;
-                    shown_at = now.QuadPart;
+                    if (sh->fps_cap) { /* in step with the cap, not with when this one came: else 15 gives 20 */
+                        LONGLONG per = qpf.QuadPart / sh->fps_cap;
+                        open_at += per;
+                        /* A slower video, or a pause: one frame of leeway, no more. With none, the
+                           frames after a late one would count as early, and be dropped. */
+                        if (open_at < now.QuadPart - per)
+                            open_at = now.QuadPart - per;
+                    }
                 } else if (drawn == TAKEN && !playing) {
                     /* Paused, and the engine hasn't collected a frame that
                        is already the current one: nothing newer is coming. */

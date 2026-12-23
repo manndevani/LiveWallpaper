@@ -419,13 +419,13 @@ static Card *card_new(const char *icon, const char *name, const char *kind, bool
     css(c->pic, "blank");
     gtk_widget_set_size_request(c->pic, THUMB_W / 2, THUMB_H / 2);
     gtk_container_add(GTK_CONTAINER(over), c->pic);
-    c->dot = gtk_image_new_from_icon_name("object-select-symbolic", GTK_ICON_SIZE_MENU); /* in use */
+    c->dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0); /* in use */
     c->check = gtk_image_new_from_icon_name("object-select-symbolic", GTK_ICON_SIZE_MENU); /* in the Change wallpaper list */
     gtk_widget_set_halign(c->dot, GTK_ALIGN_END);
     gtk_widget_set_halign(c->check, GTK_ALIGN_START);
     GtkWidget *marks[] = {c->dot, c->check};
     for (int i = 0; i < 2; i++) {
-        css(marks[i], "mark");
+        css(marks[i], i ? "mark" : "inuse");
         gtk_widget_set_valign(marks[i], GTK_ALIGN_START);
         gtk_widget_set_no_show_all(marks[i], TRUE);
         gtk_overlay_add_overlay(GTK_OVERLAY(over), marks[i]);
@@ -1227,11 +1227,12 @@ static GtkWidget *slider(GtkWidget *box, const char *label, double min, double m
     GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *l = para(label, NULL);
     GtkWidget *s = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, min, max, step);
     gtk_label_set_max_width_chars(GTK_LABEL(l), 22);
+    css(l, "faint");
     gtk_scale_set_draw_value(GTK_SCALE(s), FALSE);
     gtk_range_set_increments(GTK_RANGE(s), step, step * 10);
     gtk_label_set_mnemonic_widget(GTK_LABEL(l), s);
     set_name(s, label);
-    *value = text_label("", "faint");
+    *value = text_label("", NULL);
     gtk_box_pack_start(GTK_BOX(h), l, TRUE, TRUE, 0);
     gtk_box_pack_end(GTK_BOX(h), *value, FALSE, FALSE, 0);
     add(v, h);
@@ -1388,14 +1389,63 @@ static void on_prop_slide(GtkRange *r, gpointer d)
 
 static void on_prop_bool(GtkSwitch *s, GParamSpec *ps, gpointer d) { (void)ps; if (!S.quiet) prop_give(GPOINTER_TO_INT(d), gtk_switch_get_active(s) ? "on" : "off"); }
 
-static void on_prop_color(GtkColorButton *b, gpointer d)
+static gboolean swatch_draw(GtkWidget *w, cairo_t *g, gpointer color)
 {
-    GdkRGBA c;
+    int x = gtk_widget_get_allocated_width(w), y = gtk_widget_get_allocated_height(w);
+    gdk_cairo_set_source_rgba(g, color);
+    cairo_rectangle(g, 1, 1, x - 2, y - 2);
+    cairo_fill(g);
+    gtk_render_frame(gtk_widget_get_style_context(w), g, 0, 0, x, y);
+    return TRUE;
+}
+
+/* Shows a color on its button: the color, and its number. */
+static void color_show(GtkWidget *b, const GdkRGBA *c)
+{
     char t[16];
-    if (S.quiet) return;
-    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(b), &c);
-    snprintf(t, sizeof t, "#%02x%02x%02x", (int)(c.red * 255 + 0.5), (int)(c.green * 255 + 0.5), (int)(c.blue * 255 + 0.5));
-    prop_give(GPOINTER_TO_INT(d), t);
+    *(GdkRGBA *)g_object_get_data(G_OBJECT(b), "color") = *c;
+    snprintf(t, sizeof t, "#%02X%02X%02X", (int)(c->red * 255 + 0.5), (int)(c->green * 255 + 0.5), (int)(c->blue * 255 + 0.5));
+    set_label(g_object_get_data(G_OBJECT(b), "number"), t);
+    gtk_widget_queue_draw(b);
+}
+
+static void on_prop_color(GtkWidget *b, gpointer d)
+{
+    int i = GPOINTER_TO_INT(d);
+    GtkWidget *ask = gtk_color_chooser_dialog_new(S.props.p[i].label, GTK_WINDOW(S.win));
+    gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(ask), FALSE);
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(ask), g_object_get_data(G_OBJECT(b), "color"));
+    g_object_ref(b); /* the panel may be rebuilt while the dialog is open */
+    char *page = g_strdup(S.props_page);
+    if (gtk_dialog_run(GTK_DIALOG(ask)) == GTK_RESPONSE_OK && !strcmp(page, S.props_page) && gtk_widget_get_parent(b)) {
+        GdkRGBA c;
+        gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(ask), &c);
+        GtkLabel *number = g_object_get_data(G_OBJECT(b), "number");
+        char *was = g_strdup(gtk_label_get_text(number));
+        color_show(b, &c);
+        if (strcmp(was, gtk_label_get_text(number))) prop_give(i, gtk_label_get_text(number)); /* the same color again changes nothing */
+        g_free(was);
+    }
+    g_free(page);
+    g_object_unref(b);
+    gtk_widget_destroy(ask);
+}
+
+static GtkWidget *color_button(const GdkRGBA *c)
+{
+    GtkWidget *b = gtk_button_new(), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *a = gtk_drawing_area_new(), *n = text_label("", NULL);
+    GdkRGBA *own = g_new0(GdkRGBA, 1);
+    g_object_set_data_full(G_OBJECT(b), "color", own, g_free);
+    g_object_set_data(G_OBJECT(b), "number", n);
+    gtk_widget_set_size_request(a, 16, 16);
+    gtk_widget_set_valign(a, GTK_ALIGN_CENTER);
+    css(a, "swatch");
+    g_signal_connect(a, "draw", G_CALLBACK(swatch_draw), own);
+    add(h, a);
+    add(h, n);
+    gtk_container_add(GTK_CONTAINER(b), h);
+    color_show(b, c);
+    return b;
 }
 
 static void on_prop_choice(GtkComboBox *b, gpointer d)
@@ -1499,9 +1549,8 @@ static GtkWidget *prop_widget(int i)
     case PROP_COLOR: {
         GdkRGBA c = {0, 0, 0, 1};
         gdk_rgba_parse(&c, v);
-        w = gtk_color_button_new_with_rgba(&c);
-        gtk_color_button_set_title(GTK_COLOR_BUTTON(w), p->label);
-        g_signal_connect(w, "color-set", G_CALLBACK(on_prop_color), d);
+        w = color_button(&c);
+        g_signal_connect(w, "clicked", G_CALLBACK(on_prop_color), d);
         break;
     }
     case PROP_CHOICE:
@@ -1644,7 +1693,6 @@ static void build_desktop(void)
     add(p, S.author);
 
     add(p, link_row("Playback rules", &S.rules_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_RULES)));
-    add(p, link_row("Change wallpaper", &S.rot_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_ROT)));
 }
 
 /* ---- the switches and choices that are one value in config.ini ----------- */
@@ -1675,6 +1723,7 @@ static void build_rules(void)
     S.covered = toggle(p, "Pause when covered", G_CALLBACK(on_switch), AT(pause_covered));
     S.battery = toggle(p, "Pause on battery", G_CALLBACK(on_switch), AT(pause_battery));
     add(p, link_row("Pause for apps", &S.apps_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_APPS)));
+    add(p, link_row("Change wallpaper", &S.rot_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_ROT)));
     line(p);
     add(p, para("Frames per second, at most", "faint"));
     add(p, S.fps = segmented(kFpsLabel, COUNT(kFpsLabel), NULL, "Frames per second, at most", G_CALLBACK(on_fps)));
@@ -1710,7 +1759,7 @@ static void on_clear(GtkButton *b, gpointer d) { (void)b; (void)d; edit()->rot_c
 
 static void build_rot(void)
 {
-    GtkWidget *p = panel(V_ROT, "Change wallpaper", V_DESKTOP), *h;
+    GtkWidget *p = panel(V_ROT, "Change wallpaper", V_RULES), *h;
     add(p, para("Moves on to the next wallpaper in your list. It waits while the wallpaper is paused, so you see the change.", "faint"));
     S.rot_on = toggle(p, "Change automatically", G_CALLBACK(on_switch), AT(rot_on));
     S.rot_every = combo_new();
@@ -1736,11 +1785,18 @@ static void build_rot(void)
 
 /* ---- Pause for apps ------------------------------------------------------ */
 
-/* Can livewall ask this desktop which window is in front? (apps.c) */
-static bool front_known(void)
+/* Can this window ask the desktop which programs are open? */
+static bool open_known(void)
 {
     const char *wl = getenv("WAYLAND_DISPLAY");
     return !(wl && *wl) || getenv("SWAYSOCK") || getenv("HYPRLAND_INSTANCE_SIGNATURE");
+}
+
+/* Can the engine ask it which window is in front? (apps.c, kwin.c) */
+static bool front_known(void)
+{
+    const char *desk = getenv("XDG_CURRENT_DESKTOP");
+    return open_known() || (desk && strstr(desk, "KDE"));
 }
 
 static void add_pid(GHashTable *exes, long pid)
@@ -1873,12 +1929,12 @@ static void on_apps_add(GtkButton *b, gpointer d)
         gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
         g_free(label);
     }
-    if (!names) {
+    if (!names && open_known()) {
         i = gtk_menu_item_new_with_label("No other apps are open");
         gtk_widget_set_sensitive(i, FALSE);
         gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
     }
-    gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
+    if (names || open_known()) gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
     i = gtk_menu_item_new_with_label("Browse for a program\xE2\x80\xA6");
     g_signal_connect(i, "activate", G_CALLBACK(on_app_browse), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(m), i);
@@ -1894,7 +1950,7 @@ static void build_apps(void)
 {
     GtkWidget *p = panel(V_APPS, "Pause for apps", V_RULES);
     add(p, para("The wallpaper pauses while you use one of these apps, even when its window doesn't fill the screen.", "faint"));
-    if (!front_known()) add(p, para("This desktop doesn't tell livewall which app you are using, so the list does nothing here. It works on X11 desktops, Sway and Hyprland.", "warn"));
+    if (!front_known()) add(p, para("This desktop doesn't tell livewall which app you are using, so the list does nothing here. It works on X11 desktops, Sway, Hyprland and KDE Plasma.", "warn"));
     line(p);
     add(p, S.apps_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4));
     add(p, S.apps_add = button("list-add-symbolic", "Add app", G_CALLBACK(on_apps_add)));
@@ -2275,7 +2331,9 @@ static GtkWidget *build_foot(void)
     S.crash_no = foot_button(h, "Dismiss", G_CALLBACK(on_crash), NULL, true);
     S.new_b = foot_button(h, "Get the new version", G_CALLBACK(on_new), NULL, true);
     set_name(foot_button(h, "v" LW_VERSION, G_CALLBACK(on_version), NULL, false), "livewall version " LW_VERSION ", what's new");
-    foot_button(h, "Open folder", G_CALLBACK(on_folder), NULL, false);
+    GtkWidget *b = foot_button(h, "Open folder", G_CALLBACK(on_folder), NULL, false);
+    gtk_button_set_image(GTK_BUTTON(b), gtk_image_new_from_icon_name("folder-open-symbolic", GTK_ICON_SIZE_MENU));
+    gtk_button_set_always_show_image(GTK_BUTTON(b), TRUE);
     return h;
 }
 
@@ -2475,7 +2533,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
     bool ctrl = (e->state & gtk_accelerator_get_default_mod_mask()) == GDK_CONTROL_MASK, plain = !(e->state & gtk_accelerator_get_default_mod_mask());
     guint key = gdk_keyval_to_lower(e->keyval);
     if (key == GDK_KEY_Escape && plain) {
-        static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_DESKTOP, [V_APPS] = V_RULES, [V_SCENES] = V_DESKTOP};
+        static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_RULES, [V_APPS] = V_RULES, [V_SCENES] = V_DESKTOP};
         if (S.view == V_DESKTOP || S.view == V_LOCK) gtk_window_close(GTK_WINDOW(S.win));
         else show_view(S.view == V_APPSET ? S.before_appset : back[S.view]);
         return TRUE;
@@ -2511,64 +2569,221 @@ static void on_config(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent e, 
     g_free(b);
 }
 
-/* Light or dark, where the desktop says it only through its portal (GTK 3
-   itself follows the theme, and doesn't ask). 1: dark is preferred. */
-static void scheme_set(GVariant *v)
+/* ---- the look: livewall's own, as on Windows (settings.cpp load_theme) ------- */
+
+static struct {
+    GtkCssProvider *css;
+    char *now;                  /* the style sheet in use */
+    bool contrast, has_accent;  /* what the desktop's portal says */
+    GdkRGBA accent;
+} L;
+
+static double light_of(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+static double luminance(const GdkRGBA *c) { return 0.2126 * light_of(c->red) + 0.7152 * light_of(c->green) + 0.0722 * light_of(c->blue); }
+static double contrast(const GdkRGBA *a, const GdkRGBA *b)
+{
+    double x = luminance(a), y = luminance(b);
+    return (MAX(x, y) + 0.05) / (MIN(x, y) + 0.05);
+}
+
+/* As Windows' accent palette: a lighter shade on dark, a darker one on light,
+   just far enough to read as text on every surface (4.5:1, WCAG AA). */
+static void accent_shade(GdkRGBA *c, bool dark)
+{
+    GdkRGBA under;
+    double to = dark ? 1 : 0;
+    gdk_rgba_parse(&under, dark ? "#323232" : "#efefef"); /* the surface nearest to it */
+    for (int i = 0; i < 40 && contrast(c, &under) < 4.5; i++) {
+        c->red += (to - c->red) * 0.05;
+        c->green += (to - c->green) * 0.05;
+        c->blue += (to - c->blue) * 0.05;
+    }
+}
+
+#define COLORS(bg, panel, card, hover, line, text, sub, blank, knob, scrim) \
+    "@define-color lw_bg " bg "; @define-color lw_panel " panel "; @define-color lw_card " card "; @define-color lw_hover " hover ";" \
+    "@define-color lw_line " line "; @define-color lw_text " text "; @define-color lw_sub " sub "; @define-color lw_blank " blank ";" \
+    "@define-color lw_knob " knob "; @define-color lw_scrim " scrim ";"
+#define STATES(ok, warn, bad, danger, on_danger, on_scrim) \
+    "@define-color lw_ok " ok "; @define-color lw_warn " warn "; @define-color lw_bad " bad ";" \
+    "@define-color lw_danger " danger "; @define-color lw_on_danger " on_danger "; @define-color lw_on_scrim " on_scrim ";"
+
+static const char kDark[] = COLORS("#1c1c1c", "#232323", "#2a2a2a", "#323232", "#383838", "#f2f2f2", "#a6a6a6", "#161616", "#f2f2f2", "alpha(black,0.55)")
+                            STATES("#3fb950", "#d29922", "#e5534b", "#c42b1c", "white", "white") "@define-color lw_dot #3fb950;";
+/* The status colors are words here too, so on light they are darker than Windows' dots. */
+static const char kLight[] = COLORS("#f7f7f7", "#efefef", "#ffffff", "#f3f3f3", "#dddddd", "#1a1a1a", "#5f5f5f", "#e9e9e9", "#ffffff", "alpha(black,0.55)")
+                             STATES("#1a7f37", "#855600", "#b3261e", "#c42b1c", "white", "white") "@define-color lw_dot #3fb950;";
+/* High contrast: the desktop's own colors and nothing else, and its own controls (kControls is left out). */
+static const char kContrast[] = COLORS("@theme_bg_color", "@theme_bg_color", "@theme_base_color", "@theme_base_color", "@borders", "@theme_fg_color", "@theme_fg_color",
+                                       "@theme_bg_color", "@theme_fg_color", "@theme_bg_color")
+                                STATES("@theme_fg_color", "@theme_fg_color", "@theme_fg_color", "@theme_selected_bg_color", "@theme_selected_fg_color", "@theme_fg_color")
+                                "@define-color lw_accent @theme_selected_bg_color; @define-color lw_on_accent @theme_selected_fg_color; @define-color lw_link @theme_fg_color;"
+                                "@define-color lw_dot @theme_selected_bg_color; .inuse { box-shadow: 0 0 0 1px @theme_selected_fg_color; }"; /* its edge shows on any picture */
+
+/* livewall's own parts. */
+static const char kCss[] =
+    ".card { border: 1px solid @lw_line; border-radius: 7px; padding: 5px; background-color: alpha(@lw_card, 0.6); color: @lw_sub; }"
+    ".card:hover { border-color: @lw_sub; background-color: @lw_card; color: @lw_text; }"
+    ".card.current { border-color: @lw_accent; box-shadow: inset 0 0 0 1px @lw_accent, 0 0 0 2px alpha(@lw_accent, 0.35); background-color: @lw_card; color: @lw_text; }"
+    ".card:focus { outline: 2px solid @lw_text; outline-offset: -2px; -gtk-outline-radius: 7px; }"
+    ".card.tile { border-style: dashed; }"
+    ".card.tile label { color: @lw_text; }"
+    ".card.tile .faint { color: @lw_sub; }"
+    ".card.tile .link label { color: @lw_link; }"
+    ".card .blank { background-color: @lw_blank; border-radius: 4px; color: @lw_sub; }"
+    ".mark { background-color: @lw_accent; color: @lw_on_accent; border-radius: 10px; padding: 2px; margin: 5px; }"
+    ".inuse { background-color: @lw_dot; border-radius: 4px; min-width: 8px; min-height: 8px; margin: 5px; }"
+    ".badge { border: 1px solid @lw_line; border-radius: 4px; padding: 2px 8px; background-color: @lw_card; }"
+    ".heading { font-weight: 600; font-size: 1.15em; }"
+    ".faint { color: @lw_sub; }"
+    ".go { color: @lw_link; }"
+    ".ok { color: @lw_ok; } .warn { color: @lw_warn; } .bad { color: @lw_bad; }"
+    ".side { background-color: @lw_panel; border-left: 1px solid @lw_line; }"
+    ".foot { background-color: @lw_panel; border-top: 1px solid @lw_line; padding: 3px 10px 3px 14px; color: @lw_sub; font-size: 0.92em; }"
+    ".swatch { border: 1px solid @lw_line; border-radius: 3px; }"
+    ".bar { padding: 12px 14px 10px 14px; }"
+    ".side .bar { padding: 14px 16px 0 16px; }"
+    ".under { border-bottom: 1px solid @lw_line; }"
+    ".side button image + label, .foot button image + label { margin-left: 4px; }"
+    ".link, .foot button, .row { padding: 2px 6px; min-height: 0; }"
+    ".row { padding: 4px 6px; margin: 0 -6px; font-weight: normal; }"
+    ".remove { min-width: 20px; min-height: 20px; padding: 0; margin: 5px; border-radius: 12px; opacity: 0; }"
+    ".card:hover .remove, .card:focus .remove { opacity: 1; }";
+
+/* The toolkit's controls inside the window, in livewall's look. Menus, file
+   dialogs and questions stay the desktop's own. */
+#define PLAIN "background-image: none; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; "
+static const char kControls[] =
+    ".lw { " PLAIN "background-color: @lw_bg; color: @lw_text; }"
+    ".lw scrolledwindow, .lw viewport, .lw stack, .lw flowbox { " PLAIN "background-color: transparent; border: none; }"
+    ".lw undershoot, .lw overshoot { background: none; box-shadow: none; }"
+    ".lw separator { background: @lw_line; min-width: 1px; min-height: 1px; }"
+    ".lw button { " PLAIN "background-color: @lw_card; color: @lw_text; border: 1px solid @lw_line; border-radius: 5px; padding: 4px 10px; min-height: 20px; min-width: 16px; font-weight: normal; transition: none; }"
+    ".lw button label, .lw button image { text-shadow: none; -gtk-icon-shadow: none; }"
+    ".lw button:hover, .lw button:active { background-color: @lw_hover; }"
+    ".lw button:disabled { background-color: @lw_card; color: @lw_sub; opacity: 0.7; }"
+    ".lw button:checked, .lw button.suggested-action { background-color: @lw_accent; border-color: @lw_accent; color: @lw_on_accent; }"
+    ".lw button.suggested-action:hover { background-color: mix(@lw_accent, @lw_text, 0.12); }"
+    ".lw button.flat { background-color: transparent; border-color: transparent; }"
+    ".lw button.flat:hover { background-color: @lw_hover; }"
+    ".lw button:focus, .lw switch:focus, .lw scale:focus, .lw entry:focus { outline: 2px solid @lw_text; outline-offset: 0; -gtk-outline-radius: 6px; }"
+    ".lw button.link { color: @lw_link; padding: 2px 6px; min-height: 0; }"
+    ".lw button.row { padding: 3px 6px; min-height: 20px; }"
+    ".lw .foot button { padding: 1px 6px; min-height: 18px; }"
+    ".lw .foot button.flat { color: @lw_sub; }"
+    ".lw .foot button.flat:hover { color: @lw_text; }"
+    ".lw .linked { background-color: @lw_card; border: 1px solid @lw_line; border-radius: 5px; padding: 1px; }"
+    ".lw .linked > button { background-color: transparent; border: none; border-radius: 4px; color: @lw_sub; padding: 2px 4px; min-height: 20px; }"
+    ".lw .linked > button:hover { background-color: @lw_hover; }"
+    ".lw .linked > button:checked { background-color: @lw_accent; color: @lw_on_accent; }"
+    ".lw .linked.pills { background-color: transparent; border: none; padding: 0; }"
+    ".lw .linked.pills > button { border: 1px solid transparent; border-radius: 5px; padding: 1px 9px; margin-right: 4px; }"
+    ".lw .linked.pills > button:checked { background-color: @lw_card; border-color: @lw_line; color: @lw_text; }"
+    ".lw button.remove { min-width: 20px; min-height: 20px; padding: 0; border: none; border-radius: 10px; background-color: @lw_scrim; color: @lw_on_scrim; }"
+    ".lw button.remove:hover { background-color: @lw_danger; color: @lw_on_danger; }"
+    ".lw switch { " PLAIN "background-color: @lw_card; border: 1px solid @lw_sub; border-radius: 9px; padding: 0; min-width: 0; min-height: 0; font-size: 1px; transition: none; }"
+    ".lw switch image { -gtk-icon-source: none; color: transparent; min-width: 0; min-height: 0; margin: 0; padding: 0; }"
+    ".lw switch slider { " PLAIN "background-color: @lw_sub; border: none; border-radius: 50%; min-width: 10px; min-height: 10px; margin: 3px; padding: 0; transition: none; }"
+    ".lw switch:hover slider { min-width: 12px; min-height: 12px; margin: 2px; }"
+    ".lw switch:checked { background-color: @lw_accent; border-color: @lw_accent; }"
+    ".lw switch:checked slider { background-color: @lw_on_accent; }"
+    ".lw scale { padding: 7px 7px; min-height: 0; min-width: 0; }"
+    ".lw scale trough { " PLAIN "background-color: @lw_line; border: none; border-radius: 2px; min-height: 4px; }"
+    ".lw scale highlight { " PLAIN "background-color: @lw_accent; border: none; border-radius: 2px; min-height: 4px; }"
+    ".lw scale slider { " PLAIN "background-color: @lw_knob; border: 1px solid mix(@lw_line, @lw_sub, 0.6); border-radius: 50%; min-width: 10px; min-height: 10px; margin: -4px; padding: 0; transition: none; }"
+    ".lw scale:hover slider, .lw scale slider:active { min-width: 12px; min-height: 12px; margin: -5px; }"
+    ".lw entry { " PLAIN "background-color: @lw_card; color: @lw_text; caret-color: @lw_text; border: 1px solid @lw_line; border-radius: 5px; padding: 3px 8px; min-height: 20px; }"
+    ".lw entry selection { background-color: @lw_accent; color: @lw_on_accent; }"
+    ".lw combobox button { padding: 2px 8px; }"
+    ".lw combobox arrow { color: @lw_sub; min-width: 12px; min-height: 12px; }"
+    ".lw scrollbar { " PLAIN "background-color: transparent; border: none; }"
+    ".lw scrollbar trough { " PLAIN "background-color: transparent; border: none; }"
+    ".lw scrollbar slider { " PLAIN "background-color: mix(@lw_line, @lw_sub, 0.4); border: 2px solid transparent; border-radius: 6px; min-width: 4px; min-height: 24px; }"
+    ".lw scrollbar slider:hover { background-color: @lw_sub; }";
+
+/* Makes the style sheet for the desktop's light, dark or high contrast look. */
+static void look_load(void)
+{
+    static bool busy; /* a new sheet makes GTK say "style-updated" again */
+    if (busy || !S.win) return;
+    GtkStyleContext *x = gtk_widget_get_style_context(S.win);
+    GdkRGBA bg, a;
+    char *theme = g_strdup(getenv("GTK_THEME")), *sheet; /* it goes before the setting */
+    if (!theme || !*theme) { g_free(theme); g_object_get(gtk_settings_get_default(), "gtk-theme-name", &theme, NULL); }
+    char *low = g_ascii_strdown(theme ? theme : "", -1);
+    if (L.contrast || strstr(low, "contrast")) sheet = g_strconcat(kContrast, kCss, NULL);
+    else {
+        bool dark = gtk_style_context_lookup_color(x, "theme_bg_color", &bg) && luminance(&bg) < 0.18;
+        if (L.has_accent) a = L.accent;
+        else if (!gtk_style_context_lookup_color(x, "theme_selected_bg_color", &a)) gdk_rgba_parse(&a, "#3584e4");
+        accent_shade(&a, dark);
+        char t[200];
+        snprintf(t, sizeof t, "@define-color lw_accent #%02x%02x%02x; @define-color lw_link @lw_accent; @define-color lw_on_accent %s;",
+                 (int)(a.red * 255 + 0.5), (int)(a.green * 255 + 0.5), (int)(a.blue * 255 + 0.5), dark ? "black" : "white");
+        sheet = g_strconcat(dark ? kDark : kLight, t, kCss, kControls, NULL);
+    }
+    g_free(theme);
+    g_free(low);
+    if (!g_strcmp0(sheet, L.now)) { g_free(sheet); return; }
+    GError *e = NULL;
+    busy = true;
+    gtk_css_provider_load_from_data(L.css, sheet, -1, &e);
+    busy = false;
+    if (e) { lw_log("settings: the style sheet: %s", e->message); g_error_free(e); }
+    g_free(L.now);
+    L.now = sheet;
+}
+static void on_style(GtkWidget *w, gpointer d) { (void)w; (void)d; look_load(); }
+
+/* What the desktop says only through its portal (GTK 3 itself follows the
+   theme, and doesn't ask): light or dark, its accent color, high contrast. */
+static const char *const kPortal[] = {"color-scheme", "accent-color", "contrast"};
+
+static void portal_set(const char *key, GVariant *v)
 {
     while (v && g_variant_is_of_type(v, G_VARIANT_TYPE_VARIANT)) { GVariant *in = g_variant_get_variant(v); g_variant_unref(v); v = in; }
-    if (v && g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32) && g_variant_get_uint32(v) == 1)
-        g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
-    else gtk_settings_reset_property(gtk_settings_get_default(), "gtk-application-prefer-dark-theme");
+    guint n = v && g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32) ? g_variant_get_uint32(v) : 0;
+    if (!strcmp(key, kPortal[0])) { /* 1: dark is preferred */
+        if (n == 1) g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
+        else gtk_settings_reset_property(gtk_settings_get_default(), "gtk-application-prefer-dark-theme");
+    } else if (!strcmp(key, kPortal[1])) {
+        GdkRGBA *a = &L.accent;
+        L.has_accent = false;
+        if (v && g_variant_is_of_type(v, G_VARIANT_TYPE("(ddd)"))) {
+            g_variant_get(v, "(ddd)", &a->red, &a->green, &a->blue);
+            a->alpha = 1;
+            L.has_accent = a->red >= 0 && a->red <= 1 && a->green >= 0 && a->green <= 1 && a->blue >= 0 && a->blue <= 1; /* outside: none chosen */
+        }
+    } else if (!strcmp(key, kPortal[2])) L.contrast = n == 1;
     if (v) g_variant_unref(v);
+    look_load();
 }
 
-static void scheme_read(GObject *bus, GAsyncResult *r, gpointer d)
+static void portal_read(GObject *bus, GAsyncResult *r, gpointer key)
 {
-    (void)d;
     GVariant *a = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), r, NULL);
-    if (a) { scheme_set(g_variant_get_child_value(a, 0)); g_variant_unref(a); }
+    if (a) { portal_set(key, g_variant_get_child_value(a, 0)); g_variant_unref(a); }
 }
 
-static void scheme_changed(GDBusConnection *b, const char *s, const char *p, const char *i, const char *n, GVariant *a, gpointer d)
+static void portal_changed(GDBusConnection *b, const char *s, const char *p, const char *i, const char *n, GVariant *a, gpointer d)
 {
     (void)b; (void)s; (void)p; (void)i; (void)n; (void)d;
     const char *space, *key;
     g_variant_get_child(a, 0, "&s", &space);
     g_variant_get_child(a, 1, "&s", &key);
-    if (!strcmp(space, "org.freedesktop.appearance") && !strcmp(key, "color-scheme")) scheme_set(g_variant_get_child_value(a, 2));
+    if (!strcmp(space, "org.freedesktop.appearance")) portal_set(key, g_variant_get_child_value(a, 2));
 }
 
-static void follow_scheme(void)
+static void follow_portal(void)
 {
     static const char name[] = "org.freedesktop.portal.Desktop", path[] = "/org/freedesktop/portal/desktop", face[] = "org.freedesktop.portal.Settings";
     GDBusConnection *bus = g_application_get_dbus_connection(G_APPLICATION(S.app));
     if (!bus) return;
-    g_dbus_connection_signal_subscribe(bus, name, face, "SettingChanged", path, NULL, G_DBUS_SIGNAL_FLAGS_NONE, scheme_changed, NULL, NULL);
-    g_dbus_connection_call(bus, name, path, face, "Read", g_variant_new("(ss)", "org.freedesktop.appearance", "color-scheme"), G_VARIANT_TYPE("(v)"),
-                           G_DBUS_CALL_FLAGS_NONE, 2000, NULL, scheme_read, NULL);
+    g_dbus_connection_signal_subscribe(bus, name, face, "SettingChanged", path, NULL, G_DBUS_SIGNAL_FLAGS_NONE, portal_changed, NULL, NULL);
+    for (int i = 0; i < COUNT(kPortal); i++)
+        g_dbus_connection_call(bus, name, path, face, "Read", g_variant_new("(ss)", "org.freedesktop.appearance", kPortal[i]), G_VARIANT_TYPE("(v)"),
+                               G_DBUS_CALL_FLAGS_NONE, 2000, NULL, portal_read, (gpointer)kPortal[i]);
 }
-
-/* Only the theme's own colors, so light, dark and high contrast themes all work. */
-static const char kCss[] =
-    ".card { border: 1px solid @borders; border-radius: 7px; padding: 6px; background-color: alpha(@theme_base_color, 0.6); }"
-    ".card:hover { border-color: mix(@borders, @theme_fg_color, 0.5); background-color: @theme_base_color; }"
-    ".card.current { border-color: mix(@theme_selected_bg_color, @theme_fg_color, 0.2); box-shadow: inset 0 0 0 1px mix(@theme_selected_bg_color, @theme_fg_color, 0.2); background-color: @theme_base_color; }"
-    ".card:focus { outline: 2px solid @theme_selected_bg_color; outline-offset: 1px; -gtk-outline-radius: 8px; }"
-    ".card.tile { border-style: dashed; }"
-    ".card .blank { background-color: alpha(@theme_fg_color, 0.08); border-radius: 4px; }"
-    ".mark { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; border-radius: 10px; padding: 2px; margin: 4px; }"
-    ".remove { min-width: 20px; min-height: 20px; padding: 2px; margin: 4px; border-radius: 12px; opacity: 0; }"
-    ".card:hover .remove, .card:focus .remove { opacity: 1; }"
-    ".badge { border: 1px solid @borders; border-radius: 4px; padding: 2px 8px; background-color: @theme_base_color; }"
-    ".heading { font-weight: bold; font-size: 1.2em; }"
-    ".faint { color: alpha(@theme_fg_color, 0.72); }"
-    ".link, .link label, .go { color: mix(@theme_selected_bg_color, @theme_fg_color, 0.3); }"
-    ".link { padding: 0 6px; min-height: 0; }"
-    ".row { padding: 4px 6px; margin: 0 -6px; font-weight: normal; }"
-    ".ok { color: @success_color; } .warn { color: mix(@warning_color, @theme_fg_color, 0.35); } .bad { color: @error_color; }"
-    ".foot { border-top: 1px solid @borders; padding: 4px 10px; font-size: 0.92em; }"
-    ".foot button { padding: 2px 8px; min-height: 0; }"
-    ".bar { padding: 10px 14px 0 14px; }";
 
 static GtkWidget *scrolled(GtkWidget *w)
 {
@@ -2589,7 +2804,9 @@ static GtkWidget *build_left(void)
     gtk_widget_set_no_show_all(S.screens, TRUE);
     g_signal_connect(S.screens, "changed", G_CALLBACK(on_screen), NULL);
     gtk_box_pack_end(GTK_BOX(bar), S.screens, FALSE, FALSE, 0);
+    css(seg, "pills");
     css(bar, "bar");
+    css(bar, "under");
     add(v, bar);
 
     S.left = gtk_stack_new();
@@ -2638,6 +2855,8 @@ static GtkWidget *build_right(void)
     g_signal_connect(S.gear, "toggled", G_CALLBACK(on_gear), NULL);
     gtk_box_pack_end(GTK_BOX(bar), S.gear, FALSE, FALSE, 0);
     css(bar, "bar");
+    css(v, "side");
+    gtk_widget_set_size_request(v, 272, -1);
     add(v, bar);
     S.side = gtk_stack_new();
     gtk_stack_set_vhomogeneous(GTK_STACK(S.side), FALSE);
@@ -2699,11 +2918,12 @@ static void activate(GtkApplication *app, gpointer d)
     bool first = !config_load(&S.c); /* never used before: show a wallpaper right away */
     engine_pid(&S.state);
 
-    GtkCssProvider *style = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(style, kCss, -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(style), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-
     S.win = gtk_application_window_new(app);
+    css(S.win, "lw");
+    L.css = gtk_css_provider_new();
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(L.css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    look_load();
+    g_signal_connect(S.win, "style-updated", G_CALLBACK(on_style), NULL);
     gtk_window_set_title(GTK_WINDOW(S.win), "livewall");
     GdkPixbufLoader *l = gdk_pixbuf_loader_new_with_type("png", NULL);
     if (l && gdk_pixbuf_loader_write(l, (const guchar *)icon_start, (gsize)(icon_end - icon_start), NULL) && gdk_pixbuf_loader_close(l, NULL))
@@ -2713,7 +2933,6 @@ static void activate(GtkApplication *app, gpointer d)
     GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     S.quiet = true;
     gtk_box_pack_start(GTK_BOX(h), build_left(), TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(h), gtk_separator_new(GTK_ORIENTATION_VERTICAL), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(h), build_right(), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0);
     gtk_box_pack_end(GTK_BOX(v), build_foot(), FALSE, FALSE, 0);
@@ -2735,7 +2954,7 @@ static void activate(GtkApplication *app, gpointer d)
     GFileMonitor *m = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
     if (m) g_signal_connect(m, "changed", G_CALLBACK(on_config), NULL);
     g_object_unref(dir);
-    follow_scheme();
+    follow_portal();
     ask_screens();
     g_timeout_add_seconds(1, tick, NULL);
     if (first) engine_start();

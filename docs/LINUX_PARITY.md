@@ -23,7 +23,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 - Wallpaper Engine scenes (2026-12-22): the same player (`src/scene`), Ultra (`-ultra`) and sound.
 - Decoding in a locked-down helper (2026-12-16): videos, GIFs and pictures are decoded in a separate process that can open only the file it was given, can't use the network or start anything, may use 1.5 GB and ends with livewall. Windows uses an app container; Linux the kernel's Landlock and a system call filter. Windows keeps the frames on the graphics card; Linux does too where the driver can share them (dma-buf) and uses shared memory where it can't, which costs more (FINDINGS.md).
 - Crash reports (2026-12-16): the same report (no names of files or folders), the newest 5 kept, the engine started again if it ran at least 60 s and hasn't stopped more than 3 times this hour, and a way to send it as a GitHub issue the user reads first. Windows tells in Settings and its tray; Linux in Settings, with a desktop notification and with `livewall -report [open]`. Windows also saves a minidump; Linux leaves that to the system's own core dumps. A stack overflow on a thread the graphics driver started can't be reported on Linux (its handler needs a stack of its own, set per thread); the system still records it.
-- The Settings window (2026-12-22; `livewall-settings`): the wallpapers with their pictures and filters, adding by dropping, by file or by folder, removing with undo, a wallpaper per screen, the wallpaper's settings from its author, Playback rules, Pause for apps, Change wallpaper, Scene options with **Report it**, App settings, the Lock screen tab, memory, crash notice, new version, keyboard and screen readers. It uses the desktop's own theme and text size. What differs is below.
+- The Settings window (2026-12-22; `livewall-settings`): the wallpapers with their pictures and filters, adding by dropping, by file or by folder, removing with undo, a wallpaper per screen, the wallpaper's settings from its author, Playback rules, Pause for apps, Change wallpaper, Scene options with **Report it**, App settings, the Lock screen tab, memory, crash notice, new version, keyboard and screen readers. It looks as on Windows (2026-12-23): the same colors, switches, sliders and cards, light or dark as the desktop is, with the desktop's accent color, font and text size. In high contrast it keeps the desktop's own colors and controls. Menus, questions, file dialogs and the title bar are the desktop's. What differs is below.
 - The tray icon and its menu (2026-12-22): the wallpapers, Next wallpaper, Add wallpaper, Settings, Pause, Start with the desktop, Exit. Not every desktop shows tray icons (see docs/LINUX.md).
 - The community gallery (2026-12-22): the same signed list, fingerprints and rules.
 
@@ -32,7 +32,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## Missing on Linux, to catch up
 
-Nothing that is known (2026-12-22). The Settings window looks plainer than on Windows; making it look the same is planned for later (STATUS.md).
+Nothing that is known (2026-12-22).
 
 ## Can't work on Linux, or not needed
 

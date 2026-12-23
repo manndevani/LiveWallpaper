@@ -1655,3 +1655,9 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 ## Broken text ends a GTK program (2026-12-23, GTK 3.24.52)
 
 - Text that isn't whole UTF-8 only gives a warning in Pango, but the same text sent to screen readers goes through libdbus, which aborts the program (`dbus_message_iter_append_basic`). It takes only a label cut to a buffer's size inside a Chinese character. Seen with accessibility on, which is usual on a real desktop; a test with `NO_AT_BRIDGE=1` doesn't show it.
+
+## Holding a video to the frame limit (2026-12-23, generated 720p videos, this PC; WSL for Linux)
+
+- "Draw when 3/4 of a frame has passed since the last one" is too loose: a waiting frame is drawn the moment that time is over, so the limit is really 4/3 of what was asked. Limit 15: 19–20 a second; limit 30 with a 60 fps video: 38–39.
+- A schedule that moves on by exactly one frame each time holds it, but not if a late frame restarts it: the next frames, on time, then count as early and are dropped (a 30 fps video at limit 30 fell to 23–28).
+- What works: the schedule moves on by one frame, a frame may come a quarter of a frame early, and the schedule may lag by at most one frame. Windows: 30→15: 14–15, 30→30: 29–30, 60→30: 29–30, 60→60: 56–60 (before: 52–56). Linux: 15, 30, 30, 59.
