@@ -1,5 +1,7 @@
 # livewall on iPhone: what is possible
 
+**Set aside by the user on 2026-12-23: Apple leaves too little room.** The notes stay in case that changes.
+
 Written 2026-12-23, from reading. Nothing is built, and nothing here was tried on a phone.
 
 Apple gives apps no way to draw a wallpaper or to set one. Two ways are left.
