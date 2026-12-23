@@ -12,7 +12,8 @@
     <string name="kind_gone">File not found</string>
     <string name="add">Add your own</string>
     <string name="remove">Remove from livewall</string>
-    <string name="cant_open">livewall can\'t open this file.</string>
+    <string name="cant_open">%1$s can\'t be opened. It may be damaged.</string>
+    <string name="cant_play">This phone can\'t play %1$s.</string>
     <string name="full">There is no room for more files. Remove one first.</string>
     <string name="no_picker">This phone has no app for choosing files.</string>
     <string name="settings">Settings</string>

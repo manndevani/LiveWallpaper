@@ -122,8 +122,9 @@ public final class MainActivity extends Activity {
         for (int i = 0; many != null && i < many.getItemCount(); i++) files.add(many.getItemAt(i).getUri());
         if (many == null && data.getData() != null) files.add(data.getData());
         work.execute(() -> {
-            String first = null, why = null;
-            int problem = 0;
+            String first = null;
+            StringBuilder why = new StringBuilder(); // a line for each file that can't be used
+            boolean full = false;
             for (Uri file : files) {
                 String id = file.toString();
                 boolean shader = Files.isShader(this, file);
@@ -133,7 +134,7 @@ public final class MainActivity extends Activity {
                         byte[] wrong = Native.check(id);
                         if (wrong != null) {
                             Files.drop(this, id);
-                            why = getString(R.string.shader_wrong, Files.name(this, file), new String(wrong, StandardCharsets.UTF_8));
+                            why.append(getString(R.string.shader_wrong, Files.name(this, file), new String(wrong, StandardCharsets.UTF_8))).append('\n');
                             continue;
                         }
                     } else {
@@ -142,22 +143,22 @@ public final class MainActivity extends Activity {
                         getContentResolver().takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     }
                 } catch (IOException | RuntimeException e) {
-                    problem = R.string.cant_open;
+                    int say = e instanceof Video.NoDecoder ? R.string.cant_play : R.string.cant_open;
+                    why.append(getString(say, Files.fullName(this, file))).append('\n');
                     continue;
                 }
                 if (!Native.add(id)) {
                     Files.drop(this, id);
-                    problem = R.string.full;
+                    full = true;
                     break;
                 }
                 if (first == null) first = id;
             }
-            String show = first, wrong = why;
-            int say = problem;
+            if (full) why.append(getString(R.string.full));
+            String show = first, wrong = why.toString().trim();
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                if (say != 0) Ui.say(this, say);
-                if (wrong != null) new AlertDialog.Builder(this).setMessage(wrong).setPositiveButton(android.R.string.ok, null).show();
+                if (!wrong.isEmpty()) new AlertDialog.Builder(this).setMessage(wrong).setPositiveButton(android.R.string.ok, null).show();
                 if (show == null) return;
                 Native.choose(show);
                 refresh();

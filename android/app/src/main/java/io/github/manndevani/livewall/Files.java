@@ -40,7 +40,8 @@ final class Files {
         return fullName(c, file).replaceFirst("\\.txt$", "").replaceFirst("\\.[^.]{1,5}$", "");
     }
 
-    private static String fullName(Context c, Uri file) {
+    /** Its name with the ending. */
+    static String fullName(Context c, Uri file) {
         if ("file".equals(file.getScheme())) return file.getLastPathSegment();
         try (Cursor q = c.getContentResolver().query(file, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (q != null && q.moveToFirst() && q.getString(0) != null) return q.getString(0);

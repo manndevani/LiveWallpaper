@@ -24,6 +24,13 @@ final class Video extends Thread {
         float rate;
     }
 
+    /** The file may be fine, but this phone has nothing that plays its kind. */
+    static final class NoDecoder extends IOException {
+        NoDecoder(MediaFormat f) {
+            super("no decoder for " + f);
+        }
+    }
+
     private static final long KEEP_MS = 10_000;        // hidden for this long: give the chip back
     private static final long LEAD_NS = 20_000_000;    // hand a frame over this early, with the time it is for
     private static final long LATE_NS = 200_000_000;   // further behind than this: don't try to catch up
@@ -62,12 +69,12 @@ final class Video extends Thread {
         this.step = 1_000_000L / limit;
     }
 
-    /** What the file holds; throws if this phone can't play it. */
+    /** What the file holds; throws NoDecoder if this phone can't play it. */
     static Info info(Context c, Uri file) throws IOException {
         MediaExtractor x = new MediaExtractor();
         try {
             MediaFormat f = track(x, c, file);
-            if (new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(f) == null) throw new IOException("no decoder for " + f);
+            if (new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(f) == null) throw new NoDecoder(f);
             Info i = new Info();
             i.turn = number(f, MediaFormat.KEY_ROTATION, 0);
             boolean side = i.turn % 180 != 0;

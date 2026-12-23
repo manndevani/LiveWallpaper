@@ -81,7 +81,7 @@ After that, decide on web pages and scenes from measurements.
 
 Also checked: touch, light and dark, sideways, a restart of the phone, Android's preview, and the release build.
 
-**Not checked:** a real phone (battery, heat, smoothness, other graphics chips), ARM, Android 9 to 15, different wallpapers' surfaces on home and lock screen at once, TalkBack, large text, tablets.
+**Not checked:** a real phone (battery, heat, smoothness, other graphics chips), ARM, Android 9 to 14, different wallpapers' surfaces on home and lock screen at once, TalkBack. (Large text, a tablet's size and Android 15: see "Checked later".)
 
 ## Step 2: results (2026-12-23, the same virtual phone)
 
@@ -99,7 +99,7 @@ The frame times and processor use of videos are with this PC's graphics; a real 
 
 Also checked: adding six files at once, a damaged file (refused with a message), a file that is gone (Aurora is shown, and the file is tried again for about a minute and each time the wallpaper comes into view), a restart of the phone with a video, removing the wallpaper in use, a video with a stored rotation, all three fits, light and dark, sideways, screen off and on, the wallpaper's process ending, and the release build from a first start.
 
-**Not checked:** everything listed under step 1, and also other video formats than H.264, HDR and 4K, very large pictures and GIFs, files from cloud storage. The virtual phone's own faults are in [FINDINGS.md](FINDINGS.md).
+**Not checked:** everything listed under step 1, and also HDR video and files from cloud storage. (Other formats and very large files: see "Checked later".) The virtual phone's own faults are in [FINDINGS.md](FINDINGS.md).
 
 ## Step 3: results (2026-12-23, virtual phone, drawn by the processor, as the emulator is steadier that way)
 
@@ -135,6 +135,15 @@ Also checked: the gallery without internet, and again after it is back; removing
 **For the Play Store (2026-12-23):** in the Community screen, press and hold a wallpaper to report and hide it, or to hide everything by its author (kept in `gallery/hidden.txt`; *Show hidden wallpapers again* undoes it). Settings has a link to the [privacy page](PRIVACY.md). On the virtual phone: reporting opened the browser and hid the wallpaper, hiding the author emptied the list, and showing them again brought both back. The bundle was signed with a throwaway key; a wrong password makes no file. Not checked: the filled-in report page itself, TalkBack in the new menu, a bundle signed with the real key.
 
 Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `android/`. The version comes from `src/version.h`.
+
+## Checked later (2026-12-23, virtual phones, debug build)
+
+- **Text at 200 %:** the title "livewall" broke in two; it now shrinks to stay on one line. Everything else fits or wraps.
+- **A tablet's size (2560×1600, sideways):** all four screens work. Rows go across the whole width.
+- **Very large files:** a 108 megapixel picture (35 MB of memory), a 2000×2000 GIF (88 MB, 15 frames a second), a 4K HEVC video at 60 (33.3 ms at limit 30; 47 MB), VP9.
+- **Files that can't be used:** the message only said "this file", also when eight were picked. Now it has a line for each, with its name and whether it is damaged or this phone can't play its kind.
+- **HDR10 video:** refused, as the virtual phones have no decoder for it. Playing one needs a real phone.
+- **Android 15:** first start, setting the wallpaper, the community, the same large files; with the screen off no processor time at all. VP9 took 38 ms a frame there instead of 33, on a phone that had just started.
 
 ## Testing
 
