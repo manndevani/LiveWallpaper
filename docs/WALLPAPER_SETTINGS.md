@@ -10,7 +10,7 @@ Separately, web page wallpapers made for Wallpaper Engine that react to the mous
 
 1. **The right panel, grouped by what a setting affects** (Desktop tab):
    - **This wallpaper** (top): status, title, Pause/Stop, Speed, Brightness, then the author's settings shown in the panel itself under a small heading "From the author" with its own Reset. No more separate Customize view for the Desktop tab.
-   - **When it plays**: one link row, "Playback rules ›", opening its own view (like "Pause for apps" today): Pause when covered, Pause on battery, Pause for apps, Change wallpaper, Frames per second, Resolution/Fit, and the web page's internet switch or Scene options.
+   - **When it plays**: one link row, "Playback rules ›", opening its own view (like "Pause for apps" today): Pause when covered, Pause on battery, Pause for apps, Change wallpaper, Frames per second, Resolution/Fit, and the web page's internet switch. (Scene options moved to the main panel on 2026-12-23: too hard to find here.)
    - **livewall itself**: Start with Windows, Use power-saving graphics, Tell me about new versions, Updates. Moved out of the panel to an "App settings" view opened from a gear button, as Windows apps do.
 2. **Only the author's settings that apply now**: Wallpaper Engine's `condition` (e.g. `"use_background_image.value"`) hides a setting until it applies. Unknown or unreadable conditions show the setting (never hide something by mistake).
 3. **Wallpaper Engine's picture-file setting** (`"type": "file"`, `fileType` image/video): a "Choose…" button with Windows' file dialog; the page gets the file the way Wallpaper Engine gives it.

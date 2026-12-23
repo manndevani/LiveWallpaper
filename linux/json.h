@@ -7,6 +7,7 @@
 
 typedef struct { const char *p, *end; } Json;
 
+int utf8_len(const char *s);                    /* bytes in the character at s; 0 if it is not valid UTF-8 */
 void j_ws(Json *j);
 bool j_string(Json *j, char *out, size_t cap); /* a string at j->p; out may be NULL to skip it */
 bool j_skip(Json *j);                          /* past any value */

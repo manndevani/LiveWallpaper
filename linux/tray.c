@@ -10,6 +10,7 @@
  * A choice does what the command for it does: change config.ini and signal
  * the engine, here itself. */
 #include "bus.h"
+#include "json.h"
 #include "lw.h"
 #include <math.h>
 #include <poll.h>
@@ -225,11 +226,7 @@ static void label_set(char *out, size_t cap, const char *s)
 {
     size_t o = 0;
     while (*s && o + 5 < cap) {
-        const unsigned char *u = (const unsigned char *)s;
-        int n = u[0] < 0x80 ? 1 : u[0] >= 0xc2 && u[0] < 0xe0 ? 2 : (u[0] & 0xf0) == 0xe0 ? 3 : u[0] >= 0xf0 && u[0] < 0xf5 ? 4 : 0;
-        for (int i = 1; i < n; i++) if ((u[i] & 0xc0) != 0x80) n = 0;
-        if ((n == 3 && ((u[0] == 0xe0 && u[1] < 0xa0) || (u[0] == 0xed && u[1] >= 0xa0))) ||
-            (n == 4 && ((u[0] == 0xf0 && u[1] < 0x90) || (u[0] == 0xf4 && u[1] >= 0x90)))) n = 0;
+        int n = utf8_len(s);
         if (!n || (n == 1 && (*s < 0x20 || *s == 0x7f))) { out[o++] = '?'; s++; continue; }
         if (*s == '_') out[o++] = '_';
         while (n--) out[o++] = *s++;

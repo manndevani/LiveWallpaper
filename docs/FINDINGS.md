@@ -1651,3 +1651,7 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - **A live Linux sets the PC's clock to UTC.** Back in Windows the clock was 5½ hours behind (India), and `make` then skipped changed files because the old objects looked newer.
 - **Scripts in KWin 6.6 (2026-12-23).** `loadScript` answers with the number of loaded scripts, which can equal the number of one that is still there after another was unloaded, so `/Scripting/Script<n>` may be someone else's: use `start`, which runs every script not yet running. `unloadScript` takes effect only after KWin's next round of events; `loadScript` answers -1 until then.
 - **Testing on KDE without KDE:** `kwin_wayland --virtual --output-count 2 --no-lockscreen --socket <name>` on a private bus (`dbus-launch`) runs in WSL and shows the same faults as the real desktop. `kwin-wayland` alone is 38 MB; there is no panel or desktop window.
+
+## Broken text ends a GTK program (2026-12-23, GTK 3.24.52)
+
+- Text that isn't whole UTF-8 only gives a warning in Pango, but the same text sent to screen readers goes through libdbus, which aborts the program (`dbus_message_iter_append_basic`). It takes only a label cut to a buffer's size inside a Chinese character. Seen with accessibility on, which is usual on a real desktop; a test with `NO_AT_BRIDGE=1` doesn't show it.

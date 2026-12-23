@@ -12,14 +12,48 @@ void j_ws(Json *j)
     while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\r' || *j->p == '\n')) j->p++;
 }
 
+int utf8_len(const char *s)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    int n = u[0] < 0x80 ? 1 : u[0] >= 0xc2 && u[0] < 0xe0 ? 2 : (u[0] & 0xf0) == 0xe0 ? 3 : u[0] >= 0xf0 && u[0] < 0xf5 ? 4 : 0;
+    for (int i = 1; i < n; i++) if ((u[i] & 0xc0) != 0x80) return 0;
+    if ((n == 3 && ((u[0] == 0xe0 && u[1] < 0xa0) || (u[0] == 0xed && u[1] >= 0xa0))) ||
+        (n == 4 && ((u[0] == 0xf0 && u[1] < 0x90) || (u[0] == 0xf4 && u[1] >= 0x90)))) return 0;
+    return n;
+}
+
+/* Leaves out what isn't a whole UTF-8 character: GTK and D-Bus end the program over one
+   (a long label cut in the middle of a Chinese character, half an emoji, another encoding). */
+static void utf8_clean(char *s)
+{
+    char *o = s;
+    while (*s) {
+        int n = utf8_len(s);
+        if (!n) { s++; continue; }
+        while (n--) *o++ = *s++;
+    }
+    *o = 0;
+}
+
 static void put_utf8(char *out, size_t cap, size_t *n, unsigned c)
 {
     char b[4];
     size_t k = 0;
     if (c < 0x80) b[k++] = (char)c;
     else if (c < 0x800) { b[k++] = (char)(0xC0 | c >> 6); b[k++] = (char)(0x80 | (c & 63)); }
+    else if (c >= 0x10000) { b[k++] = (char)(0xF0 | c >> 18); b[k++] = (char)(0x80 | ((c >> 12) & 63)); b[k++] = (char)(0x80 | ((c >> 6) & 63)); b[k++] = (char)(0x80 | (c & 63)); }
     else { b[k++] = (char)(0xE0 | c >> 12); b[k++] = (char)(0x80 | ((c >> 6) & 63)); b[k++] = (char)(0x80 | (c & 63)); }
     for (size_t i = 0; i < k; i++) if (*n + 1 < cap) out[(*n)++] = b[i];
+}
+
+static unsigned hex4(const char *p)
+{
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        char h = p[i];
+        v = v * 16 + (unsigned)(h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 0);
+    }
+    return v;
 }
 
 /* A string at j->p (on its quote). out may be NULL to skip it. */
@@ -32,12 +66,12 @@ bool j_string(Json *j, char *out, size_t cap)
         if (c == '\\' && j->p + 1 < j->end) {
             c = *++j->p;
             if (c == 'u' && j->p + 4 < j->end) {
-                unsigned v = 0;
-                for (int i = 1; i <= 4; i++) {
-                    char h = j->p[i];
-                    v = v * 16 + (unsigned)(h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 0);
-                }
+                unsigned v = hex4(j->p + 1), low;
                 j->p += 4;
+                if (v >= 0xD800 && v < 0xDC00 && j->p + 6 < j->end && j->p[1] == '\\' && j->p[2] == 'u' && (low = hex4(j->p + 3)) >= 0xDC00 && low < 0xE000) {
+                    v = 0x10000 + ((v - 0xD800) << 10) + (low - 0xDC00); /* an emoji: two halves */
+                    j->p += 6;
+                }
                 if (out) put_utf8(out, cap, &n, v);
                 continue;
             }
@@ -45,7 +79,7 @@ bool j_string(Json *j, char *out, size_t cap)
         }
         if (out && n + 1 < cap) out[n++] = c;
     }
-    if (out) out[n] = 0;
+    if (out) { out[n] = 0; utf8_clean(out); }
     if (j->p >= j->end) return false;
     j->p++;
     return true;

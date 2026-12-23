@@ -1615,6 +1615,14 @@ static void build_desktop(void)
     S.bright = slider(p, "Brightness", 20, 100, 1, &S.bright_v, G_CALLBACK(on_slide), NULL);
     line(p);
 
+    /* Before the author's settings, which can be many: showing the song and reacting to sound start here. */
+    S.scenes_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    add(S.scenes_row, link_row("Scene options", &S.scenes_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_SCENES)));
+    line(S.scenes_row);
+    gtk_widget_show_all(S.scenes_row);
+    gtk_widget_set_no_show_all(S.scenes_row, TRUE);
+    add(p, S.scenes_row);
+
     S.author = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_no_show_all(S.author, TRUE);
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1676,12 +1684,11 @@ static void build_rules(void)
     S.quality_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     add(S.quality_box, text_label("Resolution", "faint"));
     add(S.quality_box, S.quality = segmented(kQuality, COUNT(kQuality), NULL, "Resolution", G_CALLBACK(on_quality)));
-    S.scenes_row = link_row("Scene options", &S.scenes_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_SCENES));
     S.web_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     S.web_net = toggle(S.web_box, "Let it use the internet", G_CALLBACK(on_switch), AT(web_internet));
     S.web_sound = toggle(S.web_box, "React to sound on this PC", G_CALLBACK(on_switch), AT(scene_sound));
     add(S.web_box, para("For pages that move with music. livewall listens only while such a page is on screen, and the sound never leaves this PC.", "faint"));
-    GtkWidget *some[] = {S.fit_box, S.quality_box, S.scenes_row, S.web_box}; /* one of them, by the kind of wallpaper */
+    GtkWidget *some[] = {S.fit_box, S.quality_box, S.web_box}; /* one of them, by the kind of wallpaper */
     for (int i = 0; i < COUNT(some); i++) {
         gtk_widget_show_all(some[i]);
         gtk_widget_set_no_show_all(some[i], TRUE);
@@ -1993,7 +2000,7 @@ static void on_report(GtkButton *b, gpointer d)
 
 static void build_scenes(void)
 {
-    GtkWidget *p = panel(V_SCENES, "Scenes", V_RULES), *v;
+    GtkWidget *p = panel(V_SCENES, "Scenes", V_DESKTOP), *v;
     add(p, para("For every Wallpaper Engine scene.", "faint"));
     S.ultra = toggle(p, "Ultra glow for scenes made for it", G_CALLBACK(on_switch), AT(scene_ultra));
     add(p, para("Uses noticeably more graphics power and battery. Only changes scenes their authors made for Ultra.", "faint"));
@@ -2468,7 +2475,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
     bool ctrl = (e->state & gtk_accelerator_get_default_mod_mask()) == GDK_CONTROL_MASK, plain = !(e->state & gtk_accelerator_get_default_mod_mask());
     guint key = gdk_keyval_to_lower(e->keyval);
     if (key == GDK_KEY_Escape && plain) {
-        static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_DESKTOP, [V_APPS] = V_RULES, [V_SCENES] = V_RULES};
+        static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_DESKTOP, [V_APPS] = V_RULES, [V_SCENES] = V_DESKTOP};
         if (S.view == V_DESKTOP || S.view == V_LOCK) gtk_window_close(GTK_WINDOW(S.win));
         else show_view(S.view == V_APPSET ? S.before_appset : back[S.view]);
         return TRUE;

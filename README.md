@@ -121,7 +121,7 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Does it work on my graphics card?** Yes, on AMD, Intel and NVIDIA cards from about 2008 onward. It has been tested on Intel + NVIDIA so far; reports from AMD users are welcome.
 
-**Is there sound?** No. Every wallpaper is muted. Some scenes can move with the music playing on your PC, but only if you turn on **React to sound on this PC** in *Scene options*; the sound never leaves your PC.
+**Is there sound?** No. Every wallpaper is muted. Some scenes can move with the music playing on your PC, but only if you turn on **React to sound on this PC** in *Scene options* (Settings, with the scene chosen); the sound never leaves your PC.
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox (on Linux: WebKit's, where the system allows it), offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 

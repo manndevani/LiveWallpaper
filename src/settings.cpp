@@ -2496,6 +2496,14 @@ void draw_desktop(float x, float y, float w)
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 10;
 
+    /* Before the author's settings, which can be many: showing the song and reacting to sound start here. */
+    if (kind_of(desk_wall()) == KIND_SCENE) {
+        link_row(x, y, w, L"Scene options", scenes_summary(), ID_SCENES);
+        y += 30;
+        line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+        y += 10;
+    }
+
     /* The wallpaper's settings from its author, those that apply now (a
        setting can depend on another: props_shown). */
     if (KIND_IN_HELPER(kind_of(desk_wall())) && props_ready(desk_wall())) {
@@ -2574,9 +2582,7 @@ void draw_rules(float x, float y, float w)
         text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
         segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
-    } else if (k == KIND_SCENE) { /* a scene never goes online (web.c) */
-        link_row(x, y, w, L"Scene options", scenes_summary(), ID_SCENES);
-    } else {
+    } else if (k != KIND_SCENE) { /* a scene never goes online (web.c); its options are on the main panel */
         toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
         y += 24;
         /* the same switch as the scenes' (config.ini [scene] sound): web.c reads it for both */
