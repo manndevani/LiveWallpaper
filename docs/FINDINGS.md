@@ -1681,3 +1681,9 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 ## Pictures and videos on Linux were not quite sharp (2026-12-23)
 
 - `precision mediump float` for the coordinates of a whole picture is too coarse in Mesa's d3d12 driver too, not only on phones. Against an exactly calculated picture (1600×1200 shown at 1280×720) the old build was up to 130 of 255 off, with 36,890 pixels off by more than 3; with `highp` the worst is 1. The five animated wallpapers did not change by a single bit.
+
+## Changing the wallpaper does not leak memory (2026-12-23)
+
+- A test copy at 1920×1080 with a limit of 30 went through ten wallpapers (six built-in ones, a shader file, two videos and a GIF), one every 1.1 s, 500 changes, twice. Private memory of the engine: 148.4 MB on average over the first hundred changes and 148.6 MB over the last in one run; 149.4 and 153.7 in the other, where it moved between 144 and 158 MB from start to end. Handles 405 to 422, threads 10 to 17, GDI and USER objects steady.
+- **Not explained:** right after a change the status sometimes says "running" with 0 frames a second: 10 of 500 in the first run (8 within half a minute), 2 of 500 in the second, 0 of 90 in a third. The two of the second run came just after Windows Update had installed something. The first run did not record the reason.
+- A run where the covered desktop pauses the wallpaper proves nothing about memory: ask `livewall.status` for state 1 and a frame rate at every step.
