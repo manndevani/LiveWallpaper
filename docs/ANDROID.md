@@ -1,0 +1,85 @@
+# livewall on Android: the plan
+
+Written 2026-12-23. **Nothing is built yet; this waits for the user's yes.**
+
+## What it is for
+
+The same promise as on Windows and Linux: a free live wallpaper that costs almost nothing, for people who also want it on their phone. Android has live wallpapers built in, so the app draws and the system does the rest: showing it behind the icons, on the lock screen, and stopping it when nobody sees it.
+
+**First version:** the five animated wallpapers, the user's own videos, GIFs and pictures, speed, brightness, frame limit and battery rules.
+
+**Not in the first version:** web pages and Wallpaper Engine scenes. A wallpaper gets a bare surface to draw on, and a web page can't simply be put there. It needs a trial of its own and a measured battery cost first.
+
+**It would have failed if** it drained a phone's battery, asked for permissions it doesn't need, or became a second copy of livewall that has to be fixed separately.
+
+## Three ways to build it
+
+| Way | For | Against |
+|---|---|---|
+| **A. A thin Kotlin app over the C code Linux already uses (recommended)** | `linux/gl.c` (shaders, custom shader translation, half resolution, fades) and `linux/config.c` are written for OpenGL ES 2.0 and POSIX, which Android has. A fix there reaches both. Small app. | A bridge between Kotlin and C (JNI). |
+| B. Everything in Kotlin | One language. | The shader loader, translation and settings are written a second time and drift apart. |
+| C. A game engine or Flutter | Quick screens. | Tens of megabytes, more memory, and still Kotlin for the wallpaper itself. Against "costs almost nothing". |
+
+## How it works (way A)
+
+```
+android/
+  app/src/main/java/…   LiveWall (WallpaperService): surface, visibility, touch, frame timing
+                        SettingsActivity: the app's window
+  app/src/main/cpp/     bridge.c, CMakeLists.txt: builds linux/gl.c, linux/config.c and shaders/glsl in place
+```
+
+- **Drawing:** one thread per wallpaper surface, EGL and OpenGL ES 2.0, the same `Frame` values as Linux. Nothing is drawn while the wallpaper isn't visible (`onVisibilityChanged`; Android's documentation asks for exactly this).
+- **Videos:** the phone's own video hardware, through Android's player, straight to the surface where that is possible. Always muted. Android decodes in its own locked-down process.
+- **Pictures and GIFs:** Android's `ImageDecoder`.
+- **Files:** chosen in the system's picker, which gives access to that one file. No storage permission.
+- **Internet:** no permission at all until the community gallery comes (step 3).
+- **Settings:** the same `config.ini` and keys, in the app's own folder. It stays the single source of truth.
+- **Choosing a wallpaper:** the app opens Android's own preview and the user confirms there, once. An app can't set a live wallpaper by itself. Later changes inside livewall need no new confirmation.
+- **The look:** Android's own controls and colors, light and dark, large text and TalkBack. Not a copy of the Windows window.
+- **Versions:** Android 9 and newer (`ImageDecoder` starts there), target API 36, which Google Play asks for since 2026-08-31. 64-bit and 32-bit ARM, and x86-64 for the emulator. 16 KB memory pages, which Google Play also asks for.
+
+## What each feature becomes
+
+| Windows and Linux | Android |
+|---|---|
+| Pause when covered, pause for apps | Not needed: Android says when the wallpaper is visible |
+| Pause on battery | Pause while Battery Saver is on (on by default) |
+| Mouse in Ripples and Glow Grid | Touch |
+| Lock screen | Chosen in Android's preview, where the phone offers it; Android 14 and newer can tell livewall which screen it draws |
+| Change wallpaper by itself | The same list and times, checked when the wallpaper becomes visible, so nothing wakes the phone |
+| A wallpaper per screen, tray icon, start with Windows | Not needed |
+
+## Steps, each one tested before the next
+
+1. **It runs:** the five animated wallpapers as a real live wallpaper, chosen in a plain list. Compared picture by picture with `livewall -snapshot` on Linux.
+2. **Useful every day:** speed, brightness, frame limit, resolution, Battery Saver; videos, GIFs and pictures.
+3. **Level with the desktop:** change by itself, own shaders, the community gallery with the same signature check (this adds the internet permission).
+4. **Beta:** GitHub builds the app and adds it to the release; someone with a real phone tries it first.
+
+After that, decide on web pages and scenes from measurements.
+
+## Testing
+
+- **On this PC:** the emulator, with a virtual phone of its own (`livewall_test`), never the one from the user's other project.
+- **The emulator can show:** that it works, looks right, stops when hidden, survives turning the screen and restarts, and doesn't grow in memory.
+- **It can't show:** battery, heat, real smoothness, how phone makers' own home screens behave, and small differences in how phone graphics chips calculate. These need a real phone and stay "not checked" until then.
+
+## What is on the PC (checked 2026-12-23)
+
+Android Studio, SDK 36, build tools 36.1.0, NDK 27.2, CMake 3.22.1, Java 21, Gradle 8.13, the emulator with hardware acceleration, and system images for Android 15 and 16. Building may still fetch small build parts from Google.
+
+## Publishing, for later
+
+- **From GitHub:** Google now checks who makes apps installed outside its store. This started on 2026-09-30 in a few countries and goes worldwide in 2027. Without it, people must go through extra warning steps. A free account covers up to 50 devices; a full one costs $25 once and Google checks identity ([Google's page](https://support.google.com/android-developer-console/answer/16561738)).
+- **Google Play:** a new personal account must first have 12 testers for 14 days ([Google's page](https://support.google.com/googleplay/android-developer/answer/14151465)).
+- **The signing key:** updates only install if signed with the same key. The user makes it and keeps a backup. It never goes into the repository.
+
+The user opens any account and pays any fee themselves. Steps 1 to 3 need none of this.
+
+## Decisions made in this plan (say so if one is wrong)
+
+- Android 9 is the oldest version supported.
+- Battery Saver pauses the wallpaper by default.
+- No ads, no tracking, no internet permission in the first version.
+- "Windows and Linux stay in step" does not yet include Android. Android gets its own list of gaps, until its first release.
