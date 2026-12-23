@@ -2,6 +2,8 @@
  *
  *   livewall.scr /s           full screen, until a key, a click or the mouse moves
  *   livewall.scr /p <hwnd>    the small preview in Windows' Screen Saver Settings
+ *   livewall.scr /p <hwnd> <screen id>   the same, with that screen's own wallpaper:
+ *                             /s starts one for each screen that has its own
  *   livewall.scr /c, no args  open livewall's settings on the Lock screen tab
  *
  * It draws the lock screen wallpaper (or the desktop one) with the same
@@ -13,6 +15,7 @@
 #include "source.h"
 #include "settings.h"
 #include "lock.h"
+#include "screens.h"
 
 #define MOVE_PX 10     /* mouse movement that ends the screen saver */
 #define GRACE_MS 600   /* ignore movement and keys right after starting (the Preview click, the shortcut keys) */
@@ -26,10 +29,14 @@ static struct {
     BOOL preview;
     BOOL have_pos, display_off, animate, lost;
     BOOL trimmed;
+    BOOL shown;    /* a frame of the wallpaper is up: a video's first one takes a moment */
     BOOL shortcut; /* started by the lock shortcut (Ctrl+Alt+L) */
     BOOL closing;  /* input came during Windows' grace period: closing when it ends */
     POINT start;
     DWORD started;
+    WCHAR screen[SCREEN_ID_MAX]; /* show this screen's own wallpaper; empty: the main one */
+    HWND box[SCREEN_MAX];        /* where the copies for screens with their own wallpaper draw */
+    int boxes;
     const Source *src;
     SourceInfo info;
     LONGLONG qpf, last;
@@ -57,6 +64,22 @@ static void finish(void)
     }
     PostMessageW(v.wnd, WM_CLOSE, 0, 0);
 }
+
+static void monitors_changed(void);
+
+#ifdef LW_TEST_SCREENS
+/* Test builds: LW_TEST_SAVER is a set of letters. s: half the width at first,
+   as if a monitor came on later; b: on battery; l: the display counts as lit. */
+static BOOL test_wants(WCHAR what)
+{
+    WCHAR t[8] = L"";
+    int i;
+    GetEnvironmentVariableW(L"LW_TEST_SAVER", t, 8);
+    for (i = 0; t[i] && t[i] != what; i++)
+        ;
+    return t[i] != 0;
+}
+#endif
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -102,11 +125,19 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (!v.preview && ((w & 0xFFF0) == SC_SCREENSAVE || (w & 0xFFF0) == SC_CLOSE))
             return 0;
         break;
+    case WM_DISPLAYCHANGE:
+        if (!v.preview)
+            monitors_changed();
+        return 0;
     case WM_POWERBROADCAST:
         if (w == PBT_POWERSETTINGCHANGE) {
             const POWERBROADCAST_SETTING *ps = (const POWERBROADCAST_SETTING *)l;
             if (IsEqualGUID(&ps->PowerSetting, &kDisplayState) && ps->DataLength >= sizeof(DWORD))
                 v.display_off = *(const DWORD *)ps->Data == 0;
+#ifdef LW_TEST_SCREENS
+            if (test_wants('l'))
+                v.display_off = FALSE;
+#endif
         }
         return TRUE;
     case WM_TIMER:
@@ -122,6 +153,14 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     return DefWindowProcW(h, m, w, l);
+}
+
+/* Shows the first built-in instead of a wallpaper that doesn't work. */
+static BOOL open_builtin(void)
+{
+    memset(&v.info, 0, sizeof v.info);
+    v.src = &src_shader;
+    return v.src->open(g_builtins[0].id, &v.info);
 }
 
 static void render(BOOL force)
@@ -143,23 +182,34 @@ static void render(BOOL force)
     gfx.dimmed = FALSE;
     if (v.src->draw(&f, force)) {
         HRESULT hr;
+        v.shown = TRUE;
         gfx_dim(1.0f - cfg.brightness / 100.0f);
         hr = gfx_present();
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
             v.lost = TRUE; /* keep the last frame; a screen saver can simply stop */
+    } else if (v.src->failed && v.src->failed()) {
+        log_line(L"screen saver: the wallpaper can't be played; showing %s instead", g_builtins[0].name);
+        v.src->close();
+        v.shown = FALSE;
+        if (!open_builtin() || !gfx_resize(gfx.ww, gfx.wh, v.info.full_res ? 1 : cfg.scale))
+            v.lost = TRUE;
     }
 }
 
 static BOOL on_battery(void)
 {
     SYSTEM_POWER_STATUS p;
+#ifdef LW_TEST_SCREENS
+    if (test_wants('b'))
+        return TRUE;
+#endif
     return GetSystemPowerStatus(&p) && p.ACLineStatus == 0;
 }
 
 /* Opens the lock screen wallpaper, or the first built-in if it fails. */
 static BOOL open_source(void)
 {
-    const WCHAR *id = cfg.lock[0] ? cfg.lock : cfg.current;
+    const WCHAR *id = cfg.lock[0] ? cfg.lock : config_wall_for(&cfg, v.screen);
     Kind k = kind_of(id);
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
@@ -172,9 +222,7 @@ static BOOL open_source(void)
             return TRUE;
     }
     log_line(L"screen saver: could not show %s; showing %s instead", id, g_builtins[0].name);
-    memset(&v.info, 0, sizeof v.info);
-    v.src = &src_shader;
-    return v.src->open(g_builtins[0].id, &v.info);
+    return open_builtin();
 }
 
 static HWND parse_hwnd(const WCHAR *s)
@@ -185,6 +233,85 @@ static HWND parse_hwnd(const WCHAR *s)
     for (; *s >= '0' && *s <= '9'; s++)
         n = n * 10 + (ULONG_PTR)(*s - '0');
     return (HWND)n;
+}
+
+/* The box around all monitors: left, top, width, height. */
+static void whole_desktop(RECT *r)
+{
+    r->left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    r->top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    r->right = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    r->bottom = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+#ifdef LW_TEST_SCREENS
+    {
+        static BOOL later;
+        if (!later && test_wants('s'))
+            r->right /= 2;
+        later = TRUE;
+    }
+#endif
+}
+
+/* "Same as desktop" with a wallpaper per screen: this window shows the main
+   one, and each screen with its own gets a copy of livewall drawing in a
+   child window over that screen, as in the preview. The boxes are disabled,
+   so keys and clicks still come to this window, and a copy ends when its box
+   is destroyed. */
+static void own_screens(void)
+{
+    static Screen all[SCREEN_MAX];
+    static WCHAR exe[MAX_PATH], cmd[MAX_PATH + SCREEN_ID_MAX + 64];
+    RECT whole;
+    int i, n;
+    while (v.boxes)
+        DestroyWindow(v.box[--v.boxes]);
+    if (cfg.lock[0] || !cfg.screen_count)
+        return;
+    GetWindowRect(v.wnd, &whole);
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    n = screens_list(all, SCREEN_MAX);
+    for (i = 0; i < n; i++) {
+        const RECT *r = &all[i].rc;
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        HWND box;
+        if (str_ieq(config_wall_for(&cfg, all[i].id), cfg.current))
+            continue;
+        box = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE | WS_DISABLED | SS_BLACKRECT, r->left - whole.left,
+                              r->top - whole.top, r->right - r->left, r->bottom - r->top, v.wnd, NULL,
+                              GetModuleHandleW(NULL), NULL);
+        if (!box)
+            continue;
+        wsprintfW(cmd, L"\"%s\" /p %u \"%s\"", exe, (UINT)(ULONG_PTR)box, all[i].id);
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        si.dwFlags = QUIET_START;
+        if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            log_line(L"screen saver: could not start the copy for screen %s (%u)", all[i].id, GetLastError());
+            DestroyWindow(box); /* the main wallpaper shows there instead */
+            continue;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        v.box[v.boxes++] = box;
+    }
+}
+
+/* A monitor came, went or changed size: cover all of them again. */
+static void monitors_changed(void)
+{
+    RECT r;
+    whole_desktop(&r);
+    v.have_pos = FALSE; /* Windows may have moved the pointer: that isn't the user */
+    SetWindowPos(v.wnd, HWND_TOPMOST, r.left, r.top, r.right, r.bottom, SWP_NOACTIVATE);
+    if (v.src) {
+        v.shown = FALSE;
+        if (gfx_resize((UINT)r.right, (UINT)r.bottom, v.info.full_res ? 1 : cfg.scale))
+            render(TRUE);
+        else
+            v.lost = TRUE;
+    }
+    own_screens();
 }
 
 static int run(HWND parent)
@@ -218,10 +345,7 @@ static int run(HWND parent)
         v.wnd = CreateWindowExW(0, SAVER_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_DISABLED, 0, 0, r.right, r.bottom,
                                 parent, NULL, inst, NULL);
     } else {
-        r.left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        r.top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        r.right = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        r.bottom = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        whole_desktop(&r);
         v.wnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, SAVER_CLASS, APP, WS_POPUP | WS_VISIBLE, r.left,
                                 r.top, r.right, r.bottom, NULL, NULL, inst, NULL);
         r.left = r.top = 0;
@@ -250,13 +374,13 @@ static int run(HWND parent)
         v.last = now.QuadPart;
         /* Like the engine: on battery, show one still frame. */
         v.animate = v.info.animated && !(cfg.pause_battery && on_battery());
-        if (v.src->play)
-            v.src->play(v.animate);
         render(TRUE);
     } else {
         log_line(L"screen saver: no graphics, showing black");
         v.src = NULL;
     }
+    if (!parent)
+        own_screens();
 
     fps = v.info.tick_fps ? max(v.info.tick_fps, cfg.fps) : cfg.fps;
     if (!fps)
@@ -266,7 +390,9 @@ static int run(HWND parent)
         timer = CreateWaitableTimerW(NULL, FALSE, NULL);
 
     for (;;) {
-        BOOL want = v.src && v.animate && !v.display_off && !v.lost && timer;
+        /* Until its first frame is up, always: a video has none yet when it
+           opens, and on battery that one is all it shows. */
+        BOOL want = v.src && !v.lost && timer && (!v.shown || (v.animate && !v.display_off));
         DWORD wr;
         if (want != ticking) {
             if (want) {
@@ -277,10 +403,12 @@ static int run(HWND parent)
                 CancelWaitableTimer(timer);
             }
             ticking = want;
+            if (v.src && v.src->play)
+                v.src->play(want);
         }
         wr = MsgWaitForMultipleObjectsEx(ticking ? 1 : 0, &timer, ticking || v.trimmed ? INFINITE : 5500, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (ticking && wr == WAIT_OBJECT_0)
-            render(FALSE);
+            render(!v.shown);
         if (!v.trimmed && GetTickCount() - v.started > 5000) {
             /* Like the engine: most of what start-up needed is not needed again. */
             HeapCompact(GetProcessHeap(), 0);
@@ -315,6 +443,14 @@ int saver_run(const WCHAR *arg, const WCHAR *rest)
         return run(NULL);
     if (c == 'p' || c == 'P') {
         HWND parent = parse_hwnd(arg[2] ? arg + 2 : rest);
+        const WCHAR *id = rest;
+        while (*id && *id != '"') /* only livewall itself adds a screen, in quotes */
+            id++;
+        if (*id) {
+            int n = 0;
+            for (id++; *id && *id != '"' && n < SCREEN_ID_MAX - 1; id++)
+                v.screen[n++] = *id;
+        }
         return IsWindow(parent) ? run(parent) : 1;
     }
     settings_run(SETTINGS_LOCK);

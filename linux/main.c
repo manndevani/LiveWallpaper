@@ -276,10 +276,24 @@ static void arm(int tfd, double interval, double due)
 /* The lock screen background (-lockbg) shows the lock wallpaper instead. */
 static bool lock_bg;
 
+/* Never an empty lock screen: the first built-in for what can't be shown. */
+static void lock_builtin(void)
+{
+    lw_log("the lock screen can't show %s; showing Aurora instead", E.cfg.current);
+    snprintf(E.cfg.current, sizeof E.cfg.current, "builtin:aurora");
+}
+
 static void load_config(void)
 {
     config_load(&E.cfg);
-    if (lock_bg && E.cfg.lock[0]) snprintf(E.cfg.current, sizeof E.cfg.current, "%s", E.cfg.lock);
+    if (lock_bg) { /* "same as the desktop" means that screen's own wallpaper, if it has one */
+        const char *out = getenv("SWAYLOCK_PLUGIN_OUTPUT_NAME"), *own = out ? screen_wall_of(&E.cfg, out) : NULL;
+        if (E.cfg.lock[0]) own = E.cfg.lock;
+        if (own) memmove(E.cfg.current, own, strlen(own) + 1);
+        /* A page has a program of its own, which the locker gives no way in. */
+        Kind k = kind_of(E.cfg.current);
+        if (KIND_IN_PAGE(k) || k == KIND_UNKNOWN) lock_builtin();
+    }
     if (E.screen[0]) { /* a screen copy shows its screen's own wallpaper */
         const char *w = screen_wall_of(&E.cfg, E.screen);
         E.screen_gone = !w;
@@ -437,7 +451,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     /* Change wallpaper "at each sign-in": once, before the first picture. */
     if (startup && !lockbg && !screen && E.cfg.rot_on && !E.cfg.rot_every && E.cfg.rot_count >= 2 && rotate_now()) load_config();
 
-    const char *wl = getenv("WAYLAND_DISPLAY"), *x = getenv("DISPLAY");
+    /* swaylock-plugin hands its background a connection instead of a name. */
+    const char *wl = getenv(lockbg && getenv("WAYLAND_SOCKET") ? "WAYLAND_SOCKET" : "WAYLAND_DISPLAY"), *x = getenv("DISPLAY");
     B = NULL;
     if (wl && *wl && wayland_backend.init()) B = &wayland_backend;
     else if (!lockbg && x && *x && x11_backend.init()) B = &x11_backend;
@@ -451,6 +466,10 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
 
     open_wallpaper();
+    if (lockbg && !can_draw()) {
+        lock_builtin();
+        open_wallpaper();
+    }
     E.last = now_s();
     E.app = -1;
     if (!lockbg && !screen) tray_open(&E.cfg);
@@ -734,7 +753,11 @@ static int lock_now(int argc, char **argv)
         int n = 0;
         args[n++] = "swaylock-plugin";
         for (int i = 2; i < argc && n < 60; i++) args[n++] = argv[i]; /* e.g. -f to return at once */
-        args[n++] = "--command";
+        /* It gives each program one connection, so a wallpaper per screen
+           takes a program per screen. */
+        static Config c;
+        config_load(&c);
+        args[n++] = !c.lock[0] && c.screen_count ? "--command-each" : "--command";
         args[n++] = cmd;
         args[n] = NULL;
         execvp(args[0], args);

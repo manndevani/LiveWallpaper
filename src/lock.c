@@ -2,6 +2,7 @@
  * See lock.h. The saver itself is in saver.c. */
 #include "common.h"
 #include "lock.h"
+#include "screens.h"
 #include <tlhelp32.h>
 
 #define DESKTOP_KEY L"Control Panel\\Desktop"
@@ -34,8 +35,15 @@ static BOOL chosen_is_ours(void)
     return str_ieq(cur, mine) || str_ieq(path_file(cur), L"livewall.scr");
 }
 
+#ifdef LW_TEST_SCREENS /* a test copy only pretends, and leaves the user's Windows settings alone */
+static LockState pretend = {.minutes = 10, .secure = TRUE};
+#endif
+
 void lock_query(LockState *s)
 {
+#ifdef LW_TEST_SCREENS
+    *s = pretend;
+#else
     BOOL active = FALSE, secure = FALSE;
     UINT timeout = 0;
     HKEY k;
@@ -63,6 +71,7 @@ void lock_query(LockState *s)
         s->managed = n > 0;
         RegCloseKey(k);
     }
+#endif
 }
 
 /* Same size and date: already up to date. */
@@ -87,6 +96,12 @@ static BOOL copy_self(const WCHAR *scr)
 
 BOOL lock_apply(BOOL on, UINT minutes, BOOL secure)
 {
+#ifdef LW_TEST_SCREENS
+    pretend.ours = on;
+    pretend.minutes = minutes;
+    pretend.secure = secure;
+    return TRUE;
+#else
     const UINT flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
     WCHAR scr[MAX_PATH];
     HKEY k;
@@ -121,6 +136,7 @@ BOOL lock_apply(BOOL on, UINT minutes, BOOL secure)
     log_line(L"screen saver %s (%u min, password %s)%s", on ? L"on" : L"off", minutes, secure ? L"on" : L"off",
              ok ? L"" : L": Windows refused");
     return ok;
+#endif
 }
 
 void lock_refresh(void)
@@ -193,17 +209,26 @@ static VOID CALLBACK saver_ended(PVOID process, BOOLEAN timed_out)
 static DWORD saver_pid(void)
 {
     PROCESSENTRY32W pe;
-    DWORD pid = 0;
+    DWORD pid = 0, own[SCREEN_MAX + 1], from[SCREEN_MAX + 1];
+    int n = 0, i, j;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     HWND w;
     if (snap != INVALID_HANDLE_VALUE) {
         pe.dwSize = sizeof pe;
         if (Process32FirstW(snap, &pe))
             do {
-                if (str_ieq(pe.szExeFile, L"livewall.scr"))
-                    pid = pe.th32ProcessID; /* normally there is only one */
+                if (str_ieq(pe.szExeFile, L"livewall.scr") && n <= SCREEN_MAX) {
+                    own[n] = pe.th32ProcessID;
+                    from[n++] = pe.th32ParentProcessID;
+                }
             } while (Process32NextW(snap, &pe));
         CloseHandle(snap);
+    }
+    for (i = 0; i < n; i++) { /* not the copies it starts for screens with their own wallpaper (saver.c) */
+        for (j = 0; j < n && own[j] != from[i]; j++)
+            ;
+        if (j == n)
+            pid = own[i];
     }
     if (!pid && (w = FindWindowW(SAVER_CLASS, NULL)) != NULL) /* started some other way */
         GetWindowThreadProcessId(w, &pid);

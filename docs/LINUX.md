@@ -166,6 +166,8 @@ livewall never asks for or checks your password. A real screen locker does that,
    }
    ```
 
+Web pages and scenes can't be shown on the lock screen; Aurora is shown instead. With "same", a screen that has a wallpaper of its own shows that one.
+
 While the screen is locked, the desktop wallpaper stops drawing (the desktop is hidden), so only the lock screen one runs. When you unlock, it closes by itself.
 
 **Other lockers** (swaylock, hyprlock, KDE, X11 desktops): `livewall -lock` uses your desktop's own lock screen. To give it the same look, make a still picture of the lock wallpaper and point your locker at it:

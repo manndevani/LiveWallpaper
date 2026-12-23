@@ -86,6 +86,7 @@ enum {
     ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
     ID_RULES = 210, ID_RUBACK, ID_WEB_SOUND, /* the "Playback rules" panel: when and how the wallpaper plays */
     ID_APPSET = 220, ID_APBACK,              /* the "App settings" panel: livewall itself (the gear) */
+    ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
 };
@@ -121,7 +122,7 @@ const int COMMUNITY = 5; /* the filter that shows the gallery */
 #define WM_APP_UPDATE (WM_APP + 9)    /* wParam: what "Check now" found (UpdateResult) */
 
 /* What a screen reader is told a control is (UI Automation, see "screen readers"). */
-enum Role : BYTE { RB_BUTTON, RB_TOGGLE, RB_RADIO, RB_TAB, RB_SLIDER, RB_ITEM };
+enum Role : BYTE { RB_BUTTON, RB_TOGGLE, RB_RADIO, RB_TAB, RB_SLIDER, RB_ITEM, RB_NOTE };
 
 struct Hit {
     D2D1_RECT_F r;
@@ -133,6 +134,15 @@ struct Hit {
     WCHAR name[96];  /* what a screen reader says */
     WCHAR value[48]; /* a slider's value as shown */
 };
+
+/* A paragraph of text. It isn't a control, so the mouse and the keyboard pass
+   it by; a screen reader finds it between the controls it is drawn between. */
+struct Note {
+    D2D1_RECT_F r;
+    int at;          /* how many controls are before it */
+    WCHAR text[240];
+};
+const int NOTES = 8;
 
 struct Thumb {
     WCHAR id[MAX_PATH];
@@ -177,7 +187,10 @@ struct State {
     /* Screen readers: the root of the window's UI Automation tree (made when
        one first asks), and what they were last told, to tell them changes. */
     IRawElementProviderSimple *uia_root;
-    Hit uia_hits[200 + PROP_MAX]; /* the controls as last painted (uia_snapshot) */
+    Note notes[NOTES], uia_notes[NOTES];
+    int nnotes;
+    bool note_say; /* a press changed what the note says: read it out */
+    Hit uia_hits[200 + PROP_MAX + NOTES]; /* the controls and notes as last painted (uia_snapshot) */
     int uia_n;
     int uia_focus;
     UINT uia_state, uia_ids;
@@ -1564,6 +1577,12 @@ void para(const WCHAR *t, D2D1_RECT_F r, D2D1_COLOR_F c)
     text(t, r, f, c);
     f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    if (s.nnotes < NOTES) {
+        Note &n = s.notes[s.nnotes++];
+        n.r = r;
+        n.at = s.nhits;
+        str_copy(n.text, t, 240);
+    }
 }
 
 void draw_lock(float x, float y, float w)
@@ -3041,6 +3060,7 @@ void paint()
     s.rt->BeginDraw();
     s.rt->Clear(s.th.bg);
     s.nhits = 0;
+    s.nnotes = 0;
     s.tile_n = 0;
     s.iview = D2D1_RECT_F{};
     draw_filters();
@@ -3430,6 +3450,7 @@ void set_lock(BOOL on, UINT minutes, BOOL secure)
     if (!on || !secure)
         grace_put_back(); /* "Ask for PIN right away" only matters with both on */
     refresh_lock();
+    s.note_say = true;
     invalidate();
 }
 
@@ -4174,8 +4195,20 @@ bool uia_load()
    engine), when the list is only half drawn. */
 void uia_snapshot()
 {
-    memcpy(s.uia_hits, s.hits, sizeof(Hit) * (SIZE_T)s.nhits);
-    s.uia_n = s.nhits;
+    int k = 0;
+    s.uia_n = 0;
+    for (int i = 0; i <= s.nhits; i++) {
+        for (; k < s.nnotes && s.notes[k].at == i; k++) {
+            Hit &h = s.uia_hits[s.uia_n++];
+            memset(&h, 0, sizeof h);
+            h.r = s.notes[k].r;
+            h.id = ID_NOTE + k;
+            h.role = RB_NOTE;
+        }
+        if (i < s.nhits)
+            s.uia_hits[s.uia_n++] = s.hits[i];
+    }
+    memcpy(s.uia_notes, s.notes, sizeof s.notes);
 }
 
 const Hit *uia_find(int id)
@@ -4346,9 +4379,10 @@ struct UiaElem : IRawElementProviderSimple, IRawElementProviderFragment, IInvoke
         if (!x)
             return UIA_E_ELEMENTNOTAVAILABLE;
         static const int type[] = {UIA_ButtonControlTypeId, UIA_ButtonControlTypeId,  UIA_RadioButtonControlTypeId,
-                                   UIA_TabItemControlTypeId, UIA_SliderControlTypeId, UIA_ListItemControlTypeId};
+                                   UIA_TabItemControlTypeId, UIA_SliderControlTypeId, UIA_ListItemControlTypeId,
+                                   UIA_TextControlTypeId};
         switch (p) {
-        case UIA_NamePropertyId: *v = var_str(x->name); break;
+        case UIA_NamePropertyId: *v = var_str(x->role == RB_NOTE ? s.uia_notes[id - ID_NOTE].text : x->name); break;
         case UIA_ControlTypePropertyId: *v = var_int(type[x->role]); break;
         case UIA_AutomationIdPropertyId: {
             WCHAR t[16];
@@ -4356,7 +4390,7 @@ struct UiaElem : IRawElementProviderSimple, IRawElementProviderFragment, IInvoke
             *v = var_str(t);
             break;
         }
-        case UIA_IsKeyboardFocusablePropertyId:
+        case UIA_IsKeyboardFocusablePropertyId: *v = var_bool(x->role != RB_NOTE); break;
         case UIA_IsEnabledPropertyId: *v = var_bool(true); break;
         case UIA_HasKeyboardFocusPropertyId: *v = var_bool(s.focus == id && GetFocus() == s.hwnd); break;
         case UIA_PositionInSetPropertyId:
@@ -4416,8 +4450,11 @@ struct UiaElem : IRawElementProviderSimple, IRawElementProviderFragment, IInvoke
     }
     STDMETHODIMP SetFocus() override
     {
-        if (!h())
+        const Hit *x = h();
+        if (!x)
             return UIA_E_ELEMENTNOTAVAILABLE;
+        if (x->role == RB_NOTE)
+            return UIA_E_INVALIDOPERATION;
         focus_set(id);
         return S_OK;
     }
@@ -4658,8 +4695,12 @@ void uia_after_paint()
     if (!s.uia_root)
         return;
     uia_snapshot();
+    bool say = s.note_say;
+    s.note_say = false;
     if (!uia.listening())
         return;
+    if (say && s.nnotes)
+        uia_say(s.notes[s.nnotes - 1].text);
     UINT ids = 2166136261u;
     for (int i = 0; i < s.uia_n; i++)
         ids = (ids ^ (UINT)s.uia_hits[i].id) * 16777619u;

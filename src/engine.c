@@ -819,21 +819,11 @@ static void load_source(BOOL fallback)
     boot_sync();
 }
 
-/* Rebuild the device after a GPU reset or when switching GPUs. */
-static void recover(void)
+/* Starts over with a new graphics device. */
+static void rebuild(void)
 {
-    DWORD t = GetTickCount();
     log_line(L"rebuilding the graphics device");
     e.lost = FALSE;
-    if (!str_ieq(e.lost_for, cfg.current) || t - e.lost_tick > 120000) {
-        str_copy(e.lost_for, cfg.current, MAX_PATH);
-        e.losses = 0;
-    }
-    e.lost_tick = t;
-    if (++e.losses == 2)
-        log_line(L"the graphics card was reset twice in 2 minutes while showing %s; it won't be shown again "
-                 L"until livewall restarts",
-                 cfg.current);
     if (e.src) {
         e.src->close();
         e.parked = FALSE;
@@ -844,6 +834,23 @@ static void recover(void)
     e.running = FALSE;
     CancelWaitableTimer(e.timer);
     load_source(FALSE); /* the next poll attaches the window again */
+}
+
+/* After a reset of the graphics card. A wallpaper that keeps causing them is
+   given up (load_source). */
+static void recover(void)
+{
+    DWORD t = GetTickCount();
+    if (!str_ieq(e.lost_for, cfg.current) || t - e.lost_tick > 120000) {
+        str_copy(e.lost_for, cfg.current, MAX_PATH);
+        e.losses = 0;
+    }
+    e.lost_tick = t;
+    if (++e.losses == 2)
+        log_line(L"the graphics card was reset twice in 2 minutes while showing %s; it won't be shown again "
+                 L"until livewall restarts",
+                 cfg.current);
+    rebuild();
 }
 
 /* At sign-in the PC is busy and Explorer is still building the desktop.
@@ -1371,7 +1378,8 @@ static void reload(void)
         if (fit != cfg.fit || bright != cfg.brightness)
             load_source(FALSE); /* hand the picture over again with the new look */
     } else if (low != cfg.low_power && !e.still) {
-        recover(); /* move to the other GPU */
+        e.losses = 0; /* resets on the one say nothing about the other */
+        rebuild();    /* move to the other GPU */
     } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN)) {
         load_source(FALSE);
     } else {

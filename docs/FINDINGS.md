@@ -1694,3 +1694,13 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - What it says is in the log once its own Developer settings have "Log output level" on VERBOSE: lines with `Speaking fragment text=`.
 - Double-tap and hold needs a long second press (2.5 s worked, 0.9 s counted as a double-tap).
 - A `Spinner` with a `contentDescription` no longer says its value, so the value has to be part of the description. A `SeekBar` says how far along it is, not the app's number; `setStateDescription` (Android 11 and later) replaces that.
+
+## How swaylock-plugin starts its background (2026-12-24, read in its source, MIT)
+
+- It gives the program one connection through `WAYLAND_SOCKET` and removes `WAYLAND_DISPLAY` and `DISPLAY`. A program that looks for `WAYLAND_DISPLAY` first finds nothing, and programs started by the background have no connection at all.
+- `--command` runs one program for every screen; `--command-each` runs one per screen, which sees only that screen and finds its name in `SWAYLOCK_PLUGIN_OUTPUT_NAME`.
+- To test without it: connect to the compositor's socket, make it inheritable, and start the program with only `WAYLAND_SOCKET` set.
+
+## Switching graphics cards while running (2026-12-24, Intel UHD and RTX A3000)
+
+- With Aurora the engine's own private memory is about 105 MB on the RTX and 44 MB on the Intel chip, and it has 16 threads against 7: the difference is the card's driver. The same with a video: about 90 MB against 43 MB.
