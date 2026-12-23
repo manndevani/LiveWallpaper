@@ -32,6 +32,10 @@ BOOL import_title(const WCHAR *file, WCHAR *out, int cap);
    them). FALSE when it has none (made by hand, or not from the Workshop). */
 BOOL import_workshop_id(const WCHAR *project_json, WCHAR *out, int cap);
 
+/* Whether a scene (its project.json) can show what another app is playing: its
+   scene file has a script for that. Reads the scene file: callers should cache. */
+BOOL import_scene_song(const WCHAR *project_json);
+
 /* Steam's folder of subscribed Wallpaper Engine items, if it exists. */
 BOOL import_workshop_dir(WCHAR *out);
 

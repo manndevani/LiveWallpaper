@@ -83,6 +83,7 @@ static struct {
     GtkWidget *covered, *battery, *apps_v, *fps, *fit_box, *fit, *quality_box, *quality, *scenes_row, *scenes_v, *web_box, *web_net, *web_sound;
     GtkWidget *apps_list, *apps_add, *rot_on, *rot_every, *rot_order, *rot_count, *rot_clear, *rot_hint;
     int drawn_fps, draw_w, draw_h; /* what the engine draws, while it is shown here */
+    GtkWidget *song; /* the same switch as media, on the main panel for scenes with a place for the song */
     GtkWidget *ultra, *sound, *media, *autostart, *updates, *update_v;
     GtkWidget *lock_title, *lock_same;
     /* the bottom line */
@@ -1680,6 +1681,22 @@ static void on_stop(GtkButton *b, gpointer d)
     g_timeout_add(300, soon, NULL);
 }
 
+/* ---- the switches and choices that are one value in config.ini ----------- */
+
+/* data: where in Config the switch's value is. */
+static void on_switch(GtkSwitch *s, GParamSpec *p, gpointer at)
+{
+    (void)p;
+    if (S.quiet) return;
+    bool on = gtk_switch_get_active(s);
+    Config *c = edit();
+    *(bool *)((char *)c + GPOINTER_TO_SIZE(at)) = on;
+    if (GPOINTER_TO_SIZE(at) == offsetof(Config, rot_on) && on && !c->rot_count) rot_toggle(c, c->current); /* a start: the one showing now */
+    if (GPOINTER_TO_SIZE(at) == offsetof(Config, autostart)) set_autostart(on);
+    saved(true);
+}
+#define AT(field) GSIZE_TO_POINTER(offsetof(Config, field))
+
 static void build_desktop(void)
 {
     GtkWidget *p = panel(V_DESKTOP, NULL, 0), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -1706,6 +1723,7 @@ static void build_desktop(void)
 
     /* Before the author's settings, which can be many: showing the song and reacting to sound start here. */
     S.scenes_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    S.song = toggle(S.scenes_row, "Show what's playing", G_CALLBACK(on_switch), AT(scene_media));
     add(S.scenes_row, link_row("Scene options", &S.scenes_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_SCENES)));
     line(S.scenes_row);
     gtk_widget_show_all(S.scenes_row);
@@ -1734,22 +1752,6 @@ static void build_desktop(void)
 
     add(p, link_row("Playback rules", &S.rules_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_RULES)));
 }
-
-/* ---- the switches and choices that are one value in config.ini ----------- */
-
-/* data: where in Config the switch's value is. */
-static void on_switch(GtkSwitch *s, GParamSpec *p, gpointer at)
-{
-    (void)p;
-    if (S.quiet) return;
-    bool on = gtk_switch_get_active(s);
-    Config *c = edit();
-    *(bool *)((char *)c + GPOINTER_TO_SIZE(at)) = on;
-    if (GPOINTER_TO_SIZE(at) == offsetof(Config, rot_on) && on && !c->rot_count) rot_toggle(c, c->current); /* a start: the one showing now */
-    if (GPOINTER_TO_SIZE(at) == offsetof(Config, autostart)) set_autostart(on);
-    saved(true);
-}
-#define AT(field) GSIZE_TO_POINTER(offsetof(Config, field))
 
 static bool chosen(GtkWidget *b) { return !S.quiet && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)); }
 static void on_fps(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->fps = kFps[GPOINTER_TO_INT(i)]; saved(true); } }
@@ -2379,6 +2381,18 @@ static GtkWidget *build_foot(void)
 
 /* ---- everything follows config.ini ----------------------------------------- */
 
+/* Whether this scene can show the song that is playing. */
+static bool scene_song(const char *scene)
+{
+    static char of[PATH_LEN];
+    static bool song;
+    if (strcmp(of, scene)) {
+        song = import_scene_song(scene);
+        snprintf(of, sizeof of, "%s", scene);
+    }
+    return song;
+}
+
 static void set_switch(GtkWidget *s, bool on) { gtk_switch_set_active(GTK_SWITCH(s), on); }
 
 static void refresh(void)
@@ -2430,12 +2444,14 @@ static void refresh(void)
     set_shown(S.fit_box, k == KIND_MEDIA);
     set_shown(S.quality_box, k == KIND_SHADER || k == KIND_CUSTOM_SHADER);
     set_shown(S.scenes_row, k == KIND_SCENE);
+    if (k == KIND_SCENE) set_shown(gtk_widget_get_parent(S.song), scene_song(desk_wall())); /* its whole row */
     set_shown(S.web_box, k == KIND_WEB);
     set_switch(S.web_net, c->web_internet);
     set_switch(S.web_sound, c->scene_sound);
     set_switch(S.ultra, c->scene_ultra);
     set_switch(S.sound, c->scene_sound);
     set_switch(S.media, c->scene_media);
+    set_switch(S.song, c->scene_media);
     snprintf(t, sizeof t, "%s%s%s", c->scene_ultra ? ", Ultra" : "", c->scene_sound ? ", sound" : "", c->scene_media ? ", playing" : "");
     if (t[0]) t[2] = g_ascii_toupper(t[2]); /* as on Windows: "Ultra, sound, playing" */
     link_value(S.scenes_v, t[0] ? t + 2 : "Off", true);

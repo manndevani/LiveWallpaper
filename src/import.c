@@ -241,6 +241,16 @@ static void say(WCHAR *why, int max, const WCHAR *text) { str_copy(why, text, ma
 
 /* ---- Wallpaper Engine ---------------------------------------------------- */
 
+/* sub\scene.json -> sub\scene.pkg, the package it can be in. */
+static void pkg_beside(WCHAR *path)
+{
+    int dot = (int)(path_ext(path) - path);
+    if (dot < MAX_PATH - 5) {
+        path[dot] = 0;
+        str_cat(path, L".pkg", MAX_PATH);
+    }
+}
+
 /* A scene: its scene file (project.json's "file", e.g. scene.json) is either
    loose in the folder or inside a package of the same name, scene.pkg. The
    scene player (docs/SCENES.md) uses its own versions of the files scenes
@@ -250,20 +260,112 @@ static void say(WCHAR *why, int max, const WCHAR *text) { str_copy(why, text, ma
 static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WCHAR *why, int max)
 {
     static WCHAR path[MAX_PATH], pkg[MAX_PATH];
-    int dot;
     join(path, dir, file);
     str_copy(pkg, path, MAX_PATH);
-    dot = (int)(path_ext(pkg) - pkg);
-    if (dot < MAX_PATH - 5) {
-        pkg[dot] = 0;
-        str_cat(pkg, L".pkg", MAX_PATH);
-    }
+    pkg_beside(pkg);
     if (!file[0] || !safe_relative(file) || (!exists(path) && !exists(pkg))) {
         say(why, max, L"the scene its project.json names isn't there");
         return IMPORT_BROKEN;
     }
     join(out, dir, L"project.json");
     return IMPORT_OK;
+}
+
+#define PKG_INDEX (1024 * 1024)      /* the list of files at the start of a package: about 60 bytes a file */
+#define SCENE_MAX (32 * 1024 * 1024) /* a scene file: 2.4 MB seen */
+
+static DWORD le32(const BYTE *p) { return (DWORD)p[0] | (DWORD)p[1] << 8 | (DWORD)p[2] << 16 | (DWORD)p[3] << 24; }
+
+/* n bytes of the file from there on, or as many as it has. The caller frees them. */
+static BYTE *read_part(HANDLE f, LONGLONG at, DWORD n, DWORD *got)
+{
+    LARGE_INTEGER p;
+    BYTE *b = (BYTE *)mem_alloc(n);
+    p.QuadPart = at;
+    *got = 0;
+    if (b && SetFilePointerEx(f, p, NULL, FILE_BEGIN) && ReadFile(f, b, n, got, NULL))
+        return b;
+    mem_free(b);
+    return NULL;
+}
+
+/* One file out of a scene.pkg. The package is a version text, the number of
+   files, each one's name, place and size, then the files; a text has its length
+   first, and places count from the end of the list. The caller frees it. */
+static BYTE *pkg_file(const WCHAR *pkg, const char *name, DWORD *len)
+{
+    HANDLE f = CreateFileW(pkg, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    BYTE *list, *out = NULL;
+    DWORD n, at, left, l, want = (DWORD)lstrlenA(name), place = 0, size = 0;
+
+    if (f == INVALID_HANDLE_VALUE)
+        return NULL;
+    list = read_part(f, 0, PKG_INDEX, &n);
+    if (list && n >= 8 && le32(list) <= n - 8) {
+        at = 4 + le32(list);
+        left = le32(list + at);
+        for (at += 4; left && n - at >= 12; left--) {
+            l = le32(list + at);
+            if (l > n - at - 12)
+                break;
+            if (l == want && !memcmp(list + at + 4, name, l)) {
+                place = le32(list + at + 4 + l);
+                size = le32(list + at + 8 + l);
+            }
+            at += 12 + l;
+        }
+        if (!left && size && size <= SCENE_MAX) /* else damaged, or not in it */
+            out = read_part(f, (LONGLONG)at + place, size, len);
+    }
+    mem_free(list);
+    CloseHandle(f);
+    return out;
+}
+
+static BOOL has_text(const BYTE *b, DWORD n, const char *what)
+{
+    DWORD l = (DWORD)lstrlenA(what), i;
+    for (i = 0; l <= n && i <= n - l; i++)
+        if (b[i] == (BYTE)what[0] && !memcmp(b + i, what, l))
+            return TRUE;
+    return FALSE;
+}
+
+BOOL import_scene_song(const WCHAR *project_json)
+{
+    /* The events of scripts.js (MEDIA_CALLBACKS): a scene that shows the song handles one. */
+    static const char *const events[] = {"mediaStatusChanged", "mediaPlaybackChanged", "mediaPropertiesChanged",
+                                       "mediaThumbnailChanged", "mediaTimelineChanged"};
+    static WCHAR dir[MAX_PATH], path[MAX_PATH], file[MAX_PATH];
+    static char name[MAX_PATH * 3];
+    char *text;
+    BYTE *scene = NULL;
+    int len, i;
+    DWORD n = 0;
+    BOOL song = FALSE;
+
+    if (!read_small(project_json, &text, &len))
+        return FALSE;
+    file[0] = 0;
+    j_get(text, len, "file", file, MAX_PATH);
+    mem_free(text);
+    if (!safe_relative(file))
+        return FALSE;
+    str_copy(dir, project_json, MAX_PATH);
+    dir[path_file(dir) - dir] = 0;
+    join(path, dir, file);
+    if (file_read(path, SCENE_MAX, &text, &len)) {
+        scene = (BYTE *)text;
+        n = (DWORD)len;
+    } else {
+        WideCharToMultiByte(CP_UTF8, 0, file, -1, name, sizeof name, NULL, NULL);
+        pkg_beside(path);
+        scene = pkg_file(path, name, &n);
+    }
+    for (i = 0; scene && !song && i < (int)(sizeof events / sizeof events[0]); i++)
+        song = has_text(scene, n, events[i]);
+    mem_free(scene);
+    return song;
 }
 
 static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *why, int max)

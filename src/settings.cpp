@@ -236,6 +236,8 @@ struct State {
     Props *props;        /* loaded for props_for, on the heap (it is large) */
     WCHAR props_for[MAX_PATH];
     bool props_has;      /* that page has settings to show */
+    WCHAR song_for[MAX_PATH]; /* the scene that song is about */
+    bool song;           /* it can show what another app is playing */
     bool props_stale;    /* read them again (the window came back to the front) */
     HWND edit;           /* text box for a text setting, while typing */
     int edit_row;
@@ -1648,6 +1650,16 @@ bool props_ready(const WCHAR *page)
     return s.props_has;
 }
 
+/* Whether this scene can show the song that is playing. */
+bool scene_song(const WCHAR *scene)
+{
+    if (!str_ieq(s.song_for, scene)) {
+        s.song = import_scene_song(scene) != 0;
+        str_copy(s.song_for, scene, MAX_PATH);
+    }
+    return s.song;
+}
+
 float prop_height(const Prop &p) { return p.type == PROP_SLIDER ? 44.0f : p.type == PROP_LABEL ? 26.0f : 32.0f; }
 
 /* A color setting as 0xRRGGBB: Wallpaper Engine writes "r g b" (0 to 1
@@ -2496,8 +2508,13 @@ void draw_desktop(float x, float y, float w)
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 10;
 
-    /* Before the author's settings, which can be many: showing the song and reacting to sound start here. */
+    /* Before the author's settings, which can be many: showing the song and reacting to sound start here.
+       The song's switch is here itself for a scene that has a place for it, as without it the place is empty. */
     if (kind_of(desk_wall()) == KIND_SCENE) {
+        if (scene_song(desk_wall())) {
+            toggle(x, y, w, L"Show what's playing", cfg.scene_media != 0, ID_SMEDIA);
+            y += 32;
+        }
         link_row(x, y, w, L"Scene options", scenes_summary(), ID_SCENES);
         y += 30;
         line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);

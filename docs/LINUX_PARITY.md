@@ -27,7 +27,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 - The tray icon and its menu (2026-12-22): the wallpapers, Next wallpaper, Add wallpaper, Settings, Pause, Start with the desktop, Exit. Not every desktop shows tray icons (see docs/LINUX.md).
 - The community gallery (2026-12-22): the same signed list, fingerprints and rules.
 
-- The song that is playing, in scenes that show it (2026-12-22; Linux: `-show-playing`, or **Show what's playing** in Scene options), the same `[scene] media` key, off to start with. Windows asks its media session, Linux the players themselves (MPRIS on D-Bus). A cover that is only on the internet isn't fetched on Linux, because a scene never uses the internet; Windows gets the picture from the player.
+- The song that is playing, in scenes that show it (2026-12-22; Linux: `-show-playing`, or **Show what's playing** in Settings, with a scene chosen that can show it), the same `[scene] media` key, off to start with. Windows asks its media session, Linux the players themselves (MPRIS on D-Bus). A cover that is only on the internet isn't fetched on Linux, because a scene never uses the internet; Windows gets the picture from the player.
 - Frames a second and the drawing size at the bottom of Settings, and the reason a shader can't be shown (2026-12-22; Linux also: `livewall -check <file>`). A repaired shader file is shown again without choosing it anew. Linux doesn't show graphics memory.
 
 ## Missing on Linux, to catch up

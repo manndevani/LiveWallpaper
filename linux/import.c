@@ -55,19 +55,95 @@ static void say(char *why, size_t cap, const char *text) { snprintf(why, cap, "%
 
 /* ---- Wallpaper Engine ---------------------------------------------------- */
 
+/* sub/scene.json -> sub/scene.pkg, the package it can be in. */
+static void pkg_beside(char *out, size_t cap, const char *file)
+{
+    const char *dot = strrchr(file, '.');
+    snprintf(out, cap, "%.*s.pkg", (int)(dot ? (size_t)(dot - file) : strlen(file)), file);
+}
+
 /* A scene: its scene file is either loose in the folder or inside a package
    of the same name, scene.pkg. The wallpaper is then the project.json itself. */
 static ImportResult from_scene(const char *dir, const char *file, char *out, size_t cap, char *why, size_t wcap)
 {
     char path[PATH_LEN], pkg[PATH_LEN];
-    const char *dot = strrchr(file, '.');
-    snprintf(pkg, sizeof pkg, "%.*s.pkg", (int)(dot ? (size_t)(dot - file) : strlen(file)), file);
+    pkg_beside(pkg, sizeof pkg, file);
     if (!safe_relative(file) || (!member(path, sizeof path, dir, file) && !member(path, sizeof path, dir, pkg))) {
         say(why, wcap, "the scene its project.json names isn't there");
         return IMPORT_BROKEN;
     }
     join(out, cap, dir, "project.json");
     return IMPORT_OK;
+}
+
+#define PKG_INDEX (1024 * 1024)      /* the list of files at the start of a package: about 60 bytes a file */
+#define SCENE_MAX (32 * 1024 * 1024) /* a scene file: 2.4 MB seen */
+
+static size_t le32(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    return (size_t)p[0] | (size_t)p[1] << 8 | (size_t)p[2] << 16 | (size_t)p[3] << 24;
+}
+
+/* n bytes of the file from there on, or as many as it has. The caller frees them. */
+static char *read_part(FILE *f, size_t at, size_t n, size_t *got)
+{
+    char *b = fseeko(f, (off_t)at, SEEK_SET) ? NULL : malloc(n);
+    *got = b ? fread(b, 1, n, f) : 0;
+    return b;
+}
+
+/* One file out of a scene.pkg. The package is a version text, the number of
+   files, each one's name, place and size, then the files; a text has its length
+   first, and places count from the end of the list. The caller frees it. */
+static char *pkg_file(const char *pkg, const char *name, size_t *len)
+{
+    FILE *f = fopen(pkg, "rb");
+    if (!f) return NULL;
+    size_t n, l, want = strlen(name), place = 0, size = 0;
+    char *list = read_part(f, 0, PKG_INDEX, &n), *out = NULL;
+    if (list && n >= 8 && le32(list) <= n - 8) {
+        size_t at = 4 + le32(list), left = le32(list + at);
+        for (at += 4; left && n - at >= 12; left--) {
+            l = le32(list + at);
+            if (l > n - at - 12) break;
+            if (l == want && !memcmp(list + at + 4, name, l)) { place = le32(list + at + 4 + l); size = le32(list + at + 8 + l); }
+            at += 12 + l;
+        }
+        if (!left && size && size <= SCENE_MAX) out = read_part(f, at + place, size, len); /* else damaged, or not in it */
+    }
+    free(list);
+    fclose(f);
+    return out;
+}
+
+bool import_scene_song(const char *project_json)
+{
+    /* The events of scripts.js (MEDIA_CALLBACKS): a scene that shows the song handles one. */
+    static const char *const events[] = {"mediaStatusChanged", "mediaPlaybackChanged", "mediaPropertiesChanged",
+                                       "mediaThumbnailChanged", "mediaTimelineChanged"};
+    char dir[PATH_LEN], path[PATH_LEN], pkg[PATH_LEN], file[PATH_LEN] = "";
+    size_t len, n = 0;
+    char *text = json_file(project_json, &len);
+    if (text) j_get(text, len, "file", file, sizeof file);
+    free(text);
+    if (!safe_relative(file)) return false;
+    snprintf(dir, sizeof dir, "%s", project_json);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return false;
+    *slash = 0;
+    char *scene = NULL;
+    if (member(path, sizeof path, dir, file)) {
+        FILE *f = fopen(path, "rb");
+        if (f) { scene = read_part(f, 0, SCENE_MAX, &n); fclose(f); }
+    } else {
+        pkg_beside(pkg, sizeof pkg, file);
+        if (member(path, sizeof path, dir, pkg)) scene = pkg_file(path, file, &n);
+    }
+    bool song = false;
+    for (size_t i = 0; scene && !song && i < sizeof events / sizeof *events; i++) song = memmem(scene, n, events[i], strlen(events[i]));
+    free(scene);
+    return song;
 }
 
 static ImportResult from_wallpaper_engine(const char *dir, char *out, size_t cap, char *why, size_t wcap)

@@ -258,6 +258,7 @@ typedef enum { IMPORT_NONE, IMPORT_OK, IMPORT_UNSUPPORTED, IMPORT_BROKEN } Impor
 ImportResult import_resolve(const char *path, char *out, size_t cap, char *why, size_t whycap);
 bool import_title(const char *file, char *out, size_t cap); /* the package's title, if file came from one */
 bool import_preview(const char *file, char *out, size_t cap); /* the picture a page's or scene's package shows itself with */
+bool import_scene_song(const char *project_json); /* whether the scene can show what another app is playing; reads its scene file */
 bool import_workshop_id(const char *project_json, char *out, size_t cap); /* its number on Steam's Workshop */
 bool import_workshop_dir(char *out, size_t cap); /* where Steam keeps Wallpaper Engine's Workshop wallpapers */
 
