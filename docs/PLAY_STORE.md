@@ -20,7 +20,7 @@ What is ready, what to answer in Play Console, and the steps. Written 2026-12-23
    powershell -ExecutionPolicy Bypass -File tools\android-bundle.ps1
    ```
 3. **Play Console → Create app.** Name from `title.txt`, English (United States), App, Free. Read and accept Google's declarations yourself. "Free" can't be changed to paid later.
-4. **The signing key, before the first public release.** On the app signing page choose **Change key** and give Google a copy of `livewall-android.jks`, following the steps shown there. Then the app from GitHub and the one from the store can update each other. By default Google makes a key of its own, and they couldn't.
+4. **The signing key: nothing to do.** Google's own key is used, with a second one meant to withstand quantum computers (beta). So the app from GitHub and the one from the store can't update each other; someone who wants to switch uninstalls first. To have one key for both instead, choose **Change key** on the app signing page and give Google a copy of `livewall-android.jks`, before the first public release.
 5. **Internal testing → Create new release.** Upload the `.aab` and add your own testers. This is the quick way to see it on a real phone.
 6. **Fill in the forms** (answers below) and the store page.
 7. **Closed testing.** A personal account made after 13 November 2023 needs [at least 12 testers, signed up for 14 days in a row](https://support.google.com/googleplay/android-developer/answer/14151465), before it can ask for a public release. The [guide for testers](ANDROID_GUIDE.md) says what to try.
