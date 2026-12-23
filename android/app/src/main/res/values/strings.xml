@@ -38,6 +38,9 @@
         <item>Show all of it</item>
         <item>Stretch</item>
     </string-array>
+    <string name="report">Report a problem</string>
+    <string name="report_what">What happened, and what did you expect?</string>
+    <string name="version">Version %1$s</string>
     <string name="no_live_wallpapers">This phone doesn\'t support live wallpapers.</string>
     <string name="kind_broken">This phone can\'t show it</string>
     <string name="shader_wrong">%1$s can\'t be shown: %2$s</string>

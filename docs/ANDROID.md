@@ -1,6 +1,6 @@
 # livewall on Android: the plan
 
-Written 2026-12-23. **Steps 1 to 3 are built (2026-12-23) and work on a virtual phone; no real phone has run them yet.** Step 4 is open.
+Written 2026-12-23. **Steps 1 to 3 are built (2026-12-23) and work on a virtual phone; no real phone has run them yet.** Step 4 is prepared: GitHub's build is written but has not run yet, and it waits for the signing key and someone with a phone.
 
 ## What it is for
 
@@ -63,7 +63,7 @@ android/
 1. **It runs (done 2026-12-23):** the five animated wallpapers as a real live wallpaper, chosen in a plain list. Compared picture by picture with `livewall -snapshot` on Linux.
 2. **Useful every day (done 2026-12-23):** speed, brightness, frame limit, resolution, fit, Battery Saver; videos, GIFs and pictures.
 3. **Level with the desktop (done 2026-12-23):** change by itself, own shaders, the community gallery with the same signature check (this adds the internet permission).
-4. **Beta:** GitHub builds the app and adds it to the release; someone with a real phone tries it first.
+4. **Beta (prepared 2026-12-23):** GitHub builds the app and adds it to the release; someone with a real phone tries it first ([the tester's guide](ANDROID_GUIDE.md)).
 
 After that, decide on web pages and scenes from measurements.
 
@@ -124,6 +124,14 @@ Also checked: the gallery without internet, and again after it is back; removing
 - If the user replaces a file with a new one of the same name, Android takes back livewall's access, and it must be added again.
 - No songs, web pages or scenes, and no dropping of zips or folders.
 
+## Step 4: what is there (2026-12-23)
+
+- `.github/workflows/build.yml`, job `android`: builds, stops if the app grows past 800 KB or asks for a new permission, signs it in a step of its own, and hands it to the release with what is needed to read crash reports.
+- **Settings → Report a problem** (`Report.java`): a filled-in issue on GitHub with the phone, the versions, when livewall last crashed and where. It names no files, and the user sends it themselves.
+- Tried here: the build, the checks, signing with a throwaway key, a wrong password (stops), a fresh install of the signed app, a crash of the wallpaper (livewall stays the wallpaper) and of the window (in the report), and an update signed with another key (Android refuses it).
+- **Not checked:** the job on GitHub itself; the filled-in page in a phone's browser; reading a report of a crash in the C code; and everything only a real phone can show.
+- **Gap:** the app doesn't say when there is a new version.
+
 Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `android/`. The version comes from `src/version.h`.
 
 ## Testing
@@ -140,9 +148,27 @@ Android Studio, SDK 36, build tools 36.1.0, NDK 27.2, CMake 3.22.1, Java 21, Gra
 
 - **From GitHub:** Google now checks who makes apps installed outside its store. This started on 2026-09-30 in a few countries and goes worldwide in 2027. Without it, people must go through extra warning steps. A free account covers up to 50 devices; a full one costs $25 once and Google checks identity ([Google's page](https://support.google.com/android-developer-console/answer/16561738)).
 - **Google Play:** a new personal account must first have 12 testers for 14 days ([Google's page](https://support.google.com/googleplay/android-developer/answer/14151465)).
-- **The signing key:** updates only install if signed with the same key. The user makes it and keeps a backup. It never goes into the repository.
+- **The signing key:** see below.
 
 The user opens any account and pays any fee themselves. Steps 1 to 3 need none of this.
+
+## The signing key
+
+Android installs an update only over an app signed with the same key. Whoever has the key can make updates that phones accept as livewall's, and if it is lost, nobody can update: everyone would have to uninstall first. So the maintainer makes it, keeps a copy somewhere safe besides this PC, and it never goes into the repository.
+
+1. Make it, in PowerShell. It asks for a new password (keep that in a password manager):
+
+   ```powershell
+   & "$env:ProgramFiles\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -keystore "$HOME\Documents\livewall-android.jks" -alias livewall -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=livewall"
+   ```
+2. Copy it as text:
+
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\Documents\livewall-android.jks")) | Set-Clipboard
+   ```
+3. On GitHub, in the repository: Settings → Secrets and variables → Actions → New repository secret. `ANDROID_KEYSTORE` is the copied text, `ANDROID_KEYSTORE_PASSWORD` the password.
+
+From then on every build of `main` and every version tag makes a signed app (`tools/android-sign.sh`). Without the secrets GitHub still builds and checks the app, but publishes no download. Builds of pull requests never get the key.
 
 ## Decisions made in this plan (say so if one is wrong)
 

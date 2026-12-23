@@ -25,6 +25,7 @@ public final class SettingsActivity extends Activity {
         else rows.choice(R.string.fit, "fit", R.array.fit, new int[] {0, 1, 2});
         change = rows.link(R.string.change, v -> startActivity(new Intent(this, ChangeActivity.class)));
         rows.toggle(R.string.saver, "pause_on_battery", null);
+        rows.link(R.string.report, v -> Report.open(this)).setText(getString(R.string.version, Report.version(this)));
     }
 
     @Override

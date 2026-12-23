@@ -21,6 +21,7 @@ final class Native {
         folder = new File(c.getFilesDir(), "livewall");
         folder.mkdirs();
         start(c.getFilesDir().getPath());
+        Report.watch();
         started = true;
     }
 

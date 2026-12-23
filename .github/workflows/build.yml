@@ -1,5 +1,5 @@
-# Builds livewall for Windows and Linux on every push and pull request, and
-# publishes a GitHub release with both downloads whenever a version tag (v*)
+# Builds livewall for Windows, Linux and Android on every push and pull request, and
+# publishes a GitHub release with the downloads whenever a version tag (v*)
 # is pushed:
 #
 #   git tag -a v0.2.0 -m "livewall v0.2.0"
@@ -134,9 +134,58 @@ jobs:
             build/${{ steps.package.outputs.tar }}
             build/${{ steps.package.outputs.sym }}
 
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Check it stays small and asks for nothing new
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          tools=$ANDROID_HOME/build-tools/36.1.0
+          size=$(stat -c %s $apk)
+          echo "livewall.apk: $size bytes"
+          [ "$size" -le 819200 ] || { echo "livewall.apk grew past 800 KB"; exit 1; }
+          asks=$($tools/aapt2 dump badging $apk | grep '^uses-permission' || true)
+          [ "$asks" = "uses-permission: name='android.permission.INTERNET'" ] || { echo "new permissions: $asks"; exit 1; }
+          $tools/zipalign -c -P 16 4 $apk # newer phones use memory pages of 16 KB
+
+      # Updates only install over an app signed with the same key, so nothing is
+      # published without it. Only this step sees the key, not the build tools.
+      # Making the key: docs/ANDROID.md, "The signing key".
+      - name: Sign
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "::warning::No signing key: the Android app is built, but not published"; exit 0; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=dev-${GITHUB_SHA::7}; fi
+          bash tools/android-sign.sh android/app/build/outputs/apk/release/app-release-unsigned.apk "livewall-$version-android.apk"
+          mkdir -p dist
+          mv "livewall-$version-android.apk" dist/
+          # Turns a crash report's short names and places into ours (retrace, llvm-symbolizer).
+          (cd android/app/build && zip -qr "$GITHUB_WORKSPACE/dist/livewall-$version-android-symbols.zip" outputs/mapping/release/mapping.txt intermediates/merged_native_libs/release)
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist
+          if-no-files-found: ignore
+
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, linux]
+    needs: [windows, linux, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
