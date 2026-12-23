@@ -319,11 +319,52 @@ static cairo_surface_t *load_picture(const char *path)
     return s;
 }
 
+/* A card's picture: as wide as the card, its height always 10/16 of that. An
+   image until the picture is there: the icon of its kind. */
+typedef GtkImage CardPic;
+typedef GtkImageClass CardPicClass;
+G_DEFINE_TYPE(CardPic, card_pic, GTK_TYPE_IMAGE)
+
+static GtkSizeRequestMode pic_mode(GtkWidget *w) { (void)w; return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH; }
+static void pic_width(GtkWidget *w, int *min, int *want) { (void)w; *min = *want = THUMB_W / 2; }
+static void pic_height_for(GtkWidget *w, int width, int *min, int *want) { (void)w; *min = *want = width * THUMB_H / THUMB_W; }
+static void pic_height(GtkWidget *w, int *min, int *want) { pic_height_for(w, THUMB_W / 2, min, want); }
+
+static gboolean pic_draw(GtkWidget *w, cairo_t *g)
+{
+    cairo_surface_t *s = g_object_get_data(G_OBJECT(w), "picture");
+    if (!s) return GTK_WIDGET_CLASS(card_pic_parent_class)->draw(w, g);
+    double x = gtk_widget_get_allocated_width(w), y = gtk_widget_get_allocated_height(w), r = 4, k = MAX(x / (THUMB_W / 2), y / (THUMB_H / 2));
+    cairo_arc(g, x - r, r, r, -G_PI / 2, 0);
+    cairo_arc(g, x - r, y - r, r, 0, G_PI / 2);
+    cairo_arc(g, r, y - r, r, G_PI / 2, G_PI);
+    cairo_arc(g, r, r, r, G_PI, 3 * G_PI / 2);
+    cairo_close_path(g);
+    cairo_translate(g, (x - k * THUMB_W / 2) / 2, (y - k * THUMB_H / 2) / 2); /* fills it, the middle kept */
+    cairo_scale(g, k, k);
+    cairo_set_source_surface(g, s, 0, 0); /* the surface is twice its size, for sharp screens */
+    cairo_pattern_set_extend(cairo_get_source(g), CAIRO_EXTEND_PAD);
+    cairo_fill(g);
+    return FALSE;
+}
+
+static void card_pic_class_init(CardPicClass *c)
+{
+    GtkWidgetClass *w = GTK_WIDGET_CLASS(c);
+    w->get_request_mode = pic_mode;
+    w->get_preferred_width = pic_width;
+    w->get_preferred_height = pic_height;
+    w->get_preferred_height_for_width = pic_height_for;
+    w->draw = pic_draw;
+}
+static void card_pic_init(CardPic *p) { (void)p; }
+
 static Card *card_of(GtkWidget *child) { return child ? g_object_get_data(G_OBJECT(child), "card") : NULL; }
 
 static void put_picture(Card *c, cairo_surface_t *s)
 {
-    gtk_image_set_from_surface(GTK_IMAGE(c->pic), s);
+    g_object_set_data_full(G_OBJECT(c->pic), "picture", cairo_surface_reference(s), (GDestroyNotify)cairo_surface_destroy);
+    gtk_widget_queue_draw(c->pic);
     css_set(c->pic, "blank", false);
 }
 
@@ -415,9 +456,8 @@ static Card *card_new(const char *icon, const char *name, const char *kind, bool
     g_object_set_data_full(G_OBJECT(c->box), "card", c, card_free);
     css(c->box, "card");
     GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4), *over = gtk_overlay_new(), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    c->pic = gtk_image_new_from_icon_name(icon, GTK_ICON_SIZE_DND);
+    c->pic = g_object_new(card_pic_get_type(), "icon-name", icon, "icon-size", GTK_ICON_SIZE_DND, NULL);
     css(c->pic, "blank");
-    gtk_widget_set_size_request(c->pic, THUMB_W / 2, THUMB_H / 2);
     gtk_container_add(GTK_CONTAINER(over), c->pic);
     c->dot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0); /* in use */
     c->check = gtk_image_new_from_icon_name("object-select-symbolic", GTK_ICON_SIZE_MENU); /* in the Change wallpaper list */
