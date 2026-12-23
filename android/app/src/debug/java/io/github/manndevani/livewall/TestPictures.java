@@ -20,7 +20,7 @@ public final class TestPictures extends BroadcastReceiver {
         Native.init(c);
         for (int i = 0; i < Native.count(); i++) {
             Bitmap b = Bitmap.createBitmap(in.getIntExtra("w", 360), in.getIntExtra("h", 480), Bitmap.Config.ARGB_8888);
-            boolean ok = Native.picture(i, b, MainActivity.PICTURE_AT);
+            boolean ok = Native.picture(Native.id(i), b, Cards.PICTURE_AT);
             try (FileOutputStream f = new FileOutputStream(c.getFilesDir() + "/" + i + ".png")) {
                 b.compress(Bitmap.CompressFormat.PNG, 100, f);
             } catch (IOException e) {

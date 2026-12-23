@@ -127,25 +127,14 @@ typedef struct {
     bool screen_gone;       /* the copy's screen has no wallpaper of its own any more */
     bool page_shown;        /* a web page or scene is on the screens (page.c): ours aren't needed */
     double page_left;       /* when a page gave way to another kind of wallpaper */
-    bool fade_on, fade_began; /* the fade between wallpapers (gl.c): copies saved; the new one has drawn */
     bool held;                 /* a video's frame waits for the frame cap */
     double open;               /* when the cap lets the next one be drawn */
     int frames, draw_w, draw_h; /* since frames_from, and the size of the last (engine_rate) */
     double frames_from;
-    double fade_saved, fade_last, fade_done; /* when saved, its last frame, seconds of it shown */
 } Engine;
 
 static Engine E;
 static const Backend *B;
-
-/* A change of wallpaper fades from the old one's last frame to the new one
-   over FADE_S, as on Windows (engine.c), instead of a hard cut. The fade waits
-   for the new one's first frame (a video's helper needs a moment to start)
-   and gives up after FADE_WAIT_S. A frame that came late moves it on by
-   FADE_STEP_S at most, so a busy moment can't turn it into a cut. */
-#define FADE_S 0.5
-#define FADE_WAIT_S 5.0
-#define FADE_STEP_S 0.1
 
 static bool screen_mine(const char *id);
 
@@ -186,12 +175,6 @@ static bool kwin_hides_all(void)
     return mine > 0;
 }
 
-static void fade_stop(void)
-{
-    fade_free();
-    E.fade_on = false;
-}
-
 /* The old wallpaper's last frame on each screen. Only while it plays: a
    paused one has no frames to fade with. */
 static void fade_start(void)
@@ -208,30 +191,7 @@ static void fade_start(void)
         draw_one(i, w, h, now, fbo);
         any = true;
     }
-    if (!any) return;
-    E.fade_on = true;
-    E.fade_began = false;
-    E.fade_saved = now;
-}
-
-/* How much of the old frame shows in this frame: 1 at first, 0 when done. */
-static float fade_opacity(double now)
-{
-    if (!E.fade_on) return 0.0f;
-    if (!E.fade_began) {
-        E.fade_began = true;
-        E.fade_done = 0;
-    } else {
-        double dt = now - E.fade_last;
-        E.fade_done += dt < FADE_STEP_S ? dt : FADE_STEP_S;
-    }
-    E.fade_last = now;
-    double x = E.fade_done / FADE_S;
-    if (x >= 1.0) {
-        fade_stop();
-        return 0.0f;
-    }
-    return (float)(1.0 - x * x * (3.0 - 2.0 * x)); /* smoothstep: eases in and out */
+    if (any) fade_keep(now);
 }
 
 /* Tells the page's helper which screens are this process's. */
@@ -340,41 +300,15 @@ bool screen_wanted(const char *id) { return !E.page_shown && screen_mine(id); }
 
 /* ---- Change wallpaper (rotation), as on Windows (ARCHITECTURE.md) -------- */
 
-static void touch_fn(Config *c, void *arg) { c->rot_changed = *(unsigned *)arg; }
-
 /* Starts the wait for the next change again from now. */
-static void rot_touch(void)
-{
-    unsigned now = config_minutes();
-    E.cfg.rot_changed = now;
-    config_edit(touch_fn, &now);
-}
-
-typedef struct {
-    const char *expect; /* the wallpaper the engine shows */
-    char next[PATH_LEN];
-    bool done;
-} RotStep;
-
-/* Under the config lock: if the user hasn't just picked one, move on. */
-static void rot_step(Config *c, void *arg)
-{
-    RotStep *r = arg;
-    const char *n = strcmp(c->current, r->expect) ? NULL : rot_next(c);
-    c->rot_changed = config_minutes(); /* also when nothing could be picked: try again after a full wait */
-    r->done = n != NULL;
-    if (n) {
-        snprintf(r->next, sizeof r->next, "%s", n);
-        memmove(c->current, n, strlen(n) + 1); /* n is one of c->rot: same struct, so no snprintf */
-    }
-}
+static void rot_touch(void) { E.cfg.rot_changed = rot_restart(); }
 
 static bool rotate_now(void)
 {
-    RotStep r = {.expect = E.cfg.current};
-    config_edit(rot_step, &r);
-    if (r.done) lw_log("rotation: %s", r.next);
-    return r.done; /* a pick by the user wins: its SIGHUP is on its way */
+    char next[PATH_LEN];
+    bool done = rot_advance(E.cfg.current, next, sizeof next);
+    if (done) lw_log("rotation: %s", next);
+    return done; /* a pick by the user wins: its SIGHUP is on its way */
 }
 
 /* Every poll, but only arithmetic until it's due. A change waits while the
@@ -569,7 +503,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* Shaders tick on a timer; media draws when mpv has a new frame.
            The timer is off while paused or while the compositor holds us. */
         /* While fading, media ticks too: a picture has no more frames to come. */
-        bool want_timer = !E.paused && (E.shader || E.fade_on) && !B->waiting();
+        bool want_timer = !E.paused && (E.shader || fade_on()) && !B->waiting();
         if (want_timer != timer_on) {
             /* On Wayland it goes off and on around every frame, so it goes on
                from when the next frame is due: starting over here would add the
@@ -640,7 +574,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 due += 1.0 / E.cfg.fps;
                 if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
                 if (E.kind != KIND_MEDIA || media_ready()) draw_all(now);
-                else if (E.fade_on && now - E.fade_saved > FADE_WAIT_S) fade_stop(); /* the new one never drew */
+                else if (fade_late(now)) fade_stop(); /* the new one never drew */
             }
         }
         if (pf[3].revents & (POLLIN | POLLHUP | POLLERR)) {

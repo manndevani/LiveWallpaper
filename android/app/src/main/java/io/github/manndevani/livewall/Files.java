@@ -2,6 +2,7 @@ package io.github.manndevani.livewall;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
@@ -10,25 +11,82 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Locale;
 
-/** The user's own files, reached through Android's file picker (content://…). Not on the main thread. */
+/**
+ * The user's own files. Videos and pictures stay where they are and are reached through Android's
+ * file picker (content://…); shaders and what comes from the gallery are kept in our folder (a
+ * path). Not on the main thread.
+ */
 final class Files {
     private Files() {}
 
+    static Uri uri(String id) {
+        return id.startsWith("/") ? Uri.fromFile(new File(id)) : Uri.parse(id);
+    }
+
     static boolean isVideo(Context c, Uri file) {
+        if ("file".equals(file.getScheme())) return file.getPath().endsWith(".mp4");
         String type = c.getContentResolver().getType(file);
         return type != null && type.startsWith("video/");
     }
 
     /** Its name without the ending; "" if Android doesn't say. */
     static String name(Context c, Uri file) {
+        return fullName(c, file).replaceFirst("\\.txt$", "").replaceFirst("\\.[^.]{1,5}$", "");
+    }
+
+    private static String fullName(Context c, Uri file) {
+        if ("file".equals(file.getScheme())) return file.getLastPathSegment();
         try (Cursor q = c.getContentResolver().query(file, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (q != null && q.moveToFirst() && q.getString(0) != null) return q.getString(0).replaceFirst("\\.[^.]{1,5}$", "");
+            if (q != null && q.moveToFirst() && q.getString(0) != null) return q.getString(0);
         } catch (RuntimeException e) {
             // the file or its app is gone
         }
         return "";
+    }
+
+    /** By its name; some apps add .txt to what they save. */
+    static boolean isShader(Context c, Uri file) {
+        return fullName(c, file).toLowerCase(Locale.ROOT).matches(".*\\.(hlsl|fx|glsl|frag)(\\.txt)?");
+    }
+
+    /** Copies a shader into our folder, as the engine needs a file with its ending. Returns its path. */
+    static String keepShader(Context c, Uri file) throws IOException {
+        byte[] text = new byte[SHADER_MAX + 1];
+        int n = 0;
+        try (InputStream in = c.getContentResolver().openInputStream(file)) {
+            if (in == null) throw new IOException("empty");
+            for (int r; n < text.length && (r = in.read(text, n, text.length - n)) > 0; ) n += r;
+        }
+        if (n == 0 || n > SHADER_MAX) throw new IOException("not a shader");
+        text = Arrays.copyOf(text, n);
+        String full = fullName(c, file).replaceFirst("(?i)\\.txt$", "");
+        String ending = full.substring(full.lastIndexOf('.')).toLowerCase(Locale.ROOT);
+        String name = name(c, file).replaceAll("[^\\p{L}\\p{N} _'-]", "").trim();
+        if (name.isEmpty()) name = "Shader";
+        if (name.length() > 40) name = name.substring(0, 40).trim();
+        File folder = new File(Native.folder, "shaders"), to = new File(folder, name + ending);
+        for (int i = 2; to.exists() && !Arrays.equals(java.nio.file.Files.readAllBytes(to.toPath()), text); i++) to = new File(folder, name + " " + i + ending);
+        Gallery.write(to, text);
+        return to.getPath();
+    }
+
+    /** It is no longer in the library: gives back the access to it, or deletes our copy. */
+    static void drop(Context c, String id) {
+        if (id.startsWith(Native.folder.getPath() + "/")) {
+            new File(id).delete();
+            return;
+        }
+        try {
+            c.getContentResolver().releasePersistableUriPermission(Uri.parse(id), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            // it was gone already, or never ours to keep
+        }
     }
 
     /**
@@ -70,5 +128,6 @@ final class Files {
         d.setOnPartialImageListener(e -> true); // a damaged file: show what there is
     }
 
+    private static final int SHADER_MAX = 1 << 20; // as shader_load (gl.c)
     private static final float MAX = 4096; // every phone's graphics can hold this
 }

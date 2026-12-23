@@ -169,7 +169,11 @@ static void handle(const DecMsg *m, int *fds, int nfds)
     if (m->type == DEC_LOG) { lw_log("%s", m->text); return; }
     if (m->type == DEC_ERROR) { lw_log("can't show it: %s", m->text); S.closing_helper = true; return; }
     if (m->type == DEC_BUFFER || m->type == DEC_SHM) {
-        if (m->gen != S.gen) { drop_buffers(); S.gen = m->gen; } /* a new set replaces the old */
+        if (m->gen != S.gen) { /* a new set replaces the old */
+            drop_buffers();
+            S.gen = m->gen;
+            S.new_frame = S.ready = false; /* it is empty: what is on the screens stays until its first frame */
+        }
         if (m->w < 1 || m->h < 1 || m->w > 8192 || m->h > 8192) { S.closing_helper = true; return; }
         S.w = m->w;
         S.h = m->h;

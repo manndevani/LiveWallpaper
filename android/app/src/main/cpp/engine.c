@@ -42,6 +42,7 @@ typedef struct Surf {
     float x, y, click_x, click_y; /* in parts of the surface, 0..1; under R.lock, as all of the touch */
     bool down;
     double click_at, up_at;
+    int kept;               /* which of the fade's copies is its old frame, or -1 */
     struct Surf *next;
 } Surf;
 
@@ -77,6 +78,7 @@ static struct {
     ASurfaceTexture *video;
     Surf *surfs;
     bool scheduled;
+    float fade;             /* how much of the old wallpaper still shows */
     double anim, last;      /* last: the screen refresh the last frame was for */
 } R = {.lock = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER, .tail = &R.jobs};
 
@@ -148,12 +150,9 @@ static void draw_video(int w, int h)
     pass_draw();
 }
 
-static void draw(Surf *s, double now)
+/* The wallpaper as it is now, as this surface shows it, into what is bound. */
+static void paint(Surf *s, double now)
 {
-    if (s->w <= 0 || s->h <= 0 || R.show == SHOW_NOTHING) return;
-    size_buffer(s);
-    if (s->egl == EGL_NO_SURFACE) s->egl = eglCreateWindowSurface(R.dpy, R.cfg, s->win, NULL);
-    if (s->egl == EGL_NO_SURFACE || !use(s->egl)) return;
     Frame f = {.time = R.anim, .phase = phase_at(R.anim)};
     float w = (float)s->bw, h = (float)s->bh;
     pthread_mutex_lock(&R.lock);
@@ -170,6 +169,16 @@ static void draw(Surf *s, double now)
     else if (R.show == SHOW_VIDEO) draw_video(s->bw, s->bh);
     else shader_draw(R.shader, s->bw, s->bh, &f, 1);
     dim_draw(R.conf.brightness / 100.0f);
+}
+
+static void draw(Surf *s, double now)
+{
+    if (s->w <= 0 || s->h <= 0 || R.show == SHOW_NOTHING) return;
+    size_buffer(s);
+    if (s->egl == EGL_NO_SURFACE) s->egl = eglCreateWindowSurface(R.dpy, R.cfg, s->win, NULL);
+    if (s->egl == EGL_NO_SURFACE || !use(s->egl)) return;
+    paint(s, now);
+    if (fade_on() && s->kept >= 0) fade_draw(s->kept, R.fade);
     if (eglSwapBuffers(R.dpy, s->egl)) return;
     EGLint e = eglGetError();
     if (e == EGL_CONTEXT_LOST) { /* the driver started over: so do we; Android starts the wallpaper again */
@@ -191,15 +200,21 @@ static void schedule(void)
     AChoreographer_postFrameCallbackDelayed(R.clock, tick, NULL, (long)fmax(0.0, (R.last + 1.0 / R.conf.fps - EARLY_S - now_s()) * 1000.0));
 }
 
-/* now: the refresh this frame is for. A picture is drawn once; a video's next
-   frame comes from its decoder. */
+/* A picture is drawn once, or until the fade to it is over; a video's next frame comes from its decoder. */
+static bool ticks(void)
+{
+    return !R.paused && (R.show == SHOW_SHADER || (R.show == SHOW_IMAGE && fade_on()));
+}
+
+/* now: the refresh this frame is for. */
 static void frame(double now)
 {
-    bool moves = R.show == SHOW_SHADER && !R.paused;
     bool any = false;
     for (Surf *s = R.surfs; s; s = s->next) any |= s->visible;
-    if (!any) { R.last = 0; return; }
-    if (moves && R.last > 0) R.anim += (now - R.last) * R.conf.speed / 100.0;
+    if (!any || R.show == SHOW_NOTHING) { R.last = 0; return; }
+    if (R.show == SHOW_SHADER && !R.paused && R.last > 0) R.anim += (now - R.last) * R.conf.speed / 100.0;
+    R.fade = fade_opacity(now);
+    bool moves = ticks();
     R.last = moves ? now : 0;
     for (Surf *s = R.surfs; s; s = s->next) if (s->visible) draw(s, now);
     if (moves) schedule();
@@ -212,7 +227,7 @@ static void tick(long t, void *arg)
     /* t is that refresh in nanoseconds, but only its low half where long is 32 bits */
     uint32_t late = (uint32_t)(uint64_t)(now * 1e9) - (uint32_t)t;
     R.scheduled = false;
-    if (R.show != SHOW_SHADER || R.paused) return;
+    if (!ticks()) return;
     frame(late < 1000000000u ? now - late * 1e-9 : now);
 }
 
@@ -236,12 +251,36 @@ static void clear(void)
     R.show = SHOW_NOTHING;
 }
 
-static void show_shader(const Builtin *b)
+static bool show_shader(const char *id)
 {
+    const Builtin *b = builtin_find(id);
     clear();
-    R.shader = shader_load(b->id);
-    R.soft = b->soft;
+    R.shader = shader_load(id);
+    if (!R.shader) return false;
+    R.soft = b ? b->soft : 1;
     R.show = SHOW_SHADER;
+    return true;
+}
+
+/* Another wallpaper comes next: keeps what is on the screens, to fade from.
+   arg false: it can't fade (a video straight to the surfaces), so let go. */
+static void keep(void *arg)
+{
+    double now = now_s();
+    int n = 0;
+    use(R.none);
+    fade_stop();
+    if (!*(bool *)arg || R.paused || R.show == SHOW_NOTHING) return;
+    for (Surf *s = R.surfs; s; s = s->next) {
+        s->kept = -1;
+        if (!s->visible || !s->bw) continue;
+        int fbo = fade_target(n, s->bw, s->bh);
+        if (fbo < 0) continue;
+        paint(s, now);
+        s->kept = n++;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (n) fade_keep(now);
 }
 
 /* Nothing of ours may hold the surfaces while a video writes to them. */
@@ -252,15 +291,21 @@ static void step_aside(void *arg)
     for (Surf *s = R.surfs; s; s = s->next) let_go(s);
 }
 
-/* config.ini has changed. One of the user's files is opened by Java, which hands it over then. */
+/* A shader of ours or of the user's. */
+static bool is_shader(const char *id)
+{
+    Kind k = strstr(id, "://") ? KIND_MEDIA : kind_of(id);
+    return k == KIND_SHADER || k == KIND_CUSTOM_SHADER;
+}
+
+/* config.ini has changed. A video or picture is opened by Java, which hands it over then. */
 static void load(void *arg)
 {
     (void)arg;
     config_load(&R.conf);
     if (strcmp(R.shown, R.conf.current)) {
-        const Builtin *b = builtin_find(R.conf.current);
-        if (b) show_shader(b);
-        else step_aside(NULL);
+        if (!is_shader(R.conf.current)) step_aside(NULL);
+        else if (!show_shader(R.conf.current)) show_shader(g_builtins[0].id); /* never a black screen */
         strcpy(R.shown, R.conf.current);
     }
     frame(now_s());
@@ -270,7 +315,7 @@ static void load(void *arg)
 static void fall_back(void *arg)
 {
     (void)arg;
-    show_shader(&g_builtins[0]);
+    show_shader(g_builtins[0].id);
     frame(now_s());
 }
 
@@ -294,7 +339,6 @@ static void *run(void *arg)
     ALooper *l = ALooper_prepare(0);
     R.clock = AChoreographer_getInstance();
     if (!egl_open()) __android_log_print(ANDROID_LOG_ERROR, "livewall", "no OpenGL ES: 0x%x", eglGetError());
-    load(NULL);
     pthread_mutex_lock(&R.lock);
     R.looper = l;
     for (;;) {
@@ -351,6 +395,7 @@ JAVA(jlong, attach)(JNIEnv *env, jclass c, jobject surface)
     Surf *s = calloc(1, sizeof *s);
     s->win = ANativeWindow_fromSurface(env, surface);
     s->egl = EGL_NO_SURFACE;
+    s->kept = -1;
     ask(add, s);
     return (jlong)(intptr_t)s;
 }
@@ -369,7 +414,13 @@ static void resize(void *arg) { Size *z = arg; z->s->w = z->w; z->s->h = z->h; i
 JAVA(void, size)(JNIEnv *env, jclass c, jlong h, jint w, jint ht) { (void)env; (void)c; Size z = {SURF(h), w, ht}; ask(resize, &z); }
 
 static void show(void *arg) { Surf *s = arg; s->visible = true; frame(now_s()); }
-static void hide(void *arg) { Surf *s = arg; s->visible = false; }
+static void hide(void *arg)
+{
+    Surf *s = arg;
+    s->visible = false;
+    for (s = R.surfs; s; s = s->next) if (s->visible) return;
+    if (fade_on() && use(R.none)) fade_stop(); /* nobody sees it */
+}
 JAVA(void, visible)(JNIEnv *env, jclass c, jlong h, jboolean on) { (void)env; (void)c; ask(on ? show : hide, SURF(h)); }
 
 /* One frame now, for a surface that must not be empty when it appears. */
@@ -393,7 +444,15 @@ JAVA(void, reload)(JNIEnv *env, jclass c) { (void)env; (void)c; ask(load, NULL);
 JAVA(void, fallBack)(JNIEnv *env, jclass c) { (void)env; (void)c; ask(fall_back, NULL); }
 JAVA(void, stepAside)(JNIEnv *env, jclass c) { (void)env; (void)c; ask(step_aside, NULL); }
 
-static void pause_all(void *arg) { R.paused = *(bool *)arg; if (!R.paused) frame(now_s()); }
+JAVA(void, keep)(JNIEnv *env, jclass c, jboolean on) { (void)env; (void)c; bool k = on; ask(keep, &k); }
+
+static void pause_all(void *arg)
+{
+    bool mixed = fade_on();
+    R.paused = *(bool *)arg;
+    if (R.paused && mixed && use(R.none)) fade_stop(); /* the new one alone, not half of each */
+    if (!R.paused || mixed) frame(now_s());
+}
 JAVA(void, pause)(JNIEnv *env, jclass c, jboolean on) { (void)env; (void)c; bool p = on; ask(pause_all, &p); }
 
 typedef struct { int w, h; void *px; ASurfaceTexture *video; } Handed;
@@ -462,7 +521,19 @@ JAVA(void, videoFrame)(JNIEnv *env, jclass c) { (void)env; (void)c; ask(video_fr
 JAVA(jint, count)(JNIEnv *env, jclass c) { (void)env; (void)c; return g_builtin_count; }
 JAVA(jstring, id)(JNIEnv *env, jclass c, jint i) { (void)c; return (*env)->NewStringUTF(env, g_builtins[i].id); }
 JAVA(jstring, name)(JNIEnv *env, jclass c, jint i) { (void)c; return (*env)->NewStringUTF(env, g_builtins[i].name); }
-JAVA(jboolean, interactive)(JNIEnv *env, jclass c, jint i) { (void)env; (void)c; return g_builtins[i].interactive; }
+
+/* The id as text, for as long as fn needs it. */
+static int with_id(JNIEnv *env, jstring id, int (*fn)(const char *))
+{
+    const char *t = (*env)->GetStringUTFChars(env, id, NULL);
+    int r = fn(t);
+    (*env)->ReleaseStringUTFChars(env, id, t);
+    return r;
+}
+static int moves_(const char *id) { return is_shader(id); }
+static int touch_(const char *id) { const Builtin *b = builtin_find(id); return b ? b->interactive : is_shader(id); }
+JAVA(jboolean, isShader)(JNIEnv *env, jclass c, jstring id) { (void)c; return with_id(env, id, moves_) != 0; }
+JAVA(jboolean, takesTouch)(JNIEnv *env, jclass c, jstring id) { (void)c; return with_id(env, id, touch_) != 0; }
 
 /* ---- config.ini ----
    Read and written on the caller's thread: asking the drawing thread would hold
@@ -475,7 +546,7 @@ static Config *settings(void)
     return c;
 }
 
-/* The settings that are a number, by their name in config.ini. */
+/* The settings that are a number, by their name in config.ini (change: [rotation] on). */
 static int *number(Config *c, const char *key, bool **sw)
 {
     *sw = NULL;
@@ -484,6 +555,9 @@ static int *number(Config *c, const char *key, bool **sw)
     if (!strcmp(key, "fps")) return &c->fps;
     if (!strcmp(key, "resolution")) return &c->resolution;
     if (!strcmp(key, "fit")) return (int *)&c->fit;
+    if (!strcmp(key, "every")) return &c->rot_every;
+    if (!strcmp(key, "change")) *sw = &c->rot_on;
+    if (!strcmp(key, "shuffle")) *sw = &c->rot_shuffle;
     if (!strcmp(key, "pause_on_battery")) *sw = &c->pause_battery;
     return NULL;
 }
@@ -516,10 +590,16 @@ static void put_number(Config *c, void *arg)
     int *n = number(c, z->text, &sw);
     if (n) *n = z->value;
     else if (sw) *sw = z->value != 0;
+    if (n == &c->rot_every || sw == &c->rot_on) c->rot_changed = config_minutes(); /* a full wait from now */
+    if (sw == &c->rot_on && *sw && !c->rot_count) snprintf(c->rot[c->rot_count++], PATH_LEN, "%s", c->current); /* a start */
 }
 JAVA(void, set)(JNIEnv *env, jclass c, jstring key, jint value) { (void)c; Change z = {0}; change(key, env, value, put_number, &z); }
 
-static void put_current(Config *c, void *arg) { snprintf(c->current, sizeof c->current, "%s", ((Change *)arg)->text); }
+static void put_current(Config *c, void *arg)
+{
+    snprintf(c->current, sizeof c->current, "%s", ((Change *)arg)->text);
+    c->rot_changed = config_minutes();
+}
 JAVA(void, choose)(JNIEnv *env, jclass c, jstring id) { (void)c; Change z = {0}; change(id, env, 0, put_current, &z); }
 
 JAVA(jstring, current)(JNIEnv *env, jclass c)
@@ -531,18 +611,23 @@ JAVA(jstring, current)(JNIEnv *env, jclass c)
     return id;
 }
 
-/* The user's files, as Android names them (content://…). */
+static jobjectArray strings(JNIEnv *env, char (*list)[PATH_LEN], int n)
+{
+    jobjectArray a = (*env)->NewObjectArray(env, n, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (int i = 0; a && i < n; i++) {
+        jstring t = (*env)->NewStringUTF(env, list[i]);
+        (*env)->SetObjectArrayElement(env, a, i, t);
+        (*env)->DeleteLocalRef(env, t);
+    }
+    return a;
+}
+
+/* The user's files: as Android names them (content://…), or a path for what livewall keeps itself. */
 JAVA(jobjectArray, library)(JNIEnv *env, jclass c)
 {
     (void)c;
     Config *s = settings();
-    int n = s ? s->lib_count : 0;
-    jobjectArray a = (*env)->NewObjectArray(env, n, (*env)->FindClass(env, "java/lang/String"), NULL);
-    for (int i = 0; a && i < n; i++) {
-        jstring t = (*env)->NewStringUTF(env, s->lib[i]);
-        (*env)->SetObjectArrayElement(env, a, i, t);
-        (*env)->DeleteLocalRef(env, t);
-    }
+    jobjectArray a = strings(env, s ? s->lib : NULL, s ? s->lib_count : 0);
     free(s);
     return a;
 }
@@ -555,6 +640,12 @@ static void lib_put(Config *c, void *arg)
 /* False if there is no room for more. */
 JAVA(jboolean, add)(JNIEnv *env, jclass c, jstring id) { (void)c; Change z = {0}; change(id, env, 0, lib_put, &z); return z.ok; }
 
+static void rot_drop(Config *c, int at)
+{
+    memmove(c->rot[at], c->rot[at + 1], (size_t)(c->rot_count - at - 1) * PATH_LEN);
+    c->rot_count--;
+}
+
 static void lib_drop(Config *c, void *arg)
 {
     const char *id = ((Change *)arg)->text;
@@ -562,9 +653,63 @@ static void lib_drop(Config *c, void *arg)
     for (int i = 0; i < c->lib_count; i++)
         if (strcmp(c->lib[i], id)) { if (r != i) memcpy(c->lib[r], c->lib[i], PATH_LEN); r++; }
     c->lib_count = r;
+    if ((r = rot_index(c, id)) >= 0) rot_drop(c, r);
     if (!strcmp(c->current, id)) snprintf(c->current, sizeof c->current, "%s", g_builtins[0].id);
 }
 JAVA(void, remove)(JNIEnv *env, jclass c, jstring id) { (void)c; Change z = {0}; change(id, env, 0, lib_drop, &z); }
+
+/* ---- changing by itself (config.c: rot_next) ---- */
+
+JAVA(jobjectArray, changing)(JNIEnv *env, jclass c)
+{
+    (void)c;
+    Config *s = settings();
+    jobjectArray a = strings(env, s ? s->rot : NULL, s ? s->rot_count : 0);
+    free(s);
+    return a;
+}
+
+static void rot_put(Config *c, void *arg)
+{
+    Change *z = arg;
+    int at = rot_index(c, z->text);
+    if (!z->value && at >= 0) rot_drop(c, at);
+    if (z->value && at < 0 && c->rot_count < ROT_MAX) { snprintf(c->rot[c->rot_count++], PATH_LEN, "%s", z->text); at = 0; }
+    z->ok = !z->value || at >= 0;
+}
+/* False if there is no room for more. */
+JAVA(jboolean, include)(JNIEnv *env, jclass c, jstring id, jboolean on) { (void)c; Change z = {0}; change(id, env, on, rot_put, &z); return z.ok; }
+
+/* Seconds until the next change is due; -1: none is. A wait of 0 minutes means at each start of the phone. */
+JAVA(jint, changeIn)(JNIEnv *env, jclass c)
+{
+    (void)env; (void)c;
+    Config *s = settings();
+    int in = -1;
+    if (s && s->rot_on && s->rot_count >= 2) {
+        struct timespec up;
+        unsigned now = config_minutes();
+        clock_gettime(CLOCK_BOOTTIME, &up);
+        if (!s->rot_changed || now < s->rot_changed) s->rot_changed = rot_restart(); /* never counted, or the clock went back */
+        unsigned waited = now > s->rot_changed ? now - s->rot_changed : 0;
+        if (!s->rot_every) in = s->rot_changed < now - (unsigned)(up.tv_sec / 60) ? 0 : -1;
+        else in = waited >= (unsigned)s->rot_every ? 0 : (s->rot_every - (int)waited) * 60;
+    }
+    free(s);
+    return in;
+}
+
+/* Chooses the next one, if this one is still chosen. */
+JAVA(void, advance)(JNIEnv *env, jclass c, jstring showing)
+{
+    (void)c;
+    char next[PATH_LEN];
+    const char *t = (*env)->GetStringUTFChars(env, showing, NULL);
+    rot_advance(t, next, sizeof next);
+    (*env)->ReleaseStringUTFChars(env, showing, t);
+}
+
+/* ---- pictures of the animated wallpapers ---- */
 
 typedef struct { const char *id; int w, h, stride; uint8_t *px; double at; bool ok; } Shot;
 static void shoot(void *arg)
@@ -594,15 +739,39 @@ static void shoot(void *arg)
     shader_free(s);
     free(rows);
 }
-/* A picture of built-in i, seconds in, filling the bitmap (as livewall -snapshot). */
-JAVA(jboolean, picture)(JNIEnv *env, jclass c, jint i, jobject bitmap, jdouble at)
+/* A picture of a shader, seconds in, filling the bitmap (as livewall -snapshot). */
+JAVA(jboolean, picture)(JNIEnv *env, jclass c, jstring id, jobject bitmap, jdouble at)
 {
     (void)c;
     AndroidBitmapInfo b;
     void *px;
     if (AndroidBitmap_getInfo(env, bitmap, &b) || b.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || AndroidBitmap_lockPixels(env, bitmap, &px)) return false;
-    Shot z = {.id = g_builtins[i].id, .w = (int)b.width, .h = (int)b.height, .stride = (int)b.stride, .px = px, .at = at};
+    const char *t = (*env)->GetStringUTFChars(env, id, NULL);
+    Shot z = {.id = t, .w = (int)b.width, .h = (int)b.height, .stride = (int)b.stride, .px = px, .at = at};
     ask(shoot, &z);
+    (*env)->ReleaseStringUTFChars(env, id, t);
     AndroidBitmap_unlockPixels(env, bitmap);
     return z.ok;
+}
+
+typedef struct { const char *id; char why[300]; } Check;
+static void check_in(void *arg)
+{
+    Check *z = arg;
+    use(R.none);
+    Shader *s = shader_load(z->id);
+    if (!s) snprintf(z->why, sizeof z->why, "%s", shader_why());
+    shader_free(s);
+}
+/* Why this phone can't show the shader, or null if it can. */
+JAVA(jbyteArray, check)(JNIEnv *env, jclass c, jstring id)
+{
+    (void)c;
+    Check z = {.id = (*env)->GetStringUTFChars(env, id, NULL)};
+    ask(check_in, &z);
+    (*env)->ReleaseStringUTFChars(env, id, z.id);
+    jsize n = (jsize)strlen(z.why);
+    jbyteArray a = n ? (*env)->NewByteArray(env, n) : NULL; /* bytes: a driver may write anything */
+    if (a) (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *)z.why);
+    return a;
 }

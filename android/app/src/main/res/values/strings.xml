@@ -10,7 +10,7 @@
     <string name="kind_picture">Picture</string>
     <string name="kind_video">Video</string>
     <string name="kind_gone">File not found</string>
-    <string name="add">Add videos or pictures</string>
+    <string name="add">Add your own</string>
     <string name="remove">Remove from livewall</string>
     <string name="cant_open">livewall can\'t open this file.</string>
     <string name="full">There is no room for more files. Remove one first.</string>
@@ -39,4 +39,48 @@
         <item>Stretch</item>
     </string-array>
     <string name="no_live_wallpapers">This phone doesn\'t support live wallpapers.</string>
+    <string name="kind_broken">This phone can\'t show it</string>
+    <string name="shader_wrong">%1$s can\'t be shown: %2$s</string>
+    <string name="cant_show">This phone can\'t show that wallpaper.</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+
+    <string name="change">Change by itself</string>
+    <string name="change_on">Change the wallpaper by itself</string>
+    <string name="every">Every</string>
+    <string name="shuffle">In random order</string>
+    <string name="change_which">It moves through the wallpapers you tick here.</string>
+    <string name="change_few">Tick at least two wallpapers.</string>
+    <string name="change_full">32 is the most it can move through.</string>
+    <string-array name="every">
+        <item>5 minutes</item>
+        <item>15 minutes</item>
+        <item>30 minutes</item>
+        <item>1 hour</item>
+        <item>3 hours</item>
+        <item>1 day</item>
+        <item>Start of the phone</item>
+    </string-array>
+    <integer-array name="every_minutes">
+        <item>5</item>
+        <item>15</item>
+        <item>30</item>
+        <item>60</item>
+        <item>180</item>
+        <item>1440</item>
+        <item>0</item>
+    </integer-array>
+
+    <string name="gallery">Community</string>
+    <string name="gallery_hint">Made by other people. Tap one to download and use it.</string>
+    <string name="gallery_loading">Loading…</string>
+    <string name="gallery_unreached">Couldn\'t reach the gallery. Check your internet connection and try again.</string>
+    <string name="gallery_untrusted">The gallery\'s list doesn\'t carry the right signature, so nothing from it is shown. Please try again later.</string>
+    <string name="retry">Try again</string>
+    <string name="by">by %1$s</string>
+    <string name="by_likes">by %1$s · ♥ %2$d</string>
+    <string name="downloading">Downloading…</string>
+    <string name="download_failed">The download failed. Tap it to try again.</string>
+    <string name="share">Share your own</string>
+    <string name="no_browser">This phone has no browser to open the page with.</string>
 </resources>

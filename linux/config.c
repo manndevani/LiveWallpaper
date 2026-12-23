@@ -397,6 +397,7 @@ int rot_index(const Config *c, const char *id)
 static bool rot_usable(const char *id)
 {
     if (!strncmp(id, "builtin:", 8)) return builtin_find(id) != NULL;
+    if (strstr(id, "://")) return true; /* Android's name for a file of the user's: only opening it tells */
     return access(id, R_OK) == 0;
 }
 
@@ -429,6 +430,41 @@ const char *rot_next(const Config *c)
         if (ok[k]) return c->rot[k];
     }
     return NULL;
+}
+
+typedef struct {
+    const char *showing;
+    char *next;
+    size_t cap;
+    bool done;
+} RotStep;
+
+/* Under the config lock: if the user hasn't just picked one, move on. */
+static void rot_step(Config *c, void *arg)
+{
+    RotStep *r = arg;
+    const char *n = strcmp(c->current, r->showing) ? NULL : rot_next(c);
+    c->rot_changed = config_minutes(); /* also when nothing could be picked: try again after a full wait */
+    r->done = n != NULL;
+    if (n) {
+        snprintf(r->next, r->cap, "%s", n);
+        memmove(c->current, n, strlen(n) + 1); /* n is one of c->rot: same struct, so no snprintf */
+    }
+}
+
+bool rot_advance(const char *showing, char *next, size_t cap)
+{
+    RotStep r = {.showing = showing, .next = next, .cap = cap};
+    config_edit(rot_step, &r);
+    return r.done;
+}
+
+static void rot_touch(Config *c, void *arg) { c->rot_changed = *(unsigned *)arg; }
+unsigned rot_restart(void)
+{
+    unsigned now = config_minutes();
+    config_edit(rot_touch, &now);
+    return now;
 }
 
 /* "1.2.3" or "v1.2.3" -> 0x010203; anything else (a beta, four parts) is 0,

@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
-import android.net.Uri;
 import android.os.Build;
 import android.os.FileObserver;
 import android.os.Handler;
@@ -33,11 +32,14 @@ public final class LiveWallpaper extends WallpaperService {
         @Override
         public void onReceive(Context c, Intent i) {
             pause();
+            change();
         }
     };
     private FileObserver settings; // kept: it stops when nothing holds it
+    private final Runnable change = this::change;
     private String chosen;
     private WallpaperColors colors;
+    private boolean paused;
 
     @Override
     public void onCreate() {
@@ -58,6 +60,7 @@ public final class LiveWallpaper extends WallpaperService {
     public void onDestroy() {
         settings.stopWatching();
         unregisterReceiver(saver);
+        main.removeCallbacks(change);
         media.stop();
         super.onDestroy();
     }
@@ -71,6 +74,7 @@ public final class LiveWallpaper extends WallpaperService {
         media.reload();
         pause();
         for (View v : shown) v.changed();
+        change();
         String now = Native.current();
         if (now.equals(chosen)) return;
         chosen = now;
@@ -94,22 +98,35 @@ public final class LiveWallpaper extends WallpaperService {
         }, "colors").start();
     }
 
+    /**
+     * Changes the wallpaper by itself when that is due. Only while it is seen: nothing wakes the
+     * phone, and a change that came due meanwhile happens when the wallpaper appears.
+     */
+    private void change() {
+        main.removeCallbacks(change);
+        boolean seen = false;
+        for (View v : shown) seen |= v.isVisible() && !v.isPreview();
+        int in = seen && !paused ? Native.changeIn() : -1;
+        if (in > 0) main.postDelayed(change, in * 1000L);
+        else if (in == 0) Native.advance(Native.current()); // changed() follows
+    }
+
     /** Battery Saver is on: hold still, unless the user said otherwise. */
     private void pause() {
         boolean on = Native.get("pause_on_battery") != 0 && getSystemService(PowerManager.class).isPowerSaveMode();
+        paused = on;
         Native.pause(on);
         media.pause(on);
     }
 
     private WallpaperColors colorsOf(String id) {
-        int i = Native.builtin(id);
         try {
-            if (i < 0) return WallpaperColors.fromBitmap(Files.still(this, Uri.parse(id), 48, 96));
+            if (!Native.isShader(id)) return WallpaperColors.fromBitmap(Files.still(this, Files.uri(id), 48, 96));
         } catch (IOException | RuntimeException e) {
             return null;
         }
         Bitmap b = Bitmap.createBitmap(48, 96, Bitmap.Config.ARGB_8888);
-        return Native.picture(i, b, MainActivity.PICTURE_AT) ? WallpaperColors.fromBitmap(b) : null;
+        return Native.picture(id, b, Cards.PICTURE_AT) ? WallpaperColors.fromBitmap(b) : null;
     }
 
     private final class View extends Engine {
@@ -162,6 +179,7 @@ public final class LiveWallpaper extends WallpaperService {
             Native.visible(surface, visible);
             media.visible(getSurfaceHolder().getSurface(), visible);
             rate();
+            change();
         }
 
         @Override
@@ -184,8 +202,7 @@ public final class LiveWallpaper extends WallpaperService {
         }
 
         private void touch() {
-            int i = Native.builtin(Native.current());
-            setTouchEventsEnabled(i >= 0 && Native.interactive(i));
+            setTouchEventsEnabled(Native.takesTouch(Native.current()));
         }
 
         /** Lets the screen refresh less often while only this moves. */

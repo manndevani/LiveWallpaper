@@ -38,6 +38,7 @@ final class Media {
     private final ArrayList<Surface> visible = new ArrayList<>(); // the last one appeared last
     private Handler work;
     private String shown;       // the file, or null
+    private String last;        // the wallpaper, whichever kind
     private Object turn;        // changes with each file: what was started for an earlier one is dropped
     private boolean paused;
     private boolean missing;    // the file couldn't be opened, and a built-in one is shown for it
@@ -58,7 +59,7 @@ final class Media {
     /** config.ini has changed, or this is the start. Tells the engine, too. */
     void reload() {
         String id = Native.current();
-        String file = Native.builtin(id) < 0 ? id : null;
+        String file = Native.isShader(id) ? null : id; // shaders are the engine's
         if (file != null && file.equals(shown)) {
             if (video != null && direct != canBeDirect()) {
                 stopVideo();
@@ -71,10 +72,12 @@ final class Media {
             if (gif != null) gif.limit = Native.get("fps");
             return;
         }
+        if (!id.equals(last)) Native.keep(true);
+        last = id;
         stop();
         Native.reload();
         shown = file;
-        if (file != null) open(Uri.parse(file));
+        if (file != null) open(Files.uri(file));
     }
 
     void visible(Surface s, boolean on) {
@@ -194,6 +197,7 @@ final class Media {
         tries = n + 1;
         if (!before) Native.fallBack();
         if (n < TRIES) main.postDelayed(again, 1000L << n);
+        else if (Native.changeIn() >= 0) Native.advance(file); // it changes by itself: on to the next
         changed.run();
     }
 
@@ -201,7 +205,7 @@ final class Media {
         main.removeCallbacks(again);
         if (visible.isEmpty()) return; // visible() asks again
         turn(); // an earlier try may still be running
-        open(Uri.parse(shown));
+        open(Files.uri(shown));
     }
 
     private synchronized boolean image(Bitmap b, Object mine) {
@@ -222,6 +226,7 @@ final class Media {
         Object mine = turn;
         direct = canBeDirect();
         if (direct) {
+            Native.keep(false);
             Native.stepAside();
         } else {
             texture = new SurfaceTexture(false);
@@ -229,7 +234,7 @@ final class Media {
             Native.video(texture, info.width, info.height);
             through = new Surface(texture);
         }
-        video = new Video(context, Uri.parse(shown), direct, Native.get("fit") == COVER, Native.get("fps"),
+        video = new Video(context, Files.uri(shown), direct, Native.get("fit") == COVER, Native.get("fps"),
                 () -> main.post(() -> failed(mine)));
         video.start();
         play();

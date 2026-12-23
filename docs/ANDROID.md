@@ -1,6 +1,6 @@
 # livewall on Android: the plan
 
-Written 2026-12-23. **Steps 1 and 2 are built (2026-12-23) and work on a virtual phone; no real phone has run them yet.** Steps 3 and 4 are open.
+Written 2026-12-23. **Steps 1 to 3 are built (2026-12-23) and work on a virtual phone; no real phone has run them yet.** Step 4 is open.
 
 ## What it is for
 
@@ -26,7 +26,9 @@ The same promise as on Windows and Linux: a free live wallpaper that costs almos
 android/
   app/src/main/java/…   LiveWallpaper (WallpaperService): surface, visibility, touch
                         MainActivity: the app's window, a process of its own (:app)
-                        SettingsActivity: the settings, in the same process as the window
+                        SettingsActivity, ChangeActivity, GalleryActivity: the settings, change by itself, the community; same process as the window
+                        Cards, Rows: the wallpaper cards and the settings rows those screens share
+                        Gallery: the gallery's list, signature and downloads (the rules of linux/gallery.c)
                         Media, Video: the user's files, shown by the wallpaper; Files: reading them
                         Native: the calls into engine.c
   app/src/debug/        TestPictures: saves each wallpaper as a PNG, to compare with Linux
@@ -37,7 +39,9 @@ android/
 - **Videos:** the phone's own video hardware (`MediaCodec`), straight to the surface, without the graphics chip, when brightness is 100 % and the video fills or stretches. Dimmed, shown whole, or filling with a stored rotation, it goes through the engine. Only the picture is decoded, never the sound. The decoder is given back after 10 seconds out of sight and goes on at the same place.
 - **Pictures and GIFs:** Android's `ImageDecoder`.
 - **Files:** chosen in the system's picker, which gives access to that one file. No storage permission.
-- **Internet:** no permission at all until the community gallery comes (step 3).
+- **Shaders and gallery wallpapers:** copied into the app's own folder (`shaders/`, `gallery/`), as the engine reads them by path and ending. A shader is compiled before it is added; if it fails, the user sees why, with the line. Removing one deletes the copy.
+- **Internet:** used only while the Community screen is open.
+- **Fade between wallpapers:** the code Linux uses (`gl.c`). The old frame is kept on the graphics chip until the new wallpaper has drawn.
 - **Settings:** the same `config.ini` and keys, in the app's own folder. It stays the single source of truth.
 - **Choosing a wallpaper:** the app opens Android's own preview and the user confirms there, once. An app can't set a live wallpaper by itself. Later changes inside livewall need no new confirmation.
 - **The look:** Android's own controls and colors, light and dark, large text and TalkBack. Not a copy of the Windows window.
@@ -51,14 +55,14 @@ android/
 | Pause on battery | Pause while Battery Saver is on (on by default) |
 | Mouse in Ripples and Glow Grid | Touch |
 | Lock screen | Chosen in Android's preview, where the phone offers it; Android 14 and newer can tell livewall which screen it draws |
-| Change wallpaper by itself | The same list and times, checked when the wallpaper becomes visible, so nothing wakes the phone |
+| Change wallpaper by itself | The same list and times, checked when the wallpaper comes into view and while it is seen, so nothing wakes the phone. "Each sign-in" becomes "Start of the phone" |
 | A wallpaper per screen, tray icon, start with Windows | Not needed |
 
 ## Steps, each one tested before the next
 
 1. **It runs (done 2026-12-23):** the five animated wallpapers as a real live wallpaper, chosen in a plain list. Compared picture by picture with `livewall -snapshot` on Linux.
 2. **Useful every day (done 2026-12-23):** speed, brightness, frame limit, resolution, fit, Battery Saver; videos, GIFs and pictures.
-3. **Level with the desktop:** change by itself, own shaders, the community gallery with the same signature check (this adds the internet permission).
+3. **Level with the desktop (done 2026-12-23):** change by itself, own shaders, the community gallery with the same signature check (this adds the internet permission).
 4. **Beta:** GitHub builds the app and adds it to the release; someone with a real phone tries it first.
 
 After that, decide on web pages and scenes from measurements.
@@ -97,6 +101,29 @@ Also checked: adding six files at once, a damaged file (refused with a message),
 
 **Not checked:** everything listed under step 1, and also other video formats than H.264, HDR and 4K, very large pictures and GIFs, files from cloud storage. The virtual phone's own faults are in [FINDINGS.md](FINDINGS.md).
 
+## Step 3: results (2026-12-23, virtual phone, drawn by the processor, as the emulator is steadier that way)
+
+| | |
+|---|---|
+| Fade, animated wallpaper to picture, to GIF and back | about half a second, no black frame |
+| Change by itself | due while hidden: changes when the wallpaper appears; due while seen: after 61 s at a wait of 1 minute; "Start of the phone": once; a missing file: skipped after about a minute |
+| Own shaders | `examples/plasma.hlsl` and `.glsl` work; a broken one is refused with "line 3: 'wobble' : undeclared identifier" |
+| Gallery against the real site | list, pictures, download, use |
+| Gallery against forgeries | 13 altered lists, a list older than the last accepted one, a file with the wrong hash: all refused, nothing kept |
+| 64 changes in a row | open files the same (127), threads 21 to 22, memory 37.6 MB after 32 and after 64 (debug build) |
+| Hidden for 8 s | the whole wallpaper process woke once |
+| Release build | 0.7 MB; 21 MB of memory with a gallery wallpaper |
+
+Also checked: the gallery without internet, and again after it is back; removing the gallery wallpaper in use (Aurora follows, the file is deleted); Settings and the change screen in dark mode.
+
+**Not checked:** everything listed under steps 1 and 2; gallery videos, GIFs and pictures (it has only shaders today); random order; a full list of 32; a file app that gives shaders an unusual type, which Android's picker may then grey out.
+
+**Gaps against the desktop:**
+
+- A video that goes straight to the screen starts and ends with a cut, not a fade: livewall never has its frames. Dimmed videos fade.
+- If the user replaces a file with a new one of the same name, Android takes back livewall's access, and it must be added again.
+- No songs, web pages or scenes, and no dropping of zips or folders.
+
 Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `android/`. The version comes from `src/version.h`.
 
 ## Testing
@@ -121,5 +148,5 @@ The user opens any account and pays any fee themselves. Steps 1 to 3 need none o
 
 - Android 9 is the oldest version supported.
 - Battery Saver pauses the wallpaper by default.
-- No ads, no tracking, no internet permission in the first version.
+- No ads, no tracking. The internet permission is there for the community gallery only.
 - "Windows and Linux stay in step" does not yet include Android. Android gets its own list of gaps, until its first release.

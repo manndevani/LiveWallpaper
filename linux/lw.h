@@ -91,6 +91,8 @@ unsigned config_minutes(void);          /* now, in minutes since 1601 UTC */
 unsigned config_day(void);              /* today, in days since 1601 UTC */
 int rot_index(const Config *c, const char *id);
 const char *rot_next(const Config *c);  /* the next usable wallpaper, or NULL */
+bool rot_advance(const char *showing, char *next, size_t cap); /* moves config.ini on to it, unless another was chosen since */
+unsigned rot_restart(void);             /* the wait for the next change starts now; returns the time written */
 unsigned version_parse(const char *s);  /* "v1.2.3" -> 0x010203, 0 if not a release number */
 const char *screen_wall_of(const Config *c, const char *id); /* the screen's own wallpaper, or NULL */
 Kind kind_of(const char *id);
@@ -147,15 +149,22 @@ GLuint pass_program(const char *fs);
 void pass_draw(void);
 /* How much of the picture (tw x th) a w x h surface shows: uv around the middle times this. */
 void fit_scale(int tw, int th, int w, int h, Fit fit, float *sx, float *sy);
-/* The fade between two wallpapers (main.c): fade_target gives a framebuffer
-   to draw surface i's old frame into (-1 if it can't; bind 0 after),
-   fade_draw lays it over the new frame at opacity 0..1, fade_free lets every
-   copy go. */
+/* The fade between two wallpapers: a change goes from the old one's last frame
+   to the new one over half a second, instead of a hard cut. fade_target gives a
+   framebuffer to draw surface i's old frame into (-1 if it can't; bind 0
+   after). With all of them drawn, fade_keep starts the wait for the new one's
+   first frame. For each new frame, fade_opacity says how much of the old one
+   still shows (1 at first, 0 when done) and fade_draw lays it over. fade_stop
+   lets every copy go; so does the last fade_opacity. */
 #define FADE_MAX 8
+#define FADE_WAIT_S 5.0                 /* the new one may take this long to show its first frame */
 int  fade_target(int i, int w, int h);
+void fade_keep(double now);
+bool fade_on(void);
+bool fade_late(double now);             /* the new one never drew */
+float fade_opacity(double now);
 void fade_draw(int i, float opacity);
-bool fade_any(void);
-void fade_free(void);
+void fade_stop(void);
 
 /* media.c - videos, GIFs and pictures, decoded by the helper (decoder.c). */
 bool media_open(const char *path, Fit fit);

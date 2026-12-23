@@ -472,7 +472,7 @@ void dim_draw(float brightness)
     glDisable(GL_BLEND);
 }
 
-/* ---- the fade between two wallpapers (main.c) ---------------------------- */
+/* ---- the fade between two wallpapers ------------------------------------- */
 
 /* One texture per surface, made at a change and deleted when the fade ends:
    nothing is kept while a wallpaper plays. The old frame is drawn straight
@@ -529,15 +529,43 @@ void fade_draw(int i, float opacity)
     glDisable(GL_BLEND);
 }
 
-bool fade_any(void)
+/* A frame that came late moves the fade on by FADE_STEP_S at most, so a busy
+   moment can't turn it into a cut. */
+#define FADE_S 0.5
+#define FADE_STEP_S 0.1
+static struct { bool on, began; double saved, last, done; } fade;
+
+void fade_keep(double now)
 {
-    for (int i = 0; i < FADE_MAX; i++)
-        if (fade_tex[i]) return true;
-    return false;
+    fade.on = true;
+    fade.began = false;
+    fade.saved = now;
 }
 
-void fade_free(void)
+bool fade_on(void) { return fade.on; }
+bool fade_late(double now) { return fade.on && !fade.began && now - fade.saved > FADE_WAIT_S; }
+
+float fade_opacity(double now)
 {
+    if (!fade.on) return 0.0f;
+    if (!fade.began) {
+        fade.began = true;
+        fade.done = 0;
+    } else {
+        fade.done += fmin(fmax(now - fade.last, 0.0), FADE_STEP_S);
+    }
+    fade.last = now;
+    double x = fade.done / FADE_S;
+    if (x >= 1.0) {
+        fade_stop();
+        return 0.0f;
+    }
+    return (float)(1.0 - x * x * (3.0 - 2.0 * x)); /* smoothstep: eases in and out */
+}
+
+void fade_stop(void)
+{
+    fade.on = false;
     for (int i = 0; i < FADE_MAX; i++)
         if (fade_tex[i]) {
             glDeleteTextures(1, &fade_tex[i]);
