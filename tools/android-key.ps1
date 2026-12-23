@@ -51,6 +51,8 @@ Write-Host ''
 Write-Host "Now copy the folder $Folder to a second safe place, such as a USB stick."
 if ($ask -and (Read-Host 'Copy the first key as text, to paste as the GitHub secret ANDROID_KEYSTORE? (y/n)') -eq 'y') {
     [Convert]::ToBase64String([IO.File]::ReadAllBytes($keys[0].Path)) | Set-Clipboard
-    Read-Host 'Copied. Paste it on GitHub, then press Enter here to clear the clipboard' | Out-Null
+    Write-Host 'Copied. Now go to your BROWSER and paste it into the Secret box there, not here.'
+    Write-Host 'When GitHub has it, press Enter here. That clears the clipboard.'
+    do { $key = [Console]::ReadKey($true) } until ($key.Key -eq 'Enter') # hidden: a key pasted here by mistake is not shown
     Set-Clipboard -Value ' '
 }
