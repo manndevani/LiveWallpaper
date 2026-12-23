@@ -8,6 +8,12 @@ Apple gives apps no way to draw a wallpaper or to set one. Two ways are left.
 
 livewall saves a wallpaper as a Live Photo and the user sets it in the Photos app. Allowed by Apple, on every iPhone that supports it, but it only moves on the lock screen.
 
+**The first phone to try it on (2026-12-23): an iPhone 16 Pro with iOS 27.2.1**, so way 2 is out for it.
+
+- A Live Photo is a picture and a video with the same identifier. Reports say that uploading such a pair from Windows to iCloud keeps only the picture, so making the pair on the PC may be no use. A short video that an app on the iPhone turns into a Live Photo avoids that.
+- Apple says there are rules for which Live Photos may move as a wallpaper, and does not publish them ([Apple forum](https://developer.apple.com/forums/thread/798044)). Guides name 1.5 to 3 seconds and clear movement.
+- Made for the test: Aurora (5 times as fast, backwards so that it ends bright) and Ripples, 3 seconds, 1206×2622, 30 frames a second, H.264, from `-snapshot` pictures of the Linux build. **Not tried on the phone yet.** If it works, livewall gets a button that saves any wallpaper like this.
+
 ## 2. A wallpaper file for PosterBoard (for people who already use Nugget)
 
 PosterBoard is the part of iOS that shows wallpapers. [Nugget](https://github.com/leminlimez/Nugget) puts files into its folder by restoring a made-up backup from a computer. Facts read from its documentation and files; its licence is AGPL, so no code or files of it may be copied here.
