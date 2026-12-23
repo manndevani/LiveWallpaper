@@ -26,6 +26,8 @@ What is ready, what to answer in Play Console, and the steps. Written 2026-12-23
 7. **Closed testing.** A personal account made after 13 November 2023 needs [at least 12 testers, signed up for 14 days in a row](https://support.google.com/googleplay/android-developer/answer/14151465), before it can ask for a public release. The [guide for testers](ANDROID_GUIDE.md) says what to try.
 8. **Apply for production** and answer Google's questions about the test.
 
+**Now (2026-12-24):** 907 (0.9.7), signed with the upload key, is in the internal testing draft; 906 was taken out of it. Left: choose testers, then *Preview and confirm*.
+
 Each upload needs a higher version number than the last: raise it in `src/version.h`. Once uploaded, the app's id (`io.github.manndevani.livewall`) can never change.
 
 ## Suggested answers
@@ -51,4 +53,4 @@ These follow from what the app does today. You are the one who confirms them.
 - **Reporting needs a GitHub account to send.** Google asks for reporting that is easy and inside the app. The button is inside the app and hides the wallpaper at once, but the message itself is sent on GitHub's page. An email address would let anyone report without an account.
 - **Few pictures of a real phone.** The screenshots come from a virtual one.
 
-Not checked: Google's own review, the upload itself, and tablets (no tablet screenshots; Google asks for them only to be recommended there).
+Not checked: Google's own review, and tablets (no tablet screenshots; Google asks for them only to be recommended there).
