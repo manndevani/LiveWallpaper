@@ -306,7 +306,7 @@ Last updated: 2026-12-13
 
 1. Bump `src/version.h`.
 2. Commit and push.
-3. `git tag -a vX.Y.Z -m "livewall vX.Y.Z"` and `git push origin vX.Y.Z`.
+3. Write what is new in a file, in plain words: it becomes the top of the release page. `git tag -a vX.Y.Z -F <file> --cleanup=whitespace` and `git push origin vX.Y.Z`.
 
 GitHub Actions (`.github/workflows/build.yml`) builds the Windows exe and the Linux binary (and checks every built-in renders on Linux), then creates the release with both downloads and `livewall-<version>-symbols.zip` (the exe and its pdb, for reading crash reports with `tools\crash.ps1`; keep the pdb of every release). Every push to `main` also builds, and the zip is kept as a downloadable workflow artifact.
 

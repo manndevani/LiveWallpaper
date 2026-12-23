@@ -129,7 +129,7 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux also `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 
-**Does it run on Linux?** Yes, on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window, and web pages and Wallpaper Engine scenes too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). macOS and Android are planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
+**Does it run on Linux?** Yes, as a beta (it has been tried on far fewer computers than the Windows version), on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window, and web pages and Wallpaper Engine scenes too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). macOS and Android are planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
 
 ## Support livewall
 

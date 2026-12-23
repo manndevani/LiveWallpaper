@@ -154,5 +154,8 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber
           else
-            gh release create "$tag" dist/* --title "livewall $tag" --generate-notes
+            # What is new, in words: the tag's own message (git tag -a), above GitHub's list.
+            sha=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)
+            gh api "repos/$GH_REPO/git/tags/$sha" --jq .message > notes.md 2>/dev/null || : > notes.md
+            gh release create "$tag" dist/* --title "livewall $tag" --notes-file notes.md --generate-notes
           fi
