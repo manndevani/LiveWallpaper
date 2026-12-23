@@ -4,6 +4,24 @@ Written 2026-12-23, from reading. Nothing is built, and nothing here was tried o
 
 Apple gives apps no way to draw a wallpaper or to set one. Two ways are left.
 
+## How iOS works, compared with Android (read up 2026-12-23)
+
+| | Android | iPhone |
+|---|---|---|
+| Who draws the wallpaper | our app, all the time it is seen | iOS itself, from a picture or a Live Photo |
+| Who sets it | the user, once; livewall changes it afterwards | the user, in Photos or Settings, each time |
+| Moving | home and lock screen | lock screen, for a moment on waking |
+| Change by itself | our timer | Shortcuts has a "Set Wallpaper" action; people use it with still pictures |
+| Installing without the store | a file from GitHub | with a free Apple account: at most 3 apps, and each stops after 7 days until it is installed again ([Apple](https://developer.apple.com/support/compare-memberships/)) |
+
+No public way for an app to supply a live wallpaper was found, in iOS 27 either.
+
+**What a livewall app for iPhone could do:** play the wallpapers inside the app, save a still, and make the Live Photo itself: Apple lets apps store a picture and its video as one (`PHAssetCreationRequest`, `.photo` and `.pairedVideo`). That replaces both the PC and the converter app. It does not get round the unpublished rules for wallpapers.
+
+**Without a Mac:** GitHub has Macs that can build the app; others report installing the result from Windows. Not tried. The App Store needs Apple's paid membership.
+
+**Order:** first see whether a Live Photo made from our clip moves on the lock screen. If iOS refuses it, an app would have little to offer.
+
 ## 1. A Live Photo (works for everyone)
 
 livewall saves a wallpaper as a Live Photo and the user sets it in the Photos app. Allowed by Apple, on every iPhone that supports it, but it only moves on the lock screen.
@@ -31,3 +49,9 @@ PosterBoard is the part of iOS that shows wallpapers. [Nugget](https://github.co
 Touch, and anything worked out live, is impossible this way.
 
 **Before building it:** the phone's iOS version decides whether it can be tried at all. Making the file is harmless; putting it on the phone is the user's step, with a backup first. livewall itself will not contain the backup trick.
+
+A second route, [Placard](https://github.com/frs0n/placard) (GPL: facts only), runs on the phone and gets at PosterBoard through a security hole. The hole's own page lists iOS 26.0 to 26.7.2 and 27.2, not 27.2.1; another guide says a 27.2 test version closed it. Apple closes such holes, so livewall is not built on one.
+
+## Shader Lab
+
+[Shader Lab](https://github.com/fedesanchez0/shader-lab) (MIT) shows how such effects run in an iPhone app (Metal, SwiftUI). It saves wallpapers as still pictures only. Its effects may be adapted with credit; Wave is the first candidate for livewall. Not its photos: their licence is unclear.
