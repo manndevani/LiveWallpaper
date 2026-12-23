@@ -156,17 +156,18 @@ The user opens any account and pays any fee themselves. Steps 1 to 3 need none o
 
 Android installs an update only over an app signed with the same key. Whoever has the key can make updates that phones accept as livewall's, and if it is lost, nobody can update: everyone would have to uninstall first. So the maintainer makes it, keeps a copy somewhere safe besides this PC, and it never goes into the repository.
 
-1. Make it, in PowerShell. It asks for a new password (keep that in a password manager):
+1. Make the keys, in PowerShell, from the repository's folder. It asks for a new password (keep that in a password manager) and puts two keys into `livewall-keys` in the user's own folder:
 
    ```powershell
-   & "$env:ProgramFiles\Android\Android Studio\jbr\bin\keytool.exe" -genkeypair -keystore "$HOME\Documents\livewall-android.jks" -alias livewall -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=livewall"
+   powershell -ExecutionPolicy Bypass -File tools\android-key.ps1
    ```
-2. Copy it as text:
 
-   ```powershell
-   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\Documents\livewall-android.jks")) | Set-Clipboard
-   ```
-3. On GitHub, in the repository: Settings → Secrets and variables → Actions → New repository secret. `ANDROID_KEYSTORE` is the copied text, `ANDROID_KEYSTORE_PASSWORD` the password.
+   - `livewall-android.jks` signs the app people install. This is the one that can't be replaced.
+   - `livewall-play-upload.jks` is for the Play Store: it only proves to Google who is sending a new version, and [Google can reset it](https://support.google.com/googleplay/android-developer/answer/9842756).
+2. Copy the folder to a second safe place.
+3. On GitHub, in the repository: Settings → Secrets and variables → Actions → New repository secret. `ANDROID_KEYSTORE` is the first key as text (the tool copies it), `ANDROID_KEYSTORE_PASSWORD` the password. The upload key doesn't go there.
+
+**When the app goes to the Play Store:** Google makes a signing key of its own unless told otherwise. Then someone with the app from GitHub couldn't update from the store, or the other way round. To avoid that, give Google `livewall-android.jks` (Play Console, "Change key", before the first public release). The store also wants an app bundle (`.aab`), which GitHub's build doesn't make yet.
 
 From then on every build of `main` and every version tag makes a signed app (`tools/android-sign.sh`). Without the secrets GitHub still builds and checks the app, but publishes no download. Builds of pull requests never get the key.
 
