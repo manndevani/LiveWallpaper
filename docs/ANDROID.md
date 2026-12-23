@@ -1,6 +1,6 @@
 # livewall on Android: the plan
 
-Written 2026-12-23. **Nothing is built yet; this waits for the user's yes.**
+Written 2026-12-23. **Step 1 is built (2026-12-23) and works on a virtual phone; no real phone has run it yet.** Steps 2 to 4 are open.
 
 ## What it is for
 
@@ -16,7 +16,7 @@ The same promise as on Windows and Linux: a free live wallpaper that costs almos
 
 | Way | For | Against |
 |---|---|---|
-| **A. A thin Kotlin app over the C code Linux already uses (recommended)** | `linux/gl.c` (shaders, custom shader translation, half resolution, fades) and `linux/config.c` are written for OpenGL ES 2.0 and POSIX, which Android has. A fix there reaches both. Small app. | A bridge between Kotlin and C (JNI). |
+| **A. A thin app in Java (planned in Kotlin; Java needs no added library) over the C code Linux already uses (recommended)** | `linux/gl.c` (shaders, custom shader translation, half resolution, fades) and `linux/config.c` are written for OpenGL ES 2.0 and POSIX, which Android has. A fix there reaches both. Small app. | A bridge between Java and C (JNI). |
 | B. Everything in Kotlin | One language. | The shader loader, translation and settings are written a second time and drift apart. |
 | C. A game engine or Flutter | Quick screens. | Tens of megabytes, more memory, and still Kotlin for the wallpaper itself. Against "costs almost nothing". |
 
@@ -24,12 +24,14 @@ The same promise as on Windows and Linux: a free live wallpaper that costs almos
 
 ```
 android/
-  app/src/main/java/…   LiveWall (WallpaperService): surface, visibility, touch, frame timing
-                        SettingsActivity: the app's window
-  app/src/main/cpp/     bridge.c, CMakeLists.txt: builds linux/gl.c, linux/config.c and shaders/glsl in place
+  app/src/main/java/…   LiveWallpaper (WallpaperService): surface, visibility, touch
+                        MainActivity: the app's window, a process of its own (:app)
+                        Native: the calls into engine.c
+  app/src/debug/        TestPictures: saves each wallpaper as a PNG, to compare with Linux
+  app/src/main/cpp/     engine.c (drawing thread, frame timing), CMakeLists.txt: builds linux/gl.c, linux/config.c and shaders/glsl in place
 ```
 
-- **Drawing:** one thread per wallpaper surface, EGL and OpenGL ES 2.0, the same `Frame` values as Linux. Nothing is drawn while the wallpaper isn't visible (`onVisibilityChanged`; Android's documentation asks for exactly this).
+- **Drawing:** one thread and one OpenGL context for all surfaces (home, lock, preview), EGL and OpenGL ES 2.0, the same `Frame` values as Linux. Nothing is drawn while the wallpaper isn't visible (`onVisibilityChanged`; Android's documentation asks for exactly this).
 - **Videos:** the phone's own video hardware, through Android's player, straight to the surface where that is possible. Always muted. Android decodes in its own locked-down process.
 - **Pictures and GIFs:** Android's `ImageDecoder`.
 - **Files:** chosen in the system's picker, which gives access to that one file. No storage permission.
@@ -52,12 +54,30 @@ android/
 
 ## Steps, each one tested before the next
 
-1. **It runs:** the five animated wallpapers as a real live wallpaper, chosen in a plain list. Compared picture by picture with `livewall -snapshot` on Linux.
+1. **It runs (done 2026-12-23):** the five animated wallpapers as a real live wallpaper, chosen in a plain list. Compared picture by picture with `livewall -snapshot` on Linux.
 2. **Useful every day:** speed, brightness, frame limit, resolution, Battery Saver; videos, GIFs and pictures.
 3. **Level with the desktop:** change by itself, own shaders, the community gallery with the same signature check (this adds the internet permission).
 4. **Beta:** GitHub builds the app and adds it to the release; someone with a real phone tries it first.
 
 After that, decide on web pages and scenes from measurements.
+
+## Step 1: results (2026-12-23, virtual phone, Android 16, 1080×2400; this PC's graphics)
+
+| | |
+|---|---|
+| Pictures against Linux | at most 1 of 255 off in four wallpapers; Night Sky has the same mean difference, with single star pixels up to 73 of 255 off |
+| Frames a second at limit 30 | 30, 29.5 and 28.7 on a quiet phone (Glow Grid, Aurora, Dunes); release build 29.2 (Glow Grid) |
+| Processor while shown | 3 to 5 % of one core |
+| While hidden or with the screen off | nothing drawn, the drawing thread never wakes |
+| Memory of the wallpaper | about 17 MB in the release build (5 of them swapped out), 33 MB in the debug build |
+| App size | 0.6 MB, all three processor types |
+| Opening the app from nothing | 0.85 to 1.2 s; the phone's own Clock took 1.2 to 1.9 s, Settings 1.4 to 2.0 s |
+
+Also checked: touch, light and dark, sideways, a restart of the phone, Android's preview, and the release build.
+
+**Not checked:** a real phone (battery, heat, smoothness, other graphics chips), ARM, Android 9 to 15, different wallpapers' surfaces on home and lock screen at once, TalkBack, large text, tablets.
+
+Build: `android\gradlew assembleDebug` (or `assembleRelease`, unsigned) in `android/`. The version comes from `src/version.h`.
 
 ## Testing
 

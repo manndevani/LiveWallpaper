@@ -16,11 +16,11 @@
 #include <math.h>
 
 const Builtin g_builtins[] = {
-    {"builtin:aurora",   "Aurora",    SRC_AURORA,   false},
-    {"builtin:dunes",    "Dunes",     SRC_DUNES,    false},
-    {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false},
-    {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true},
-    {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true},
+    {"builtin:aurora",   "Aurora",    SRC_AURORA,   false, 4},
+    {"builtin:dunes",    "Dunes",     SRC_DUNES,    false, 1},
+    {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false, 1},
+    {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true,  4},
+    {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true,  1},
 };
 const int g_builtin_count = sizeof g_builtins / sizeof g_builtins[0];
 

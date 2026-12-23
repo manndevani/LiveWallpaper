@@ -1,0 +1,31 @@
+plugins { id 'com.android.application' }
+
+// The one place the version lives is src/version.h.
+def header = file('../../src/version.h').text
+def part = { name -> (header =~ /LW_VERSION_${name}\s+(\d+)/)[0][1] as int }
+
+android {
+    namespace 'io.github.manndevani.livewall'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'io.github.manndevani.livewall'
+        minSdk 28
+        targetSdk 36
+        versionCode part('MAJOR') * 10000 + part('MINOR') * 100 + part('PATCH')
+        versionName "${part('MAJOR')}.${part('MINOR')}.${part('PATCH')}"
+        externalNativeBuild { cmake { arguments "-DLW_VERSION=${versionName}" } }
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

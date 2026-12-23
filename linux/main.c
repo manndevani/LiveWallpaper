@@ -116,16 +116,6 @@ static bool on_battery(void)
 
 /* ---- the engine --------------------------------------------------------- */
 
-static int pick_scale(int w, int h, int res)
-{
-    if (res == 1) return 1;
-    if (res >= 2) return res;
-    long px = (long)w * h, budget = 2560L * 1600L; /* Auto: full resolution up to 2560x1600 */
-    int s = 1;
-    while (px / ((long)s * s) > budget) s++;
-    return s;
-}
-
 typedef struct {
     Config cfg;
     Kind kind;
@@ -694,20 +684,6 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
 }
 
 /* ---- -snapshot ---------------------------------------------------------- */
-
-/* A pretend cursor, the same as the Windows version's preview.c: it drifts
-   around the middle and clicks every 3 s, so frame series show the
-   interactive wallpapers reacting. */
-static void fake_mouse(Frame *f, int w, int h, double at)
-{
-    double t = at - 8.4, age = fmod(fmod(t, 3.0) + 3.0, 3.0), c = t - age;
-    f->mouse[0] = w * 0.5f + w * 0.25f * (float)sin(2 * M_PI * t / 6.0);
-    f->mouse[1] = h * 0.5f + h * 0.15f * (float)sin(2 * M_PI * t / 3.0);
-    f->click[0] = w * 0.5f + w * 0.25f * (float)sin(2 * M_PI * c / 6.0);
-    f->click[1] = h * 0.5f + h * 0.15f * (float)sin(2 * M_PI * c / 3.0);
-    f->click_age = (float)age;
-    f->mouse_on = 1.0f;
-}
 
 static int snapshot(const char *id, const char *out, double at, int w, int h)
 {

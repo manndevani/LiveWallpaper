@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">livewall</string>
+    <string name="description">Animated wallpapers that stop when you can\'t see them</string>
+    <string name="use">Set as wallpaper</string>
+    <string name="hint_choose">Choose a wallpaper</string>
+    <string name="hint_in_use">livewall is your wallpaper. Tap another to change it.</string>
+    <string name="kind_animated">Animated</string>
+    <string name="kind_touch">Reacts to touch</string>
+    <string name="no_live_wallpapers">This phone doesn\'t support live wallpapers.</string>
+</resources>

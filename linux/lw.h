@@ -71,6 +71,8 @@ typedef struct {
 typedef struct {
     const char *id, *name, *src;
     bool interactive;
+    int soft; /* it has no fine detail: drawn this many times smaller and stretched, it differs from
+                 full size by 2 of 255 at most (FINDINGS.md). Android uses it, where stretching is free. */
 } Builtin;
 
 /* config.c */
@@ -136,6 +138,8 @@ Shader *shader_load(const char *id);    /* builtin:<name> or a .glsl/.frag file 
 const char *shader_why(void);           /* why the last shader_load failed, in a short sentence */
 void shader_draw(Shader *s, int w, int h, const Frame *f, int scale);
 void shader_free(Shader *s);
+int  pick_scale(int w, int h, int res); /* how many times smaller to draw, for the resolution setting */
+void fake_mouse(Frame *f, int w, int h, double at); /* for pictures of an interactive wallpaper */
 void dim_draw(float brightness);        /* darkens what is already drawn */
 /* The fade between two wallpapers (main.c): fade_target gives a framebuffer
    to draw surface i's old frame into (-1 if it can't; bind 0 after),

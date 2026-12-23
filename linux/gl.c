@@ -6,6 +6,7 @@
  * texture that is then stretched over the surface. */
 #include "lw.h"
 #include "builtin_shaders.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -315,6 +316,30 @@ static void ensure_low(int w, int h)
             "void main() { gl_FragColor = texture2D(tex, uv); }\n";
         blit_prog = link_program(&fs, 1);
     }
+}
+
+int pick_scale(int w, int h, int res)
+{
+    if (res == 1) return 1;
+    if (res >= 2) return res;
+    long px = (long)w * h, budget = 2560L * 1600L; /* Auto: full resolution up to 2560x1600 */
+    int s = 1;
+    while (px / ((long)s * s) > budget) s++;
+    return s;
+}
+
+/* A pretend cursor, the same as the Windows version's preview.c: it drifts
+   around the middle and clicks every 3 s, so frame series show the
+   interactive wallpapers reacting. */
+void fake_mouse(Frame *f, int w, int h, double at)
+{
+    double t = at - 8.4, age = fmod(fmod(t, 3.0) + 3.0, 3.0), c = t - age;
+    f->mouse[0] = w * 0.5f + w * 0.25f * (float)sin(2 * M_PI * t / 6.0);
+    f->mouse[1] = h * 0.5f + h * 0.15f * (float)sin(2 * M_PI * t / 3.0);
+    f->click[0] = w * 0.5f + w * 0.25f * (float)sin(2 * M_PI * c / 6.0);
+    f->click[1] = h * 0.5f + h * 0.15f * (float)sin(2 * M_PI * c / 3.0);
+    f->click_age = (float)age;
+    f->mouse_on = 1.0f;
 }
 
 void shader_draw(Shader *s, int w, int h, const Frame *f, int scale)

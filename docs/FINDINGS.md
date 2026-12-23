@@ -1661,3 +1661,12 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - "Draw when 3/4 of a frame has passed since the last one" is too loose: a waiting frame is drawn the moment that time is over, so the limit is really 4/3 of what was asked. Limit 15: 19–20 a second; limit 30 with a 60 fps video: 38–39.
 - A schedule that moves on by exactly one frame each time holds it, but not if a late frame restarts it: the next frames, on time, then count as early and are dropped (a 30 fps video at limit 30 fell to 23–28).
 - What works: the schedule moves on by one frame, a frame may come a quarter of a frame early, and the schedule may lag by at most one frame. Windows: 30→15: 14–15, 30→30: 29–30, 60→30: 29–30, 60→60: 56–60 (before: 52–56). Linux: 15, 30, 30, 59.
+
+## Android live wallpapers (2026-12-23, Android 16 virtual phone)
+
+- **Aurora and Ripples have no fine detail:** drawn at a quarter of the size each way (270×600 for 1080×2400) and stretched, they differ from full size by at most 2 of 255, at three moments each. The display hardware does the stretching (`ANativeWindow_setBuffersGeometry`). At half size Dunes was off by up to 40 of 255, Night Sky 42 and Glow Grid 151, so these stay at full size (`soft` in `g_builtins`).
+- **Time the next frame from the refresh the last one was for, not from now.** With `Surface.setFrameRate(30)` Android answers an app only at every second refresh of 60, so being a little late once skipped a whole one: 50.8 ms a frame instead of 33.3.
+- Virtual phones are busy for minutes after starting or installing (Google's own services). Frame times measured then are wrong: 39 ms against 33 ms once the load was below 60 % of one core.
+- The window in a process of its own (`android:process`) keeps what it loads out of the wallpaper's: 52 MB with both in one after opening the app, 33 to 40 MB apart.
+- Reading config.ini directly instead of asking the drawing thread did not make the app open measurably faster (four starts, twice each way); kept because the window no longer depends on the graphics.
+- `am force-stop` makes Android drop a live wallpaper and go back to its own picture. To test a restart of the wallpaper, kill the process instead.
