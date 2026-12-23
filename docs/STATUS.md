@@ -316,7 +316,7 @@ Last updated: 2026-12-24
 
 ## Releasing
 
-1. Bump `src/version.h`. The release holds only the Windows and Linux downloads (since 2026-12-24); the Android app is built and signed, but stays out. With the first release that has an Android app: add it to `pattern` in the workflow's release job, and change "Android are planned" in README.md to the beta, with a link to docs/ANDROID_GUIDE.md.
+1. Bump `src/version.h`. The release holds only the Windows and Linux downloads (since 2026-12-24); the Android app is built and signed, but stays out. With the first release that has an Android app: add it to `pattern` in the workflow's release job, and in README.md turn "Help test the Android app" into a download, also in docs/ANDROID_GUIDE.md. Until then testers sign up with the form `.github/ISSUE_TEMPLATE/android-tester.yml` (2026-12-24) and get the app from Google Play; the link they need comes from Play Console once a test there is published.
 2. Commit and push.
 3. Write what is new in a file, in plain words: it becomes the top of the release page. `git tag -a vX.Y.Z -F <file> --cleanup=whitespace` and `git push origin vX.Y.Z`.
 

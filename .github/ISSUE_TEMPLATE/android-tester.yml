@@ -1,0 +1,28 @@
+name: I'd like to test livewall on Android
+description: Sign up to try the Android app before it comes out.
+title: "Android tester: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping. You'll get an answer here when you can install it, with the steps.
+        **This page is public, so please don't write your email address here.**
+  - type: input
+    id: phone
+    attributes:
+      label: Which phone or tablet do you have?
+      placeholder: Samsung Galaxy A54
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Which Android version?
+      description: On the phone, see Settings → About phone. livewall needs Android 9 or newer.
+      placeholder: "15"
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else? (optional)

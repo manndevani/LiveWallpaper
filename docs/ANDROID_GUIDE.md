@@ -6,14 +6,17 @@ A beta: it has run on a virtual phone, and on few real ones or none yet. If you 
 
 ## Install
 
-1. On the phone, open the [Releases page](https://github.com/manndevani/LiveWallpaper/releases) and download `livewall-…-android.apk`.
-2. Open the downloaded file. Android asks whether your browser may install apps: allow it, go back, and tap **Install**. You can take the permission back afterwards.
-3. Android may warn that it doesn't know the app. It doesn't come from Google Play, and in some countries Google now asks for extra steps for such apps.
-4. Open livewall and tap **Set as wallpaper**. Android shows a preview; confirm there, once.
+The app isn't open to everyone yet. Testers get it from Google Play:
+
+1. [Sign up to test](https://github.com/manndevani/LiveWallpaper/issues/new?template=android-tester.yml). You'll get an answer there when your place is ready, with a link.
+2. Open the link on your phone, with the Google account you use in the Play Store. Agree to be a tester, then install livewall from the Play Store.
+3. Open livewall and tap **Set as wallpaper**. Android shows a preview; confirm there, once.
+
+Please stay signed up for at least 14 days: Google counts them before the app can come out for everyone.
 
 After that, tap any wallpaper in livewall to change it. **Add your own** takes videos, GIFs, pictures and [shaders](CUSTOM_SHADERS.md); **Community** has free wallpapers other people made. Hold a finger on one of your own to remove it.
 
-**Update:** install the newer file over the old one. Your wallpapers and settings stay.
+**Update:** the Play Store does it, like any app. Your wallpapers and settings stay.
 
 **Remove:** uninstall it like any app. Android goes back to its own wallpaper.
 

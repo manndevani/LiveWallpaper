@@ -132,7 +132,17 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux also `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 
-**Does it run on Linux?** Yes, as a beta (it has been tried on far fewer computers than the Windows version), on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window, and web pages and Wallpaper Engine scenes too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). macOS and Android are planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
+**Does it run on Linux?** Yes, as a beta (it has been tried on far fewer computers than the Windows version), on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window, and web pages and Wallpaper Engine scenes too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). Android is [being tested](#help-test-the-android-app) and macOS is planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
+
+## Help test the Android app
+
+livewall is coming to Android, and it needs people with real phones: so far it has only run on virtual ones.
+
+- **What it does:** the same six animated wallpapers, your own videos, GIFs and pictures, and the Community wallpapers. It draws only while you can see it. It doesn't play web pages or Wallpaper Engine scenes.
+- **What you need:** a phone or tablet with Android 9 or newer, and a free GitHub account to sign up.
+- **What to do:** use it as your wallpaper for two weeks, then say how it went: is it smooth, does it use much battery, do your own videos play?
+
+**[Sign up to test](https://github.com/manndevani/LiveWallpaper/issues/new?template=android-tester.yml)**. You can't download it yet: you'll get an answer there when your place is ready. The [guide for testers](docs/ANDROID_GUIDE.md) says what to try.
 
 ## Support livewall
 
