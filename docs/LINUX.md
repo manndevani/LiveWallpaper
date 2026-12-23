@@ -1,6 +1,6 @@
 # livewall on Linux
 
-The same five animated wallpapers as on Windows, plus your own videos, GIFs, pictures, web pages, shaders and Wallpaper Engine scenes, drawn behind your windows. Like on Windows, it stops drawing when nobody can see it. The Linux version is a beta: it has been tried on far fewer computers than the Windows one, so please [report](https://github.com/manndevani/LiveWallpaper/issues/new) what does not work.
+The same six animated wallpapers as on Windows, plus your own videos, GIFs, pictures, web pages, shaders and Wallpaper Engine scenes, drawn behind your windows. Like on Windows, it stops drawing when nobody can see it. The Linux version is a beta: it has been tried on far fewer computers than the Windows one, so please [report](https://github.com/manndevani/LiveWallpaper/issues/new) what does not work.
 
 ## Which desktops work
 

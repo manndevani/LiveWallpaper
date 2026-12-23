@@ -6,7 +6,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## The same on both (checked 2026-12-14)
 
-- The five built-in animated wallpapers (same picture as Windows).
+- The six built-in animated wallpapers (same picture as Windows).
 - Videos, GIFs and pictures (libmpv on Linux).
 - Speed, brightness, frame cap, fit, resolution.
 - Pausing when covered and on battery; pause and resume by hand.

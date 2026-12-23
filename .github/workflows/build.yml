@@ -90,7 +90,7 @@ jobs:
           size=$(stat -c %s linux/build/livewall)
           echo "livewall: $size bytes"
           [ "$size" -le 225280 ] || { echo "livewall grew past 220 KB"; exit 1; }
-          for w in aurora dunes nightsky ripples glowgrid; do
+          for w in aurora dunes nightsky wave ripples glowgrid; do
             linux/build/livewall -snapshot $w /tmp/$w.png 9 320x180
             [ -s /tmp/$w.png ] || { echo "$w did not render"; exit 1; }
           done

@@ -6,7 +6,7 @@ Written 2026-12-23. **Steps 1 to 3 are built (2026-12-23) and work on a virtual 
 
 The same promise as on Windows and Linux: a free live wallpaper that costs almost nothing, for people who also want it on their phone. Android has live wallpapers built in, so the app draws and the system does the rest: showing it behind the icons, on the lock screen, and stopping it when nobody sees it.
 
-**First version:** the five animated wallpapers, the user's own videos, GIFs and pictures, speed, brightness, frame limit and battery rules.
+**First version:** the six animated wallpapers, the user's own videos, GIFs and pictures, speed, brightness, frame limit and battery rules.
 
 **Not in the first version:** web pages and Wallpaper Engine scenes. A wallpaper gets a bare surface to draw on, and a web page can't simply be put there. It needs a trial of its own and a measured battery cost first.
 

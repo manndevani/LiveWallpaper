@@ -6,6 +6,7 @@ const Builtin g_builtins[] = {
     {L"builtin:aurora", L"Aurora", FALSE},
     {L"builtin:dunes", L"Dunes", FALSE},
     {L"builtin:nightsky", L"Night Sky", FALSE},
+    {L"builtin:wave", L"Wave", FALSE},
     {L"builtin:ripples", L"Ripples", TRUE},
     {L"builtin:glowgrid", L"Glow Grid", TRUE},
 };

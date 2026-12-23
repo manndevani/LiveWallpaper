@@ -8,6 +8,7 @@
 #include "ps_aurora.h"
 #include "ps_dunes.h"
 #include "ps_nightsky.h"
+#include "ps_wave.h"
 #include "ps_ripples.h"
 #include "ps_glowgrid.h"
 
@@ -19,6 +20,7 @@ static const struct {
     {L"builtin:aurora", g_ps_aurora, sizeof g_ps_aurora},
     {L"builtin:dunes", g_ps_dunes, sizeof g_ps_dunes},
     {L"builtin:nightsky", g_ps_nightsky, sizeof g_ps_nightsky},
+    {L"builtin:wave", g_ps_wave, sizeof g_ps_wave},
     {L"builtin:ripples", g_ps_ripples, sizeof g_ps_ripples},
     {L"builtin:glowgrid", g_ps_glowgrid, sizeof g_ps_glowgrid},
 };

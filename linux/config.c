@@ -19,6 +19,7 @@ const Builtin g_builtins[] = {
     {"builtin:aurora",   "Aurora",    SRC_AURORA,   false, 4},
     {"builtin:dunes",    "Dunes",     SRC_DUNES,    false, 1},
     {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false, 1},
+    {"builtin:wave",     "Wave",      SRC_WAVE,     false, 2},
     {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true,  4},
     {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true,  1},
 };

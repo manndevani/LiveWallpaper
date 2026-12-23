@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2a78d6?style=for-the-badge"></a>
 </p>
 
-<p align="center"><img src="docs/images/preview.gif" alt="livewall's five built-in live wallpapers playing: Aurora, Dunes, Night Sky, Ripples and Glow Grid" width="820"><br><sub>The five built-in wallpapers, shown at 2× speed.</sub></p>
+<p align="center"><img src="docs/images/preview.gif" alt="five of livewall's built-in live wallpapers playing: Aurora, Dunes, Night Sky, Ripples and Glow Grid" width="820"><br><sub>Five of the six built-in wallpapers, shown at 2× speed.</sub></p>
 
 ## Why livewall
 
@@ -34,7 +34,7 @@
 
 ## Wallpapers
 
-Five animated wallpapers come built in, and they loop with no visible jump. *Ripples* and *Glow Grid* react to your mouse.
+Six animated wallpapers come built in, and they loop with no visible jump. *Ripples* and *Glow Grid* react to your mouse.
 
 <table>
   <tr>
@@ -43,11 +43,14 @@ Five animated wallpapers come built in, and they loop with no visible jump. *Rip
   </tr>
   <tr>
     <td><img src="docs/images/nightsky.jpg" alt="Night Sky animated wallpaper" width="400"><br><b>Night Sky</b></td>
-    <td><img src="docs/images/ripples.jpg" alt="Ripples interactive wallpaper" width="400"><br><b>Ripples</b> (interactive)</td>
+    <td><img src="docs/images/wave.jpg" alt="Wave animated wallpaper" width="400"><br><b>Wave</b></td>
   </tr>
   <tr>
+    <td><img src="docs/images/ripples.jpg" alt="Ripples interactive wallpaper" width="400"><br><b>Ripples</b> (interactive)</td>
     <td><img src="docs/images/glowgrid.jpg" alt="Glow Grid interactive wallpaper" width="400"><br><b>Glow Grid</b> (interactive)</td>
-    <td><b>Add your own</b> by dragging it onto the Settings window:<br>🎬 Videos: mp4, mov, mkv, webm, wmv, avi<br>🖼️ GIFs and pictures: gif, png, jpg, webp…<br>✨ Shaders you write in HLSL or GLSL, Shadertoy-style (<a href="docs/CUSTOM_SHADERS.md">guide</a>)<br>🌐 Web pages: html</td>
+  </tr>
+  <tr>
+    <td colspan="2"><b>Add your own</b> by dragging it onto the Settings window:<br>🎬 Videos: mp4, mov, mkv, webm, wmv, avi<br>🖼️ GIFs and pictures: gif, png, jpg, webp…<br>✨ Shaders you write in HLSL or GLSL, Shadertoy-style (<a href="docs/CUSTOM_SHADERS.md">guide</a>)<br>🌐 Web pages: html</td>
   </tr>
 </table>
 
@@ -185,7 +188,7 @@ livewall is an independent project. Wallpaper Engine, Lively Wallpaper and Steam
 <details>
 <summary>Third-party notices</summary>
 
-livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Its scenes draw text with FreeType 2.15.0, built into `src/scene/freetype.wasm` by `tools/freetype`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT).
+livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Its scenes draw text with FreeType 2.15.0, built into `src/scene/freetype.wasm` by `tools/freetype`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT). The Wave wallpaper is adapted from [Shader Lab](https://github.com/fedesanchez0/shader-lab), copyright © 2026 Fede Sánchez, under the MIT licence: see [third_party/shader-lab/LICENSE.txt](third_party/shader-lab/LICENSE.txt).
 
 </details>
 

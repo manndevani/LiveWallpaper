@@ -6,11 +6,12 @@ get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUT
 
 # builtin_shaders.h, as linux/embed.sh makes it (which needs a Unix shell).
 set(OUT "#pragma once\n")
-foreach(NAME prelude epilogue aurora dunes nightsky ripples glowgrid)
+foreach(NAME prelude epilogue aurora dunes nightsky wave ripples glowgrid)
   set(FILE "${ROOT}/shaders/glsl/${NAME}.glsl")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FILE}")
   file(READ "${FILE}" TEXT)
   string(REPLACE "\r" "" TEXT "${TEXT}")
+  string(REGEX REPLACE "[ \t]*//[^\n]*" "" TEXT "${TEXT}") # comments stay out
   string(REPLACE "\\" "\\\\" TEXT "${TEXT}")
   string(REPLACE "\"" "\\\"" TEXT "${TEXT}")
   string(REPLACE "\n" "\\n\" \\\n    \"" TEXT "${TEXT}")
