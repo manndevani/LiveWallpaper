@@ -11,7 +11,7 @@ Last updated: 2026-12-24
   - **Checked:** Windows and Linux pictures at 0, 2.5 and 5 s, at most 1 of 255 apart; a test engine with the screen split in two and Speed at 4×: Box kept its real 4 s steps; a full ring in each half (picture); 3.2 MB, 62 µs of graphics time a frame at 1920×1080. Both Settings windows show and save the rhythm.
   - **Not checked:** live on Linux; on two real monitors; as the lock screen; how it feels to breathe along with. When Halo is only the lock screen wallpaper, its rhythm can't be changed in Settings (it follows the last one chosen).
   - **Not on Android:** the app is declared to Google as having no health features, and the form counts relaxation as one ([PLAY_STORE.md](PLAY_STORE.md)). The shared C files still compile for it.
-  - Sharpened the same day: the ring now has a crisp edge.
+  - Sharpened the same day: the ring now has a crisp edge. Windows and Linux are still at most 1 of 255 apart.
   - The Linux program is 226 KB; the build's limit went from 220 to 230 KB.
 - [x] Custom HLSL shaders (Shadertoy-style `mainImage`): `examples/plasma.hlsl` compiles and renders.
 - [x] Still images (PNG), animated GIF and MP4 video: each renders correctly through `-snapshot`, using generated test files.

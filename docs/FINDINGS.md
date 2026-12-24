@@ -1708,6 +1708,7 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 ## Blur from drawing smaller than the screen (2026-12-24)
 
 - Auto used to draw at half size above 2560×1600 = 4,096,000 pixels in total. Windows has one window over all monitors, so two 1080p monitors side by side (4,147,200) were already over it, not only 4K.
-- Half size stretched to 4K, against full size (Linux build, 4 s, largest difference in brightness, of 255): Aurora 17, Ripples 18, Dunes 46, Wave 46, Night Sky 51, Halo 79, Glow Grid 112. Up close, edges, stars and dots are visibly soft.
+- Half size stretched to 4K, against full size (Linux build, 4 s, largest difference in any colour, of 255): Aurora 2, Ripples 2, Dunes 43, Night Sky 46, Wave 63, Halo 74, Glow Grid 153. Up close, edges, stars and dots are visibly soft.
 - Cost of one frame, with copying it back (`-check` in a test build, two runs, µs, 1920×1080 then 3840×2160): Aurora 546–968, 1706–1833; Dunes 484–488, 1759–1774; Night Sky 629–684, 2190–2234; Wave 523–747, 1642–1744; Halo 434–456, 1643–1728; Ripples 430–448, 1537–1546; Glow Grid 437–449, 1620–1825. So at most 7% of the card at 4K and 30 fps, far under the speed guard's 50%.
 - Halo's ring was a bell curve several pixels wide, which reads as blur. A line with a flat top and an edge blended over one pixel reads as sharp at the same thickness.
+- Trap: ffmpeg's `signalstats` converts RGB to video levels, where black is 16, so a `YMAX` of 17 after a difference means 1. Count the raw bytes instead.
