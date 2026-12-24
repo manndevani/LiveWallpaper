@@ -34,10 +34,10 @@
 extern const char icon_start[], icon_end[], entry_start[], entry_end[]; /* docs/images/logo.png and livewall-settings.desktop (files.S) */
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
-typedef enum { F_ALL, F_ANIMATED, F_VIDEOS, F_PICTURES, F_SCENES, F_COMMUNITY } Filter;
+typedef enum { F_ALL, F_ANIMATED, F_VIDEOS, F_PICTURES, F_SCENES, F_STEAM, F_COMMUNITY } Filter;
 typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_CLOCK, V_APPSET, V_LOCK, VIEWS } View;
 
-static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "Community"};
+static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "Steam", "Community"};
 static const char *const kTabs[] = {"Desktop", "Lock screen"};
 static const char *const kFpsLabel[] = {"15", "30", "60"};
 static const int kFps[] = {15, 30, 60};
@@ -66,7 +66,8 @@ static struct {
     bool quiet;                 /* the widgets are being set, not used */
     GtkApplication *app;
     GtkWidget *win, *side, *left, *library, *lib_scroll, *community, *com_scroll, *com_text, *com_retry, *com_hint;
-    GtkWidget *filter[6], *tab[2], *gear, *screens;
+    GtkWidget *steam, *steam_scroll, *steam_text, *steam_hint; /* Wallpaper Engine's wallpapers from Steam */
+    GtkWidget *filter[7], *tab[2], *gear, *screens;
     Filter show;
     View view, before_appset;
     int screen;                 /* 0: all, else S.ids[screen - 1] */
@@ -111,6 +112,11 @@ static struct {
     int gstate;                 /* 0 not loaded, 1 loading, 2 here, else why not (GALLERY_…) */
     GalleryItem items[GALLERY_MAX];
     int gcount, installing;
+    /* the Steam page: read from Steam's folders, nothing of it is saved */
+    GFileMonitor *steam_watch[8];
+    char *steam_sig;            /* the wallpapers its cards show */
+    guint steam_soon, steam_look; /* a read, and a look at what is in view, that are due */
+    bool steam_busy, steam_more; /* being read; to be read again after that */
     bool adding;
 } S = {.prop_moved = -1, .installing = -1};
 
@@ -383,12 +389,15 @@ static void thumb_ready(const char *id, const char *file)
 {
     cairo_surface_t *s = load_picture(file);
     g_hash_table_insert(S.thumbs, g_strdup(id), s);
-    GList *all = gtk_container_get_children(GTK_CONTAINER(S.library));
-    for (GList *l = all; s && l; l = l->next) {
-        Card *c = card_of(l->data);
-        if (c && !strcmp(c->id, id)) put_picture(c, s);
+    GtkWidget *grids[] = {S.library, S.steam};
+    for (int i = 0; s && i < 2; i++) {
+        GList *all = gtk_container_get_children(GTK_CONTAINER(grids[i]));
+        for (GList *l = all; l; l = l->next) {
+            Card *c = card_of(l->data);
+            if (c && !strcmp(c->id, id)) put_picture(c, s);
+        }
+        g_list_free(all);
     }
-    g_list_free(all);
 }
 
 static void thumb_next(void);
@@ -739,6 +748,13 @@ static gboolean scroll_end(gpointer d)
     return G_SOURCE_REMOVE;
 }
 
+static void library_full(void)
+{
+    char *t = g_strdup_printf("Your library holds %d wallpapers. Remove one you don't use, then try again.", LIB_MAX);
+    tell("Your library is full", t);
+    g_free(t);
+}
+
 static void add_done(GObject *o, GAsyncResult *r, gpointer data)
 {
     (void)o; (void)r;
@@ -776,11 +792,7 @@ static void add_done(GObject *o, GAsyncResult *r, gpointer data)
         g_timeout_add(100, scroll_end, NULL); /* where the new ones are, once they have a place */
         if (!lock_tab()) engine_start();
     } else { config_unlock(S.lock); refresh(); }
-    if (full) {
-        char *t = g_strdup_printf("Your library holds %d wallpapers. Remove one you don't use, then try again.", LIB_MAX);
-        tell("Your library is full", t);
-        g_free(t);
-    }
+    if (full) library_full();
     if (j->skipped) {
         char *t = j->skipped == 1 ? g_strdup_printf("livewall can't show %s", j->what)
                                   : g_strdup_printf("%d of these can't be shown. The first is %s", j->skipped, j->what);
@@ -1023,6 +1035,188 @@ static void mark_cards(GtkWidget *grid)
     g_list_free(all);
 }
 
+/* ---- the Steam page ------------------------------------------------------- */
+
+typedef struct { char *file, *title; gint64 when; } SteamItem;
+typedef struct { GArray *items; int cant, dirs; char dir[8][PATH_LEN]; } SteamJob;
+
+static int steam_newer(const void *a, const void *b)
+{
+    gint64 x = ((const SteamItem *)a)->when, y = ((const SteamItem *)b)->when;
+    return x < y ? 1 : x > y ? -1 : strcmp(((const SteamItem *)a)->file, ((const SteamItem *)b)->file);
+}
+
+/* Worker: what is in Steam's folders, newest first. */
+static void steam_work(GTask *t, gpointer src, gpointer data, GCancellable *cancel)
+{
+    (void)src; (void)cancel;
+    SteamJob *j = data;
+    char file[PATH_LEN], title[256], why[256];
+    j->dirs = import_workshop_dirs(j->dir, 8);
+    for (int d = 0; d < j->dirs; d++) {
+        GDir *g = g_dir_open(j->dir[d], 0, NULL);
+        for (const char *n; g && (n = g_dir_read_name(g)); ) {
+            struct stat st;
+            char *sub = g_build_filename(j->dir[d], n, NULL);
+            if (!n[strspn(n, "0123456789")] && !stat(sub, &st) && S_ISDIR(st.st_mode)) { /* Steam names them by number */
+                if (import_resolve(sub, file, sizeof file, why, sizeof why) == IMPORT_OK) {
+                    SteamItem it = {g_strdup(file), NULL, st.st_mtime};
+                    if (import_title(file, title, sizeof title)) it.title = g_utf8_make_valid(title, -1);
+                    g_array_append_val(j->items, it);
+                } else j->cant++;
+            }
+            g_free(sub);
+        }
+        if (g) g_dir_close(g);
+    }
+    g_array_sort(j->items, steam_newer);
+    g_task_return_boolean(t, TRUE);
+}
+
+/* Pictures for the cards in view, before any others that are waiting; those
+   far away give theirs back, since hundreds would take a lot of memory. */
+static gboolean steam_view(gpointer d)
+{
+    (void)d;
+    S.steam_look = 0;
+    if (!S.win || S.show != F_STEAM) return G_SOURCE_REMOVE;
+    GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(S.steam_scroll));
+    double top = gtk_adjustment_get_value(a), page = gtk_adjustment_get_page_size(a);
+    GList *all = gtk_container_get_children(GTK_CONTAINER(S.steam));
+    for (GList *l = g_list_last(all); l; l = l->prev) { /* from the end, as each goes to the front of the queue */
+        Card *c = card_of(l->data);
+        GtkAllocation r;
+        gtk_widget_get_allocation(c->box, &r);
+        if (r.height <= 1) continue; /* no place yet */
+        bool has = g_object_get_data(G_OBJECT(c->pic), "picture") != NULL;
+        GList *waits = has ? NULL : g_queue_find_custom(S.want, c->id, (GCompareFunc)strcmp);
+        if (waits) { /* asked for when it was in view */
+            g_free(waits->data);
+            g_queue_delete_link(S.want, waits);
+        }
+        if (r.y + r.height > top - page / 2 && r.y < top + page * 1.5) {
+            cairo_surface_t *s = g_hash_table_lookup(S.thumbs, c->id);
+            if (!has && s) put_picture(c, s);
+            else if (!has && !g_hash_table_contains(S.thumbs, c->id)) g_queue_push_head(S.want, g_strdup(c->id));
+        } else if (has && (r.y + r.height < top - page * 2 || r.y > top + page * 3)) {
+            bool lib = false;
+            for (int i = 0; i < S.c.lib_count; i++) lib = lib || !strcmp(S.c.lib[i], c->id);
+            if (lib) continue;
+            cairo_surface_t *s = g_hash_table_lookup(S.thumbs, c->id);
+            g_object_set_data(G_OBJECT(c->pic), "picture", NULL);
+            css_set(c->pic, "blank", true);
+            g_hash_table_remove(S.thumbs, c->id);
+            if (s) cairo_surface_destroy(s);
+        }
+    }
+    g_list_free(all);
+    thumb_next();
+    return G_SOURCE_REMOVE;
+}
+static void steam_moved(GtkAdjustment *a, gpointer d) { (void)a; (void)d; if (!S.steam_look) S.steam_look = g_timeout_add(50, steam_view, NULL); }
+
+static void steam_load(void);
+static gboolean steam_now(gpointer d) { (void)d; S.steam_soon = 0; if (S.win) steam_load(); return G_SOURCE_REMOVE; }
+/* Steam writes a wallpaper in many steps: read once it has been quiet a moment. */
+static void steam_changed(GFileMonitor *m, GFile *a, GFile *b, GFileMonitorEvent e, gpointer d)
+{
+    (void)m; (void)a; (void)b; (void)e; (void)d;
+    if (S.steam_soon) g_source_remove(S.steam_soon);
+    S.steam_soon = g_timeout_add(2000, steam_now, NULL);
+}
+
+static void steam_done(GObject *o, GAsyncResult *r, gpointer data)
+{
+    (void)o; (void)r;
+    SteamJob *j = data;
+    S.steam_busy = false;
+    if (S.win) {
+        GString *sig = g_string_new("");
+        for (guint i = 0; i < j->items->len; i++) g_string_append_printf(sig, "%s\n", g_array_index(j->items, SteamItem, i).file);
+        if (!S.steam_sig || strcmp(S.steam_sig, sig->str)) {
+            GtkWidget *had = gtk_container_get_focus_child(GTK_CONTAINER(S.steam));
+            char *focus = had ? g_strdup(card_of(had)->id) : NULL;
+            gtk_container_foreach(GTK_CONTAINER(S.steam), (GtkCallback)(void (*)(void))gtk_widget_destroy, NULL);
+            for (guint i = 0; i < j->items->len; i++) {
+                SteamItem *it = &g_array_index(j->items, SteamItem, i);
+                if (it->title && !g_hash_table_contains(S.names, it->file)) g_hash_table_insert(S.names, g_strdup(it->file), g_strdup(it->title));
+                Card *c = card_new(type_icon(it->file), wall_name(it->file), type_label(it->file), false);
+                g_strlcpy(c->id, it->file, sizeof c->id);
+                gtk_widget_set_tooltip_text(c->name, wall_name(it->file));
+                gtk_container_add(GTK_CONTAINER(S.steam), c->box);
+                gtk_widget_show_all(c->box);
+                if (focus && !strcmp(focus, c->id)) gtk_widget_grab_focus(c->box);
+            }
+            g_free(focus);
+            mark_cards(S.steam);
+            g_free(S.steam_sig);
+            S.steam_sig = g_string_free(sig, FALSE);
+        } else g_string_free(sig, TRUE);
+        bool any = j->items->len > 0;
+        char *hint = j->cant ? g_strdup_printf("From Wallpaper Engine's Workshop on Steam. New ones you subscribe to show up here by themselves. %d%s can't be shown here.",
+                                               j->cant, j->cant == 1 ? "" : " more")
+                             : g_strdup("From Wallpaper Engine's Workshop on Steam. New ones you subscribe to show up here by themselves.");
+        set_label(S.steam_hint, hint);
+        g_free(hint);
+        set_label(S.steam_text, j->cant ? "None of your Steam wallpapers is of a kind livewall can show. It shows videos, pictures, web pages and scenes, not programs."
+                                        : "Nothing here yet. Subscribe to a wallpaper in Wallpaper Engine's Workshop on Steam, and it shows up here once Steam has downloaded it.");
+        set_shown(S.steam, any);
+        set_shown(S.steam_hint, any);
+        set_shown(S.steam_text, !any);
+        set_shown(S.filter[F_STEAM], j->dirs > 0);
+        if (!j->dirs && S.show == F_STEAM) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S.filter[F_ALL]), TRUE);
+        for (int i = 0; i < 8; i++) {
+            g_clear_object(&S.steam_watch[i]);
+            if (i >= j->dirs) continue;
+            GFile *f = g_file_new_for_path(j->dir[i]);
+            if ((S.steam_watch[i] = g_file_monitor_directory(f, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL)))
+                g_signal_connect(S.steam_watch[i], "changed", G_CALLBACK(steam_changed), NULL);
+            g_object_unref(f);
+        }
+        steam_moved(NULL, NULL);
+        if (S.steam_more) { S.steam_more = false; steam_load(); }
+    }
+    for (guint i = 0; i < j->items->len; i++) {
+        g_free(g_array_index(j->items, SteamItem, i).file);
+        g_free(g_array_index(j->items, SteamItem, i).title);
+    }
+    g_array_free(j->items, TRUE);
+    g_free(j);
+}
+
+static void steam_load(void)
+{
+    if (S.steam_busy) { S.steam_more = true; return; }
+    SteamJob *j = g_new0(SteamJob, 1);
+    j->items = g_array_new(FALSE, FALSE, sizeof(SteamItem));
+    S.steam_busy = true;
+    GTask *t = g_task_new(NULL, NULL, steam_done, j);
+    g_task_set_task_data(t, j, NULL);
+    g_task_run_in_thread(t, steam_work);
+    g_object_unref(t);
+}
+
+/* Back at this window, perhaps from Steam: a folder may be there that wasn't. */
+static void on_active(GObject *w, GParamSpec *p, gpointer d) { (void)p; (void)d; if (gtk_window_is_active(GTK_WINDOW(w))) steam_load(); }
+
+/* A click: into the library, as wallpapers in use are, and used. Steam's file stays where it is. */
+static void on_steam(GtkFlowBox *f, GtkFlowBoxChild *child, gpointer d)
+{
+    (void)f; (void)d;
+    char id[PATH_LEN];
+    bool have = false;
+    g_strlcpy(id, card_of(GTK_WIDGET(child))->id, sizeof id); /* the card may go while a question is open */
+    for (int i = 0; i < S.c.lib_count; i++) have = have || !strcmp(S.c.lib[i], id);
+    if (!have) {
+        if (!page_ok(id) || (KIND_IN_PAGE(kind_of(id)) && !page_allowed(id))) return;
+        bool room = lib_add(edit(), id);
+        if (room) saved(false);
+        else config_unlock(S.lock);
+        if (!room) { library_full(); return; }
+    }
+    pick(id);
+}
+
 /* ---- the community gallery ----------------------------------------------- */
 
 static void community_state(void)
@@ -1141,7 +1335,7 @@ static gboolean install_here(gpointer data)
         if (room) saved(false);
         else config_unlock(S.lock);
         if (room) pick(path);
-        else tell("Your library is full", "Remove a wallpaper you don't use, then try again.");
+        else library_full();
     }
     g_free(j);
     return G_SOURCE_REMOVE;
@@ -2746,6 +2940,7 @@ static void refresh(void)
     rebuild_library();
     mark_cards(S.library);
     mark_cards(S.community);
+    mark_cards(S.steam);
 
     /* Desktop */
     Kind k = kind_of(desk_wall());
@@ -2885,8 +3080,9 @@ static void on_filter(GtkWidget *b, gpointer i)
 {
     if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b))) return;
     S.show = (Filter)GPOINTER_TO_INT(i);
-    gtk_stack_set_visible_child_name(GTK_STACK(S.left), S.show == F_COMMUNITY ? "community" : "library");
+    gtk_stack_set_visible_child_name(GTK_STACK(S.left), S.show == F_COMMUNITY ? "community" : S.show == F_STEAM ? "steam" : "library");
     if (S.show == F_COMMUNITY) { if (!S.gstate) community_load(); }
+    else if (S.show == F_STEAM) steam_moved(NULL, NULL);
     else {
         gtk_flow_box_invalidate_filter(GTK_FLOW_BOX(S.library));
         gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(S.lib_scroll)), 0);
@@ -3242,6 +3438,30 @@ static GtkWidget *build_left(void)
     }
     community_state();
     gtk_stack_add_named(GTK_STACK(S.left), S.com_scroll = scrolled(com), "community");
+
+    GtkWidget *st = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    S.steam = grid_new(G_CALLBACK(on_steam));
+    set_name(S.steam, "Wallpapers from Steam");
+    S.steam_text = gtk_label_new("");
+    gtk_label_set_line_wrap(GTK_LABEL(S.steam_text), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(S.steam_text), 44);
+    gtk_label_set_justify(GTK_LABEL(S.steam_text), GTK_JUSTIFY_CENTER);
+    gtk_widget_set_margin_top(S.steam_text, 120);
+    S.steam_hint = para("", "faint");
+    gtk_label_set_max_width_chars(GTK_LABEL(S.steam_hint), 60);
+    gtk_widget_set_margin_start(S.steam_hint, 14);
+    gtk_widget_set_margin_bottom(S.steam_hint, 14);
+    GtkWidget *sp[] = {S.steam_text, S.steam, S.steam_hint, S.filter[F_STEAM]}; /* shown once Steam's folders are read */
+    for (int i = 0; i < COUNT(sp); i++) {
+        gtk_widget_show_all(sp[i]);
+        gtk_widget_hide(sp[i]);
+        gtk_widget_set_no_show_all(sp[i], TRUE);
+        if (i < 3) add(st, sp[i]);
+    }
+    gtk_stack_add_named(GTK_STACK(S.left), S.steam_scroll = scrolled(st), "steam");
+    GtkAdjustment *sa = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(S.steam_scroll));
+    g_signal_connect(sa, "value-changed", G_CALLBACK(steam_moved), NULL);
+    g_signal_connect(sa, "changed", G_CALLBACK(steam_moved), NULL);
     gtk_box_pack_start(GTK_BOX(v), S.left, TRUE, TRUE, 0);
     return v;
 }
@@ -3360,6 +3580,8 @@ static void activate(GtkApplication *app, gpointer d)
     g_object_unref(dir);
     follow_portal();
     ask_screens();
+    steam_load();
+    g_signal_connect(S.win, "notify::is-active", G_CALLBACK(on_active), NULL);
     g_timeout_add_seconds(1, tick, NULL);
     if (first) engine_start();
 }

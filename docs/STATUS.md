@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -13,6 +13,9 @@ Last updated: 2026-12-24
   - **Not on Android:** the app is declared to Google as having no health features, and the form counts relaxation as one ([PLAY_STORE.md](PLAY_STORE.md)). The shared C files still compile for it.
   - Sharpened the same day: the ring now has a crisp edge. Windows and Linux are still at most 1 of 255 apart.
   - The Linux program is 226 KB; the build's limit went from 220 to 230 KB.
+- [x] **A Steam page in Settings (2026-12-25)**, on Windows and Linux: Wallpaper Engine's wallpapers that Steam has on this PC are listed by themselves, newest first, from every drive Steam uses (`libraryfolders.vdf`). A click adds one to the library and shows it, with the same question as before for scenes and web pages. The tab is hidden without that folder. Nothing is saved until a click, so the library's limit of 64 doesn't matter. Pictures are made only for the cards near the view, and given back far away. Checked with a made-up Steam folder on two "drives" (about 125 wallpapers): the list, one added and one removed while the window is open (shown within about 3 s), a click on a video, "No" to the question for a scene (Windows), no Steam folder (Windows); and with the real folder on this PC (66 wallpapers, Windows, only looked at).
+  - **Not yet checked:** Steam itself downloading a new one while Settings is open; a real second drive; the page with the lock screen tab, the Change wallpaper list or a screen reader; a real Steam on Linux.
+- [x] **Wallpaper requests (2026-12-25):** a form on GitHub (`wallpaper-request.yml`), linked from the README. It works once pushed. It says that makers have to allow sharing.
 - [ ] **3D models (`.glb`), step 1 of [STAGE.md](STAGE.md) (2026-12-24)**, Windows only: a model stands still in the Studio room. A new locked-down helper (`-model`, `glbdec.c`) reads the file; `src_model.c` and `stage.hlsl` draw it once. Settings lists it as "3D model" with a small picture.
   - **Memory (fixed the same day, `gfx_give_back`):** 20 changes of model stay at 130 MB private on the RTX and 52 MB on Intel (was up to 384 and 648). While a model shows, Intel holds 29 MB of graphics memory (was 351). On Intel about 4 system handles stay behind per change of model, though livewall releases everything (FINDINGS.md); too few to matter, not fixed.
   - **Checked** with made-up models: colours, metal, glass, cut-outs, bumps (also mirrored), a skeleton's resting pose; close-ups at 1920x1080 and 3840x2160; 13 broken files and one with too many triangles (12 refused with the right reason, too many triangles too; `bad-negative` is shown); 40 randomly damaged files, no crash; a test engine (0.45 s of processor time, then none while showing); the Settings list, panel and the reason for a damaged file.

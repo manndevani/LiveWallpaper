@@ -36,7 +36,10 @@ BOOL import_workshop_id(const WCHAR *project_json, WCHAR *out, int cap);
    scene file has a script for that. Reads the scene file: callers should cache. */
 BOOL import_scene_song(const WCHAR *project_json);
 
-/* Steam's folder of subscribed Wallpaper Engine items, if it exists. */
+/* Steam's folders of subscribed Wallpaper Engine items: one for each drive Steam
+   keeps games on that has any. out: cap folders of MAX_PATH. Returns how many. */
+int import_workshop_dirs(WCHAR (*out)[MAX_PATH], int cap);
+/* The first of them, if there is one. */
 BOOL import_workshop_dir(WCHAR *out);
 
 #ifdef __cplusplus

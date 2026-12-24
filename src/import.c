@@ -772,16 +772,56 @@ BOOL import_title(const WCHAR *file, WCHAR *out, int cap)
     return FALSE;
 }
 
-BOOL import_workshop_dir(WCHAR *out)
+/* Adds <library>\steamapps\workshop\content\431960 if it is there and new. */
+static int workshop_in(const WCHAR *library, WCHAR (*out)[MAX_PATH], int n, int cap)
 {
+    int i;
+    if (n >= cap || !library[0])
+        return n;
+    join(out[n], library, L"steamapps\\workshop\\content\\431960");
+    for (i = 0; i < n; i++)
+        if (str_ieq(out[i], out[n]))
+            return n;
+    return is_dir(out[n]) ? n + 1 : n;
+}
+
+int import_workshop_dirs(WCHAR (*out)[MAX_PATH], int cap)
+{
+    static WCHAR steam[MAX_PATH], list[MAX_PATH], word[MAX_PATH];
     DWORD type, size = MAX_PATH * sizeof(WCHAR);
     WCHAR *p;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, &type, out, &size) !=
+    char *text;
+    int len, n;
+#ifdef LW_TEST_SCREENS /* a made-up Steam folder, so tests leave the real one alone */
+    if (GetEnvironmentVariableW(L"LW_TEST_STEAM", steam, MAX_PATH) == 0)
+#endif
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, &type, steam, &size) !=
         ERROR_SUCCESS)
-        return FALSE;
-    for (p = out; *p; p++)
+        return 0;
+    for (p = steam; *p; p++)
         if (*p == '/')
             *p = '\\';
-    str_cat(out, L"\\steamapps\\workshop\\content\\431960", MAX_PATH);
-    return is_dir(out);
+    n = workshop_in(steam, out, 0, cap);
+    /* Steam's own list of the folders it keeps games in: lines of
+       "path"  "D:\\SteamLibrary", with strings written as JSON writes them. */
+    join(list, steam, L"steamapps\\libraryfolders.vdf");
+    if (read_small(list, &text, &len)) {
+        Json j = {text, text + len};
+        BOOL path = FALSE;
+        while (j.p < j.end) {
+            if (*j.p != '"') {
+                j.p++;
+                continue;
+            }
+            if (!j_string(&j, word, MAX_PATH))
+                break;
+            if (path)
+                n = workshop_in(word, out, n, cap);
+            path = !path && str_ieq(word, L"path");
+        }
+        mem_free(text);
+    }
+    return n;
 }
+
+BOOL import_workshop_dir(WCHAR *out) { return import_workshop_dirs((WCHAR(*)[MAX_PATH])out, 1) > 0; }

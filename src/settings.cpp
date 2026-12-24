@@ -93,6 +93,7 @@ enum {
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
+    ID_STEAM = 5000,  /* + index in s.steam (STEAM_MAX) */
 };
 
 const WCHAR *const kTabLabel[] = {L"Desktop", L"Lock screen"};
@@ -114,9 +115,11 @@ const WCHAR *const kEveryShort[] = {L"Every 5 min", L"Every 15 min", L"Every 30 
                                     L"Every 3 hours", L"Every day",  L"Each sign-in"};
 const int EVERY = 7;
 const WCHAR *const kOrderLabel[] = {L"In order", L"Shuffle"};
-const WCHAR *const kFilters[] = {L"All", L"Animated", L"Videos", L"Pictures", L"Scenes", L"Community"};
-const int FILTERS = 6;
-const int COMMUNITY = 5; /* the filter that shows the gallery */
+const WCHAR *const kFilters[] = {L"All", L"Animated", L"Videos", L"Pictures", L"Scenes", L"Steam", L"Community"};
+const int FILTERS = 7;
+const int STEAM = 5;     /* Wallpaper Engine's wallpapers from Steam; hidden without its folder */
+const int COMMUNITY = 6; /* the filter that shows the gallery */
+const int STEAM_MAX = 2000;
 
 #define WM_APP_ADD (WM_APP + 1)
 #define WM_APP_THUMB (WM_APP + 2)
@@ -126,6 +129,7 @@ const int COMMUNITY = 5; /* the filter that shows the gallery */
 #define WM_APP_GINSTALL (WM_APP + 6) /* wParam: index, lParam: ok */
 #define WM_APP_ENDEDIT (WM_APP + 7)  /* the text box of a page setting lost focus */
 #define WM_APP_UIA_PRESS (WM_APP + 8) /* wParam: a control a screen reader pressed */
+#define WM_APP_STEAM (WM_APP + 10)    /* the next bit of work on the Steam page (steam_step) */
 #define WM_APP_UPDATE (WM_APP + 9)    /* wParam: what "Check now" found (UpdateResult) */
 
 /* What a screen reader is told a control is (UI Automation, see "screen readers"). */
@@ -156,6 +160,16 @@ struct Thumb {
     ID2D1Bitmap *bmp;
     ID2D1BitmapBrush *brush;
     bool tried;
+};
+
+struct SteamItem {
+    UINT64 num;          /* its Workshop number, the name of its folder */
+    int dir;             /* which of s.steam_dir */
+    FILETIME made;       /* when it was downloaded */
+    enum { NEW, OK, CANT } state; /* CANT: not of a kind livewall shows, or not whole */
+    bool seen, want;     /* want: on screen without its picture */
+    WCHAR file[MAX_PATH]; /* the wallpaper itself */
+    Thumb pic;
 };
 
 struct Theme {
@@ -189,7 +203,7 @@ struct State {
        order, also the ones scrolled out of view, so arrows can reach them. */
     int focus, key_slider;
     bool focus_visible;
-    int tile_id[96], tile_n, tile_cur;
+    int tile_id[STEAM_MAX + 8], tile_n, tile_cur;
     float tile_ch;
     /* Screen readers: the root of the window's UI Automation tree (made when
        one first asks), and what they were last told, to tell them changes. */
@@ -244,6 +258,16 @@ struct State {
         bool failed;     /* the last install of this one failed */
     } gview[GALLERY_MAX];
     int ginstalling;     /* index being downloaded, -1 if none */
+
+    /* The Steam page: what the user subscribed to in Wallpaper Engine's
+       Workshop. Read from Steam's folders; nothing of it is saved. */
+    WCHAR steam_dir[8][MAX_PATH];
+    FILETIME steam_time[8]; /* when each folder last changed, as last read */
+    int steam_dirs;
+    SteamItem *steam[STEAM_MAX]; /* newest first */
+    int steam_n;
+    int steam_again;     /* seconds until the folders are read once more: Steam may still be writing */
+    bool steam_posted;
 
     bool apps;           /* the "Pause for apps" panel is open */
     bool rot;            /* the "Change wallpaper" panel is open: a card click adds or removes it */
@@ -410,11 +434,9 @@ bool passes_filter(UINT i)
     }
 }
 
-const WCHAR *type_label(UINT i)
+const WCHAR *type_label(const WCHAR *id)
 {
-    if (item_interactive(i))
-        return L"Interactive";
-    switch (kind_of(item_id(i))) {
+    switch (kind_of(id)) {
     case KIND_VIDEO: return L"Video";
     case KIND_GIF: return L"GIF";
     case KIND_IMAGE: return L"Picture";
@@ -425,12 +447,11 @@ const WCHAR *type_label(UINT i)
     default: return L"Animated";
     }
 }
+const WCHAR *type_label(UINT i) { return item_interactive(i) ? L"Interactive" : type_label(item_id(i)); }
 
-const WCHAR *kind_glyph(UINT i)
+const WCHAR *kind_glyph(const WCHAR *id)
 {
-    if (item_interactive(i))
-        return L"\xE7C9";
-    switch (kind_of(item_id(i))) {
+    switch (kind_of(id)) {
     case KIND_VIDEO: return L"\xE714";
     case KIND_GIF:
     case KIND_IMAGE: return L"\xEB9F";
@@ -441,6 +462,7 @@ const WCHAR *kind_glyph(UINT i)
     default: return L"\xE790";
     }
 }
+const WCHAR *kind_glyph(UINT i) { return item_interactive(i) ? L"\xE7C9" : kind_glyph(item_id(i)); }
 
 void invalidate() { InvalidateRect(s.hwnd, nullptr, FALSE); }
 
@@ -966,13 +988,19 @@ void slider(float x, float y, float w, const WCHAR *label, const WCHAR *value, f
 
 /* ---- thumbnails -------------------------------------------------------- */
 
+void drop_thumb(Thumb &t)
+{
+    RELEASE(t.brush);
+    RELEASE(t.bmp);
+    t.tried = false;
+}
+
 void drop_thumbs()
 {
-    for (int i = 0; i < s.nthumbs; i++) {
-        RELEASE(s.thumbs[i].brush);
-        RELEASE(s.thumbs[i].bmp);
-        s.thumbs[i].tried = false;
-    }
+    for (int i = 0; i < s.nthumbs; i++)
+        drop_thumb(s.thumbs[i]);
+    for (int i = 0; i < s.steam_n; i++)
+        drop_thumb(s.steam[i]->pic);
     for (int i = 0; i < GALLERY_MAX; i++) {
         RELEASE(s.gview[i].brush);
         RELEASE(s.gview[i].bmp);
@@ -1035,6 +1063,24 @@ ID2D1Bitmap *render_thumb(const WCHAR *id)
     return bmp;
 }
 
+/* Makes the picture of wallpaper id. */
+void make_thumb(Thumb *t, const WCHAR *id)
+{
+    Kind k = kind_of(id);
+    t->tried = true;
+    if (KIND_IN_HELPER(k)) { /* the package's preview picture, if it has one */
+        static WCHAR pic[MAX_PATH];
+        t->bmp = shell_thumb(web_preview_image(id, pic) ? pic : id);
+    } else {
+        t->bmp = (k == KIND_SHADER || k == KIND_CUSTOM_SHADER || k == KIND_MODEL) ? render_thumb(id) : shell_thumb(id);
+    }
+    if (t->bmp)
+        s.rt->CreateBitmapBrush(t->bmp,
+                                D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP,
+                                                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR),
+                                &t->brush);
+}
+
 /* Builds one missing thumbnail per message so the window stays responsive. */
 void build_next_thumb()
 {
@@ -1045,19 +1091,7 @@ void build_next_thumb()
         Thumb *t = thumb_for(item_id(i));
         if (!t || t->tried)
             continue;
-        t->tried = true;
-        Kind k = kind_of(t->id);
-        if (KIND_IN_HELPER(k)) { /* the package's preview picture, if it has one */
-            static WCHAR pic[MAX_PATH];
-            t->bmp = shell_thumb(web_preview_image(t->id, pic) ? pic : t->id);
-        } else {
-            t->bmp = (k == KIND_SHADER || k == KIND_CUSTOM_SHADER || k == KIND_MODEL) ? render_thumb(t->id) : shell_thumb(t->id);
-        }
-        if (t->bmp)
-            s.rt->CreateBitmapBrush(t->bmp,
-                                    D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP,
-                                                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR),
-                                    &t->brush);
+        make_thumb(t, t->id);
         invalidate();
         PostMessageW(s.hwnd, WM_APP_THUMB, 0, 0);
         s.thumb_posted = true;
@@ -1082,8 +1116,12 @@ void draw_thumb(Thumb *t, D2D1_RECT_F r)
 void draw_filters()
 {
     float x = PADG, y = 12;
+    bool steam = s.steam_dirs > 0;
+    float pad = steam && s.tab == 0 && s.nscreens >= 2 ? 12.0f : 20.0f; /* room for the screen button too */
     for (int i = 0; i < FILTERS; i++) {
-        float w = text_width(kFilters[i], s.f_small) + 20;
+        if (i == STEAM && !steam)
+            continue;
+        float w = text_width(kFilters[i], s.f_small) + pad;
         D2D1_RECT_F r = R(x, y, x + w, y + 24);
         bool sel = s.filter == i;
         if (sel) {
@@ -1231,6 +1269,12 @@ void gallery_pick(int i)
 
 void lock_changed();
 
+void library_full()
+{
+    MessageBoxW(s.hwnd, L"Your library is full. Remove a wallpaper you don't use, then try again.", L"livewall",
+                MB_ICONINFORMATION);
+}
+
 void gallery_installed(int i, bool ok)
 {
     s.ginstalling = -1;
@@ -1249,8 +1293,7 @@ void gallery_installed(int i, bool ok)
         if (str_ieq(cfg.lib[k], path))
             have = true;
     if (!have && !lib_add(&cfg, path)) {
-        MessageBoxW(s.hwnd, L"Your library is full. Remove a wallpaper you don't use, then try again.", L"livewall",
-                    MB_ICONINFORMATION);
+        library_full();
         return;
     }
     /* A thumbnail tried before the file was here (say, the config already
@@ -1295,6 +1338,8 @@ const WCHAR *gallery_kind(const GalleryItem &g)
 {
     return str_ieq(g.ext, L".hlsl") ? L"Animated" : str_ieq(g.ext, L".mp4") ? L"Video" : str_ieq(g.ext, L".gif") ? L"GIF" : L"Picture";
 }
+
+void draw_scrollbar();
 
 void draw_community()
 {
@@ -1432,20 +1477,309 @@ void draw_community()
         hit_label(RB_ITEM, gi.name, busy ? L"downloading" : by, sel);
     }
 
-    if (s.scroll_max > 0) {
-        float vh = g.bottom - g.top;
-        float bar_h = vh * vh / (vh + s.scroll_max);
-        float by = g.top + (vh - bar_h) * (s.scroll / s.scroll_max);
-        fill(R(LEFT_W - 6, by + 2, LEFT_W - 3, by + bar_h - 2), s.th.line, 1.5f);
+    draw_scrollbar();
+}
+
+/* The scrollbar of the grid, thin. */
+void draw_scrollbar()
+{
+    if (s.scroll_max <= 0)
+        return;
+    float vh = s.grid.bottom - s.grid.top;
+    float bar_h = vh * vh / (vh + s.scroll_max);
+    if (bar_h < 24)
+        bar_h = 24; /* a long list: still big enough to see */
+    float by = s.grid.top + (vh - bar_h) * (s.scroll / s.scroll_max);
+    fill(R(LEFT_W - 6, by + 2, LEFT_W - 3, by + bar_h - 2), s.th.line, 1.5f);
+}
+
+/* The card of a wallpaper: its picture, name and kind. Returns where the
+   picture is. picking: the "Change wallpaper" panel is open, clicks add or
+   remove it from its list. */
+D2D1_RECT_F draw_card(D2D1_RECT_F card, D2D1_RECT_F clip, float thumb_h, int id, const WCHAR *wall, const WCHAR *label,
+                      const WCHAR *glyph, Thumb *t, bool sel, bool hov, bool picking)
+{
+    float x = card.left, cw = card.right - card.left;
+    fill(card, hov || sel ? s.th.card : alpha(s.th.card, 0.6f), 7);
+    if (sel) {
+        outline(R(card.left - 2, card.top - 2, card.right + 2, card.bottom + 2), alpha(s.th.accent, 0.35f), 9, 2);
+        outline(card, s.th.accent, 7, 1.5f);
+    } else {
+        outline(card, hov ? s.th.sub : s.th.line, 7);
     }
+
+    D2D1_RECT_F tr = R(x + 6, card.top + 6, x + cw - 6, card.top + 6 + thumb_h);
+    if (t && t->brush) {
+        draw_thumb(t, tr);
+    } else {
+        fill(tr, s.th.blank, 4);
+        text(glyph, tr, s.f_icon, s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    if (sel)
+        dot(tr.right - 9, tr.top + 9, 4, s.th.ok);
+    bool listed = picking && rot_index(&cfg, wall) >= 0;
+    if (listed) {
+        D2D1_RECT_F cr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
+        fill(cr, s.th.accent, 10);
+        text(L"\xE73E", cr, s.f_icon_s, s.th.hc ? s.th.on_accent : rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+
+    float ty = tr.bottom + 4;
+    text(label, R(x + cw - 86, ty, x + cw - 8, ty + 22), s.f_label, s.th.faint, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    float tw = text_width(label, s.f_label);
+    text(wall_name(wall), R(x + 8, ty, x + cw - 14 - tw, ty + 22), s.f_small, sel || hov ? s.th.text : s.th.sub);
+    hit(clip, id);
+    /* "Dunes, shader", and in the Change wallpaper panel whether it is in the list */
+    WCHAR kind[24], say[48];
+    label_copy(kind, label, 24);
+    CharLowerW(kind);
+    if (picking)
+        wsprintfW(say, listed ? L"%s, in the list" : L"%s, not in the list", kind);
+    else
+        str_copy(say, kind, 48);
+    hit_label(RB_ITEM, wall_name(wall), say, sel);
+    return tr;
+}
+
+/* ---- the Steam page ----------------------------------------------------- */
+
+void steam_post()
+{
+    if (!s.steam_posted)
+        s.steam_posted = PostMessageW(s.hwnd, WM_APP_STEAM, 0, 0) != FALSE;
+}
+
+/* Reads the names in Steam's folders: new ones are looked into later, a few
+   at a time (steam_step), and those that are gone leave the page. */
+void steam_scan()
+{
+    static WCHAR pat[MAX_PATH];
+    UINT64 focus = s.focus >= ID_STEAM && s.focus < ID_STEAM + s.steam_n ? s.steam[s.focus - ID_STEAM]->num : 0;
+    for (int i = 0; i < s.steam_n; i++)
+        s.steam[i]->seen = false;
+    for (int d = 0; d < s.steam_dirs; d++) {
+        WIN32_FIND_DATAW fd;
+        str_copy(pat, s.steam_dir[d], MAX_PATH);
+        str_cat(pat, L"\\*", MAX_PATH);
+        HANDLE f = FindFirstFileW(pat, &fd);
+        if (f == INVALID_HANDLE_VALUE)
+            continue;
+        do {
+            UINT64 num = 0;
+            const WCHAR *c = fd.cFileName;
+            for (; *c >= '0' && *c <= '9'; c++)
+                num = num * 10 + (UINT)(*c - '0');
+            if (*c || !num || !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                continue;
+            int k = 0;
+            while (k < s.steam_n && s.steam[k]->num != num)
+                k++;
+            if (k == s.steam_n) {
+                SteamItem *it = s.steam_n < STEAM_MAX ? (SteamItem *)mem_alloc(sizeof(SteamItem)) : nullptr;
+                if (!it)
+                    break;
+                it->num = num;
+                it->made = fd.ftCreationTime;
+                s.steam[s.steam_n++] = it;
+            } else if (s.steam[k]->state == SteamItem::CANT) {
+                s.steam[k]->state = SteamItem::NEW; /* perhaps it was still being downloaded */
+            }
+            SteamItem *at = s.steam[k];
+            if (at->seen) /* on two drives: the first one counts */
+                continue;
+            if (at->dir != d) { /* Steam moved it to another drive */
+                at->dir = d;
+                at->state = SteamItem::NEW;
+                drop_thumb(at->pic);
+            }
+            at->seen = true;
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    int n = 0;
+    for (int i = 0; i < s.steam_n; i++) {
+        if (s.steam[i]->seen) {
+            s.steam[n++] = s.steam[i];
+        } else {
+            drop_thumb(s.steam[i]->pic);
+            mem_free(s.steam[i]);
+        }
+    }
+    s.steam_n = n;
+    for (int gap = n / 2; gap > 0; gap /= 2) /* newest first */
+        for (int i = gap; i < n; i++) {
+            SteamItem *it = s.steam[i];
+            int k = i;
+            for (; k >= gap && CompareFileTime(&s.steam[k - gap]->made, &it->made) < 0; k -= gap)
+                s.steam[k] = s.steam[k - gap];
+            s.steam[k] = it;
+        }
+    for (int i = 0; focus && i < n; i++)
+        if (s.steam[i]->num == focus)
+            s.focus = ID_STEAM + i;
+    steam_post();
+    invalidate();
+}
+
+/* Reads the folders again if Steam has added or removed something. */
+void steam_check()
+{
+    bool changed = false;
+    for (int d = 0; d < s.steam_dirs; d++) {
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        if (GetFileAttributesExW(s.steam_dir[d], GetFileExInfoStandard, &a) &&
+            CompareFileTime(&a.ftLastWriteTime, &s.steam_time[d]) != 0) {
+            s.steam_time[d] = a.ftLastWriteTime;
+            changed = true;
+        }
+    }
+    if (changed)
+        s.steam_again = 5;
+    if (changed || (s.steam_again && !--s.steam_again))
+        steam_scan();
+}
+
+/* Is Wallpaper Engine's folder there? Decides whether the page is offered. */
+void steam_find()
+{
+    static WCHAR was[8][MAX_PATH];
+    int n = s.steam_dirs;
+    bool same;
+    memcpy(was, s.steam_dir, sizeof was);
+    s.steam_dirs = import_workshop_dirs(s.steam_dir, 8);
+    same = n == s.steam_dirs;
+    for (int d = 0; same && d < n; d++)
+        same = str_ieq(was[d], s.steam_dir[d]) != FALSE;
+    if (!same)
+        memset(s.steam_time, 0, sizeof s.steam_time);
+    if (!s.steam_dirs && s.filter == STEAM)
+        s.filter = 0;
+    if (s.filter == STEAM)
+        steam_check();
+}
+
+/* A little of the page's work per message, so the window stays responsive:
+   what the new folders hold, then the pictures of the cards in view. */
+void steam_step()
+{
+    static WCHAR dir[MAX_PATH], num[24], why[200];
+    DWORD t0 = GetTickCount();
+    bool more = false, drawn = false;
+    s.steam_posted = false;
+    if (s.filter != STEAM)
+        return;
+    for (int i = 0; i < s.steam_n && !more; i++) {
+        SteamItem *it = s.steam[i];
+        if (it->state != SteamItem::NEW)
+            continue;
+        int k = 23;
+        num[k] = 0;
+        for (UINT64 v = it->num; v; v /= 10)
+            num[--k] = (WCHAR)('0' + v % 10);
+        str_copy(dir, s.steam_dir[it->dir], MAX_PATH);
+        str_cat(dir, L"\\", MAX_PATH);
+        str_cat(dir, num + k, MAX_PATH);
+        it->state = import_resolve(dir, it->file, why, 200) == IMPORT_OK ? SteamItem::OK : SteamItem::CANT;
+        drawn = true;
+        more = GetTickCount() - t0 > 15;
+    }
+    for (int i = 0; i < s.steam_n && !more && s.rt; i++)
+        if (s.steam[i]->want) {
+            s.steam[i]->want = false;
+            make_thumb(&s.steam[i]->pic, s.steam[i]->file);
+            drawn = true;
+            more = GetTickCount() - t0 > 15;
+        }
+    if (more)
+        steam_post();
+    if (drawn)
+        invalidate();
+}
+
+void draw_steam()
+{
+    float cw = (LEFT_W - PADG * 2 - GAP * (COLS - 1)) / COLS;
+    float thumb_h = (cw - 12) * 10 / 16;
+    float ch = 6 + thumb_h + 30;
+    D2D1_RECT_F g = s.grid;
+    int cant = 0, looking = 0;
+
+    s.tile_n = 0;
+    s.tile_cur = -1;
+    s.tile_ch = ch;
+    for (int i = 0; i < s.steam_n; i++) {
+        SteamItem *it = s.steam[i];
+        cant += it->state == SteamItem::CANT;
+        looking += it->state == SteamItem::NEW;
+        if (it->state != SteamItem::OK)
+            continue;
+        if (str_ieq(it->file, shown_id()))
+            s.tile_cur = s.tile_n;
+        s.tile_id[s.tile_n++] = ID_STEAM + i;
+    }
+    int tiles = s.tile_n;
+    if (!tiles) {
+        s.scroll = s.scroll_max = 0;
+        float cy = (g.top + g.bottom) / 2;
+        para(looking ? L"Looking through your Steam wallpapers\x2026"
+             : cant  ? L"None of your Steam wallpapers is of a kind livewall can show. It shows videos, pictures, web pages "
+                       L"and scenes, not programs."
+                     : L"Nothing here yet. Subscribe to a wallpaper in Wallpaper Engine's Workshop on Steam, and it shows "
+                       L"up here once Steam has downloaded it.",
+             R(g.left + 60, cy - 40, g.right - 60, cy + 20), s.th.sub);
+        return;
+    }
+
+    int rows = (tiles + COLS - 1) / COLS;
+    const float hint_h = 40; /* the line under the cards */
+    float view = g.bottom - g.top;
+    float content = PADG + rows * (ch + GAP) + hint_h + PADG;
+    s.scroll_max = content > view ? content - view : 0;
+    s.scroll = clampf(s.scroll, 0, s.scroll_max);
+
+    float hy = g.top + PADG + rows * (ch + GAP) - s.scroll;
+    if (hy >= g.top && hy + hint_h <= g.bottom) {
+        WCHAR more[200];
+        str_copy(more, L"From Wallpaper Engine's Workshop on Steam. New ones you subscribe to show up here by themselves.", 200);
+        if (cant)
+            wsprintfW(more + str_len(more), cant == 1 ? L" %d can't be shown here." : L" %d more can't be shown here.", cant);
+        para(more, R(PADG, hy, g.right - PADG, hy + hint_h), s.th.faint);
+    }
+
+    bool picking = s.rot && s.tab == 0, missing = false;
+    for (int k = 0; k < tiles; k++) {
+        int id = s.tile_id[k];
+        SteamItem *it = s.steam[id - ID_STEAM];
+        float x = PADG + (k % COLS) * (cw + GAP);
+        float y = g.top + PADG + (k / COLS) * (ch + GAP) - s.scroll;
+        if (y + ch < g.top || y > g.bottom) {
+            it->want = false;
+            if (it->pic.tried && (y + ch < g.top - 2 * view || y > g.bottom + 2 * view))
+                drop_thumb(it->pic); /* far away: hundreds of pictures would take a lot of memory */
+            continue;
+        }
+        D2D1_RECT_F card = R(x, y, x + cw, y + ch);
+        D2D1_RECT_F clip = R(card.left, card.top > g.top ? card.top : g.top, card.right,
+                             card.bottom < g.bottom ? card.bottom : g.bottom);
+        if (!it->pic.tried)
+            it->want = missing = true;
+        draw_card(card, clip, thumb_h, id, it->file, type_label(it->file), kind_glyph(it->file), &it->pic, k == s.tile_cur,
+                  s.hover == id, picking);
+    }
+    if (missing)
+        steam_post();
+    draw_scrollbar();
 }
 
 void draw_grid()
 {
     s.grid = R(0, BAR, LEFT_W, H - FOOT);
-    if (s.filter == COMMUNITY) {
+    if (s.filter == COMMUNITY || s.filter == STEAM) {
         s.rt->PushAxisAlignedClip(s.grid, D2D1_ANTIALIAS_MODE_ALIASED);
-        draw_community();
+        if (s.filter == STEAM)
+            draw_steam();
+        else
+            draw_community();
         s.rt->PopAxisAlignedClip();
         return;
     }
@@ -1521,50 +1855,12 @@ void draw_grid()
         int rid = lib ? ID_REMOVE + (int)(i - g_builtin_count) : -1;
         bool hov = s.hover == ID_CARD + (int)i || (lib && s.hover == rid);
 
-        fill(card, hov || sel ? s.th.card : alpha(s.th.card, 0.6f), 7);
-        if (sel) {
-            outline(R(card.left - 2, card.top - 2, card.right + 2, card.bottom + 2), alpha(s.th.accent, 0.35f), 9, 2);
-            outline(card, s.th.accent, 7, 1.5f);
-        } else {
-            outline(card, hov ? s.th.sub : s.th.line, 7);
-        }
-
-        D2D1_RECT_F tr = R(x + 6, y + 6, x + cw - 6, y + 6 + thumb_h);
         Thumb *t = thumb_for(item_id(i));
-        if (t && t->brush) {
-            draw_thumb(t, tr);
-        } else {
-            fill(tr, s.th.blank, 4);
-            text(kind_glyph(i), tr, s.f_icon, s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
-            if (t && !t->tried)
-                missing = true;
-        }
-        if (sel)
-            dot(tr.right - 9, tr.top + 9, 4, s.th.ok);
+        if (t && !t->tried)
+            missing = true;
         bool picking = s.rot && s.tab == 0; /* the "Change wallpaper" panel: clicks add or remove */
-        if (picking && rot_index(&cfg, item_id(i)) >= 0) {
-            D2D1_RECT_F cr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
-            fill(cr, s.th.accent, 10);
-            text(L"\xE73E", cr, s.f_icon_s, s.th.hc ? s.th.on_accent : rgb(0xFFFFFF), DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
-
-        float ty = tr.bottom + 4;
-        text(type_label(i), R(x + cw - 86, ty, x + cw - 8, ty + 22), s.f_label, s.th.faint,
-             DWRITE_TEXT_ALIGNMENT_TRAILING);
-        float tw = text_width(type_label(i), s.f_label);
-        text(wall_name(item_id(i)), R(x + 8, ty, x + cw - 14 - tw, ty + 22), s.f_small,
-             sel || hov ? s.th.text : s.th.sub);
-        hit(clip, ID_CARD + (int)i);
-        { /* "Dunes, shader", and in the Change wallpaper panel whether it is in the list */
-            WCHAR kind[24], say[48];
-            label_copy(kind, type_label(i), 24);
-            CharLowerW(kind);
-            if (picking)
-                wsprintfW(say, rot_index(&cfg, item_id(i)) >= 0 ? L"%s, in the list" : L"%s, not in the list", kind);
-            else
-                str_copy(say, kind, 48);
-            hit_label(RB_ITEM, wall_name(item_id(i)), say, sel);
-        }
+        D2D1_RECT_F tr = draw_card(card, clip, thumb_h, ID_CARD + (int)i, item_id(i), type_label(i), kind_glyph(i), t, sel, hov,
+                                   picking);
 
         if (lib && hov && !picking) { /* remove button on hover */
             D2D1_RECT_F xr = R(tr.left + 5, tr.top + 5, tr.left + 25, tr.top + 25);
@@ -1575,13 +1871,7 @@ void draw_grid()
         }
     }
     s.rt->PopAxisAlignedClip();
-
-    if (s.scroll_max > 0) { /* thin scrollbar */
-        float vh = s.grid.bottom - s.grid.top;
-        float bar_h = vh * vh / (vh + s.scroll_max);
-        float by = s.grid.top + (vh - bar_h) * (s.scroll / s.scroll_max);
-        fill(R(LEFT_W - 6, by + 2, LEFT_W - 3, by + bar_h - 2), s.th.line, 1.5f);
-    }
+    draw_scrollbar();
     if (missing && !s.thumb_posted) {
         s.thumb_posted = true;
         PostMessageW(s.hwnd, WM_APP_THUMB, 0, 0);
@@ -3510,6 +3800,36 @@ bool add_paths(const WCHAR *const *paths, UINT n)
     return r.added > 0;
 }
 
+void use_wall(const WCHAR *id);
+
+/* Click on a card of the Steam page: into the library, as wallpapers in use
+   are, and used for what the open tab is about. Steam's file stays where it is. */
+void steam_pick(int i)
+{
+    static WCHAR path[MAX_PATH];
+    static AddReport r;
+    bool have = false;
+    str_copy(path, s.steam[i]->file, MAX_PATH); /* the list may be read again while a question is open */
+    for (UINT k = 0; k < cfg.lib_count; k++)
+        have = have || str_ieq(cfg.lib[k], path);
+    if (!have) {
+        memset(&r, 0, sizeof r);
+        if (KIND_IN_HELPER(kind_of(path)) && !web_allowed(path, r)) {
+            if (r.skipped) {
+                static WCHAR msg[MAX_PATH + 300];
+                wsprintfW(msg, L"livewall can't show %s:\n%s.", wall_name(path), r.why);
+                MessageBoxW(s.hwnd, msg, L"livewall", MB_ICONINFORMATION);
+            }
+            return;
+        }
+        if (!lib_add(&cfg, path)) {
+            library_full();
+            return;
+        }
+    }
+    use_wall(path);
+}
+
 /* Files and folders dragged onto the window from File Explorer. */
 void drop_files(HDROP drop)
 {
@@ -3914,6 +4234,24 @@ void undo_remove()
     uia_say(say);
 }
 
+/* A click on a wallpaper: for the lock screen, the "Change wallpaper" list or
+   the desktop, whichever is open. */
+void use_wall(const WCHAR *id)
+{
+    if (s.tab == 1) {
+        str_copy(cfg.lock, id, MAX_PATH);
+        lock_changed();
+    } else if (s.rot) {
+        rot_toggle(id);
+    } else {
+        s.apps = s.scenes = s.rules = s.clock = s.appset = false;
+        set_desk_wall(id);
+        apply(true);
+        if (!cfg.lock[0] && cfg.lock_picture)
+            update_lock_picture();
+    }
+}
+
 void activate(int id)
 {
     if (id == ID_UNDO) {
@@ -3947,17 +4285,10 @@ void activate(int id)
         WCHAR say[200];
         wsprintfW(say, L"%s removed. Press Ctrl+Z to undo.", wall_name(u.path));
         uia_say(say);
-    } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.tab == 1) {
-        str_copy(cfg.lock, item_id((UINT)(id - ID_CARD)), MAX_PATH);
-        lock_changed();
-    } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.rot) {
-        rot_toggle(item_id((UINT)(id - ID_CARD)));
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
-        s.apps = s.scenes = s.rules = s.clock = s.appset = false;
-        set_desk_wall(item_id((UINT)(id - ID_CARD)));
-        apply(true);
-        if (!cfg.lock[0] && cfg.lock_picture)
-            update_lock_picture();
+        use_wall(item_id((UINT)(id - ID_CARD)));
+    } else if (id >= ID_STEAM && id < ID_STEAM + s.steam_n) {
+        steam_pick(id - ID_STEAM);
     } else if (id >= ID_TAB && id < ID_TAB + 2) {
         s.tab = id - ID_TAB;
         refresh_lock();
@@ -4006,6 +4337,10 @@ void activate(int id)
     } else if (id >= ID_FILTER && id < ID_FILTER + FILTERS) {
         s.filter = id - ID_FILTER;
         s.scroll = 0;
+        if (s.filter == STEAM) {
+            steam_find();
+            steam_post();
+        }
         invalidate();
     } else if (id == ID_PAUSE) {
         engine_pause(s.engine.status == ST_PAUSED ? 0 : 1);
@@ -4181,7 +4516,7 @@ int row_of(int id)
 int group_of(int id)
 {
     if ((id >= ID_CARD && id < ID_REMOVE) || id == ID_ADD || id == ID_ADD_DIR || (id >= ID_GCARD && id < ID_GCARD + GALLERY_MAX) ||
-        id == ID_GSHARE)
+        id == ID_GSHARE || (id >= ID_STEAM && id < ID_STEAM + STEAM_MAX))
         return ID_CARD;
     int row = row_of(id);
     return row ? row : id;
@@ -5131,6 +5466,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             refresh_engine();
             refresh_lock();
             refresh_screens();
+            steam_find();
             if (!update_available(s.update))
                 s.update[0] = 0;
             if (!crash_pending(s.crash, 80, nullptr))
@@ -5160,6 +5496,8 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 invalidate();
             shown = t.wMinute;
         }
+        if (s.filter == STEAM && !IsIconic(h))
+            steam_check();
         refresh_engine();
         trim_if_quiet();
         return 0;
@@ -5291,6 +5629,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_APP_THUMB:
         build_next_thumb();
+        return 0;
+    case WM_APP_STEAM:
+        steam_step();
         return 0;
     case WM_APP_LOCKTAB:
         activate(ID_TAB + 1);

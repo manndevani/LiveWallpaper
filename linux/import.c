@@ -454,14 +454,50 @@ bool import_workshop_id(const char *file, char *out, size_t cap)
     return false;
 }
 
-bool import_workshop_dir(char *out, size_t cap)
+/* Adds <library>/steamapps/workshop/content/431960 if it is there and new. */
+static int workshop_in(const char *library, char (*out)[PATH_LEN], int n, int cap)
+{
+    struct stat a, b;
+    if (n >= cap || library[0] != '/' || strlen(library) + 48 > PATH_LEN) return n;
+    join(out[n], PATH_LEN, library, "steamapps/workshop/content/431960");
+    if (stat(out[n], &a) || !S_ISDIR(a.st_mode)) return n;
+    for (int i = 0; i < n; i++) if (!stat(out[i], &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino) return n; /* ~/.steam links to the same */
+    return n + 1;
+}
+
+int import_workshop_dirs(char (*out)[PATH_LEN], int cap)
 {
     static const char *const steam[] = {".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam",
                                         "snap/steam/common/.local/share/Steam"};
     const char *home = getenv("HOME");
+    char root[PATH_LEN], file[PATH_LEN], word[PATH_LEN];
+    int n = 0;
     for (size_t i = 0; home && i < sizeof steam / sizeof *steam; i++) {
-        snprintf(out, cap, "%s/%s/steamapps/workshop/content/431960", home, steam[i]);
-        if (is_dir(out)) return true;
+        size_t len;
+        join(root, sizeof root, home, steam[i]);
+        n = workshop_in(root, out, n, cap);
+        /* Steam's own list of the folders it keeps games in: lines of
+           "path"  "/mnt/games", with strings written as JSON writes them. */
+        join(file, sizeof file, root, "steamapps/libraryfolders.vdf");
+        char *text = json_file(file, &len);
+        if (!text) continue;
+        Json j = {text, text + len};
+        bool path = false;
+        while (j.p < j.end) {
+            if (*j.p != '"') { j.p++; continue; }
+            if (!j_string(&j, word, sizeof word)) break;
+            if (path) n = workshop_in(word, out, n, cap);
+            path = !path && !strcmp(word, "path");
+        }
+        free(text);
     }
-    return false;
+    return n;
+}
+
+bool import_workshop_dir(char *out, size_t cap)
+{
+    char dir[1][PATH_LEN];
+    if (!import_workshop_dirs(dir, 1)) return false;
+    snprintf(out, cap, "%s", dir[0]);
+    return true;
 }

@@ -1740,4 +1740,4 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - **Details are public.** `ISteamRemoteStorage/GetPublishedFileDetails` answers for a Workshop number with no key and no sign-in: name, preview picture, size, tags. For the one Wallpaper Engine item asked, `file_url` was empty, so it gave no download link.
 - **The files are not.** SteamCMD signed in anonymously was refused all four items asked for (2541606883, 2515150033, 1851524277, 3491889918). Its log says "Failed to initialize depot 431960 ... Missing decryption key": Steam hands the key only to accounts that own Wallpaper Engine.
 - **So:** livewall can show what a link or number is, but the download has to be done by Steam for someone who owns Wallpaper Engine. Working around the key is not an option. SteamCMD with an owner's account was not tried.
-- `import_workshop_dir` looks only in Steam's main folder; a Steam library on another drive is not found.
+- Steam lists the folders it keeps games in, one for each drive, in `steamapps\libraryfolders.vdf` (`"path"  "D:\\SteamLibrary"`); each has its own `steamapps\workshop\content\431960`. livewall reads it since 2026-12-25.

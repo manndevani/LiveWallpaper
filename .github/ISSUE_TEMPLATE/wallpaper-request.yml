@@ -1,0 +1,33 @@
+name: Request a wallpaper
+description: Paste a link to a wallpaper you'd love to have in livewall's free Community gallery.
+title: "Wallpaper request: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a wallpaper you love? Paste its link and we'll look into it.
+
+        The gallery can only hold wallpapers their makers allow to be shared, so we check that first, or ask the maker. Some requests
+        can't be added, for example ones with characters, art or music from a game, film or show.
+  - type: input
+    id: link
+    attributes:
+      label: Link to the wallpaper
+      description: From the Steam Workshop or any other site.
+      placeholder: https://steamcommunity.com/sharedfiles/filedetails/?id=...
+    validations:
+      required: true
+  - type: dropdown
+    id: yours
+    attributes:
+      label: Did you make it?
+      options:
+        - "No"
+        - "Yes, and livewall may share it"
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else? (optional)
+      description: For example, where its maker says it may be shared, or what you like about it.
