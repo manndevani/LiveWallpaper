@@ -26,7 +26,7 @@ What is ready, what to answer in Play Console, and the steps. Written 2026-12-23
 7. **Closed testing.** A personal account made after 13 November 2023 needs [at least 12 testers, signed up for 14 days in a row](https://support.google.com/googleplay/android-developer/answer/14151465), before it can ask for a public release. The [guide for testers](ANDROID_GUIDE.md) says what to try.
 8. **Apply for production** and answer Google's questions about the test.
 
-**Now (2026-12-24):** 907 (0.9.7), signed with the upload key, is in the internal testing draft; 906 was taken out of it. Left: choose testers, then *Preview and confirm*.
+**Now (2026-12-24):** all 12 setup forms are saved, with the answers below. Closed testing ("Alpha") has 907 (0.9.7), the testers' group `livewall-testers@googlegroups.com`, every country Google offers, and the GitHub issues page for feedback. Left: *Submit for review* under Publishing overview, then, once Google approves it, copy the link under Closed testing → Testers and give it to those who signed up. The internal testing draft isn't needed any more.
 
 Each upload needs a higher version number than the last: raise it in `src/version.h`. Once uploaded, the app's id (`io.github.manndevani.livewall`) can never change.
 
@@ -41,16 +41,21 @@ These follow from what the app does today. You are the one who confirms them.
 | App access | Everything works without signing in | |
 | Data safety: collects or shares data? | No | Nothing about the user leaves the phone through the app. A report opens the browser, and the user sends it there. |
 | Target audience | 13 and older | Children under 13 bring Google's extra rules for families. |
-| Content made by users | Yes, it shows wallpapers other people made | They are checked by a person first. In the app: press and hold to report or hide. Sharing happens on GitHub, under the [gallery's rules](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md). |
+| Content rating: can people share content in the app? | No | Sharing happens on GitHub, and Google says to count only what the app itself does. |
+| Content rating: content that isn't in the download? | Yes, the community wallpapers | They are checked by a person first. In the app: press and hold to report or hide. Sharing happens on GitHub, under the [gallery's rules](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md). |
 | Violence, sex, language, drugs, gambling | No | The gallery's rules forbid it. |
 | Chat, location, purchases | No | |
 | News, health, finance, government | No | |
 | Category | Personalization | |
+| Trader status | Doesn't apply to livewall | It isn't part of a business. The account itself is declared as a trader. |
 | Contact email | yours: it is shown publicly | |
+
+**Ratings that came out:** Everyone (ESRB), PEGI 3.
 
 ## What a reviewer could object to
 
 - **Reporting needs a GitHub account to send.** Google asks for reporting that is easy and inside the app. The button is inside the app and hides the wallpaper at once, but the message itself is sent on GitHub's page. An email address would let anyone report without an account.
+- **"No ads" in the short description.** Play Console says such words may keep the app from being promoted. It doesn't stop publishing.
 - **Few pictures of a real phone.** The screenshots come from a virtual one.
 
 Not checked: Google's own review, and tablets (no tablet screenshots; Google asks for them only to be recommended there).
