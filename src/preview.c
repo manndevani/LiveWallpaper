@@ -63,6 +63,12 @@ void preview_end(void)
     own_device = FALSE;
 }
 
+double preview_time(const WCHAR *id, double at)
+{
+    const Builtin *b = builtin_find(id);
+    return b && b->breathes ? 4.5 : at; /* nearly breathed in, where it looks its best */
+}
+
 static const WCHAR *g_delete_after; /* a scene's snapshot, read by preview_render */
 
 BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
@@ -333,6 +339,7 @@ int bootstill_run(void)
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     g_no_mouse = TRUE;
+    gfx_screens(NULL);
     if (!px || !preview_begin() || !preview_render(cfg.current, w, h, 0.0, px)) {
         log_line(L"could not draw the sign-in picture for %s", cfg.current);
         goto done;

@@ -15,6 +15,7 @@ uniform vec2  mouse;      // cursor, pixels (y down)
 uniform vec2  click;      // last click, pixels (y down)
 uniform float click_age;  // seconds since that click (very large when none)
 uniform float mouse_on;   // 1 while the cursor is over the desktop
+uniform float breath;     // 0..1, breathed out .. in, in real seconds (halo.glsl)
 
 float hash21(vec2 p)
 {

@@ -22,7 +22,7 @@ typedef struct {
 typedef struct {
     float res[2], phase, time;
     float mouse[2], click[2];
-    float click_age, mouse_on, dim, pad;
+    float click_age, mouse_on, dim, breath;
     float fit[4];
 } FrameConsts;
 
@@ -43,6 +43,8 @@ typedef struct {
     UINT ww, wh;     /* window size */
     UINT bw, bh;     /* back buffer size */
     UINT scale;
+    RECT part[SCREEN_MAX]; /* the screens in the window, if it spans more than one (gfx_screens) */
+    UINT parts;            /* 0: just one */
     UINT fix_w, fix_h; /* back buffer size a source asked for (gfx_content_size), 0 = none */
     BOOL dimmed;       /* this frame was drawn with source_dim applied: gfx_dim has nothing to do */
     UINT ease;       /* extra resolution divider from the speed guard (0 or 1 = none) */
@@ -56,8 +58,10 @@ extern Fit source_fit;     /* how images and video fill the screen */
 extern float source_dim;    /* brightness: 0 as is .. 1 black; shaders and images apply it as they draw */
 extern float source_speed; /* playback speed, 1 = normal */
 extern UINT source_fps;    /* the frame cap: videos show at most this many frames a second */
+extern UINT source_breath; /* Halo's rhythm: config.h, Breath */
 
 float phase_at(double t);
+float breath_at(double t, UINT rhythm); /* 0..1, breathed out .. in, t seconds into it */
 
 BOOL gfx_init(BOOL low_power);
 void gfx_free(void);
@@ -65,10 +69,13 @@ BOOL gfx_attach(HWND wnd, UINT w, UINT h, UINT scale);
 void gfx_detach(void);
 BOOL gfx_resize(UINT w, UINT h, UINT scale);
 BOOL gfx_content_size(UINT cw, UINT ch); /* see gfx.c */
+void gfx_screens(HWND wnd); /* which screens wnd covers (NULL: the whole desktop), for gfx.part */
 
 void gfx_consts(FrameConsts *c, const FrameInfo *f);
 void gfx_fit(UINT cw, UINT ch, Fit fit, float out[4]);
 void gfx_draw(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const FrameConsts *c);
+void gfx_draw_in(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const FrameConsts *c, float x, float y,
+                 float w, float h); /* only this part of the back buffer */
 void gfx_dim(float amount); /* darken the frame: 0 none, 1 black */
 void gfx_clear(void);
 /* The fade between two wallpapers: save copies the frame just drawn (call

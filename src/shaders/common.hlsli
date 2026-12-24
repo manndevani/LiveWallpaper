@@ -9,8 +9,8 @@ cbuffer Frame : register(b0)
     float  click_age;  // seconds since that click (very large when none)
     float  mouse_on;   // 1 while the cursor is over the desktop
     float  dim;        // brightness: multiply the colour by (1 - dim)
-    float  _pad;
-    float4 fit;        // images/video: uv scale (xy) and offset (zw)
+    float  breath;     // 0..1, breathed out .. in, in real seconds (halo.hlsl; gfx.c, breath_at)
+    float4 fit;        // images/video: uv scale (xy) and offset (zw); halo.hlsl: where its screen starts (zw)
 };
 
 float hash21(float2 p)

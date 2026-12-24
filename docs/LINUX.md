@@ -1,6 +1,6 @@
 # livewall on Linux
 
-The same six animated wallpapers as on Windows, plus your own videos, GIFs, pictures, web pages, shaders and Wallpaper Engine scenes, drawn behind your windows. Like on Windows, it stops drawing when nobody can see it. The Linux version is a beta: it has been tried on far fewer computers than the Windows one, so please [report](https://github.com/manndevani/LiveWallpaper/issues/new) what does not work.
+The same seven animated wallpapers as on Windows, plus your own videos, GIFs, pictures, web pages, shaders and Wallpaper Engine scenes, drawn behind your windows. Like on Windows, it stops drawing when nobody can see it. The Linux version is a beta: it has been tried on far fewer computers than the Windows one, so please [report](https://github.com/manndevani/LiveWallpaper/issues/new) what does not work.
 
 ## Which desktops work
 
@@ -64,6 +64,7 @@ Everything can also be done with commands:
 | `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively wallpaper (scene, web page, video, GIF or picture): its folder, its `project.json` or `LivelyInfo.json`, or its `.zip`, `.rar` or `.7z` (a `.zip` needs `unzip` or `bsdtar`, the others `bsdtar`) |
 | `livewall -set ~/page/index.html` | A web page (see [Web pages and scenes](#web-pages-and-scenes)) |
 | `livewall -speed 150` | Animation speed in percent (10–400) |
+| `livewall -breathing calm` | Halo's rhythm: `calm` (5 s in, 5 out), `box` (4 in, hold, out, hold) or `4-7-8` (4 in, hold 7, 8 out) |
 | `livewall -brightness 70` | Darken the wallpaper (10–100) |
 | `livewall -fps 30` | Frame rate cap |
 | `livewall -fit cover` | `cover`, `contain` or `stretch` for videos and pictures |

@@ -15,7 +15,7 @@
 
 struct Shader {
     GLuint prog;
-    GLint u_res, u_phase, u_time, u_mouse, u_click, u_click_age, u_mouse_on;
+    GLint u_res, u_phase, u_time, u_mouse, u_click, u_click_age, u_mouse_on, u_breath;
 };
 
 static const char *kVS =
@@ -307,6 +307,7 @@ Shader *shader_load(const char *id)
     s->u_click = glGetUniformLocation(p, "click");
     s->u_click_age = glGetUniformLocation(p, "click_age");
     s->u_mouse_on = glGetUniformLocation(p, "mouse_on");
+    s->u_breath = glGetUniformLocation(p, "breath");
     return s;
 }
 
@@ -385,11 +386,12 @@ void shader_draw(Shader *s, int w, int h, const Frame *f, int scale)
     float k = (float)rw / (float)w;
     glUniform2f(s->u_res, (float)rw, (float)rh);
     glUniform1f(s->u_phase, f->phase);
-    glUniform1f(s->u_time, (float)f->time);
+    glUniform1f(s->u_time, (float)fmod(f->time, 86400.0)); /* keeps a float exact enough */
     glUniform2f(s->u_mouse, f->mouse[0] * k, f->mouse[1] * k);
     glUniform2f(s->u_click, f->click[0] * k, f->click[1] * k);
     glUniform1f(s->u_click_age, f->click_age);
     glUniform1f(s->u_mouse_on, f->mouse_on);
+    glUniform1f(s->u_breath, f->breath);
     quad();
     if (scale > 1) {
         glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)target);

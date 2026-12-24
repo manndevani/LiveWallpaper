@@ -1,0 +1,28 @@
+// Halo: one ring of light that opens and closes at the pace of slow breathing
+// (breath: linux/config.c, breath_at). (GLSL twin of src/shaders/halo.hlsl)
+vec4 ps_main(vec2 pos)
+{
+    vec2 uv = (pos - 0.5 * res) / res.y;
+    float r = length(uv);
+    float d = r - mix(0.105, 0.235, breath); // from the ring, outwards
+
+    // Lit from one side, which goes round once in a loop.
+    float a = phase + 1.9;
+    float side = 0.5 + 0.5 * dot(uv, vec2(cos(a), -sin(a))) / max(r, 1e-4);
+    float lit = mix(0.22, 1.0, side * side);
+    vec3 tint = mix(vec3(0.36, 0.50, 0.95), vec3(1.00, 0.80, 0.66), side);
+
+    // The glow: far outside, short inside.
+    float glow = d > 0.0 ? 0.70 * exp(-d * (20.0 - 6.0 * breath)) + 0.45 * exp(-d * (6.5 - 2.0 * breath))
+                         : 1.15 * exp(d * 70.0);
+    // The ring itself: at least about a pixel wide.
+    float w = 0.0016 + 1.0 / res.y;
+    float ring = exp(-d * d / (2.0 * w * w));
+
+    vec3 col = vec3(0.010, 0.013, 0.026) + vec3(0.012, 0.017, 0.040) * exp(-2.0 * r);
+    col += tint * lit * glow * (0.22 + 0.42 * breath);
+    col += mix(tint, vec3(1.0), 0.55) * lit * ring * (0.8 + 0.6 * breath);
+    col = 1.0 - exp(-1.25 * col); // bright parts level off softly
+    col += dither(pos);
+    return vec4(clamp(col, 0.0, 1.0), 1.0);
+}

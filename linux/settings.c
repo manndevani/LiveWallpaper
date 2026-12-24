@@ -42,6 +42,8 @@ static const char *const kTabs[] = {"Desktop", "Lock screen"};
 static const char *const kFpsLabel[] = {"15", "30", "60"};
 static const int kFps[] = {15, 30, 60};
 static const char *const kQuality[] = {"Auto", "Full", "Half"};
+static const char *const kBreath[] = {"Calm", "Box", "4-7-8"}; /* lw.h, Breath */
+static const char *const kBreathSay[] = {"In 5 s, out 5 s", "In, hold, out, hold: 4 s each", "In 4 s, hold 7 s, out 8 s"};
 static const char *const kFit[] = {"Cover", "Contain", "Stretch"};
 static const char *const kOrder[] = {"In order", "Shuffle"};
 static const struct { int minutes; const char *label, *brief; } kEvery[] = {
@@ -71,7 +73,7 @@ static struct {
     int nscreens;
     char *lib_sig;              /* the library as the cards show it */
     /* Desktop */
-    GtkWidget *badge, *badge_dot, *type, *title, *pause, *stop, *speed, *speed_v, *bright, *bright_v;
+    GtkWidget *badge, *badge_dot, *type, *title, *pause, *stop, *speed, *speed_v, *breath_box, *breath, *breath_v, *bright, *bright_v;
     GtkWidget *author, *author_rows, *author_reset, *rules_v, *rot_v;
     guint slide;                /* a slider moved: saved when it rests a moment */
     Props props;
@@ -419,7 +421,7 @@ static void thumb_next(void)
             if (!access(file, R_OK)) { thumb_ready(id, file); g_free(file); }
             else {
                 char *tmp = g_strconcat(file, ".new", NULL);
-                const char *at = kind_of(src) != KIND_MEDIA ? "9" : media_kind(src) == MEDIA_VIDEO ? "1" : "0";
+                const char *at = breathes(src) ? "4.5" : kind_of(src) != KIND_MEDIA ? "9" : media_kind(src) == MEDIA_VIDEO ? "1" : "0";
                 GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL,
                                                   sibling("livewall"), "-snapshot", src, tmp, at, G_STRINGIFY(THUMB_W) "x" G_STRINGIFY(THUMB_H), NULL);
                 if (p) {
@@ -1697,6 +1699,9 @@ static void on_switch(GtkSwitch *s, GParamSpec *p, gpointer at)
 }
 #define AT(field) GSIZE_TO_POINTER(offsetof(Config, field))
 
+static bool chosen(GtkWidget *b) { return !S.quiet && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)); }
+static void on_breath(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->breath = GPOINTER_TO_INT(i); saved(true); } }
+
 static void build_desktop(void)
 {
     GtkWidget *p = panel(V_DESKTOP, NULL, 0), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -1718,6 +1723,17 @@ static void build_desktop(void)
     add(p, h);
     line(p);
     S.speed = slider(p, "Speed", 25, 200, 5, &S.speed_v, G_CALLBACK(on_slide), NULL);
+    S.breath_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8); /* instead of the speed, for a wallpaper that breathes */
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(h), text_label("Breathing", "faint"), TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(h), S.breath_v = text_label("", NULL), FALSE, FALSE, 0);
+    add(S.breath_box, h);
+    add(S.breath_box, S.breath = segmented(kBreath, COUNT(kBreath), NULL, "Breathing", G_CALLBACK(on_breath)));
+    gtk_widget_show_all(S.breath_box);
+    gtk_widget_set_no_show_all(S.breath_box, TRUE);
+    gtk_widget_show_all(gtk_widget_get_parent(S.speed));
+    gtk_widget_set_no_show_all(gtk_widget_get_parent(S.speed), TRUE);
+    add(p, S.breath_box);
     S.bright = slider(p, "Brightness", 20, 100, 1, &S.bright_v, G_CALLBACK(on_slide), NULL);
     line(p);
 
@@ -1753,7 +1769,6 @@ static void build_desktop(void)
     add(p, link_row("Playback rules", &S.rules_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_RULES)));
 }
 
-static bool chosen(GtkWidget *b) { return !S.quiet && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)); }
 static void on_fps(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->fps = kFps[GPOINTER_TO_INT(i)]; saved(true); } }
 static void on_quality(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->resolution = GPOINTER_TO_INT(i); saved(true); } }
 static void on_fit(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->fit = (Fit)GPOINTER_TO_INT(i); saved(true); } }
@@ -2428,6 +2443,11 @@ static void refresh(void)
         gtk_range_set_value(GTK_RANGE(S.bright), c->brightness);
         show_speed();
     }
+    bool breath = breathes(desk_wall());
+    set_shown(S.breath_box, breath);
+    set_shown(gtk_widget_get_parent(S.speed), !breath);
+    segment_set(S.breath, c->breath);
+    set_label(S.breath_v, kBreathSay[c->breath]);
     props_refresh();
     snprintf(t, sizeof t, "%d fps", c->fps);
     link_value(S.rules_v, t, true);

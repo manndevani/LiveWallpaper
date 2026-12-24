@@ -32,6 +32,7 @@ typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_WEB, KIND_SCENE
 #define KIND_IN_PAGE(k) ((k) == KIND_WEB || (k) == KIND_SCENE) /* shown by livewall-web (page.c) */
 typedef enum { MEDIA_NONE, MEDIA_VIDEO, MEDIA_GIF, MEDIA_PICTURE } MediaKind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
+typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: config.c, breath_at */
 
 typedef struct {
     char current[PATH_LEN]; /* "builtin:<name>" or a file path */
@@ -39,6 +40,7 @@ typedef struct {
     int resolution;         /* shaders: 0 auto, 1 full, 2 half */
     int speed;              /* animation speed, percent */
     int brightness;         /* percent */
+    int breath;             /* the rhythm of a wallpaper that breathes (Breath) */
     Fit fit;
     bool pause_covered, pause_battery, autostart;
     char lock[PATH_LEN];    /* lock screen wallpaper; "" = the same as the desktop */
@@ -73,6 +75,7 @@ typedef struct {
     bool interactive;
     int soft; /* it has no fine detail: drawn this many times smaller and stretched, it differs from
                  full size by 2 of 255 at most (FINDINGS.md). Android uses it, where stretching is free. */
+    bool breathes; /* follows a breathing rhythm in real seconds: Speed doesn't apply */
 } Builtin;
 
 /* config.c */
@@ -100,6 +103,8 @@ bool path_any_case(const char *root, const char *rel, char *out, size_t cap); /*
 bool page_next(const Config *c, const char *page, size_t *at, char *key, size_t kcap, char *lit, size_t lcap);
 bool page_put(Config *c, const char *page, const char *key, const char *lit);
 const Builtin *builtin_find(const char *id);
+bool breathes(const char *id);          /* a built-in that follows a breathing rhythm */
+float breath_at(double t, int rhythm);  /* 0..1, breathed out .. in, t seconds into it */
 bool lib_add(Config *c, const char *path);
 void lw_log(const char *fmt, ...);
 bool on_path(const char *prog);
@@ -131,6 +136,7 @@ typedef struct {
     float phase;
     float mouse[2], click[2];
     float click_age, mouse_on;
+    float breath; /* 0..1 (breath_at) */
 } Frame;
 float phase_at(double t);
 

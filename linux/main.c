@@ -145,6 +145,7 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     Frame f = {0};
     f.time = E.anim;
     f.phase = phase_at(E.anim);
+    f.breath = breath_at(E.anim, E.cfg.breath);
     B->pointer(i, &f, now);
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
@@ -587,8 +588,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         if (pf[2].revents & POLLIN) {
             uint64_t ticks;
             if (read(tfd, &ticks, sizeof ticks) > 0 && !E.paused) {
-                E.anim += (now - E.last) * E.cfg.speed / 100.0;
-                if (E.anim > 86400.0) E.anim -= 86400.0;
+                E.anim += (now - E.last) * (breathes(E.cfg.current) ? 100 : E.cfg.speed) / 100.0;
                 E.last = now;
                 due += 1.0 / E.cfg.fps;
                 if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
@@ -688,6 +688,7 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
             Frame f = {0};
             f.time = at;
             f.phase = phase_at(at);
+            f.breath = breath_at(at, BREATH_CALM);
             fake_mouse(&f, w, h, at);
             glBindFramebuffer(GL_FRAMEBUFFER, fbo);
             shader_draw(s, w, h, &f, 1);
@@ -895,6 +896,7 @@ static void usage(void)
          "  livewall -list               show the built-in wallpapers and your library\n"
          "  livewall -speed <10-400>     animation speed in percent\n"
          "  livewall -brightness <10-100>\n"
+         "  livewall -breathing calm|box|4-7-8   Halo's rhythm: 5 s in and 5 out; 4 in, hold, out, hold; 4 in, hold 7, 8 out\n"
          "  livewall -fps <1-240>        frame rate cap\n"
          "  livewall -fit cover|contain|stretch   for videos and pictures\n"
          "  livewall -pause / -resume\n"
@@ -1114,7 +1116,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "updates") && argc > 2 && !strcmp(argv[2], "check")) return update_run(true);
     /* A command that changes settings holds the config lock until it ends (a
        moment), so it never loses a change the engine makes at the same time. */
-    static const char *writers[] = {"set", "lock-set", "speed", "brightness", "fps", "resolution", "fit",
+    static const char *writers[] = {"set", "lock-set", "speed", "breathing", "brightness", "fps", "resolution", "fit",
                                     "autostart", "change", "pause-apps", "updates", "page", "web-internet",
                                     "react-to-sound", "show-playing", "ultra"};
     for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
@@ -1191,7 +1193,8 @@ int main(int argc, char **argv)
         }
         if (argc > 3) sscanf(argv[3], "%dx%d", &w, &h);
         if (w < 16 || h < 16 || w > 7680 || h > 4320) { fprintf(stderr, "livewall: size must be between 16x16 and 7680x4320\n"); return 1; }
-        int r = snapshot(c.lock[0] ? c.lock : c.current, out, 8.0, w, h);
+        const char *wall = c.lock[0] ? c.lock : c.current;
+        int r = snapshot(wall, out, breathes(wall) ? 4.5 : 8.0, w, h);
         if (!r) puts(out);
         return r;
     }
@@ -1202,6 +1205,15 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "brightness")) c.brightness = v < 10 ? 10 : v > 100 ? 100 : v;
         else if (!strcmp(cmd, "fps")) c.fps = v < 1 ? 1 : v > 240 ? 240 : v;
         else c.resolution = v < 0 ? 0 : v > 4 ? 4 : v;
+        return set_and_reload(&c);
+    }
+    if (!strcmp(cmd, "breathing") && argc > 2) {
+        static const char *names[BREATHS] = {"calm", "box", "4-7-8"};
+        int i = 0;
+        while (i < BREATHS && strcasecmp(argv[2], names[i])) i++;
+        if (i == BREATHS) { fprintf(stderr, "livewall: the rhythms are calm, box and 4-7-8\n"); return 1; }
+        config_load(&c);
+        c.breath = i;
         return set_and_reload(&c);
     }
     if (!strcmp(cmd, "fit") && argc > 2) {

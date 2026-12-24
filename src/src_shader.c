@@ -9,6 +9,7 @@
 #include "ps_dunes.h"
 #include "ps_nightsky.h"
 #include "ps_wave.h"
+#include "ps_halo.h"
 #include "ps_ripples.h"
 #include "ps_glowgrid.h"
 
@@ -21,6 +22,7 @@ static const struct {
     {L"builtin:dunes", g_ps_dunes, sizeof g_ps_dunes},
     {L"builtin:nightsky", g_ps_nightsky, sizeof g_ps_nightsky},
     {L"builtin:wave", g_ps_wave, sizeof g_ps_wave},
+    {L"builtin:halo", g_ps_halo, sizeof g_ps_halo},
     {L"builtin:ripples", g_ps_ripples, sizeof g_ps_ripples},
     {L"builtin:glowgrid", g_ps_glowgrid, sizeof g_ps_glowgrid},
 };
@@ -55,6 +57,7 @@ typedef HRESULT(WINAPI *CompileFn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MAC
                                    UINT, UINT, ID3DBlob **, ID3DBlob **);
 
 static ID3D11PixelShader *ps;
+static BOOL per_screen; /* drawn once for each screen, not once across all of them */
 
 #define E_LW_MISSING HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
 #define E_LW_TOO_BIG HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)
@@ -294,10 +297,12 @@ static BOOL sh_open(const WCHAR *id, SourceInfo *info)
 {
     UINT i;
     info->animated = TRUE;
+    per_screen = FALSE;
     for (i = 0; i < sizeof kBuiltin / sizeof kBuiltin[0]; i++) {
         if (str_ieq(id, kBuiltin[i].id)) {
             const Builtin *b = builtin_find(id);
             info->interactive = b && b->interactive;
+            info->breathes = per_screen = b && b->breathes;
             return SUCCEEDED(ID3D11Device_CreatePixelShader(gfx.dev, kBuiltin[i].code, kBuiltin[i].size, NULL, &ps));
         }
     }
@@ -310,11 +315,25 @@ static void sh_close(void) { RELEASE(ps); }
 static BOOL sh_draw(const FrameInfo *f, BOOL force)
 {
     FrameConsts c;
+    UINT i;
     (void)force;
     if (!ps || !gfx.rtv)
         return FALSE;
     gfx_consts(&c, f);
-    gfx_draw(ps, NULL, &c);
+    if (!per_screen || !gfx.parts) {
+        c.fit[2] = c.fit[3] = 0;
+        gfx_draw(ps, NULL, &c);
+        return TRUE;
+    }
+    for (i = 0; i < gfx.parts; i++) {
+        float sx = (float)gfx.bw / (float)gfx.ww, sy = (float)gfx.bh / (float)gfx.wh;
+        const RECT *r = &gfx.part[i];
+        c.fit[2] = (float)r->left * sx;
+        c.fit[3] = (float)r->top * sy;
+        c.res[0] = (float)(r->right - r->left) * sx;
+        c.res[1] = (float)(r->bottom - r->top) * sy;
+        gfx_draw_in(ps, NULL, &c, c.fit[2], c.fit[3], c.res[0], c.res[1]);
+    }
     return TRUE;
 }
 

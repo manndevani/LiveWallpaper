@@ -20,10 +20,12 @@ extern "C" {
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_SCENE, KIND_UNKNOWN } Kind;
 #define KIND_IN_HELPER(k) ((k) == KIND_WEB || (k) == KIND_SCENE)
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
+typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: gfx.c, breath_at */
 
 typedef struct {
     const WCHAR *id, *name;
     BOOL interactive;
+    BOOL breathes; /* follows a breathing rhythm in real seconds: Speed doesn't apply, and each screen gets a whole picture */
 } Builtin;
 
 extern const Builtin g_builtins[];
@@ -35,6 +37,7 @@ typedef struct {
     UINT scale;              /* shaders render at 1/scale resolution; 0 = auto from the display */
     UINT speed;              /* animation speed, percent */
     UINT brightness;         /* percent */
+    UINT breath;             /* the rhythm of a wallpaper that breathes (Breath) */
     Fit fit;                 /* images and video */
     BOOL pause_covered, pause_battery, low_power, autostart;
     WCHAR autostart_exe[MAX_PATH + 16]; /* what the startup task runs: "<exe> -startup" */

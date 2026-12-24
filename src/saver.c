@@ -173,7 +173,7 @@ static void render(BOOL force)
     if (dt < 0 || dt > 0.25)
         dt = 0;
     v.last = now.QuadPart;
-    v.anim += dt * cfg.speed / 100.0;
+    v.anim += v.info.breathes ? dt : dt * cfg.speed / 100.0;
 
     memset(&f, 0, sizeof f);
     f.time = v.anim;
@@ -215,6 +215,7 @@ static BOOL open_source(void)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
+    source_breath = cfg.breath;
     memset(&v.info, 0, sizeof v.info);
     if (k != KIND_UNKNOWN && !KIND_IN_HELPER(k)) { /* web pages: desktop only (web.h) */
         v.src = source_for(k);
@@ -304,6 +305,7 @@ static void monitors_changed(void)
     whole_desktop(&r);
     v.have_pos = FALSE; /* Windows may have moved the pointer: that isn't the user */
     SetWindowPos(v.wnd, HWND_TOPMOST, r.left, r.top, r.right, r.bottom, SWP_NOACTIVATE);
+    gfx_screens(v.wnd);
     if (v.src) {
         v.shown = FALSE;
         if (gfx_resize((UINT)r.right, (UINT)r.bottom, v.info.full_res ? 1 : cfg.scale))
@@ -365,6 +367,7 @@ static int run(HWND parent)
         }
     }
 
+    gfx_screens(v.wnd);
     /* A screen saver can't do much about a missing GPU: the black window
        still covers the screen and Windows still locks afterwards. */
     if (gfx_init(cfg.low_power) && open_source() &&

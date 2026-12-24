@@ -11,6 +11,9 @@ extern "C" {
 BOOL preview_begin(void); /* creates a GPU device if this process has none */
 void preview_end(void);
 /* Renders id at time `at` (seconds) into bgra (w*h*4, top-down). */
+/* The moment to take a wallpaper's still picture at: `at`, or a better one for
+   a wallpaper that breathes. */
+double preview_time(const WCHAR *id, double at);
 BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra);
 BOOL preview_save_png(const WCHAR *path, UINT w, UINT h, const BYTE *bgra);
 /* livewall.exe -snapshot <id or file> <out.png> [seconds]: returns exit code */

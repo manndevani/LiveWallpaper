@@ -346,7 +346,7 @@ static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
         dt = (double)(now.QuadPart - e.last) / (double)e.qpf;
         if (dt < 0 || dt > 0.25)
             dt = 0; /* after a pause, continue where we stopped */
-        e.anim += dt * cfg.speed / 100.0;
+        e.anim += e.info.breathes ? dt : dt * cfg.speed / 100.0;
     }
     e.last = now.QuadPart;
 
@@ -576,6 +576,7 @@ static BOOL wall_attach(void)
     e.host = host;
     e.icons = icons;
     desktop_keep_order(e.wall, icons, e.screen[0] != 0);
+    gfx_screens(e.wall);
     if (!gfx_attach(e.wall, rc.right - rc.left, rc.bottom - rc.top, want_scale())) {
         wall_detach();
         return FALSE;
@@ -750,6 +751,7 @@ static void load_source(BOOL fallback)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
+    source_breath = cfg.breath;
 
     /* A wallpaper that made Windows reset the graphics card twice (a shader
        too heavy for this GPU) isn't loaded again: each reset freezes the
@@ -998,6 +1000,8 @@ static BOOL area_update(void)
         GetClientRect(e.host, &host);
     e.host_w = host.right;
     e.host_h = host.bottom;
+    if (e.wall)
+        gfx_screens(e.wall); /* the screens may have changed places inside the same area */
     if (changed)
         log_line(none ? L"nothing to show: every screen has its own wallpaper"
                       : has ? L"showing %d,%d %dx%d" : L"showing the whole desktop",
@@ -1273,6 +1277,7 @@ static void poll(void)
         if (!EqualRect(&rc, &have)) {
             UINT w = rc.right - rc.left, h = rc.bottom - rc.top;
             SetWindowPos(e.wall, NULL, rc.left, rc.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            gfx_screens(e.wall);
             if (w == gfx.ww && h == gfx.wh)
                 ; /* only moved */
             else if (gfx_resize(w, h, want_scale()))
@@ -1366,6 +1371,7 @@ static void reload(void)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
+    source_breath = cfg.breath;
     if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
         HWND h = web_window();
         if (bright != cfg.brightness && h)

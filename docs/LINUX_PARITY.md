@@ -6,7 +6,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## The same on both (checked 2026-12-14)
 
-- The six built-in animated wallpapers (same picture as Windows).
+- The seven built-in animated wallpapers (same picture as Windows), and Halo's breathing rhythm (2026-12-24; Linux: `-breathing`), the same `[wallpaper] breathing` key.
 - Videos, GIFs and pictures (libmpv on Linux).
 - Speed, brightness, frame cap, fit, resolution.
 - Pausing when covered and on battery; pause and resume by hand.

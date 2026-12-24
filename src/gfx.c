@@ -21,12 +21,31 @@ static UINT time_next;
 static BOOL time_open; /* begin was issued for times[time_next] */
 float source_speed = 1.0f;
 UINT source_fps = 30;
+UINT source_breath = BREATH_CALM;
 
 float phase_at(double t)
 {
     double cyc = t / PERIOD_S;
     cyc -= (double)(LONGLONG)cyc;
     return (float)(cyc * 6.283185307179586);
+}
+
+float breath_at(double t, UINT rhythm)
+{
+    static const BYTE kSeconds[BREATHS][4] = {{5, 0, 5, 0}, {4, 4, 4, 4}, {4, 7, 8, 0}}; /* in, hold, out, hold */
+    const BYTE *s = kSeconds[rhythm < BREATHS ? rhythm : BREATH_CALM];
+    double all = s[0] + s[1] + s[2] + s[3];
+    float x;
+    t -= (double)(LONGLONG)(t / all) * all;
+    if (t < s[0])
+        x = (float)t / s[0];
+    else if (t < s[0] + s[1])
+        return 1.0f;
+    else if (t < s[0] + s[1] + s[2])
+        x = 1.0f - (float)(t - s[0] - s[1]) / s[2];
+    else
+        return 0.0f;
+    return x * x * (3.0f - 2.0f * x); /* no sudden start or stop */
 }
 
 /* Pick the GPU that drives the primary monitor, so frames never cross
@@ -304,6 +323,29 @@ BOOL gfx_resize(UINT w, UINT h, UINT scale)
            make_views();
 }
 
+/* Asked again whenever the window is made, moved or resized, never per frame. */
+void gfx_screens(HWND wnd)
+{
+    static Screen all[SCREEN_MAX];
+    POINT at = {GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
+    RECT win;
+    int i, n = screens_list(all, SCREEN_MAX);
+    if (wnd)
+        GetWindowRect(wnd, &win);
+    else
+        SetRect(&win, at.x, at.y, at.x + GetSystemMetrics(SM_CXVIRTUALSCREEN), at.y + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    gfx.parts = 0;
+    for (i = 0; i < n; i++) {
+        RECT both;
+        if (!IntersectRect(&both, &all[i].rc, &win))
+            continue;
+        gfx.part[gfx.parts] = all[i].rc;
+        OffsetRect(&gfx.part[gfx.parts++], -win.left, -win.top);
+    }
+    if (gfx.parts < 2)
+        gfx.parts = 0;
+}
+
 /* Content of cw x ch (a video) that the fit mode would stretch up to fill
    the screen gets a back buffer at its own size instead: the compositor
    stretches it for free, as it does for half-resolution shaders, and every
@@ -343,6 +385,7 @@ void gfx_consts(FrameConsts *c, const FrameInfo *f)
     if (source_dim > 0.002f)
         gfx.dimmed = TRUE;
     c->time = (float)t;
+    c->breath = breath_at(f->time, source_breath);
     c->mouse[0] = f->mouse[0];
     c->mouse[1] = f->mouse[1];
     c->click[0] = f->click[0];
@@ -372,11 +415,17 @@ void gfx_fit(UINT cw, UINT ch, Fit fit, float o[4])
 
 void gfx_draw(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const FrameConsts *c)
 {
+    gfx_draw_in(ps, srv, c, 0, 0, (float)gfx.bw, (float)gfx.bh);
+}
+
+void gfx_draw_in(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const FrameConsts *c, float x, float y,
+                 float w, float h)
+{
     D3D11_VIEWPORT vp;
-    vp.TopLeftX = 0;
-    vp.TopLeftY = 0;
-    vp.Width = (float)gfx.bw;
-    vp.Height = (float)gfx.bh;
+    vp.TopLeftX = x;
+    vp.TopLeftY = y;
+    vp.Width = w;
+    vp.Height = h;
     vp.MinDepth = 0;
     vp.MaxDepth = 1;
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)gfx.cb, 0, NULL, c, 0, 0);

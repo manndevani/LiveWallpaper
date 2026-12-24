@@ -8,6 +8,7 @@ typedef struct {
     BOOL animated;    /* FALSE: draw once, no frame timer (still images) */
     BOOL full_res;    /* ignore the shader-quality setting (images, video) */
     BOOL interactive; /* wants the cursor position and clicks */
+    BOOL breathes;    /* plays in real seconds, whatever the speed setting */
     UINT tick_fps;    /* wake-up rate override, 0 = use the fps setting */
 } SourceInfo;
 

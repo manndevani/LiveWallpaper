@@ -45,7 +45,7 @@ These follow from what the app does today. You are the one who confirms them.
 | Content rating: content that isn't in the download? | Yes, the community wallpapers | They are checked by a person first. In the app: press and hold to report or hide. Sharing happens on GitHub, under the [gallery's rules](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md). |
 | Violence, sex, language, drugs, gambling | No | The gallery's rules forbid it. |
 | Chat, location, purchases | No | |
-| News, health, finance, government | No | |
+| News, health, finance, government | No | Halo, the breathing wallpaper, is left out of the Android app: the health form counts relaxation as a feature. Adding it means updating that form first. |
 | Category | Personalization | |
 | Trader status | Doesn't apply to livewall | It isn't part of a business. The account itself is declared as a trader. |
 | Contact email | yours: it is shown publicly | |

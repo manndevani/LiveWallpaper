@@ -16,12 +16,15 @@
 #include <math.h>
 
 const Builtin g_builtins[] = {
-    {"builtin:aurora",   "Aurora",    SRC_AURORA,   false, 4},
-    {"builtin:dunes",    "Dunes",     SRC_DUNES,    false, 1},
-    {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false, 1},
-    {"builtin:wave",     "Wave",      SRC_WAVE,     false, 1},
-    {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true,  4},
-    {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true,  1},
+    {"builtin:aurora",   "Aurora",    SRC_AURORA,   false, 4, false},
+    {"builtin:dunes",    "Dunes",     SRC_DUNES,    false, 1, false},
+    {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false, 1, false},
+    {"builtin:wave",     "Wave",      SRC_WAVE,     false, 1, false},
+#ifndef __ANDROID__ /* not there: the app is declared to Google as having no health features (docs/PLAY_STORE.md) */
+    {"builtin:halo",     "Halo",      SRC_HALO,     false, 1, true},
+#endif
+    {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true,  4, false},
+    {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true,  1, false},
 };
 const int g_builtin_count = sizeof g_builtins / sizeof g_builtins[0];
 
@@ -30,6 +33,19 @@ float phase_at(double t)
     double cyc = t / PERIOD_S;
     cyc -= floor(cyc);
     return (float)(cyc * 6.283185307179586);
+}
+
+float breath_at(double t, int rhythm)
+{
+    static const unsigned char kSeconds[BREATHS][4] = {{5, 0, 5, 0}, {4, 4, 4, 4}, {4, 7, 8, 0}}; /* in, hold, out, hold */
+    const unsigned char *s = kSeconds[rhythm >= 0 && rhythm < BREATHS ? rhythm : BREATH_CALM];
+    t = fmod(t, s[0] + s[1] + s[2] + s[3]);
+    float x;
+    if (t < s[0]) x = (float)t / s[0];
+    else if (t < s[0] + s[1]) return 1.0f;
+    else if (t < s[0] + s[1] + s[2]) x = 1.0f - (float)(t - s[0] - s[1]) / s[2];
+    else return 0.0f;
+    return x * x * (3.0f - 2.0f * x); /* no sudden start or stop */
 }
 
 bool user_dir(const char *env, const char *fallback, const char *sub, char *out, size_t cap)
@@ -141,6 +157,7 @@ bool config_load(Config *c)
             else if (!strcmp(k, "fit")) c->fit = (Fit)clampi(n, 0, 2);
             else if (!strcmp(k, "speed")) c->speed = clampi(n, 10, 400);
             else if (!strcmp(k, "brightness")) c->brightness = clampi(n, 10, 100);
+            else if (!strcmp(k, "breathing")) c->breath = clampi(n, 0, BREATHS - 1);
         } else if (!strcmp(section, "engine")) {
             if (!strcmp(k, "fps")) c->fps = clampi(n, 1, 240);
             else if (!strcmp(k, "resolution")) c->resolution = clampi(n, 0, 4);
@@ -220,8 +237,8 @@ void config_save(const Config *c)
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "[wallpaper]\ncurrent=%s\nfit=%d\nspeed=%d\nbrightness=%d\n\n",
-            c->current, (int)c->fit, c->speed, c->brightness);
+    fprintf(f, "[wallpaper]\ncurrent=%s\nfit=%d\nspeed=%d\nbrightness=%d\nbreathing=%d\n\n",
+            c->current, (int)c->fit, c->speed, c->brightness, c->breath);
     fprintf(f, "[engine]\nfps=%d\nresolution=%d\npause_when_covered=%d\npause_on_battery=%d\nautostart=%d\n\n",
             c->fps, c->resolution, c->pause_covered, c->pause_battery, c->autostart);
     if (c->lock[0]) fprintf(f, "[lockscreen]\nwallpaper=%s\n\n", c->lock);
@@ -576,6 +593,12 @@ MediaKind media_kind(const char *path)
     for (size_t i = 0; i < sizeof kTypes / sizeof *kTypes; i++)
         if (ends_with(path, kTypes[i].ext)) return kTypes[i].kind;
     return MEDIA_NONE;
+}
+
+bool breathes(const char *id)
+{
+    const Builtin *b = builtin_find(id);
+    return b && b->breathes;
 }
 
 const Builtin *builtin_find(const char *id)

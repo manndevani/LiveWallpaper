@@ -86,6 +86,7 @@ enum {
     ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
     ID_RULES = 210, ID_RUBACK, ID_WEB_SOUND, /* the "Playback rules" panel: when and how the wallpaper plays */
     ID_APPSET = 220, ID_APBACK,              /* the "App settings" panel: livewall itself (the gear) */
+    ID_BREATH = 240,  /* + Breath */
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
@@ -100,6 +101,8 @@ const WCHAR *const kFpsLabel[] = {L"15", L"30", L"60"};
 const UINT kQuality[] = {0, 1, 2}; /* config scale: auto, full, half */
 const WCHAR *const kQualityLabel[] = {L"Auto", L"Full", L"Half"};
 const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
+const WCHAR *const kBreathLabel[] = {L"Calm", L"Box", L"4-7-8"}; /* config.h, Breath */
+const WCHAR *const kBreathSay[] = {L"In 5 s, out 5 s", L"In, hold, out, hold: 4 s each", L"In 4 s, hold 7 s, out 8 s"};
 const UINT kEvery[] = {5, 15, 30, 60, 180, 1440, 0}; /* minutes; 0 = at each sign-in */
 const WCHAR *const kEveryLabel[] = {L"5 minutes", L"15 minutes", L"30 minutes", L"1 hour",
                                     L"3 hours",   L"1 day",      L"Each sign-in"};
@@ -897,6 +900,8 @@ void seg_label(int base, const WCHAR *label, bool on)
         wsprintfW(t, L"Shader resolution %s", label);
     else if (base == ID_FIT)
         wsprintfW(t, L"Fit to screen: %s", label);
+    else if (base == ID_BREATH)
+        wsprintfW(t, L"Breathing: %s", label);
     else if (base == ID_LOCK_WAIT)
         wsprintfW(t, L"Start after %s minute%s", label, label[0] == '1' && !label[1] ? L"" : L"s");
     else
@@ -1006,7 +1011,7 @@ ID2D1Bitmap *render_thumb(const WCHAR *id)
 {
     ID2D1Bitmap *bmp = nullptr;
     BYTE *px = (BYTE *)mem_alloc((SIZE_T)THUMB_W * THUMB_H * 4);
-    if (px && preview_begin() && preview_render(id, THUMB_W, THUMB_H, 9.0, px)) {
+    if (px && preview_begin() && preview_render(id, THUMB_W, THUMB_H, preview_time(id, 9.0), px)) {
         D2D1_BITMAP_PROPERTIES p = D2D1::BitmapProperties(
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
         s.rt->CreateBitmap(D2D1::SizeU(THUMB_W, THUMB_H), px, THUMB_W * 4, p, &bmp);
@@ -2518,9 +2523,17 @@ void draw_desktop(float x, float y, float w)
 
     /* Sliders. */
     WCHAR v[32];
-    wsprintfW(v, L"%u.%02u\x00D7", cfg.speed / 100, cfg.speed % 100);
-    slider(x, y, w, L"Speed", v, (cfg.speed - 25) / 175.0f, ID_SPEED, 0);
-    y += 42;
+    const Builtin *b = builtin_find(desk_wall());
+    if (b && b->breathes) { /* its rhythm stands in for the speed */
+        text(L"Breathing", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
+        text(kBreathSay[cfg.breath], R(x + 70, y, x + w, y + 18), s.f_label, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        segmented(x, y + 22, w, kBreathLabel, BREATHS, (int)cfg.breath, ID_BREATH);
+        y += 60;
+    } else {
+        wsprintfW(v, L"%u.%02u\x00D7", cfg.speed / 100, cfg.speed % 100);
+        slider(x, y, w, L"Speed", v, (cfg.speed - 25) / 175.0f, ID_SPEED, 0);
+        y += 42;
+    }
     wsprintfW(v, L"%u%%", cfg.brightness);
     slider(x, y, w, L"Brightness", v, (cfg.brightness - 20) / 80.0f, ID_BRIGHT, 1);
     y += 44;
@@ -3422,7 +3435,8 @@ void update_lock_picture()
     app_dir(png);
     str_cat(png, L"\\lockscreen.png", MAX_PATH);
     BYTE *px = (BYTE *)mem_alloc((SIZE_T)w * h * 4);
-    bool ok = px && preview_begin() && preview_render(cfg.lock[0] ? cfg.lock : cfg.current, w, h, 8.0, px) &&
+    const WCHAR *id = cfg.lock[0] ? cfg.lock : cfg.current;
+    bool ok = px && preview_begin() && preview_render(id, w, h, preview_time(id, 8.0), px) &&
               preview_save_png(png, w, h, px);
     mem_free(px);
     if (!s.thumb_posted)
@@ -3786,6 +3800,9 @@ void activate(int id)
     } else if (id >= ID_QUALITY && id < ID_QUALITY + 3) {
         cfg.scale = kQuality[id - ID_QUALITY];
         apply(false);
+    } else if (id >= ID_BREATH && id < ID_BREATH + BREATHS) {
+        cfg.breath = (UINT)(id - ID_BREATH);
+        apply(false);
     } else if (id >= ID_FIT && id < ID_FIT + 3) {
         cfg.fit = (Fit)(id - ID_FIT);
         apply(false);
@@ -3894,7 +3911,8 @@ void activate(int id)
 int row_of(int id)
 {
     static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
-                                   {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2}};
+                                   {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
+                                   {ID_BREATH, BREATHS}};
     for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
         if (id >= range[i][0] && id < range[i][0] + range[i][1])
             return range[i][0];

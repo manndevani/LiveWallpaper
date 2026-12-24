@@ -7,6 +7,7 @@ const Builtin g_builtins[] = {
     {L"builtin:dunes", L"Dunes", FALSE},
     {L"builtin:nightsky", L"Night Sky", FALSE},
     {L"builtin:wave", L"Wave", FALSE},
+    {L"builtin:halo", L"Halo", FALSE, TRUE},
     {L"builtin:ripples", L"Ripples", TRUE},
     {L"builtin:glowgrid", L"Glow Grid", TRUE},
 };
@@ -44,6 +45,7 @@ BOOL config_load(Config *c)
     c->fit = (Fit)get_uint(path, L"wallpaper", L"fit", FIT_COVER, 0, 2);
     c->speed = get_uint(path, L"wallpaper", L"speed", 100, 10, 400);
     c->brightness = get_uint(path, L"wallpaper", L"brightness", 100, 10, 100);
+    c->breath = get_uint(path, L"wallpaper", L"breathing", BREATH_CALM, 0, BREATHS - 1);
     c->fps = get_uint(path, L"engine", L"fps", 30, 1, 240);
     /* "resolution" replaced the old "scale" key (default half) in 0.1.1, so
        existing installs move to the new default, Auto. */
@@ -133,6 +135,7 @@ void config_save(const Config *c)
     put_uint(path, L"wallpaper", L"fit", c->fit);
     put_uint(path, L"wallpaper", L"speed", c->speed);
     put_uint(path, L"wallpaper", L"brightness", c->brightness);
+    put_uint(path, L"wallpaper", L"breathing", c->breath);
     put_uint(path, L"engine", L"fps", c->fps);
     put_uint(path, L"engine", L"resolution", c->scale);
     WritePrivateProfileStringW(L"engine", L"scale", NULL, path); /* pre-0.1.1 key */
