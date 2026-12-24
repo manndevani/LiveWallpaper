@@ -41,7 +41,7 @@ rc /nologo /Isrc /Ibuild /fo build\livewall.res src\livewall.rc || exit /b 1
 cl /nologo /utf-8 /O1 /GS- /Gy /Zl /W4 /wd4201 /fp:fast /GR- /EHs-c- /Zc:threadSafeInit- /Zi /Fdbuild\ ^
    /Ibuild /Isrc src\*.c src\*.cpp build\livewall.res /Fobuild\ /Fe:build\livewall.exe ^
    /link /NODEFAULTLIB /ENTRY:entry /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DEPENDENTLOADFLAG:0x800 ^
-   /MANIFEST:NO /DEBUG /PDBALTPATH:%%_PDB%% ^
+   /DEBUG /PDBALTPATH:%%_PDB%% ^
    kernel32.lib user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib uuid.lib ^
    dwmapi.lib wtsapi32.lib d3d11.lib dxgi.lib dxguid.lib mfplat.lib mfuuid.lib windowscodecs.lib ^
    d2d1.lib dwrite.lib runtimeobject.lib || exit /b 1

@@ -1715,9 +1715,11 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 
 ## The desktop clock (2026-12-24)
 
-- **Windows refuses a see-through (layered) child window unless the program says it knows Windows 8 or later.** Without a manifest with `supportedOS`, `CreateWindowEx` with `WS_CHILD | WS_EX_LAYERED` fails and `GetLastError` is 0. That is why livewall now has `src/livewall.manifest`.
-- `UpdateLayeredWindow` hands Windows a picture it keeps showing, so the clock costs nothing between redraws.
-- Drawing one picture on Windows: 1.3–3.8 ms at 1920×1080, 5–11 ms at 3840×2160, once a minute (Hands: once a second). Private memory 105.2 MB without it, 105.3–106.1 with it, in a test engine.
+- **Layered windows with `UpdateLayeredWindow` don't show as children of Progman** (Windows 11 25H2, build 26300 and its `WS_EX_NOREDIRECTIONBITMAP` desktop). Every call succeeds, the window is visible, in the right order, and `PrintWindow` even returns its picture, but nothing is on the screen. A plain child window doesn't show either. What does show: a layered child with `SetLayeredWindowAttributes` (no see-through parts), and **DirectComposition** on a child made with `WS_EX_NOREDIRECTIONBITMAP`. The clock uses the last (`overlay.cpp`).
+- **Check anything on the desktop on the real screen**, with the windows out of the way (`Shell.Application.ToggleDesktop`, then `CopyFromScreen`). `PrintWindow` of the window itself proves nothing, and of Progman it returns an old frame while the desktop is covered. The first clock was released to the user's PC broken because of this.
+- A software (WARP) drawing device costs 1.2 MB of private memory and 33 ms; one on the graphics card 49 MB and 214 ms (Intel UHD). `dcomp.dll` is loaded already, by DXGI.
+- livewall's wallpaper window moves itself back above any window it doesn't know every half second: a trial window needs the class `livewall_clock`.
+- Drawing one picture on Windows: 1.3–3.8 ms at 1920×1080, 5–11 ms at 3840×2160, once a minute (Hands: once a second). Private memory 104.1 MB without it, 104.7–105.4 with it, in a test engine.
 - The font's cap height in `OUTLINETEXTMETRIC` was wrong for Segoe UI Variable; measuring the digit 0 with `GetGlyphOutline` is right.
 - White text on a white wallpaper needs a narrow dark edge besides the soft shadow.
 - Linux: the copy of livewall that draws the text takes 0.01 s and 16 MB, once a minute (WSL). Hands took 70 ms of processor time in 6 s on a 3840×2160 screen, also in WSL.

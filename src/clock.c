@@ -4,6 +4,7 @@
 #include "common.h"
 #include "clock.h"
 #include "desktop.h"
+#include "overlay.h"
 
 #define UP 4 /* text is drawn this many times larger */
 
@@ -14,7 +15,7 @@ static struct {
     RECT rc;                     /* that screen */
     SYSTEMTIME shown;            /* the time it shows; wYear 0 = nothing yet */
     BOOL seen;                   /* somebody can see the desktop, at the last poll */
-    BOOL logged;
+    int fails;                   /* in a row: after three it waits for its settings to change */
 } k;
 
 /* ---- text --------------------------------------------------------------- */
@@ -217,6 +218,7 @@ static void drop(void)
 {
     HWND w = k.wnd;
     k.wnd = NULL;
+    overlay_close();
     if (w)
         DestroyWindow(w);
     k.shown.wYear = 0;
@@ -252,12 +254,12 @@ static BOOL attach(void)
     k.host = desktop_host(&k.icons);
     if (!k.host)
         return FALSE;
-    k.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, CLOCK_CLASS, L"", WS_CHILD | WS_DISABLED,
+    k.wnd = CreateWindowExW(OVERLAY_STYLE | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, CLOCK_CLASS, L"", WS_CHILD | WS_DISABLED,
                             0, 0, 1, 1, k.host, NULL, GetModuleHandleW(NULL), NULL);
-    if (!k.wnd) {
-        if (!k.logged)
-            log_line(L"the clock can't be shown (%u)", GetLastError());
-        k.logged = TRUE;
+    if (!k.wnd || !overlay_open(k.wnd)) {
+        if (!k.fails++)
+            log_line(L"the clock can't be shown (0x%08X)", GetLastError());
+        drop();
         return FALSE;
     }
     k.shown.wYear = 0;
@@ -268,44 +270,22 @@ static BOOL attach(void)
 static void show(const SYSTEMTIME *t)
 {
     ClockPic p;
-    BITMAPINFO bi;
-    HDC dc;
-    HBITMAP bmp;
-    void *bits = NULL;
-    POINT zero = {0, 0}, at;
-    SIZE sz;
-    BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    POINT at;
 
     k.shown = *t;
     if (!picture(k.style, k.size, k.x, k.y, t, k.rc.right - k.rc.left, k.rc.bottom - k.rc.top, &p))
         return;
-    memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = p.w;
-    bi.bmiHeader.biHeight = -p.h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    dc = CreateCompatibleDC(NULL);
-    bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-    if (dc && bmp) {
-        HBITMAP old = (HBITMAP)SelectObject(dc, bmp);
-        memcpy(bits, p.px, (SIZE_T)p.w * p.h * 4);
-        at.x = k.rc.left + p.x;
-        at.y = k.rc.top + p.y;
-        ScreenToClient(k.host, &at);
-        sz.cx = p.w;
-        sz.cy = p.h;
-        if (!UpdateLayeredWindow(k.wnd, NULL, &at, &sz, dc, &zero, 0, &bf, ULW_ALPHA) && !k.logged) {
-            log_line(L"the clock can't be drawn (%u)", GetLastError());
-            k.logged = TRUE;
-        }
-        ShowWindow(k.wnd, SW_SHOWNA);
-        SelectObject(dc, old);
+    at.x = k.rc.left + p.x;
+    at.y = k.rc.top + p.y;
+    ScreenToClient(k.host, &at);
+    if (overlay_draw(p.px, p.w, p.h)) {
+        SetWindowPos(k.wnd, NULL, at.x, at.y, p.w, p.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        k.fails = 0;
+    } else {
+        if (!k.fails++)
+            log_line(L"the clock can't be drawn (0x%08X)", GetLastError());
+        drop(); /* the next poll starts it over */
     }
-    if (bmp)
-        DeleteObject(bmp);
-    if (dc)
-        DeleteDC(dc);
     clock_free(p.px);
 }
 
@@ -342,12 +322,14 @@ void clock_config(const Config *c)
         drop();
     else if (moved)
         k.shown.wYear = 0; /* the poll that follows draws it */
+    if (moved)
+        k.fails = 0;
 }
 
 void clock_poll(HWND msg, BOOL seen)
 {
     RECT was = k.rc;
-    if (!k.style)
+    if (!k.style || k.fails > 2)
         return;
     if (k.wnd && (!IsWindow(k.wnd) || !IsWindow(k.host)))
         drop(); /* Explorer started again */
