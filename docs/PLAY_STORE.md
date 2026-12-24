@@ -26,7 +26,7 @@ What is ready, what to answer in Play Console, and the steps. Written 2026-12-23
 7. **Closed testing.** A personal account made after 13 November 2023 needs [at least 12 testers, signed up for 14 days in a row](https://support.google.com/googleplay/android-developer/answer/14151465), before it can ask for a public release. The [guide for testers](ANDROID_GUIDE.md) says what to try.
 8. **Apply for production** and answer Google's questions about the test.
 
-**Now (2026-12-24):** all 12 setup forms are saved, with the answers below. Closed testing ("Alpha") has 907 (0.9.7), the testers' group `livewall-testers@googlegroups.com`, every country Google offers, and the GitHub issues page for feedback. Left: *Submit for review* under Publishing overview, then, once Google approves it, copy the link under Closed testing → Testers and give it to those who signed up. The internal testing draft isn't needed any more.
+**Now (2026-12-24):** all 12 setup forms are saved, with the answers below. Closed testing ("Alpha") has 907 (0.9.7), the testers' group `livewall-testers@googlegroups.com`, every country Google offers, and the GitHub issues page for feedback. Sent for review the same day; Google says it usually takes up to 7 days. Left: once Google approves it, copy the link under Closed testing → Testers and give it to those who signed up. The internal testing draft isn't needed any more.
 
 Each upload needs a higher version number than the last: raise it in `src/version.h`. Once uploaded, the app's id (`io.github.manndevani.livewall`) can never change.
 
