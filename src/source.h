@@ -25,7 +25,10 @@ typedef struct Source {
     void (*park)(BOOL park);
 } Source;
 
-extern const Source src_shader, src_video, src_image;
+extern const Source src_shader, src_video, src_image, src_model;
+
+/* The shader that draws a picture with a fit (blit.hlsl), new each time; NULL if the card can't. */
+ID3D11PixelShader *picture_shader(void);
 
 /* Previews only: moves the open video to `at` seconds, or a third of the way
    in if it is shorter, so a video that starts from black still gives a real
@@ -38,5 +41,7 @@ static __inline const Source *source_for(Kind k)
         return &src_video;
     if (k == KIND_GIF || k == KIND_IMAGE)
         return &src_image;
+    if (k == KIND_MODEL)
+        return &src_model;
     return &src_shader;
 }

@@ -1726,3 +1726,9 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - **Sway says every screen is at 0,0 in `wl_output.geometry`, and lists the newest screen first.** The real places come from `zxdg_output_v1.logical_position`.
 - Wayland listeners keep the pointer they were given. When a struct moves in an array, every object needs `set_user_data` with the new address.
 - Headless Sway has no mouse (`swaymsg seat - cursor` does nothing for a window); screenshots need `WLR_RENDERER=pixman`. `swaymsg output HEADLESS-2 unplug` takes a screen away.
+
+## Locked-down helpers and 3D models (2026-12-24)
+
+- **Copies that call `CreateAppContainerProfile` in the same moment can leave the container unregistered**, and `CreateProcess` then says ERROR_FILE_NOT_FOUND for more than 100 ms though the program is there. Four copies at once: 6 of 160 and 12 of 180 starts failed. A mutex around only the start and the permission change did not cure it (3 of 240); with the registration inside too, 0 of 280.
+- Reading a made-up `.glb`: 200,000 triangles with three 2048-pixel pictures 0.2 to 0.9 s, small ones 16 to 80 ms.
+- glTF bump pictures: the sign comes from the picture's own directions on the surface only. Multiplying in the screen's direction too turned bumps into dents.

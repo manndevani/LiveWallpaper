@@ -68,6 +68,7 @@ const WCHAR *status_text(EngineStatus s)
     case ST_APP: return L"Paused for an app";
     case ST_ERROR: return L"Can't play this file";
     case ST_STILL: return L"Picture shown by Windows";
+    case ST_DRAWN: return L"Showing";
     default: return L"Not running";
     }
 }

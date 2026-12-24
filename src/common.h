@@ -49,6 +49,7 @@ typedef enum {
     ST_ERROR,           /* the chosen file failed; a built-in is shown instead */
     ST_STILL,           /* a still image: drawn once, nothing to animate */
     ST_APP,             /* one of the user's "pause for apps" is the window in front */
+    ST_DRAWN,           /* livewall drew it once and nothing in it moves (a 3D model) */
 } EngineStatus;
 
 void *mem_alloc(SIZE_T n); /* zeroed */

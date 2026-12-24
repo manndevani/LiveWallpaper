@@ -404,7 +404,7 @@ bool passes_filter(UINT i)
     switch (s.filter) {
     case 1: return k == KIND_SHADER || k == KIND_CUSTOM_SHADER; /* the interactive ones too */
     case 2: return k == KIND_VIDEO;
-    case 3: return k == KIND_GIF || k == KIND_IMAGE;
+    case 3: return k == KIND_GIF || k == KIND_IMAGE || k == KIND_MODEL;
     case 4: return k == KIND_SCENE;
     default: return true;
     }
@@ -420,6 +420,7 @@ const WCHAR *type_label(UINT i)
     case KIND_IMAGE: return L"Picture";
     case KIND_WEB: return L"Web page";
     case KIND_SCENE: return L"Scene";
+    case KIND_MODEL: return L"3D model";
     case KIND_CUSTOM_SHADER: return L"Yours";
     default: return L"Animated";
     }
@@ -435,6 +436,7 @@ const WCHAR *kind_glyph(UINT i)
     case KIND_IMAGE: return L"\xEB9F";
     case KIND_WEB: return L"\xE774"; /* globe */
     case KIND_SCENE: return L"\xE81E"; /* layers */
+    case KIND_MODEL: return L"\xF158"; /* cube */
     case KIND_CUSTOM_SHADER: return L"\xE943";
     default: return L"\xE790";
     }
@@ -868,7 +870,7 @@ const WCHAR *wall_name(const WCHAR *id)
     static Name names[LIB_MAX + 16];
     static int count, next;
     Kind k = kind_of(id);
-    if (builtin_find(id) || k == KIND_CUSTOM_SHADER || k == KIND_UNKNOWN)
+    if (builtin_find(id) || k == KIND_CUSTOM_SHADER || k == KIND_MODEL || k == KIND_UNKNOWN)
         return bare_name(id);
     for (int i = 0; i < count; i++)
         if (str_ieq(names[i].path, id))
@@ -1049,7 +1051,7 @@ void build_next_thumb()
             static WCHAR pic[MAX_PATH];
             t->bmp = shell_thumb(web_preview_image(t->id, pic) ? pic : t->id);
         } else {
-            t->bmp = (k == KIND_SHADER || k == KIND_CUSTOM_SHADER) ? render_thumb(t->id) : shell_thumb(t->id);
+            t->bmp = (k == KIND_SHADER || k == KIND_CUSTOM_SHADER || k == KIND_MODEL) ? render_thumb(t->id) : shell_thumb(t->id);
         }
         if (t->bmp)
             s.rt->CreateBitmapBrush(t->bmp,
@@ -2709,7 +2711,7 @@ void draw_desktop(float x, float y, float w)
     bool running = st != ST_NOT_RUNNING;
 
     /* Status badge + type tag. */
-    D2D1_COLOR_F dc = st == ST_RUNNING || st == ST_STILL ? s.th.ok
+    D2D1_COLOR_F dc = st == ST_RUNNING || st == ST_STILL || st == ST_DRAWN ? s.th.ok
                       : st == ST_ERROR                    ? s.th.bad
                       : running                           ? s.th.warn
                                                           : s.th.faint;
@@ -2733,7 +2735,7 @@ void draw_desktop(float x, float y, float w)
     float half = (w - 8) / 2;
     bool paused = st == ST_PAUSED;
     button(R(x, y, x + half, y + 30), paused ? L"\xE768" : L"\xE769", paused ? L"Resume" : L"Pause", ID_PAUSE, false,
-           running && st != ST_STILL);
+           running && st != ST_STILL && st != ST_DRAWN);
     button(R(x + half + 8, y, x + w, y + 30), running ? L"\xE71A" : L"\xE768", running ? L"Stop" : L"Start",
            ID_ENGINE, !running);
     y += 40;
@@ -2748,7 +2750,7 @@ void draw_desktop(float x, float y, float w)
         text(kBreathSay[cfg.breath], R(x + 70, y, x + w, y + 18), s.f_label, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
         segmented(x, y + 22, w, kBreathLabel, BREATHS, (int)cfg.breath, ID_BREATH);
         y += 60;
-    } else {
+    } else if (kind_of(desk_wall()) != KIND_MODEL) { /* nothing in it moves yet */
         wsprintfW(v, L"%u.%02u\x00D7", cfg.speed / 100, cfg.speed % 100);
         slider(x, y, w, L"Speed", v, (cfg.speed - 25) / 175.0f, ID_SPEED, 0);
         y += 42;
@@ -2853,6 +2855,8 @@ void draw_rules(float x, float y, float w)
         text(L"Fit to screen", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
         segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
+    } else if (k == KIND_MODEL) {
+        ; /* drawn once, as sharp as the screen: nothing to choose */
     } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
         text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
@@ -2898,19 +2902,21 @@ void draw_appset(float x, float y, float w)
     }
 }
 
-/* Why the chosen custom shader can't be shown, or null. Settings compiles it
-   itself, once per file and again when the window is activated, so the
+/* Why the chosen custom shader (or 3D model) can't be shown, or null. Settings
+   compiles it itself, once per file and again when the window is activated, so the
    reason shows even while the engine is paused (it only reports a failure
-   while drawing). */
+   while drawing). A model is only read again when the engine couldn't show
+   it: that can take a second. */
 const WCHAR *current_problem()
 {
     const WCHAR *id = desk_wall();
-    if (kind_of(id) != KIND_CUSTOM_SHADER)
+    Kind k = kind_of(id);
+    if (k != KIND_CUSTOM_SHADER && (k != KIND_MODEL || s.engine.status != ST_ERROR))
         return nullptr;
     if (!str_ieq(s.err_for, id)) {
         bool was = s.err_has;
         str_copy(s.err_for, id, MAX_PATH);
-        s.err_has = shader_problem(id, s.err_text, 240) != FALSE;
+        s.err_has = (k == KIND_MODEL ? model_problem : shader_problem)(id, s.err_text, 240) != FALSE;
         if (!s.err_has && (was || s.engine.status == ST_ERROR))
             engine_reload(); /* the file was repaired: show it */
     }
@@ -3461,6 +3467,13 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
     }
     if (KIND_IN_HELPER(kind_of(path)) && !web_allowed(path, r))
         return;
+    if (kind_of(path) == KIND_MODEL && model_problem(path, why, 200)) { /* say it now, not after it was chosen */
+        if (!r.skipped++) {
+            str_copy(r.why, why, 200);
+            str_copy(r.what, path, MAX_PATH);
+        }
+        return;
+    }
     if (lib_add(&cfg, path) && !r.added++)
         set_desk_wall(path); /* show the first one right away */
 }
@@ -3486,10 +3499,11 @@ bool add_paths(const WCHAR *const *paths, UINT n)
             wsprintfW(msg, L"%u of these can't be shown. The first, %s:\n%s.", r.skipped, path_file(r.what), r.why);
         if (r.added)
             str_cat(msg, L"\n\nThe others were added.", MAX_PATH + 600);
-        str_cat(msg,
-                L"\n\nlivewall shows video, GIF, picture, web page and scene wallpapers from Wallpaper Engine and "
-                L"Lively.",
-                MAX_PATH + 600);
+        if (kind_of(r.what) != KIND_MODEL) /* a package from another app */
+            str_cat(msg,
+                    L"\n\nlivewall shows video, GIF, picture, web page and scene wallpapers from Wallpaper Engine and "
+                    L"Lively.",
+                    MAX_PATH + 600);
         MessageBoxW(s.hwnd, msg, L"livewall", MB_ICONINFORMATION);
         return true; /* already explained */
     }
@@ -3571,15 +3585,16 @@ void add_files()
         return;
     static const COMDLG_FILTERSPEC types[] = {
         {L"Wallpapers", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi;*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;"
-                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.glsl;*.frag;*.html;*.htm;project.json;LivelyInfo.json;*.zip;*.rar;*.7z"},
+                        L"*.tiff;*.jxr;*.hlsl;*.fx;*.glsl;*.frag;*.html;*.htm;*.glb;project.json;LivelyInfo.json;*.zip;*.rar;*.7z"},
         {L"Videos", L"*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.wmv;*.avi"},
         {L"Images and GIFs", L"*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.jxr"},
         {L"Shaders (HLSL, GLSL)", L"*.hlsl;*.fx;*.glsl;*.frag"},
         {L"Wallpaper Engine and Lively", L"project.json;LivelyInfo.json;*.zip;*.rar;*.7z"},
         {L"Web pages", L"*.html;*.htm"},
+        {L"3D models (GLB)", L"*.glb"},
     };
     FILEOPENDIALOGOPTIONS o = 0;
-    dlg->SetFileTypes(6, types);
+    dlg->SetFileTypes(sizeof types / sizeof types[0], types);
     add_workshop_place(dlg);
     dlg->GetOptions(&o);
     dlg->SetOptions(o | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);

@@ -18,7 +18,7 @@ extern "C" {
 /* KIND_WEB pages and KIND_SCENE scenes (a Wallpaper Engine project's
    project.json; the scene player, docs/SCENES.md) are shown by a helper
    process (web.h), never by a Source. */
-typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_SCENE, KIND_UNKNOWN } Kind;
+typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_SCENE, KIND_MODEL, KIND_UNKNOWN } Kind;
 #define KIND_IN_HELPER(k) ((k) == KIND_WEB || (k) == KIND_SCENE)
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: gfx.c, breath_at */

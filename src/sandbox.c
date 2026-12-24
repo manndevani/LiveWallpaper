@@ -130,26 +130,42 @@ BOOL sandbox_start(const WCHAR *args, HANDLE *inherit, UINT n, Sandboxed *out)
     static PSID sid;
     static BOOL tried_acl;
     PROCESS_INFORMATION pi;
-    DWORD err;
+    HANDLE turn;
+    DWORD err = 0;
+    BOOL ok;
 
     memset(out, 0, sizeof *out);
+    memset(&pi, 0, sizeof pi);
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     wsprintfW(cmd, L"\"%s\" -%s", exe, args);
+    /* One at a time. Copies that register the container in the same moment (one
+       per screen, at sign-in) can leave it unregistered for a while, and
+       CreateProcess then says ERROR_FILE_NOT_FOUND. Measured 2026-12-24: 1 in 20
+       starts with four copies at once. */
+    turn = CreateMutexW(NULL, FALSE, L"Local\\livewall.sandbox");
+    if (turn)
+        WaitForSingleObject(turn, 5000);
     if (!sid)
         sid = container_sid();
+    ok = sid && start(exe, cmd, sid, inherit, n, &pi);
+    if (sid && !ok) {
+        err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED && !tried_acl) {
+            tried_acl = TRUE;
+            ok = allow_exe(exe, sid) && start(exe, cmd, sid, inherit, n, &pi);
+            if (!ok)
+                err = GetLastError();
+        }
+    }
+    if (turn) {
+        ReleaseMutex(turn);
+        CloseHandle(turn);
+    }
     if (!sid) {
         log_line(L"sandbox: no app container");
         return FALSE;
     }
-    for (;;) {
-        if (start(exe, cmd, sid, inherit, n, &pi))
-            break;
-        err = GetLastError();
-        if (err == ERROR_ACCESS_DENIED && !tried_acl) {
-            tried_acl = TRUE;
-            if (allow_exe(exe, sid))
-                continue;
-        }
+    if (!ok) {
         log_line(L"sandbox: could not start the helper (%u)", err);
         return FALSE;
     }

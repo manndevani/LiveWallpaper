@@ -1,0 +1,929 @@
+/* src_model.c - your own 3D model in a studio room (docs/STAGE.md).
+ *
+ * The file is read in the sandboxed helper (model.h, glbdec.c). It hands over
+ * triangles and textures ready for the graphics card, and is gone before
+ * anything here looks at them; every number is then checked.
+ *
+ * Nothing moves yet, so the model is drawn once, into a picture the size of
+ * the screen, and everything else is let go of: from then on it costs what a
+ * still picture costs. A screen of another size reads the file again. */
+#include "common.h"
+#include "config.h"
+#include "source.h"
+#include "sandbox.h"
+#include "model.h"
+#include "preview.h"
+#include <intrin.h>
+#include "vs_model.h"
+#include "vs_shadow.h"
+#include "ps_model.h"
+#include "ps_room.h"
+
+#define OPEN_WAIT_MS 30000
+#define SMALL_VIEW 640   /* up to this wide (Settings' small pictures), small textures do */
+#define SMALL_SIDE 512
+#define SHADOW_SIDE 4096
+#define SHADOW_SIDE_SMALL 1024
+#define ROOM_RINGS 40
+#define ROOM_STEPS 96
+
+typedef struct {
+    float view[16], light[16], under[16];
+    float place[4], eye[4], sun[4], soft[4];
+} StageConsts;
+typedef struct {
+    float color[4], glow[4], surf[4], has[4], kind[4];
+} PartConsts;
+
+typedef struct {
+    Sandboxed helper;
+    HANDLE kick, done, map;
+    ModelShare *sh;
+} Reader;
+
+static struct {
+    WCHAR path[MAX_PATH];
+    BOOL loaded;
+    /* the model, until it is drawn */
+    ModelPart *parts;
+    UINT nparts, ntex;
+    float lo[3], hi[3];
+    ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
+    ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
+    ID3D11VertexShader *vs, *vs_shadow;
+    ID3D11PixelShader *ps, *ps_room;
+    ID3D11InputLayout *layout;
+    ID3D11SamplerState *samp[3];
+    ID3D11RasterizerState *one_side, *two_sides;
+    ID3D11DepthStencilState *no_write;
+    ID3D11BlendState *blend;
+    /* what stays: the finished picture */
+    ID3D11PixelShader *blit;
+    ID3D11ShaderResourceView *pic;
+    UINT pw, ph;
+} md;
+
+/* ---- the helper -------------------------------------------------------- */
+
+static void reader_end(Reader *r)
+{
+    if (r->sh) {
+        r->sh->quit = 1;
+        if (r->kick)
+            SetEvent(r->kick);
+    }
+    sandbox_end(&r->helper);
+    if (r->sh)
+        UnmapViewOfFile(r->sh);
+    if (r->map)
+        CloseHandle(r->map);
+    if (r->kick)
+        CloseHandle(r->kick);
+    if (r->done)
+        CloseHandle(r->done);
+    memset(r, 0, sizeof *r);
+}
+
+static BOOL reader_wait(Reader *r, LONG state)
+{
+    HANDLE w[2];
+    w[0] = r->done;
+    w[1] = r->helper.process;
+    return WaitForMultipleObjects(2, w, FALSE, OPEN_WAIT_MS) == WAIT_OBJECT_0 && r->sh->state == state;
+}
+
+/* Starts the helper and has it check the file. 0, or MODEL_WHY_* + 1. */
+static LONG reader_start(Reader *r, const WCHAR *path, UINT side)
+{
+    SECURITY_ATTRIBUTES inh = {sizeof inh, NULL, TRUE};
+    HANDLE file, share, self = NULL, pass[5];
+    WCHAR args[96];
+    LONG why = MODEL_WHY_STOPPED;
+    BOOL ok;
+    memset(r, 0, sizeof *r);
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &inh, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return MODEL_WHY_MISSING + 1;
+    share = CreateFileMappingW(INVALID_HANDLE_VALUE, &inh, PAGE_READWRITE, 0, sizeof(ModelShare), NULL);
+    r->kick = CreateEventW(&inh, FALSE, FALSE, NULL);
+    r->done = CreateEventW(&inh, FALSE, FALSE, NULL);
+    DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0);
+    r->sh = share ? (ModelShare *)MapViewOfFile(share, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ModelShare)) : NULL;
+    ok = r->sh && r->kick && r->done && self;
+    if (ok) {
+        r->sh->file = (UINT64)(ULONG_PTR)file;
+        r->sh->side = side;
+        wsprintfW(args, L"%s %u %u %u %u", MODEL_FLAG, (UINT)(ULONG_PTR)share, (UINT)(ULONG_PTR)r->kick,
+                  (UINT)(ULONG_PTR)r->done, (UINT)(ULONG_PTR)self);
+        pass[0] = share;
+        pass[1] = r->kick;
+        pass[2] = r->done;
+        pass[3] = self;
+        pass[4] = file;
+        ok = sandbox_start(args, pass, 5, &r->helper);
+    }
+    CloseHandle(file); /* the helper has its own copies now */
+    if (share)
+        CloseHandle(share);
+    if (self)
+        CloseHandle(self);
+    if (ok && reader_wait(r, MODEL_SIZED))
+        return 0;
+    if (r->sh && r->sh->state == MODEL_FAILED)
+        why = r->sh->why;
+    return (why >= 0 && why < MODEL_WHYS ? why : MODEL_WHY_STOPPED) + 1;
+}
+
+static const WCHAR *why_text(LONG why)
+{
+    switch (why - 1) {
+    case MODEL_WHY_MISSING: return L"the file can't be found or opened";
+    case MODEL_WHY_NOT_GLB: return L"it isn't a .glb file (glTF 2.0)";
+    case MODEL_WHY_DAMAGED: return L"the file is damaged";
+    case MODEL_WHY_BIG_FILE: return L"the file is larger than 512 MB";
+    case MODEL_WHY_TRIANGLES: return L"it is too detailed (livewall shows up to 1 million triangles)";
+    case MODEL_WHY_OUTSIDE: return L"parts of it are in other files (save it again as one .glb file)";
+    case MODEL_WHY_PACKED: return L"it is saved in a packed form livewall can't read (save it again without compression)";
+    case MODEL_WHY_EMPTY: return L"there is no 3D shape in it";
+    case MODEL_WHY_MEMORY: return L"it needs more memory than livewall gives a model";
+    }
+    return L"it couldn't be read";
+}
+
+BOOL model_problem(const WCHAR *path, WCHAR *out, int max)
+{
+    Reader r;
+    LONG why = reader_start(&r, path, SMALL_SIDE);
+    reader_end(&r);
+    out[0] = 0;
+    if (why)
+        str_copy(out, why_text(why), max);
+    return why != 0;
+}
+
+/* ---- to the graphics card ------------------------------------------------ */
+
+static ID3D11Buffer *buffer(const void *data, UINT size, UINT bind)
+{
+    D3D11_BUFFER_DESC d;
+    D3D11_SUBRESOURCE_DATA s;
+    ID3D11Buffer *b = NULL;
+    memset(&d, 0, sizeof d);
+    memset(&s, 0, sizeof s);
+    d.ByteWidth = size;
+    d.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
+    d.BindFlags = bind;
+    s.pSysMem = data;
+    return SUCCEEDED(ID3D11Device_CreateBuffer(gfx.dev, &d, data ? &s : NULL, &b)) ? b : NULL;
+}
+
+static BOOL make_model_texture(UINT i, const ModelTexture *t, const BYTE *block)
+{
+    static const DXGI_FORMAT kFormat[MODEL_FORMATS][2] = {{DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB},
+                                                          {DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB},
+                                                          {DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_UNORM}};
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_SUBRESOURCE_DATA s[16];
+    ID3D11Texture2D *tex = NULL;
+    HRESULT hr;
+    UINT l;
+    memset(&d, 0, sizeof d);
+    d.Width = t->w;
+    d.Height = t->h;
+    d.MipLevels = t->levels;
+    d.ArraySize = 1;
+    d.Format = kFormat[t->format][t->srgb != 0];
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_IMMUTABLE;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    block += t->at;
+    for (l = 0; l < t->levels; l++) {
+        s[l].pSysMem = block;
+        s[l].SysMemPitch = (max(1u, t->w >> l) + 3) / 4 * (t->format == MODEL_BC1 ? 8 : 16);
+        s[l].SysMemSlicePitch = 0;
+        block += (SIZE_T)s[l].SysMemPitch * ((max(1u, t->h >> l) + 3) / 4);
+    }
+    hr = ID3D11Device_CreateTexture2D(gfx.dev, &d, s, &tex);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)tex, NULL, &md.tex[i]);
+    RELEASE(tex);
+    return SUCCEEDED(hr);
+}
+
+static BOOL sane(float x) { return x > -1e30f && x < 1e30f; }
+
+/* The helper isn't trusted: everything the block says is checked, and only
+   then used. The helper has ended, so it can't change any more. */
+static BOOL take(const BYTE *block, const ModelShare *sh)
+{
+    const ModelVertex *v;
+    const ModelTexture *t;
+    UINT64 at_tex, at_vert, at_index, at;
+    UINT i, k;
+    if (!sh->parts || sh->parts > MODEL_MAX_PARTS || sh->textures > MODEL_MAX_TEXTURES || !sh->vertices ||
+        sh->vertices > MODEL_MAX_TRIANGLES * 4 || !sh->indices || sh->indices > MODEL_MAX_TRIANGLES * 3)
+        return FALSE;
+    at_tex = MODEL_ALIGN((UINT64)sh->parts * sizeof(ModelPart));
+    at_vert = MODEL_ALIGN(at_tex + (UINT64)sh->textures * sizeof(ModelTexture));
+    at_index = MODEL_ALIGN(at_vert + (UINT64)sh->vertices * sizeof(ModelVertex));
+    at = MODEL_ALIGN(at_index + (UINT64)sh->indices * sizeof(UINT));
+    if (at > sh->size)
+        return FALSE;
+
+    md.parts = (ModelPart *)mem_alloc((SIZE_T)sh->parts * sizeof(ModelPart));
+    if (!md.parts)
+        return FALSE;
+    memcpy(md.parts, block, (SIZE_T)sh->parts * sizeof(ModelPart));
+    md.nparts = sh->parts;
+    md.ntex = sh->textures;
+    for (i = 0; i < md.nparts; i++) {
+        const ModelPart *p = &md.parts[i];
+        if (p->first > sh->indices || p->count > sh->indices - p->first)
+            return FALSE;
+        for (k = 0; k < MODEL_SLOTS; k++)
+            if (p->tex[k] < -1 || p->tex[k] >= (LONG)md.ntex)
+                return FALSE;
+    }
+    for (i = 0; i < sh->indices; i++)
+        if (((const UINT *)(block + at_index))[i] >= sh->vertices)
+            return FALSE;
+
+    v = (const ModelVertex *)(block + at_vert);
+    for (k = 0; k < 3; k++) {
+        md.lo[k] = 1e30f;
+        md.hi[k] = -1e30f;
+    }
+    for (i = 0; i < sh->vertices; i++)
+        for (k = 0; k < 3; k++) {
+            if (!sane(v[i].pos[k]))
+                return FALSE;
+            md.lo[k] = min(md.lo[k], v[i].pos[k]);
+            md.hi[k] = max(md.hi[k], v[i].pos[k]);
+        }
+
+    t = (const ModelTexture *)(block + at_tex);
+    for (i = 0; i < md.ntex; i++) {
+        if (!t[i].w || !t[i].h || t[i].w > MODEL_MAX_SIDE || t[i].h > MODEL_MAX_SIDE || (t[i].w & 3) || (t[i].h & 3) ||
+            !t[i].levels || t[i].levels > 12 || (max(t[i].w, t[i].h) >> (t[i].levels - 1)) == 0 ||
+            t[i].format >= MODEL_FORMATS || t[i].at > sh->size ||
+            model_texture_size(t[i].w, t[i].h, t[i].levels, t[i].format) > sh->size - t[i].at)
+            return FALSE;
+        if (!make_model_texture(i, &t[i], block))
+            return FALSE;
+    }
+    md.verts = buffer(v, sh->vertices * sizeof(ModelVertex), D3D11_BIND_VERTEX_BUFFER);
+    md.index = buffer(block + at_index, sh->indices * sizeof(UINT), D3D11_BIND_INDEX_BUFFER);
+    return md.verts && md.index;
+}
+
+/* sin and cos, for whole turns split evenly: a point turned step by step. */
+static void turn_step(float *c, float *s, float dc, float ds)
+{
+    float x = *c * dc - *s * ds;
+    *s = *s * dc + *c * ds;
+    *c = x;
+}
+
+/* The room: a floor whose edge curves up into the wall, turned all around. */
+#define ROOM_RADIUS 9.0f
+#define ROOM_CURVE 4.0f
+static BOOL make_room(void)
+{
+    static ModelVertex v[(ROOM_RINGS + 1) * (ROOM_STEPS + 1)];
+    static UINT ix[ROOM_RINGS * ROOM_STEPS * 6];
+    float bc = 1, bs = 0; /* along the curve: 30 steps of a quarter turn */
+    UINT i, j, n = 0;
+    for (i = 0; i <= ROOM_RINGS; i++) {
+        float r, y, c = 1, s = 0;
+        if (i <= 5) {
+            r = (ROOM_RADIUS - ROOM_CURVE) * i / 5;
+            y = 0;
+        } else if (i <= 35) {
+            turn_step(&bc, &bs, 0.99862953f, 0.05233596f); /* 3 degrees */
+            r = ROOM_RADIUS - ROOM_CURVE + ROOM_CURVE * bs;
+            y = ROOM_CURVE * (1 - bc);
+        } else {
+            r = ROOM_RADIUS;
+            y = ROOM_CURVE + (i - 35) * 6.0f;
+        }
+        for (j = 0; j <= ROOM_STEPS; j++) {
+            ModelVertex *o = &v[i * (ROOM_STEPS + 1) + j];
+            o->pos[0] = r * c;
+            o->pos[1] = y;
+            o->pos[2] = r * s;
+            turn_step(&c, &s, 0.99785892f, 0.06540313f); /* 360 / 96 degrees */
+        }
+    }
+    for (i = 0; i < ROOM_RINGS; i++)
+        for (j = 0; j < ROOM_STEPS; j++) {
+            UINT a = i * (ROOM_STEPS + 1) + j, b = a + ROOM_STEPS + 1;
+            ix[n++] = a, ix[n++] = a + 1, ix[n++] = b;
+            ix[n++] = b, ix[n++] = a + 1, ix[n++] = b + 1;
+        }
+    md.room_verts = buffer(v, sizeof v, D3D11_BIND_VERTEX_BUFFER);
+    md.room_index = buffer(ix, sizeof ix, D3D11_BIND_INDEX_BUFFER);
+    return md.room_verts && md.room_index;
+}
+
+static BOOL make_state(void)
+{
+    static const D3D11_INPUT_ELEMENT_DESC in[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"NORMAL", 0, DXGI_FORMAT_R16G16B16A16_SNORM, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 28, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+    D3D11_SAMPLER_DESC s;
+    D3D11_RASTERIZER_DESC r;
+    D3D11_DEPTH_STENCIL_DESC z;
+    D3D11_BLEND_DESC b;
+    HRESULT hr = ID3D11Device_CreateVertexShader(gfx.dev, g_vs_model, sizeof g_vs_model, NULL, &md.vs);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateVertexShader(gfx.dev, g_vs_shadow, sizeof g_vs_shadow, NULL, &md.vs_shadow);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_model, sizeof g_ps_model, NULL, &md.ps);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_room, sizeof g_ps_room, NULL, &md.ps_room);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateInputLayout(gfx.dev, in, 4, g_vs_model, sizeof g_vs_model, &md.layout);
+
+    memset(&s, 0, sizeof s); /* the textures: sharp at a slant */
+    s.Filter = D3D11_FILTER_ANISOTROPIC;
+    s.MaxAnisotropy = 16;
+    s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    s.MaxLOD = D3D11_FLOAT32_MAX;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateSamplerState(gfx.dev, &s, &md.samp[0]);
+    s.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT; /* the shadow */
+    s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
+    s.BorderColor[0] = s.BorderColor[1] = s.BorderColor[2] = s.BorderColor[3] = 1;
+    s.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateSamplerState(gfx.dev, &s, &md.samp[1]);
+    s.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; /* the contact picture */
+    s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateSamplerState(gfx.dev, &s, &md.samp[2]);
+
+    memset(&r, 0, sizeof r);
+    r.FillMode = D3D11_FILL_SOLID;
+    r.CullMode = D3D11_CULL_BACK;
+    r.FrontCounterClockwise = TRUE;
+    r.DepthClipEnable = TRUE;
+    r.MultisampleEnable = TRUE;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateRasterizerState(gfx.dev, &r, &md.one_side);
+    r.CullMode = D3D11_CULL_NONE;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateRasterizerState(gfx.dev, &r, &md.two_sides);
+    memset(&z, 0, sizeof z); /* see-through parts: hidden by the rest, hide nothing */
+    z.DepthEnable = TRUE;
+    z.DepthFunc = D3D11_COMPARISON_LESS;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateDepthStencilState(gfx.dev, &z, &md.no_write);
+    memset(&b, 0, sizeof b);
+    b.RenderTarget[0].BlendEnable = TRUE;
+    b.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    b.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    b.RenderTarget[0].BlendOp = b.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+    b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.blend);
+    md.stage = buffer(NULL, sizeof(StageConsts), D3D11_BIND_CONSTANT_BUFFER);
+    md.part = buffer(NULL, sizeof(PartConsts), D3D11_BIND_CONSTANT_BUFFER);
+    return SUCCEEDED(hr) && md.stage && md.part;
+}
+
+/* Everything but the finished picture. */
+static void unload(void)
+{
+    UINT i;
+    mem_free(md.parts);
+    md.parts = NULL;
+    for (i = 0; i < md.ntex; i++)
+        RELEASE(md.tex[i]);
+    md.nparts = md.ntex = 0;
+    RELEASE(md.verts);
+    RELEASE(md.index);
+    RELEASE(md.room_verts);
+    RELEASE(md.room_index);
+    RELEASE(md.stage);
+    RELEASE(md.part);
+    RELEASE(md.vs);
+    RELEASE(md.vs_shadow);
+    RELEASE(md.ps);
+    RELEASE(md.ps_room);
+    RELEASE(md.layout);
+    for (i = 0; i < 3; i++)
+        RELEASE(md.samp[i]);
+    RELEASE(md.one_side);
+    RELEASE(md.two_sides);
+    RELEASE(md.no_write);
+    RELEASE(md.blend);
+    md.loaded = FALSE;
+}
+
+static BOOL load(void)
+{
+    Reader r;
+    BYTE *block = NULL;
+    HANDLE theirs = NULL;
+    ModelShare got;
+    DWORD t = GetTickCount();
+    UINT side = gfx.software || (gfx.bw && gfx.bw <= SMALL_VIEW) ? SMALL_SIDE : MODEL_MAX_SIDE;
+    LONG why = reader_start(&r, md.path, side);
+    BOOL ok = !why;
+    memset(&got, 0, sizeof got);
+    if (ok) {
+        got = *r.sh; /* from here on, only this copy counts */
+        ok = got.size && got.size <= ((UINT64)1 << 30);
+        if (ok)
+            r.map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, (DWORD)(got.size >> 32),
+                                       (DWORD)got.size, NULL);
+        ok = r.map && DuplicateHandle(GetCurrentProcess(), r.map, r.helper.process, &theirs, FILE_MAP_WRITE, FALSE, 0);
+        if (ok) {
+            r.sh->data = (UINT64)(ULONG_PTR)theirs;
+            SetEvent(r.kick);
+            ok = reader_wait(&r, MODEL_READY);
+            why = MODEL_WHY_DAMAGED + 1; /* if it isn't what it said it would be, from here on */
+        }
+        if (ok) {
+            TerminateProcess(r.helper.process, 0); /* its work is done: nothing changes the block from here */
+            ok = WaitForSingleObject(r.helper.process, 5000) == WAIT_OBJECT_0;
+        }
+        if (ok)
+            block = (BYTE *)MapViewOfFile(r.map, FILE_MAP_READ, 0, 0, (SIZE_T)got.size);
+        ok = block && take(block, &got);
+        if (ok && !(make_state() && make_room())) {
+            ok = FALSE;
+            why = MODEL_WHY_MEMORY + 1; /* the card's */
+        }
+        if (block)
+            UnmapViewOfFile(block);
+    }
+    reader_end(&r);
+    if (ok)
+        log_line(L"model: %s: %u triangles, %u parts, %u textures, %u KB, read in %u ms", path_file(md.path),
+                 got.indices / 3, got.parts, got.textures, (UINT)(got.size >> 10), GetTickCount() - t);
+    else
+        log_line(L"model: cannot show %s: %s", md.path, why_text(why));
+    if (!ok)
+        unload();
+    md.loaded = ok;
+    return ok;
+}
+
+/* ---- drawing ------------------------------------------------------------- */
+
+static float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static float root(float x) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x > 0 ? x : 0))); }
+static void unit(float v[3])
+{
+    float l = root(dot3(v, v));
+    v[0] /= l;
+    v[1] /= l;
+    v[2] /= l;
+}
+
+/* Rows: a room point times m gives x, y, z seen from `eye` along -z. */
+static void look(const float eye[3], const float back[3], const float up[3], float right[3], float top[3], float m[16])
+{
+    UINT i;
+    right[0] = up[1] * back[2] - up[2] * back[1];
+    right[1] = up[2] * back[0] - up[0] * back[2];
+    right[2] = up[0] * back[1] - up[1] * back[0];
+    unit(right);
+    top[0] = back[1] * right[2] - back[2] * right[1];
+    top[1] = back[2] * right[0] - back[0] * right[2];
+    top[2] = back[0] * right[1] - back[1] * right[0];
+    for (i = 0; i < 3; i++) {
+        m[i * 4] = right[i];
+        m[i * 4 + 1] = top[i];
+        m[i * 4 + 2] = back[i];
+        m[i * 4 + 3] = 0;
+    }
+    m[12] = -dot3(right, eye);
+    m[13] = -dot3(top, eye);
+    m[14] = -dot3(back, eye);
+    m[15] = 1;
+}
+
+/* m, then x and y times sx and sy, z from near..far to 0..1, straight (a
+   lamp) or as an eye sees it. */
+static void project(float m[16], float sx, float sy, float zn, float zf, BOOL eye)
+{
+    UINT i;
+    for (i = 0; i < 4; i++) {
+        float *r = m + i * 4, z = r[2], w = r[3];
+        r[0] *= sx;
+        r[1] *= sy;
+        if (eye) {
+            r[2] = z * zf / (zn - zf) + w * zn * zf / (zn - zf);
+            r[3] = -z;
+        } else {
+            r[2] = (-z - zn * w) / (zf - zn);
+        }
+    }
+}
+
+#define HALF_VIEW 0.2867f /* tangent of half the view's height: 32 degrees, a long lens */
+#define FILL 0.66f        /* how much of the view the model takes, at most */
+
+/* The room, the lamp and the eye for a view w x h: the model's largest side is
+   made 2 units, it stands on the floor, and the eye goes as far back as it
+   takes to have all of it in view. */
+static void set_stage(StageConsts *c, float w, float h, float side)
+{
+    static const float kUp[3] = {0, 1, 0}, kNorth[3] = {0, 0, 1}, kDown[3] = {0, 1, 0};
+    float back[3] = {0.36f, 0.17f, 0.92f}, lamp[3] = {-0.55f, 0.95f, 0.45f}, right[3], top[3], size[3], mid[3], eye[3];
+    float s, d = 0, tx = HALF_VIEW * w / h, ty = HALF_VIEW, r;
+    UINT i, k;
+    memset(c, 0, sizeof *c);
+    for (i = 0; i < 3; i++)
+        size[i] = md.hi[i] - md.lo[i];
+    s = max(max(size[0], size[1]), max(size[2], 1e-20f));
+    s = 2.0f / s;
+    c->place[0] = -(md.lo[0] + size[0] * 0.5f);
+    c->place[1] = -md.lo[1];
+    c->place[2] = -(md.lo[2] + size[2] * 0.5f);
+    c->place[3] = s;
+    for (i = 0; i < 3; i++)
+        size[i] *= s;
+    mid[0] = mid[2] = 0;
+    mid[1] = size[1] * 0.5f;
+
+    unit(back);
+    eye[0] = eye[1] = eye[2] = 0;
+    look(eye, back, kUp, right, top, c->view); /* for right and top */
+    for (k = 0; k < 8; k++) {                  /* each corner of the box around it */
+        float p[3], x, y, z;
+        p[0] = size[0] * (k & 1 ? 0.5f : -0.5f);
+        p[1] = size[1] * (k & 2 ? 0.5f : -0.5f);
+        p[2] = size[2] * (k & 4 ? 0.5f : -0.5f);
+        x = dot3(p, right);
+        y = dot3(p, top);
+        z = dot3(p, back);
+        d = max(d, z + (x < 0 ? -x : x) / (tx * FILL));
+        d = max(d, z + (y < 0 ? -y : y) / (ty * FILL));
+    }
+    /* A little above the middle of the picture: the shadow needs room too. */
+    for (i = 0; i < 3; i++)
+        eye[i] = mid[i] + back[i] * d - top[i] * d * ty * 0.05f;
+    look(eye, back, kUp, right, top, c->view);
+    project(c->view, 1 / tx, 1 / ty, max(d * 0.05f, 0.05f), d + 60, TRUE);
+    memcpy(c->eye, eye, sizeof eye);
+
+    unit(lamp);
+    r = 0.5f * root(dot3(size, size)) + 0.05f; /* around all of it, wherever the lamp is */
+    for (i = 0; i < 3; i++)
+        eye[i] = mid[i] + lamp[i] * 8;
+    look(eye, lamp, kUp, right, top, c->light);
+    project(c->light, 1 / r, 1 / r, 8 - r - 0.1f, 8 + r + 4, FALSE);
+    memcpy(c->sun, lamp, sizeof lamp);
+    c->sun[3] = 2.3f;
+    c->soft[0] = 0.055f / r;
+
+    /* Seen from below the floor, straight up; its depth is the height (0..1). */
+    r = max(size[0], size[2]) * 0.5f + 0.7f;
+    for (i = 0; i < 3; i++)
+        eye[i] = 0;
+    back[0] = 0, back[1] = -1, back[2] = 0;
+    (void)kDown;
+    look(eye, back, kNorth, right, top, c->under);
+    project(c->under, 1 / r, 1 / r, -0.001f, 1, FALSE);
+    c->soft[1] = 0.32f / (2 * r);
+    c->soft[2] = ROOM_RADIUS;
+    c->soft[3] = side;
+}
+
+static void draw_part(const ModelPart *p)
+{
+    ID3D11ShaderResourceView *t[MODEL_SLOTS];
+    PartConsts c;
+    UINT k;
+    memset(&c, 0, sizeof c);
+    memcpy(c.color, p->color, sizeof c.color);
+    memcpy(c.glow, p->glow, sizeof p->glow);
+    c.glow[3] = p->bump;
+    c.surf[0] = p->rough;
+    c.surf[1] = p->metal;
+    c.surf[2] = p->cutoff;
+    for (k = 0; k < MODEL_SLOTS; k++) {
+        t[k] = p->tex[k] >= 0 ? md.tex[p->tex[k]] : NULL;
+        c.has[k] = t[k] ? 1.0f : 0.0f;
+    }
+    c.kind[0] = p->flags & MODEL_CUTOUT ? 1.0f : 0.0f;
+    c.kind[1] = p->flags & MODEL_UNLIT ? 1.0f : 0.0f;
+    c.kind[2] = p->flags & MODEL_BLEND ? 1.0f : 0.0f;
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.part, 0, NULL, &c, 0, 0);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, MODEL_SLOTS, t);
+    ID3D11DeviceContext_RSSetState(gfx.ctx, p->flags & MODEL_TWO_SIDED ? md.two_sides : md.one_side);
+    ID3D11DeviceContext_DrawIndexed(gfx.ctx, p->count, p->first, 0);
+}
+
+static void set_mesh(ID3D11Buffer *v, ID3D11Buffer *i)
+{
+    UINT stride = sizeof(ModelVertex), at = 0;
+    ID3D11DeviceContext_IASetVertexBuffers(gfx.ctx, 0, 1, &v, &stride, &at);
+    ID3D11DeviceContext_IASetIndexBuffer(gfx.ctx, i, DXGI_FORMAT_R32_UINT, 0);
+}
+
+static void set_view(float x, float y, float w, float h)
+{
+    D3D11_VIEWPORT vp;
+    vp.TopLeftX = x;
+    vp.TopLeftY = y;
+    vp.Width = w;
+    vp.Height = h;
+    vp.MinDepth = 0;
+    vp.MaxDepth = 1;
+    ID3D11DeviceContext_RSSetViewports(gfx.ctx, 1, &vp);
+}
+
+typedef struct {
+    ID3D11Texture2D *t;
+    ID3D11DepthStencilView *z;
+    ID3D11ShaderResourceView *s;
+} Depth;
+
+static BOOL make_depth(Depth *o, UINT w, UINT h, UINT samples, BOOL read)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_DEPTH_STENCIL_VIEW_DESC zd;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd;
+    memset(&d, 0, sizeof d);
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R32_TYPELESS;
+    d.SampleDesc.Count = samples;
+    d.BindFlags = D3D11_BIND_DEPTH_STENCIL | (read ? D3D11_BIND_SHADER_RESOURCE : 0);
+    memset(&zd, 0, sizeof zd);
+    zd.Format = DXGI_FORMAT_D32_FLOAT;
+    zd.ViewDimension = samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+    memset(&sd, 0, sizeof sd);
+    sd.Format = DXGI_FORMAT_R32_FLOAT;
+    sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = 1;
+    return SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &o->t)) &&
+           SUCCEEDED(ID3D11Device_CreateDepthStencilView(gfx.dev, (ID3D11Resource *)o->t, &zd, &o->z)) &&
+           (!read || SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)o->t, &sd, &o->s)));
+}
+
+static void free_depth(Depth *o)
+{
+    RELEASE(o->s);
+    RELEASE(o->z);
+    RELEASE(o->t);
+}
+
+/* The model as `matrix` sees it, only how far away it is. */
+static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float matrix[16])
+{
+    static StageConsts one;
+    UINT i;
+    one = *c;
+    memcpy(one.light, matrix, sizeof one.light);
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, &one, 0, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 0, NULL, to->z);
+    ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, to->z, D3D11_CLEAR_DEPTH, 1, 0);
+    set_view(0, 0, (float)side, (float)side);
+    ID3D11DeviceContext_VSSetShader(gfx.ctx, md.vs_shadow, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, NULL, NULL, 0);
+    ID3D11DeviceContext_RSSetState(gfx.ctx, md.two_sides);
+    for (i = 0; i < md.nparts; i++)
+        if (!(md.parts[i].flags & MODEL_BLEND)) /* light goes through glass */
+            ID3D11DeviceContext_DrawIndexed(gfx.ctx, md.parts[i].count, md.parts[i].first, 0);
+}
+
+static float far_away(const ModelPart *p, const StageConsts *c)
+{
+    float d[3];
+    UINT k;
+    for (k = 0; k < 3; k++)
+        d[k] = (p->mid[k] + c->place[k]) * c->place[3] - c->eye[k];
+    return dot3(d, d);
+}
+
+/* See-through parts go last, the farthest first. */
+static void sort_parts(const StageConsts *c)
+{
+    UINT i, k, n = 0;
+    ModelPart t;
+    for (i = 0; i < md.nparts; i++) /* the solid ones first, in their order */
+        if (!(md.parts[i].flags & MODEL_BLEND)) {
+            if (i != n) {
+                t = md.parts[i];
+                md.parts[i] = md.parts[n];
+                md.parts[n] = t;
+            }
+            n++;
+        }
+    for (i = n + 1; i < md.nparts; i++) {
+        t = md.parts[i];
+        for (k = i; k > n && far_away(&md.parts[k - 1], c) < far_away(&t, c); k--)
+            md.parts[k] = md.parts[k - 1];
+        md.parts[k] = t;
+    }
+}
+
+/* One screen's view, into `to` at its place there. */
+static BOOL draw_view(ID3D11Texture2D *to, UINT x, UINT y, UINT w, UINT h)
+{
+    static const float kNoBlend[4] = {0, 0, 0, 0}, kBlack[4] = {0, 0, 0, 1};
+    static StageConsts c;
+    static ID3D11ShaderResourceView *none[6];
+    ID3D11Texture2D *col = NULL, *flat = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Buffer *cbs[2];
+    ID3D11ShaderResourceView *maps[2];
+    Depth lamp = {0}, under = {0}, z = {0};
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_BOX box;
+    UINT side = w <= SMALL_VIEW ? SHADOW_SIDE_SMALL : SHADOW_SIDE, samples, q, i;
+    BOOL ok;
+    for (samples = 8; samples > 1; samples /= 2) /* drawn once: the smoothest edges the card has */
+        if (SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_B8G8R8A8_UNORM, samples, &q)) && q &&
+            SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_D32_FLOAT, samples, &q)) && q)
+            break;
+    memset(&d, 0, sizeof d);
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = samples;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &col)) &&
+         SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)col, NULL, &rtv)) &&
+         make_depth(&z, w, h, samples, FALSE) && make_depth(&lamp, side, side, 1, TRUE) &&
+         make_depth(&under, side / 4, side / 4, 1, TRUE);
+    d.SampleDesc.Count = 1;
+    ok = ok && SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &flat));
+    if (ok) {
+        set_stage(&c, (float)w, (float)h, (float)side);
+        sort_parts(&c);
+        cbs[0] = md.stage;
+        cbs[1] = md.part;
+        ID3D11DeviceContext_VSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
+        ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
+        ID3D11DeviceContext_PSSetSamplers(gfx.ctx, 1, 3, md.samp);
+        ID3D11DeviceContext_IASetInputLayout(gfx.ctx, md.layout);
+        set_mesh(md.verts, md.index);
+        draw_shadow(&lamp, side, &c, c.light);
+        draw_shadow(&under, side / 4, &c, c.under);
+
+        ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, &c, 0, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &rtv, z.z);
+        ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, rtv, kBlack);
+        ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, z.z, D3D11_CLEAR_DEPTH, 1, 0);
+        set_view(0, 0, (float)w, (float)h);
+        maps[0] = lamp.s;
+        maps[1] = under.s;
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 2, maps);
+        ID3D11DeviceContext_VSSetShader(gfx.ctx, md.vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
+        for (i = 0; i < md.nparts && !(md.parts[i].flags & MODEL_BLEND); i++)
+            draw_part(&md.parts[i]);
+        { /* the room: its own units are the stage's */
+            StageConsts room = c;
+            room.place[0] = room.place[1] = room.place[2] = 0;
+            room.place[3] = 1;
+            ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, &room, 0, 0);
+            set_mesh(md.room_verts, md.room_index);
+            ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_room, NULL, 0);
+            ID3D11DeviceContext_RSSetState(gfx.ctx, md.one_side);
+            ID3D11DeviceContext_DrawIndexed(gfx.ctx, ROOM_RINGS * ROOM_STEPS * 6, 0, 0);
+            ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, &c, 0, 0);
+        }
+        if (i < md.nparts) {
+            set_mesh(md.verts, md.index);
+            ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
+            ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.blend, kNoBlend, 0xFFFFFFFF);
+            ID3D11DeviceContext_OMSetDepthStencilState(gfx.ctx, md.no_write, 0);
+            for (; i < md.nparts; i++)
+                draw_part(&md.parts[i]);
+            ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, kNoBlend, 0xFFFFFFFF);
+            ID3D11DeviceContext_OMSetDepthStencilState(gfx.ctx, NULL, 0);
+        }
+
+        /* Back to what the rest of livewall draws with (gfx_init). */
+        gfx_unbind();
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 6, none);
+        ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
+        ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
+        ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
+        if (samples > 1)
+            ID3D11DeviceContext_ResolveSubresource(gfx.ctx, (ID3D11Resource *)flat, 0, (ID3D11Resource *)col, 0,
+                                                   DXGI_FORMAT_B8G8R8A8_UNORM);
+        box.left = box.top = box.front = 0;
+        box.right = w;
+        box.bottom = h;
+        box.back = 1;
+        ID3D11DeviceContext_CopySubresourceRegion(gfx.ctx, (ID3D11Resource *)to, 0, x, y, 0,
+                                                  (ID3D11Resource *)(samples > 1 ? flat : col), 0, &box);
+    }
+    free_depth(&under);
+    free_depth(&lamp);
+    free_depth(&z);
+    RELEASE(flat);
+    RELEASE(rtv);
+    RELEASE(col);
+    return ok;
+}
+
+/* The finished picture for the back buffer's size, a view for each screen. */
+static BOOL make_picture(void)
+{
+    static const float kBlack[4] = {0, 0, 0, 1};
+    D3D11_TEXTURE2D_DESC d;
+    ID3D11Texture2D *t = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    BOOL ok;
+    UINT i;
+    if (!md.loaded && !load())
+        return FALSE;
+    memset(&d, 0, sizeof d);
+    d.Width = gfx.bw;
+    d.Height = gfx.bh;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)) &&
+         SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, &rtv));
+    if (ok) {
+        ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, rtv, kBlack);
+        if (!gfx.parts) {
+            ok = draw_view(t, 0, 0, gfx.bw, gfx.bh);
+        } else {
+            for (i = 0; i < gfx.parts && ok; i++) {
+                const RECT *r = &gfx.part[i];
+                UINT x0 = (UINT)max(r->left, 0) * gfx.bw / gfx.ww, y0 = (UINT)max(r->top, 0) * gfx.bh / gfx.wh;
+                UINT x1 = min((UINT)max(r->right, 0) * gfx.bw / gfx.ww, gfx.bw),
+                     y1 = min((UINT)max(r->bottom, 0) * gfx.bh / gfx.wh, gfx.bh);
+                if (x1 > x0 && y1 > y0)
+                    ok = draw_view(t, x0, y0, x1 - x0, y1 - y0);
+            }
+        }
+    }
+    if (ok)
+        ok = SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &md.pic));
+    RELEASE(rtv);
+    RELEASE(t);
+    unload(); /* it is all in the picture now */
+    ID3D11DeviceContext_Flush(gfx.ctx);
+    md.pw = gfx.bw;
+    md.ph = gfx.bh;
+    if (!ok)
+        log_line(L"model: the graphics card could not draw it at %ux%u", gfx.bw, gfx.bh);
+    return ok;
+}
+
+/* ---- the source ------------------------------------------------------------ */
+
+static void md_close(void)
+{
+    unload();
+    RELEASE(md.pic);
+    RELEASE(md.blit);
+    memset(&md, 0, sizeof md);
+}
+
+static BOOL md_open(const WCHAR *path, SourceInfo *info)
+{
+    memset(&md, 0, sizeof md);
+    str_copy(md.path, path, MAX_PATH);
+    md.blit = picture_shader();
+    if (!md.blit || !load()) {
+        md_close();
+        return FALSE;
+    }
+    info->animated = FALSE;
+    info->full_res = TRUE; /* drawn once, so always as sharp as the screen */
+    return TRUE;
+}
+
+static BOOL md_draw(const FrameInfo *f, BOOL force)
+{
+    FrameConsts c;
+    if (!gfx.rtv || !md.blit)
+        return FALSE;
+    if (md.pw != gfx.bw || md.ph != gfx.bh) { /* the first time, or another screen size */
+        RELEASE(md.pic);
+        make_picture();
+        force = TRUE;
+    }
+    if (!force || !md.pic)
+        return FALSE;
+    gfx_consts(&c, f);
+    c.fit[2] = c.fit[3] = 0;
+    gfx_draw(md.blit, md.pic, &c);
+    return TRUE;
+}
+
+/* It could be read, but not drawn. */
+static BOOL md_failed(void) { return md.pw && !md.pic; }
+
+const Source src_model = {md_open, md_close, md_draw, NULL, md_failed};

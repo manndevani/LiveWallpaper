@@ -28,6 +28,13 @@ static struct {
     UINT delay_cs; /* the shown frame's delay */
 } im;
 
+ID3D11PixelShader *picture_shader(void)
+{
+    ID3D11PixelShader *ps = NULL;
+    ID3D11Device_CreatePixelShader(gfx.dev, g_ps_blit, sizeof g_ps_blit, NULL, &ps);
+    return ps;
+}
+
 static BOOL make_texture(const BYTE *init)
 {
     D3D11_TEXTURE2D_DESC d;
@@ -174,8 +181,7 @@ static BOOL im_open(const WCHAR *path, SourceInfo *info)
         ok = wait_done(OPEN_WAIT_MS) && im.sh->ready >= 1;
     }
     if (ok)
-        ok = SUCCEEDED(ID3D11Device_CreatePixelShader(gfx.dev, g_ps_blit, sizeof g_ps_blit, NULL, &im.ps)) &&
-             make_texture(im.gif ? NULL : im.pix);
+        ok = (im.ps = picture_shader()) != NULL && make_texture(im.gif ? NULL : im.pix);
     if (!ok) {
         log_line(L"image: cannot show %s (0x%08X)", path, im.sh ? (UINT)im.sh->error : 0u);
         im_close();

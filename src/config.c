@@ -228,6 +228,8 @@ Kind kind_of(const WCHAR *id)
         return KIND_WEB;
     if (str_ieq(path_file(id), L"project.json"))
         return KIND_SCENE;
+    if (str_ieq(e, L".glb"))
+        return KIND_MODEL;
     for (i = 0; i < sizeof video / sizeof video[0]; i++)
         if (str_ieq(e, video[i]))
             return KIND_VIDEO;
@@ -247,6 +249,7 @@ const WCHAR *kind_label(Kind k)
     case KIND_IMAGE: return L"Image";
     case KIND_WEB: return L"Web page";
     case KIND_SCENE: return L"Scene";
+    case KIND_MODEL: return L"3D model";
     default: return L"File";
     }
 }

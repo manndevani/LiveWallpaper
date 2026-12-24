@@ -539,7 +539,7 @@ static void update_state(void)
             e.src->play(run);
     }
     if (st == ST_RUNNING && e.src && !e.info.animated)
-        st = ST_STILL;
+        st = ST_DRAWN;
     if (st == ST_RUNNING && e.error)
         st = ST_ERROR;
     if (st != e.status) {
@@ -1200,7 +1200,7 @@ static void rot_check(void)
         return;
     if (e.user_paused || e.locked || e.display_off)
         return;
-    if (e.status != ST_RUNNING && e.status != ST_STILL && e.status != ST_ERROR)
+    if (e.status != ST_RUNNING && e.status != ST_STILL && e.status != ST_DRAWN && e.status != ST_ERROR)
         return;
     e.rot_posted = TRUE; /* not from inside poll: reload() polls itself */
     PostMessageW(e.msg, WM_ROTATE, 0, 0);

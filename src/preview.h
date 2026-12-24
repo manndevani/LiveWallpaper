@@ -25,6 +25,8 @@ void bootstill_sig(const Config *c, WCHAR *out); /* MAX_PATH + 64 chars */
 /* Why a custom .hlsl can't be shown ("line 12: undeclared identifier 'foo'"),
    or FALSE if it compiles. In src_shader.c. Loads the compiler for the call. */
 BOOL shader_problem(const WCHAR *path, WCHAR *out, int max);
+/* The same for a 3D model (src_model.c): read in its helper, not drawn. */
+BOOL model_problem(const WCHAR *path, WCHAR *out, int max);
 
 #ifdef __cplusplus
 }

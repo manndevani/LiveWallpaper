@@ -235,7 +235,7 @@ BOOL preview_save_png(const WCHAR *path, UINT w, UINT h, const BYTE *bgra)
    Compiler errors go to the log as usual. Exit code 0 only if ok=1. */
 int check_run(const WCHAR *file, const WCHAR *out)
 {
-    static const char *kinds[] = {"shader", "shader", "video", "gif", "image", "web", "scene", "unknown"};
+    static const char *kinds[] = {"shader", "shader", "video", "gif", "image", "web", "scene", "model", "unknown"};
     const UINT w = 960, h = 540;
     static WCHAR txt[MAX_PATH + 8];
     static char line[200];
