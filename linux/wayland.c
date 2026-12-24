@@ -14,11 +14,14 @@
  * screen_wanted() names; refresh() adds and drops them after a settings change. */
 #include "lw.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-output-client-protocol.h"
 #include <wayland-client.h>
 #include <wayland-egl.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MAX_OUT 8
 
@@ -36,12 +39,18 @@ typedef struct {
     bool missed;       /* skipped while waiting for the compositor */
     bool done;         /* the output's first description has arrived */
     char id[SCREEN_ID];
+    int mode[3];       /* the monitor's size in pixels and its turn: when they change, the clock starts over */
+    unsigned changes;
+    int x, y;          /* its place on the desktop */
+    struct zxdg_output_v1 *xdg; /* tells the place where wl_output doesn't (sway) */
 } Out;
 
 static struct wl_display *dpy;
 static struct wl_registry *reg;
 static struct wl_compositor *comp;
 static struct zwlr_layer_shell_v1 *shell;
+static struct wl_shm *shm;
+static struct zxdg_output_manager_v1 *places;
 static struct wl_seat *seat;
 static struct wl_pointer *ptr;
 static Out out[MAX_OUT];
@@ -60,6 +69,19 @@ static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int
 { (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sub; (void)make; (void)model; (void)tr; }
 static void out_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
 { (void)d; (void)o; (void)f; (void)w; (void)h; (void)r; }
+static void changed(Out *o, int at, int v) { if (o->mode[at] != v) { o->mode[at] = v; o->changes++; } }
+static void out_turn(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+                     int32_t sub, const char *make, const char *model, int32_t tr)
+{
+    (void)o; (void)pw; (void)ph; (void)sub; (void)make; (void)model;
+    if (!((Out *)d)->xdg) { ((Out *)d)->x = x; ((Out *)d)->y = y; }
+    changed(d, 2, tr);
+}
+static void out_size(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
+{
+    (void)o; (void)r;
+    if (f & WL_OUTPUT_MODE_CURRENT) { changed(d, 0, w); changed(d, 1, h); }
+}
 static void make_surface(Out *o);
 static void out_done(void *d, struct wl_output *o)
 {
@@ -68,12 +90,37 @@ static void out_done(void *d, struct wl_output *o)
     out->done = true;
     if (screen_wanted(out->id)) make_surface(out); /* only once: make_surface checks */
 }
-static void out_scale(void *d, struct wl_output *o, int32_t s) { (void)o; ((Out *)d)->scale = s > 0 ? s : 1; }
+static void out_scale(void *d, struct wl_output *o, int32_t s)
+{
+    Out *out = d;
+    (void)o;
+    if (out->scale != s) out->changes++;
+    out->scale = s > 0 ? s : 1;
+}
 static void out_name(void *d, struct wl_output *o, const char *n) { (void)o; snprintf(((Out *)d)->id, SCREEN_ID, "%s", n); }
 static void out_desc(void *d, struct wl_output *o, const char *n) { (void)d; (void)o; (void)n; }
 static const struct wl_output_listener out_listener = {
-    out_geometry, out_mode, out_done, out_scale, out_name, out_desc,
+    out_turn, out_size, out_done, out_scale, out_name, out_desc,
 };
+
+static void xdg_place(void *d, struct zxdg_output_v1 *x, int32_t px, int32_t py)
+{
+    Out *o = d;
+    (void)x;
+    if (o->x != px || o->y != py) clock_again(); /* another one may be the leftmost now */
+    o->x = px;
+    o->y = py;
+}
+static void xdg_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h) { (void)d; (void)x; (void)w; (void)h; }
+static void xdg_done(void *d, struct zxdg_output_v1 *x) { (void)d; (void)x; }
+static void xdg_text(void *d, struct zxdg_output_v1 *x, const char *t) { (void)d; (void)x; (void)t; }
+static const struct zxdg_output_v1_listener xdg_listener = {xdg_place, xdg_size, xdg_done, xdg_text, xdg_text};
+static void ask_place(Out *o)
+{
+    if (!places || o->xdg) return;
+    o->xdg = zxdg_output_manager_v1_get_xdg_output(places, o->output);
+    zxdg_output_v1_add_listener(o->xdg, &xdg_listener, o);
+}
 
 /* ---- layer surfaces ---------------------------------------------------- */
 
@@ -140,6 +187,7 @@ static void drop_layer(Out *o)
 static void drop_surface(Out *o)
 {
     drop_layer(o);
+    if (o->xdg) zxdg_output_v1_destroy(o->xdg);
     if (o->output) wl_output_destroy(o->output);
     memset(o, 0, sizeof *o);
 }
@@ -214,6 +262,11 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     } else if (!strcmp(iface, wl_seat_interface.name) && !seat) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, ver < 5 ? ver : 5);
         wl_seat_add_listener(seat, &seat_listener, NULL);
+    } else if (!strcmp(iface, wl_shm_interface.name)) {
+        shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+    } else if (!strcmp(iface, zxdg_output_manager_v1_interface.name)) {
+        places = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, ver < 3 ? ver : 3);
+        for (int i = 0; i < n_out; i++) ask_place(&out[i]);
     } else if (!strcmp(iface, wl_output_interface.name) && n_out < MAX_OUT) {
         Out *o = &out[n_out++];
         memset(o, 0, sizeof *o);
@@ -221,7 +274,17 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         o->scale = 1;
         o->output = wl_registry_bind(r, name, &wl_output_interface, ver < 4 ? ver : 4);
         wl_output_add_listener(o->output, &out_listener, o); /* the surface comes with its "done" */
+        ask_place(o);
     }
+}
+
+/* A screen moved to another place in the list: its events have to reach it there. */
+static void told_at(Out *o)
+{
+    if (o->output) wl_output_set_user_data(o->output, o);
+    if (o->xdg) zxdg_output_v1_set_user_data(o->xdg, o);
+    if (o->layer) zwlr_layer_surface_v1_set_user_data(o->layer, o);
+    if (o->frame_cb) wl_callback_set_user_data(o->frame_cb, o);
 }
 
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name)
@@ -229,9 +292,11 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name)
     (void)d; (void)r;
     for (int i = 0; i < n_out; i++)
         if (out[i].name == name) {
+            clock_again();
             drop_surface(&out[i]);
             out[i] = out[--n_out];
             memset(&out[n_out], 0, sizeof out[n_out]);
+            if (i < n_out) told_at(&out[i]);
             ptr_out = click_out = -1;
             return;
         }
@@ -367,6 +432,111 @@ static int w_screens(char ids[][SCREEN_ID], int max)
     return n;
 }
 
+/* ---- the clock: a small surface over the background ones (clock.c) -------- */
+
+static struct {
+    struct wl_surface *s;
+    struct zwlr_layer_surface_v1 *layer;
+    struct wl_callback *cb;     /* the last picture hasn't been shown yet: it is hidden */
+    uint32_t out;               /* the output's name */
+    unsigned changes;
+    int w, h, scale;            /* the whole output, logical pixels */
+    bool sized, closed;
+} ck;
+
+static void ck_drop(void)
+{
+    if (ck.cb) wl_callback_destroy(ck.cb);
+    if (ck.layer) zwlr_layer_surface_v1_destroy(ck.layer);
+    if (ck.s) wl_surface_destroy(ck.s);
+    memset(&ck, 0, sizeof ck);
+}
+
+/* The first size is the whole output's, asked for by filling it; after that
+   the surface is only as large as the clock. */
+static void ck_configure(void *d, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t w, uint32_t h)
+{
+    (void)d;
+    zwlr_layer_surface_v1_ack_configure(l, serial);
+    if (!ck.sized) { ck.w = (int)w; ck.h = (int)h; ck.sized = w && h; clock_again(); }
+}
+static void ck_closed(void *d, struct zwlr_layer_surface_v1 *l) { (void)d; (void)l; ck.closed = true; clock_again(); }
+static const struct zwlr_layer_surface_v1_listener ck_listener = {ck_configure, ck_closed};
+
+static void ck_done(void *d, struct wl_callback *cb, uint32_t t)
+{
+    (void)d; (void)t;
+    wl_callback_destroy(cb);
+    ck.cb = NULL;
+}
+static const struct wl_callback_listener ck_frame = {ck_done};
+static void buf_release(void *d, struct wl_buffer *b) { (void)d; wl_buffer_destroy(b); }
+static const struct wl_buffer_listener buf_listener = {buf_release};
+
+static bool w_clock_size(const char *id, int *x, int *y, int *w, int *h)
+{
+    Out *o = NULL;
+    for (int i = 0; i < n_out; i++) { /* Wayland has no main screen: the leftmost */
+        Out *a = &out[i];
+        if (!a->done) continue;
+        if (id[0] && !strcmp(a->id, id)) { o = a; break; }
+        if (!o || a->x < o->x || (a->x == o->x && a->y < o->y)) o = a;
+    }
+    if (!o || !shm) return false;
+    if (ck.s && (ck.closed || ck.out != o->name || ck.changes != o->changes)) ck_drop();
+    if (!ck.s) {
+        ck.out = o->name;
+        ck.changes = o->changes;
+        ck.scale = o->scale;
+        ck.s = wl_compositor_create_surface(comp);
+        ck.layer = zwlr_layer_shell_v1_get_layer_surface(shell, ck.s, o->output, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "livewall-clock");
+        zwlr_layer_surface_v1_set_anchor(ck.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                                       ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+        zwlr_layer_surface_v1_set_exclusive_zone(ck.layer, -1);
+        zwlr_layer_surface_v1_set_keyboard_interactivity(ck.layer, 0);
+        zwlr_layer_surface_v1_add_listener(ck.layer, &ck_listener, NULL);
+        struct wl_region *none = wl_compositor_create_region(comp); /* clicks go through */
+        wl_surface_set_input_region(ck.s, none);
+        wl_region_destroy(none);
+        wl_surface_commit(ck.s);
+    }
+    if (!ck.sized || ck.cb) return false;
+    *x = *y = 0;
+    *w = ck.w * ck.scale;
+    *h = ck.h * ck.scale;
+    return true;
+}
+
+static bool w_clock_show(const ClockPic *p)
+{
+    if (!p) { ck_drop(); return true; }
+    if (!ck.sized || ck.cb) { clock_again(); return true; } /* it changed meanwhile: once more */
+    /* The surface's place and size are whole logical pixels. */
+    int s = ck.scale, x = p->x >= 0 ? p->x / s : -((s - 1 - p->x) / s), y = p->y >= 0 ? p->y / s : -((s - 1 - p->y) / s);
+    int dx = p->x - x * s, dy = p->y - y * s, w = (p->w + dx + s - 1) / s, h = (p->h + dy + s - 1) / s;
+    size_t row = (size_t)w * s * 4, n = row * (size_t)(h * s);
+    int fd = memfd_create("livewall-clock", MFD_CLOEXEC);
+    unsigned char *m = fd >= 0 && !ftruncate(fd, (off_t)n) ? mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (m == MAP_FAILED) { if (fd >= 0) close(fd); return true; }
+    for (int j = 0; j < p->h; j++) memcpy(m + (size_t)(j + dy) * row + (size_t)dx * 4, p->px + (size_t)j * p->w, (size_t)p->w * 4);
+    munmap(m, n);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int)n);
+    struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w * s, h * s, (int)row, WL_SHM_FORMAT_ARGB8888);
+    wl_buffer_add_listener(b, &buf_listener, NULL);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    zwlr_layer_surface_v1_set_anchor(ck.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+    zwlr_layer_surface_v1_set_size(ck.layer, (uint32_t)w, (uint32_t)h);
+    zwlr_layer_surface_v1_set_margin(ck.layer, y, 0, 0, x);
+    wl_surface_set_buffer_scale(ck.s, s);
+    wl_surface_attach(ck.s, b, 0, 0);
+    wl_surface_damage_buffer(ck.s, 0, 0, w * s, h * s);
+    ck.cb = wl_surface_frame(ck.s);
+    wl_callback_add_listener(ck.cb, &ck_frame, NULL);
+    wl_surface_commit(ck.s);
+    return true;
+}
+
 /* ---- the screens, for a command ------------------------------------------ */
 
 typedef struct { struct wl_output *o; char id[SCREEN_ID]; } Probe;
@@ -411,6 +581,7 @@ int wayland_list_screens(char ids[][SCREEN_ID], int max)
 static void w_shutdown(void)
 {
     if (!dpy) return;
+    ck_drop();
     for (int i = 0; i < n_out; i++) drop_surface(&out[i]);
     n_out = 0;
     if (g_egl_dpy) { eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); eglTerminate(g_egl_dpy); }
@@ -419,5 +590,5 @@ static void w_shutdown(void)
 }
 
 const Backend wayland_backend = {
-    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_pointer, w_shutdown,
+    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_clock_size, w_clock_show, w_pointer, w_shutdown,
 };

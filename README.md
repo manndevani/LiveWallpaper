@@ -18,7 +18,7 @@
 
 ## Why livewall
 
-- 🪶 **Small.** One 920 KB file. No admin rights, no account.
+- 🪶 **Small.** One 950 KB file. No admin rights, no account.
 - 🧠 **Light.** The built-in wallpapers use about 3 MB of memory. Videos, web pages and scenes use more ([numbers](#how-much-memory-it-uses)).
 - 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
 - 🎨 **Plays Wallpaper Engine scenes.** Bring your Steam Workshop scenes along: 48 of the 62 we tested look the same as in Wallpaper Engine, and Wallpaper Engine doesn't need to be installed ([see below](#wallpaper-engine-scenes)).
@@ -54,6 +54,8 @@ Seven animated wallpapers come built in, and they loop with no visible jump. *Ri
     <td><b>Add your own</b> by dragging it onto the Settings window:<br>🎬 Videos: mp4, mov, mkv, webm, wmv, avi<br>🖼️ GIFs and pictures: gif, png, jpg, webp…<br>✨ Shaders you write in HLSL or GLSL, Shadertoy-style (<a href="docs/CUSTOM_SHADERS.md">guide</a>)<br>🌐 Web pages: html</td>
   </tr>
 </table>
+
+**A clock on your desktop**, if you want one: Bold, Thin, Hands or Small. Turn it on in Settings under **Clock**, drag it where you like, on any monitor, and pick its size. It follows your computer's 12 or 24-hour clock and date style.
 
 ## Wallpaper Engine scenes
 

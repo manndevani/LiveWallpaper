@@ -15,6 +15,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
+#include "../src/clockface.h" /* the desktop clock, drawn the same as on Windows */
 
 #ifndef LW_VERSION
 #define LW_VERSION "dev" /* the Makefile passes the version from src/version.h */
@@ -64,6 +65,10 @@ typedef struct {
     /* [screens]: screens with a wallpaper of their own; the rest show current. */
     int screen_count;
     char screen_id[SCREEN_MAX][SCREEN_ID], screen_wall[SCREEN_MAX][PATH_LEN];
+    /* [clock], as on Windows: a ClockStyle; percent; its middle in thousandths of
+       its screen (CLOCK_AUTO: the style's own place); "" = the main screen. */
+    int clock, clock_size, clock_x, clock_y;
+    char clock_screen[SCREEN_ID];
     /* [web] and [scene], as on Windows. sound: pages and scenes may move with
        the sound this PC plays. media: scenes may show what another app is playing. pages: the [page.…] sections as text (page_next). */
     bool web_internet, scene_ultra, scene_sound, scene_media;
@@ -232,6 +237,9 @@ typedef struct {
     int  (*focused_pid)(void);         /* the process of the window in front, 0 if not known */
     void (*refresh)(void);             /* draw again on exactly the screens screen_wanted() names */
     int  (*screens)(char ids[][SCREEN_ID], int max); /* the connected screens */
+    bool (*clock_size)(const char *id, int *x, int *y, int *w, int *h); /* the screen for the clock ("": the main one), in
+                                          pixels, and where it starts in the wallpaper's surface; false = not now */
+    bool (*clock_show)(const ClockPic *p); /* NULL: gone. False: this desktop can't show it by itself (clock_over) */
     void (*pointer)(int i, Frame *f, double now); /* fill mouse/click for surface i */
     void (*shutdown)(void);
 } Backend;
@@ -239,6 +247,19 @@ extern const Backend wayland_backend, x11_backend;
 /* Which screens this process draws on (main.c). A screen without a name
    (an old compositor) is the engine's. */
 bool screen_wanted(const char *id);
+/* clock.c - the desktop clock. The two that return a bool: the wallpaper has to
+   be drawn again to show it. seen: the desktop isn't covered. */
+bool clock_poll(const Config *c, const Backend *b, bool seen);
+int  clock_fd(void);                    /* poll() this for clock_service(); -1 if none */
+bool clock_service(const Backend *b);
+double clock_wait(void);                /* seconds until it has to be drawn again */
+void clock_again(void);                 /* the screens changed */
+void clock_over(int w, int h);          /* draws it into the current surface, where it can't have its own */
+void clock_close(const Backend *b);
+/* clocktext.c */
+bool clock_picture(const Config *c, int w, int h, ClockPic *out);
+int clock_draw_run(int argc, char **argv); /* livewall -clock-draw, started by clock.c */
+
 /* The connected screens, without starting to draw (for commands). */
 int wayland_list_screens(char ids[][SCREEN_ID], int max);
 int x11_list_screens(char ids[][SCREEN_ID], int max);

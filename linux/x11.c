@@ -28,7 +28,7 @@ static bool mapped;
 
 /* ---- monitors (XRandR 1.5) ----------------------------------------------- */
 
-typedef struct { char id[SCREEN_ID]; int x, y, w, h; } Mon;
+typedef struct { char id[SCREEN_ID]; int x, y, w, h; bool primary; } Mon;
 
 static int monitors(Display *d, Mon *m, int max)
 {
@@ -52,15 +52,18 @@ static int monitors(Display *d, Mon *m, int max)
         snprintf(m[k].id, SCREEN_ID, "%s", name ? name : "");
         if (name) XFree(name);
         m[k].x = mi[i].x; m[k].y = mi[i].y; m[k].w = mi[i].width; m[k].h = mi[i].height;
+        m[k].primary = mi[i].primary;
         k++;
     }
     if (mi) free_mons(mi);
     if (!k) { /* one screen without a name: the engine's */
-        m[0] = (Mon){"", 0, 0, DisplayWidth(d, scr), DisplayHeight(d, scr)};
+        m[0] = (Mon){"", 0, 0, DisplayWidth(d, scr), DisplayHeight(d, scr), true};
         k = 1;
     }
     return k;
 }
+
+static bool ck_restack = true; /* the wallpaper's window was mapped: the clock's goes above it again */
 
 /* Puts the window over the box around the wanted screens (or hides it). */
 static void place(void)
@@ -80,9 +83,10 @@ static void place(void)
     } else {
         if (x0 != wx || y0 != wy || x1 - x0 != sw || y1 - y0 != sh) XMoveResizeWindow(dpy, win, x0, y0, (unsigned)(x1 - x0), (unsigned)(y1 - y0));
         wx = x0; wy = y0; sw = x1 - x0; sh = y1 - y0;
-        if (!mapped) { XMapWindow(dpy, win); XLowerWindow(dpy, win); }
+        if (!mapped) { XMapWindow(dpy, win); XLowerWindow(dpy, win); ck_restack = true; }
         mapped = true;
     }
+    clock_again();
     XFlush(dpy);
 }
 
@@ -102,6 +106,8 @@ static double click_at = -1e9, now_s;
 static Atom a_active, a_state, a_fs, a_max_v, a_max_h, a_hidden, a_pid;
 
 static Atom atom(const char *n) { return XInternAtom(dpy, n, False); }
+
+static void desktop_window(Window w, const char *name);
 
 static bool x_init(void)
 {
@@ -128,16 +134,7 @@ static bool x_init(void)
                         CWColormap | CWEventMask | CWBackPixel, &wa);
     if (vi) XFree(vi);
 
-    Atom type = atom("_NET_WM_WINDOW_TYPE_DESKTOP");
-    XChangeProperty(dpy, win, atom("_NET_WM_WINDOW_TYPE"), XA_ATOM, 32, PropModeReplace, (unsigned char *)&type, 1);
-    Atom st[] = {atom("_NET_WM_STATE_BELOW"), atom("_NET_WM_STATE_STICKY"),
-                 atom("_NET_WM_STATE_SKIP_TASKBAR"), atom("_NET_WM_STATE_SKIP_PAGER")};
-    XChangeProperty(dpy, win, atom("_NET_WM_STATE"), XA_ATOM, 32, PropModeReplace, (unsigned char *)st, 4);
-    long all = 0xFFFFFFFF; /* every virtual desktop */
-    XChangeProperty(dpy, win, atom("_NET_WM_DESKTOP"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&all, 1);
-    XStoreName(dpy, win, "livewall");
-    XClassHint ch = {"livewall", "livewall"};
-    XSetClassHint(dpy, win, &ch);
+    desktop_window(win, "livewall");
     XSelectInput(dpy, root, StructureNotifyMask); /* the screen grows or shrinks: a monitor came or went */
     place();
 
@@ -280,9 +277,119 @@ static int x_screens(char ids[][SCREEN_ID], int max)
     return k;
 }
 
+/* ---- the clock: a small see-through window over the wallpaper's (clock.c) --
+   See-through windows need a compositor. Without one it is drawn into the
+   wallpaper instead (clock_over). */
+
+static Window ckw;
+static Colormap ck_map;
+static XVisualInfo ck_vis;
+static int ck_sx, ck_sy; /* its screen */
+
+static void ck_drop(void)
+{
+    if (ckw) XDestroyWindow(dpy, ckw);
+    if (ck_map) XFreeColormap(dpy, ck_map);
+    ckw = None;
+    ck_map = None;
+}
+
+static bool composited(void)
+{
+    char n[32];
+    snprintf(n, sizeof n, "_NET_WM_CM_S%d", DefaultScreen(dpy));
+    return XGetSelectionOwner(dpy, atom(n)) != None && XMatchVisualInfo(dpy, DefaultScreen(dpy), 32, TrueColor, &ck_vis);
+}
+
+/* What every one of livewall's windows here is: the desktop's, on every
+   workspace, below the others and not in the taskbar. */
+static void desktop_window(Window w, const char *name)
+{
+    Atom type = atom("_NET_WM_WINDOW_TYPE_DESKTOP");
+    XChangeProperty(dpy, w, atom("_NET_WM_WINDOW_TYPE"), XA_ATOM, 32, PropModeReplace, (unsigned char *)&type, 1);
+    Atom st[] = {atom("_NET_WM_STATE_BELOW"), atom("_NET_WM_STATE_STICKY"),
+                 atom("_NET_WM_STATE_SKIP_TASKBAR"), atom("_NET_WM_STATE_SKIP_PAGER")};
+    XChangeProperty(dpy, w, atom("_NET_WM_STATE"), XA_ATOM, 32, PropModeReplace, (unsigned char *)st, 4);
+    long all = 0xFFFFFFFF; /* every virtual desktop */
+    XChangeProperty(dpy, w, atom("_NET_WM_DESKTOP"), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&all, 1);
+    XStoreName(dpy, w, name);
+    XClassHint ch = {"livewall", "livewall"};
+    XSetClassHint(dpy, w, &ch);
+}
+
+static bool x_clock_size(const char *id, int *x, int *y, int *w, int *h)
+{
+    Mon m[SCREEN_MAX];
+    int n = monitors(dpy, m, SCREEN_MAX), at = -1;
+    for (int i = 0; i < n; i++) if (id[0] && !strcmp(m[i].id, id)) at = i;
+    for (int i = 0; i < n && at < 0; i++) if (m[i].primary) at = i;
+    if (at < 0) at = 0;
+    ck_sx = m[at].x;
+    ck_sy = m[at].y;
+    *x = ck_sx - wx;
+    *y = ck_sy - wy;
+    *w = m[at].w;
+    *h = m[at].h;
+    return n > 0;
+}
+
+/* Clicks go to what is under it (the Shape extension, loaded as libXrandr is). */
+static void ck_click_through(void)
+{
+    static void (*rects)(Display *, Window, int, int, int, XRectangle *, int, int, int);
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        void *lib = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
+        if (lib) rects = (void (*)(Display *, Window, int, int, int, XRectangle *, int, int, int))dlsym(lib, "XShapeCombineRectangles");
+    }
+    if (rects) rects(dpy, ckw, 2 /* ShapeInput */, 0, 0, NULL, 0, 0 /* ShapeSet */, 0);
+}
+
+static bool x_clock_show(const ClockPic *p)
+{
+    if (!p) { ck_drop(); return true; }
+    if (!composited()) { ck_drop(); return false; }
+    int x = ck_sx + p->x, y = ck_sy + p->y, scr = DefaultScreen(dpy);
+    bool made = !ckw;
+    if (made) {
+        ck_map = XCreateColormap(dpy, root, ck_vis.visual, AllocNone);
+        XSetWindowAttributes wa = {.colormap = ck_map, .border_pixel = 0, .background_pixel = 0};
+        ckw = XCreateWindow(dpy, root, x, y, (unsigned)p->w, (unsigned)p->h, 0, 32, InputOutput, ck_vis.visual,
+                            CWColormap | CWBorderPixel | CWBackPixel, &wa);
+        desktop_window(ckw, "livewall clock");
+        XSizeHints sh_ = {.flags = USPosition | PPosition, .x = x, .y = y};
+        XSetWMNormalHints(dpy, ckw, &sh_);
+        ck_click_through();
+    }
+    /* The picture is the window's background, so X keeps showing it by itself. */
+    Pixmap pm = XCreatePixmap(dpy, ckw, (unsigned)p->w, (unsigned)p->h, 32);
+    GC gc = XCreateGC(dpy, pm, 0, NULL);
+    XImage *im = XCreateImage(dpy, ck_vis.visual, 32, ZPixmap, 0, (char *)p->px, (unsigned)p->w, (unsigned)p->h, 32, p->w * 4);
+    if (im) {
+        XPutImage(dpy, pm, gc, im, 0, 0, 0, 0, (unsigned)p->w, (unsigned)p->h);
+        im->data = NULL; /* p's own */
+        XDestroyImage(im);
+    }
+    XSetWindowBackgroundPixmap(dpy, ckw, pm);
+    XFreeGC(dpy, gc);
+    XFreePixmap(dpy, pm);
+    XMoveResizeWindow(dpy, ckw, x, y, (unsigned)p->w, (unsigned)p->h);
+    XClearWindow(dpy, ckw);
+    if (made) XMapWindow(dpy, ckw);
+    if (made || ck_restack) {
+        XWindowChanges c = {.sibling = win, .stack_mode = Above};
+        XReconfigureWMWindow(dpy, ckw, scr, CWSibling | CWStackMode, &c);
+        ck_restack = false;
+    }
+    XFlush(dpy);
+    return true;
+}
+
 static void x_shutdown(void)
 {
     if (!dpy) return;
+    ck_drop();
     if (g_egl_dpy) {
         eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (surf) eglDestroySurface(g_egl_dpy, surf);
@@ -294,5 +401,5 @@ static void x_shutdown(void)
 }
 
 const Backend x11_backend = {
-    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_covered, x_waiting, NULL /* never skipped */, x_focused_pid, place, x_screens, x_pointer, x_shutdown,
+    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_covered, x_waiting, NULL /* never skipped */, x_focused_pid, place, x_screens, x_clock_size, x_clock_show, x_pointer, x_shutdown,
 };

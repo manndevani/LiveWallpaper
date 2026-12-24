@@ -105,6 +105,8 @@ static void defaults(Config *c)
     c->pause_covered = c->pause_battery = c->autostart = true;
     c->rot_every = 60;
     c->update_check = true;
+    c->clock_size = 100;
+    c->clock_x = c->clock_y = CLOCK_AUTO;
 }
 
 static unsigned to_u(const char *v) { return (unsigned)strtoul(v, NULL, 10); }
@@ -187,6 +189,12 @@ bool config_load(Config *c)
             if (!strcmp(k, "count")) c->screen_count = clampi(n, 0, SCREEN_MAX);
             else if ((i = key_index(k, "id", SCREEN_MAX)) >= 0) snprintf(c->screen_id[i], SCREEN_ID, "%s", v);
             else if ((i = key_index(k, "wall", SCREEN_MAX)) >= 0) snprintf(c->screen_wall[i], PATH_LEN, "%s", v);
+        } else if (!strcmp(section, "clock")) {
+            if (!strcmp(k, "style")) c->clock = clampi(n, 0, CLOCK_STYLES - 1);
+            else if (!strcmp(k, "size")) c->clock_size = clampi(n, CLOCK_SIZE_MIN, CLOCK_SIZE_MAX);
+            else if (!strcmp(k, "x")) c->clock_x = clampi(n, 0, CLOCK_AUTO);
+            else if (!strcmp(k, "y")) c->clock_y = clampi(n, 0, CLOCK_AUTO);
+            else if (!strcmp(k, "screen")) snprintf(c->clock_screen, sizeof c->clock_screen, "%s", v);
         } else if (!strcmp(section, "web")) {
             if (!strcmp(k, "internet")) c->web_internet = n != 0;
         } else if (!strcmp(section, "scene")) {
@@ -251,6 +259,7 @@ void config_save(const Config *c)
     for (int i = 0; i < c->app_count; i++) fprintf(f, "app%d=%s\nname%d=%s\n", i, c->app[i], i, c->app_label[i]);
     fprintf(f, "\n[screens]\ncount=%d\n", c->screen_count);
     for (int i = 0; i < c->screen_count; i++) fprintf(f, "id%d=%s\nwall%d=%s\n", i, c->screen_id[i], i, c->screen_wall[i]);
+    fprintf(f, "\n[clock]\nstyle=%d\nsize=%d\nx=%d\ny=%d\nscreen=%s\n", c->clock, c->clock_size, c->clock_x, c->clock_y, c->clock_screen);
     fprintf(f, "\n[update]\ncheck=%d\nchecked=%u\nlatest=%s\ntold=%s\n",
             c->update_check, c->update_checked, c->update_latest, c->update_told);
     fprintf(f, "\n[web]\ninternet=%d\n\n[scene]\nultra=%d\nsound=%d\nmedia=%d\n", c->web_internet, c->scene_ultra, c->scene_sound, c->scene_media);

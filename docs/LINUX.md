@@ -64,6 +64,7 @@ Everything can also be done with commands:
 | `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively wallpaper (scene, web page, video, GIF or picture): its folder, its `project.json` or `LivelyInfo.json`, or its `.zip`, `.rar` or `.7z` (a `.zip` needs `unzip` or `bsdtar`, the others `bsdtar`) |
 | `livewall -set ~/page/index.html` | A web page (see [Web pages and scenes](#web-pages-and-scenes)) |
 | `livewall -speed 150` | Animation speed in percent (10–400) |
+| `livewall -clock bold` | A clock on the desktop: `bold`, `thin`, `hands`, `small` or `off`. `-clock size 150` (percent), `-clock place 50 20` (percent across and down), `-clock screen DP-1`, `-clock reset`. On X11 without a compositor it can't show over web pages and scenes |
 | `livewall -breathing calm` | Halo's rhythm: `calm` (5 s in, 5 out), `box` (4 in, hold, out, hold) or `4-7-8` (4 in, hold 7, 8 out) |
 | `livewall -brightness 70` | Darken the wallpaper (10–100) |
 | `livewall -fps 30` | Frame rate cap |

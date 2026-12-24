@@ -1712,3 +1712,15 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - Cost of one frame, with copying it back (`-check` in a test build, two runs, µs, 1920×1080 then 3840×2160): Aurora 546–968, 1706–1833; Dunes 484–488, 1759–1774; Night Sky 629–684, 2190–2234; Wave 523–747, 1642–1744; Halo 434–456, 1643–1728; Ripples 430–448, 1537–1546; Glow Grid 437–449, 1620–1825. So at most 7% of the card at 4K and 30 fps, far under the speed guard's 50%.
 - Halo's ring was a bell curve several pixels wide, which reads as blur. A line with a flat top and an edge blended over one pixel reads as sharp at the same thickness.
 - Trap: ffmpeg's `signalstats` converts RGB to video levels, where black is 16, so a `YMAX` of 17 after a difference means 1. Count the raw bytes instead.
+
+## The desktop clock (2026-12-24)
+
+- **Windows refuses a see-through (layered) child window unless the program says it knows Windows 8 or later.** Without a manifest with `supportedOS`, `CreateWindowEx` with `WS_CHILD | WS_EX_LAYERED` fails and `GetLastError` is 0. That is why livewall now has `src/livewall.manifest`.
+- `UpdateLayeredWindow` hands Windows a picture it keeps showing, so the clock costs nothing between redraws.
+- Drawing one picture on Windows: 1.3–3.8 ms at 1920×1080, 5–11 ms at 3840×2160, once a minute (Hands: once a second). Private memory 105.2 MB without it, 105.3–106.1 with it, in a test engine.
+- The font's cap height in `OUTLINETEXTMETRIC` was wrong for Segoe UI Variable; measuring the digit 0 with `GetGlyphOutline` is right.
+- White text on a white wallpaper needs a narrow dark edge besides the soft shadow.
+- Linux: the copy of livewall that draws the text takes 0.01 s and 16 MB, once a minute (WSL). Hands took 70 ms of processor time in 6 s on a 3840×2160 screen, also in WSL.
+- **Sway says every screen is at 0,0 in `wl_output.geometry`, and lists the newest screen first.** The real places come from `zxdg_output_v1.logical_position`.
+- Wayland listeners keep the pointer they were given. When a struct moves in an array, every object needs `set_user_data` with the new address.
+- Headless Sway has no mouse (`swaymsg seat - cursor` does nothing for a window); screenshots need `WLR_RENDERER=pixman`. `swaymsg output HEADLESS-2 unplug` takes a screen away.

@@ -21,6 +21,7 @@
 #include "update.h"
 #include "import.h"
 #include "crash.h"
+#include "clock.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 
@@ -1316,6 +1317,8 @@ static void poll(void)
 
     update_state();
     rot_check();
+    if (!e.screen[0] && (e.wall || e.still || e.web || e.no_area)) /* it goes above the wallpaper */
+        clock_poll(e.msg, !e.locked && !e.display_off);
     if (e.lost)
         recover();
     trim_memory();
@@ -1372,6 +1375,8 @@ static void reload(void)
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     source_breath = cfg.breath;
+    if (!e.screen[0])
+        clock_config(&cfg);
     if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
         HWND h = web_window();
         if (bright != cfg.brightness && h)
@@ -1608,6 +1613,10 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 spawn_self_quiet(L"-" UPDATE_FLAG);
             return 0;
         }
+        if (w == CLOCK_TIMER) {
+            clock_timer(h);
+            return 0;
+        }
         if (w == 2) {
             e.lock_waited += 100;
             if (lock_check(e.lock_waited))
@@ -1728,6 +1737,8 @@ static void run(BOOL quiet)
     e.msg = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, e.screen[0] ? e.screen : APP, WS_POPUP, 0, 0, 0, 0,
                             NULL, NULL, inst, NULL);
     update_hotkey();
+    if (!e.screen[0])
+        clock_config(&cfg);
 
     e.icon = make_app_icon(GetSystemMetrics(SM_CXSMICON));
     e.status = ST_WAITING;
@@ -1790,6 +1801,7 @@ done:
     WTSUnRegisterSessionNotification(e.msg);
     tray(NIM_DELETE);
     web_stop();
+    clock_close();
     if (e.src)
         e.src->close();
     wall_detach();

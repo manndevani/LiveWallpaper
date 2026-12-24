@@ -7,6 +7,9 @@
 // (which draws the tray and window icons at runtime).
 1 ICON "livewall.ico"
 
+// What Windows needs to know about the program (24 = a manifest).
+1 24 "livewall.manifest"
+
 // The scene player's files, LZMS-compressed by tools\pack.c (build.bat). The web
 // helper unpacks them (web.c, scene mode).
 PLAYER RCDATA "player.bin"

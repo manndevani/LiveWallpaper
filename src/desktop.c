@@ -127,8 +127,9 @@ void desktop_area_in(HWND host, const RECT *area, RECT *out)
     MapWindowPoints(NULL, host, (POINT *)out, 2);
 }
 
-/* livewall's windows under the icons: the wallpaper (livewall_wall) and a
-   web page (livewall_web), from the engine or from a -screen copy. */
+/* livewall's windows under the icons: the clock on top, then the wallpaper
+   (livewall_wall) and a web page (livewall_web), from the engine or from a
+   -screen copy. */
 #define ONE_SCREEN L"livewall.one_screen"
 
 static BOOL ours(HWND h)
@@ -137,26 +138,48 @@ static BOOL ours(HWND h)
     return GetClassNameW(h, cls, 24) && (!lstrcmpW(cls, L"livewall_wall") || !lstrcmpW(cls, L"livewall_web"));
 }
 
+static BOOL is_clock(HWND h)
+{
+    WCHAR cls[24];
+    return h && GetClassNameW(h, cls, 24) && !lstrcmpW(cls, CLOCK_CLASS);
+}
+
+void desktop_clock_order(HWND self, HWND icons)
+{
+    HWND h = icons ? GetWindow(icons, GW_HWNDNEXT) : GetWindow(self, GW_HWNDFIRST);
+    while (h != self && is_clock(h)) /* a test copy's */
+        h = GetWindow(h, GW_HWNDNEXT);
+    if (h != self)
+        SetWindowPos(self, icons ? icons : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void desktop_keep_order(HWND self, HWND icons, BOOL one_screen)
 {
-    HWND h, after = icons;
+    HWND h, after = icons, top = icons;
     if (!icons) {
         /* The older layout: our windows are the host's only children. A
            one-screen window goes on top, the whole-desktop one at the bottom. */
-        if (one_screen ? GetWindow(self, GW_HWNDPREV) != NULL : GetWindow(self, GW_HWNDNEXT) != NULL)
-            SetWindowPos(self, one_screen ? HWND_TOP : HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        h = GetWindow(self, one_screen ? GW_HWNDPREV : GW_HWNDNEXT);
+        if (one_screen && is_clock(h))
+            return;
+        if (one_screen && is_clock(GetWindow(self, GW_HWNDFIRST)))
+            top = GetWindow(self, GW_HWNDFIRST);
+        if (h)
+            SetWindowPos(self, one_screen ? (top ? top : HWND_TOP) : HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return;
     }
     if (one_screen && !GetPropW(self, ONE_SCREEN))
         SetPropW(self, ONE_SCREEN, (HANDLE)1);
-    /* Walk down from the icons over the one-screen windows. */
-    for (h = GetWindow(icons, GW_HWNDNEXT); h && ours(h) && GetPropW(h, ONE_SCREEN); h = GetWindow(h, GW_HWNDNEXT)) {
+    while (is_clock(GetWindow(top, GW_HWNDNEXT)))
+        after = top = GetWindow(top, GW_HWNDNEXT);
+    /* Walk down from there over the one-screen windows. */
+    for (h = GetWindow(top, GW_HWNDNEXT); h && ours(h) && GetPropW(h, ONE_SCREEN); h = GetWindow(h, GW_HWNDNEXT)) {
         if (h == self)
-            return; /* a one-screen window among the others right under the icons */
+            return; /* a one-screen window among the others on top */
         after = h;
     }
     if (one_screen)
-        after = icons; /* above the whole-desktop wallpaper */
+        after = top; /* above the whole-desktop wallpaper */
     else if (h == self)
         return; /* right below the one-screen windows */
     SetWindowPos(self, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

@@ -29,13 +29,14 @@ HAVE_SET     := $(shell pkg-config --exists $(SET_PKGS) && echo yes)
 
 GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
-       $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c
-SRC := main.c bus.c config.c ctl.c apps.c crash.c decoder.c gl.c import.c json.c kwin.c media.c page.c png.c props.c tray.c wayland.c x11.c
-OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o
+       $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c \
+       $(BUILD)/xdg-output-client-protocol.h $(BUILD)/xdg-output-protocol.c
+SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c gl.c import.c json.c kwin.c media.c page.c png.c props.c tray.c wayland.c x11.c
+OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/clockface.o $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-output-protocol.o
 WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/player.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
-           $(BUILD)/page.o $(BUILD)/props.o
+           $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
 
 all: $(BUILD)/livewall $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
 ifneq ($(HAVE_WEB),yes)
@@ -60,7 +61,7 @@ $(BUILD)/livewall-settings: $(SET_OBJ)
 
 $(BUILD)/settings.o $(BUILD)/gallery.o: CFLAGS += $(shell pkg-config --cflags $(SET_PKGS)) -Wno-deprecated-declarations
 $(BUILD)/settings.o $(BUILD)/gallery.o: gallery.h
-$(BUILD)/settings.o: props.h
+$(BUILD)/settings.o: props.h ../src/clockface.h
 $(BUILD)/files.S: ../docs/images/logo.png livewall-settings.desktop | $(BUILD)
 	{ echo '.section .rodata'; echo '.global icon_start, icon_end, entry_start, entry_end'; \
 	  echo 'icon_start: .incbin "../docs/images/logo.png"'; echo 'icon_end:'; \
@@ -79,12 +80,15 @@ $(BUILD)/import.o $(BUILD)/props.o $(BUILD)/json.o: json.h
 $(BUILD)/props.o: props.h
 $(BUILD)/spectrum.o: ../src/spectrum.c ../src/spectrum.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
+$(BUILD)/clock.o $(BUILD)/clocktext.o $(BUILD)/clockface.o: CFLAGS += -Os
+$(BUILD)/clockface.o: ../src/clockface.c ../src/clockface.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
 $(BUILD)/player.S: player.sh $(wildcard ../src/scene/*) | $(BUILD)
 	sh player.sh ../src/scene > $@
 $(BUILD)/player.o: $(BUILD)/player.S
 	$(CC) -c -o $@ $<
 
-$(BUILD)/%.o: %.c lw.h $(GEN) | $(BUILD)
+$(BUILD)/%.o: %.c lw.h ../src/clockface.h $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/%.o: $(BUILD)/%.c | $(BUILD)
@@ -99,6 +103,10 @@ $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c: protocols/wlr-layer-shell-unsta
 	$(SCANNER) private-code $< $@
 $(BUILD)/xdg-shell-client-protocol.h: | $(BUILD)
 	$(SCANNER) client-header $(WL_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
+$(BUILD)/xdg-output-client-protocol.h: | $(BUILD)
+	$(SCANNER) client-header $(WL_PROTOCOLS)/unstable/xdg-output/xdg-output-unstable-v1.xml $@
+$(BUILD)/xdg-output-protocol.c: | $(BUILD)
+	$(SCANNER) private-code $(WL_PROTOCOLS)/unstable/xdg-output/xdg-output-unstable-v1.xml $@
 $(BUILD)/xdg-shell-protocol.c: | $(BUILD)
 	$(SCANNER) private-code $(WL_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
 

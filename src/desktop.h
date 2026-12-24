@@ -27,3 +27,7 @@ void desktop_area_in(HWND host, const RECT *area, RECT *out);
    which a one-screen window must stay above. Call after attaching and on
    every check; it does nothing while the order is right. */
 void desktop_keep_order(HWND self, HWND icons, BOOL one_screen);
+
+/* The clock's window (clock.h) goes above those, right under the icons. */
+#define CLOCK_CLASS APP L"_clock"
+void desktop_clock_order(HWND self, HWND icons);

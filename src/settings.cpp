@@ -21,6 +21,7 @@
 #include "update.h"
 #include "props.h"
 #include "crash.h"
+#include "clock.h"
 #include <dxgi.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -87,6 +88,8 @@ enum {
     ID_RULES = 210, ID_RUBACK, ID_WEB_SOUND, /* the "Playback rules" panel: when and how the wallpaper plays */
     ID_APPSET = 220, ID_APBACK,              /* the "App settings" panel: livewall itself (the gear) */
     ID_BREATH = 240,  /* + Breath */
+    ID_CLOCK = 250, ID_CLBACK, ID_CLSIZE, ID_CLMAP, ID_CLRESET, /* the "Clock" panel */
+    ID_CLSTYLE = 260, /* + ClockStyle */
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
@@ -103,6 +106,7 @@ const WCHAR *const kQualityLabel[] = {L"Auto", L"Full", L"Half"};
 const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
 const WCHAR *const kBreathLabel[] = {L"Calm", L"Box", L"4-7-8"}; /* config.h, Breath */
 const WCHAR *const kBreathSay[] = {L"In 5 s, out 5 s", L"In, hold, out, hold: 4 s each", L"In 4 s, hold 7 s, out 8 s"};
+const WCHAR *const kClockLabel[] = {L"Off", L"Bold", L"Thin", L"Hands", L"Small"}; /* clockface.h, ClockStyle */
 const UINT kEvery[] = {5, 15, 30, 60, 180, 1440, 0}; /* minutes; 0 = at each sign-in */
 const WCHAR *const kEveryLabel[] = {L"5 minutes", L"15 minutes", L"30 minutes", L"1 hour",
                                     L"3 hours",   L"1 day",      L"Each sign-in"};
@@ -204,7 +208,7 @@ struct State {
     D2D1_RECT_F iview; /* where they scroll; empty when nothing does */
     bool iclip;        /* drawing inside iview: hits made now scroll */
     D2D1_RECT_F grid;
-    D2D1_RECT_F slider[2 + PROP_MAX]; /* track rects for drag math: speed, brightness, page settings */
+    D2D1_RECT_F slider[3 + PROP_MAX]; /* track rects for drag math: speed, brightness, page settings, the clock's size */
     EngineInfo engine;
     MemUse mem;          /* what the running wallpaper costs (memuse.h) */
     bool autostart;
@@ -245,6 +249,13 @@ struct State {
     bool rot;            /* the "Change wallpaper" panel is open: a card click adds or removes it */
     bool scenes;         /* the "Scenes" panel is open (from Playback rules) */
     bool rules;          /* the "Playback rules" panel is open */
+    bool clock;          /* the "Clock" panel is open */
+    ID2D1Bitmap *clock_bmp;   /* the clock on the panel's picture of the screens */
+    struct { UINT style, size, x, y, sw, sh, time; } clock_key; /* what it was drawn for */
+    ClockPic clock_pic;       /* its measures (the pixels are in clock_bmp) */
+    D2D1_RECT_F clock_map[SCREEN_MAX]; /* the screens on that picture */
+    D2D1_RECT_F clock_r;      /* the clock on it */
+    float clock_dx, clock_dy; /* while dragging: from the pointer to the clock's middle */
     bool appset;         /* the "App settings" panel is open (the gear) */
 
     /* The wallpaper's settings from its author (props.h), shown in the
@@ -902,6 +913,8 @@ void seg_label(int base, const WCHAR *label, bool on)
         wsprintfW(t, L"Fit to screen: %s", label);
     else if (base == ID_BREATH)
         wsprintfW(t, L"Breathing: %s", label);
+    else if (base == ID_CLSTYLE)
+        wsprintfW(t, L"Clock: %s", label);
     else if (base == ID_LOCK_WAIT)
         wsprintfW(t, L"Start after %s minute%s", label, label[0] == '1' && !label[1] ? L"" : L"s");
     else
@@ -2305,6 +2318,208 @@ const WCHAR *rot_summary()
     return b;
 }
 
+/* ---- the clock (clock.h) ---- */
+
+const int CLOCK_SLOT = 2 + PROP_MAX; /* its size slider in s.slider */
+
+/* The screen the clock is on: the chosen one, or the main one. */
+int clock_screen_index()
+{
+    int main = 0;
+    for (int i = 0; i < s.nscreens; i++) {
+        if (cfg.clock_screen[0] && str_ieq(s.screens[i].id, cfg.clock_screen))
+            return i;
+        if (s.screens[i].primary)
+            main = i;
+    }
+    return main;
+}
+
+void clock_where(int *x, int *y)
+{
+    ClockLook l = {};
+    l.style = (int)cfg.clock;
+    l.x = (int)cfg.clock_x;
+    l.y = (int)cfg.clock_y;
+    clock_place(&l, x, y);
+}
+
+/* The clock as it is on the desktop, drawn at the picture's own size, so it is
+   as sharp there. Kept until something it shows changes. */
+void clock_draw(D2D1_RECT_F scr)
+{
+    float dpi, dpiy;
+    s.rt->GetDpi(&dpi, &dpiy);
+    float px = dpi / 96;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    decltype(s.clock_key) k = {cfg.clock, cfg.clock_size, cfg.clock_x, cfg.clock_y,
+                               (UINT)((scr.right - scr.left) * px + 0.5f), (UINT)((scr.bottom - scr.top) * px + 0.5f),
+                               t.wDay * 86400u + t.wHour * 3600u + t.wMinute * 60u + (cfg.clock == CLOCK_HANDS ? t.wSecond : 0u) + 1};
+    if (!s.clock_bmp || memcmp(&k, &s.clock_key, sizeof k)) {
+        RELEASE(s.clock_bmp);
+        s.clock_key = k;
+        if (clock_picture(&cfg, (int)k.sw, (int)k.sh, &s.clock_pic)) {
+            D2D1_BITMAP_PROPERTIES p = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi);
+            s.rt->CreateBitmap(D2D1::SizeU((UINT32)s.clock_pic.w, (UINT32)s.clock_pic.h), s.clock_pic.px,
+                               (UINT32)s.clock_pic.w * 4, p, &s.clock_bmp);
+            clock_free(s.clock_pic.px);
+            s.clock_pic.px = nullptr;
+        }
+    }
+    if (!s.clock_bmp)
+        return;
+    const ClockPic &c = s.clock_pic;
+    float x = scr.left + c.x / px, y = scr.top + c.y / px;
+    s.rt->PushAxisAlignedClip(scr, D2D1_ANTIALIAS_MODE_ALIASED);
+    s.rt->DrawBitmap(s.clock_bmp, R(x, y, x + c.w / px, y + c.h / px));
+    s.rt->PopAxisAlignedClip();
+    s.clock_r = R(x + c.cx / px, y + c.cy / px, x + (c.cx + c.cw) / px, y + (c.cy + c.ch) / px);
+}
+
+void clock_place_text(WCHAR *out)
+{
+    int cx, cy;
+    clock_where(&cx, &cy);
+    wsprintfW(out, L"%d%% across, %d%% down", (cx + 5) / 10, (cy + 5) / 10);
+}
+
+/* A small picture of the screens, with the wallpaper on each and the clock on
+   its own: the clock is dragged on it. Returns its height. */
+float draw_clock_map(float x, float y, float w)
+{
+    RECT all = {};
+    for (int i = 0; i < s.nscreens; i++)
+        UnionRect(&all, &all, &s.screens[i].rc);
+    if (IsRectEmpty(&all))
+        return 0;
+    float dpi, dpiy;
+    s.rt->GetDpi(&dpi, &dpiy);
+    float px = dpi / 96, aw = (float)(all.right - all.left), ah = (float)(all.bottom - all.top);
+    float sc = w / aw < 150 / ah ? w / aw : 150 / ah, x0 = x + (w - aw * sc) / 2;
+    int on = clock_screen_index();
+    for (int i = 0; i < s.nscreens; i++) {
+        const RECT &rc = s.screens[i].rc;
+        /* on whole pixels, so the clock's stay whole too */
+        D2D1_RECT_F m = R((int)((x0 + (rc.left - all.left) * sc) * px + 0.5f) / px, (int)((y + (rc.top - all.top) * sc) * px + 0.5f) / px,
+                          (int)((x0 + (rc.right - all.left) * sc) * px + 0.5f) / px, (int)((y + (rc.bottom - all.top) * sc) * px + 0.5f) / px);
+        if (s.nscreens > 1) { /* a gap between them */
+            m.right -= 2 / px;
+            m.bottom -= 2 / px;
+        }
+        s.clock_map[i] = m;
+        Thumb *t = thumb_for(config_wall_for(&cfg, s.screens[i].id));
+        if (t && t->brush)
+            draw_thumb(t, m);
+        else
+            fill(m, s.th.blank, 4);
+    }
+    s.clock_r = s.clock_map[on];
+    clock_draw(s.clock_map[on]);
+    if (s.drag == ID_CLMAP && cfg.clock_x == 500) { /* it is held in the middle */
+        const D2D1_RECT_F &m = s.clock_map[on];
+        float mx = (int)((m.left + m.right) / 2 * px) / px + 0.5f / px;
+        line(mx, m.top, mx, m.bottom, s.th.accent);
+    }
+    if (s.nscreens > 1)
+        outline(s.clock_map[on], s.th.accent, 4, 1.5f);
+    else
+        outline(s.clock_map[on], s.th.line, 4);
+    D2D1_RECT_F box = R(x0, y, x0 + aw * sc, y + ah * sc);
+    hit(box, ID_CLMAP);
+    WCHAR at[64];
+    clock_place_text(at);
+    hit_label(RB_BUTTON, L"Where the clock is. The arrow keys move it", at);
+    return ah * sc;
+}
+
+/* The pointer is at x, y on the picture: the clock's middle follows it, onto
+   another screen too. */
+void clock_drag(float x, float y)
+{
+    int on = clock_screen_index();
+    for (int i = 0; i < s.nscreens; i++)
+        if (inside(s.clock_map[i], x, y))
+            on = i;
+    const D2D1_RECT_F &m = s.clock_map[on];
+    if (m.right <= m.left || m.bottom <= m.top)
+        return;
+    float fx = (x + s.clock_dx - m.left) / (m.right - m.left), fy = (y + s.clock_dy - m.top) / (m.bottom - m.top);
+    int px = (int)(clampf(fx, 0, 1) * 1000 + 0.5f);
+    if (px > 485 && px < 515) /* the middle is easy to find */
+        px = 500;
+    cfg.clock_x = (UINT)px;
+    cfg.clock_y = (UINT)(clampf(fy, 0, 1) * 1000 + 0.5f);
+    str_copy(cfg.clock_screen, s.screens[on].primary ? L"" : s.screens[on].id, SCREEN_ID_MAX);
+    invalidate();
+}
+
+/* Grabbed: it keeps its place under the pointer. A press beside it brings it there. */
+void clock_grab(float x, float y)
+{
+    D2D1_RECT_F r = R(s.clock_r.left - 4, s.clock_r.top - 4, s.clock_r.right + 4, s.clock_r.bottom + 4);
+    s.clock_dx = s.clock_dy = 0;
+    if (inside(r, x, y)) {
+        s.clock_dx = (s.clock_r.left + s.clock_r.right) / 2 - x;
+        s.clock_dy = (s.clock_r.top + s.clock_r.bottom) / 2 - y;
+        return; /* it moves when the pointer does */
+    }
+    clock_drag(x, y);
+}
+
+/* The arrow keys on the picture: 1 % of the screen; Page Up/Down 10 %; Home and End to the sides. */
+void clock_key(UINT vk)
+{
+    int x, y;
+    clock_where(&x, &y);
+    const D2D1_RECT_F &m = s.clock_map[clock_screen_index()];
+    if (m.right > m.left && m.bottom > m.top) { /* from where it is seen: the screen's edge can hold it back */
+        int sx = (int)(((s.clock_r.left + s.clock_r.right) / 2 - m.left) / (m.right - m.left) * 1000 + 0.5f);
+        int sy = (int)(((s.clock_r.top + s.clock_r.bottom) / 2 - m.top) / (m.bottom - m.top) * 1000 + 0.5f);
+        if (sx < x - 9 || sx > x + 9)
+            x = sx;
+        if (sy < y - 9 || sy > y + 9)
+            y = sy;
+    }
+    x += vk == VK_LEFT ? -10 : vk == VK_RIGHT ? 10 : vk == VK_HOME ? -1000 : vk == VK_END ? 1000 : 0;
+    y += vk == VK_UP ? -10 : vk == VK_DOWN ? 10 : vk == VK_PRIOR ? -100 : vk == VK_NEXT ? 100 : 0;
+    cfg.clock_x = (UINT)(x < 0 ? 0 : x > 1000 ? 1000 : x);
+    cfg.clock_y = (UINT)(y < 0 ? 0 : y > 1000 ? 1000 : y);
+    s.key_slider = ID_CLMAP; /* saved when the key is let go */
+    invalidate();
+}
+
+void draw_clock(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_CLBACK, false);
+    y += 38;
+    text(L"Clock", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 28;
+    para(L"Shows the time on top of any wallpaper, behind your icons.", R(x, y, x + w, y + 36), s.th.sub);
+    y += 44;
+    segmented(x, y, w, kClockLabel, CLOCK_STYLES, (int)cfg.clock, ID_CLSTYLE);
+    y += 44;
+    if (cfg.clock == CLOCK_OFF)
+        return;
+    y += draw_clock_map(x, y, w) + 8;
+    text(L"Drag the clock to move it", R(x, y, x + w - 70, y + 22), s.f_small, s.th.sub);
+    if (cfg.clock_x != CLOCK_AUTO || cfg.clock_y != CLOCK_AUTO || cfg.clock_screen[0]) {
+        const WCHAR *label = L"Reset";
+        float lw = text_width(label, s.f_small);
+        D2D1_RECT_F r = R(x + w - lw - 12, y, x + w, y + 22);
+        if (s.hover == ID_CLRESET)
+            fill(r, s.th.hover, 4);
+        text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
+        hit(r, ID_CLRESET);
+        hit_label(RB_BUTTON, L"Put the clock back where it was at first");
+    }
+    y += 34;
+    WCHAR v[16];
+    wsprintfW(v, L"%u%%", cfg.clock_size);
+    slider(x, y, w, L"Size", v, (cfg.clock_size - CLOCK_SIZE_MIN) / (float)(CLOCK_SIZE_MAX - CLOCK_SIZE_MIN), ID_CLSIZE, CLOCK_SLOT);
+}
+
 /* Switches that apply to every scene (config.ini [scene]); the web helper
    reads them (web.c). Each says what it costs, so neither needs a question. */
 void draw_scenes(float x, float y, float w)
@@ -2453,6 +2668,10 @@ void draw_inspector()
         draw_scenes(x, 14 + TABS, w);
         return;
     }
+    if (s.clock) {
+        draw_clock(x, 14 + TABS, w);
+        return;
+    }
     if (s.rules) {
         draw_rules(x, 14 + TABS, w);
         return;
@@ -2582,6 +2801,13 @@ void draw_desktop(float x, float y, float w)
         line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
         y += 10;
     }
+
+    { /* on top of the wallpaper: its own panel */
+        WCHAR cv[24];
+        wsprintfW(cv, L"%s \x203A", kClockLabel[cfg.clock]);
+        link_row(x, y, w, L"Clock", cv, ID_CLOCK);
+    }
+    y += 26;
 
     /* When and how it plays: its own panel. */
     {
@@ -3043,6 +3269,7 @@ void scene_report()
 void drop_target()
 {
     drop_thumbs();
+    RELEASE(s.clock_bmp);
     RELEASE(s.brush);
     RELEASE(s.rt);
 }
@@ -3553,10 +3780,12 @@ void set_slider(int id, float px)
         invalidate();
         return;
     }
-    D2D1_RECT_F t = s.slider[id == ID_SPEED ? 0 : 1];
+    D2D1_RECT_F t = s.slider[id == ID_SPEED ? 0 : id == ID_CLSIZE ? CLOCK_SLOT : 1];
     float v = clampf((px - t.left) / (t.right - t.left), 0, 1);
     if (id == ID_SPEED)
         cfg.speed = (UINT)(25 + v * 175 + 0.5f) / 5 * 5; /* 0.25x .. 2.00x in 0.05 steps */
+    else if (id == ID_CLSIZE)
+        cfg.clock_size = (UINT)(CLOCK_SIZE_MIN + v * (CLOCK_SIZE_MAX - CLOCK_SIZE_MIN) + 2.5f) / 5 * 5;
     else
         cfg.brightness = (UINT)(20 + v * 80 + 0.5f);
     invalidate();
@@ -3709,7 +3938,7 @@ void activate(int id)
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count() && s.rot) {
         rot_toggle(item_id((UINT)(id - ID_CARD)));
     } else if (id >= ID_CARD && id < ID_CARD + (int)item_count()) {
-        s.apps = s.scenes = s.rules = s.appset = false;
+        s.apps = s.scenes = s.rules = s.clock = s.appset = false;
         set_desk_wall(item_id((UINT)(id - ID_CARD)));
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
@@ -3826,6 +4055,20 @@ void activate(int id)
     } else if (id == ID_UPDATES) {
         cfg.update_check = !cfg.update_check;
         apply(false);
+    } else if (id == ID_CLOCK) {
+        s.clock = true;
+        invalidate();
+    } else if (id == ID_CLBACK) {
+        s.clock = false;
+        RELEASE(s.clock_bmp);
+        invalidate();
+    } else if (id >= ID_CLSTYLE && id < ID_CLSTYLE + CLOCK_STYLES) {
+        cfg.clock = (UINT)(id - ID_CLSTYLE);
+        apply(false);
+    } else if (id == ID_CLRESET) {
+        cfg.clock_x = cfg.clock_y = CLOCK_AUTO;
+        cfg.clock_screen[0] = 0;
+        apply(false);
     } else if (id == ID_RULES) {
         s.rules = true;
         invalidate();
@@ -3912,7 +4155,7 @@ int row_of(int id)
 {
     static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
                                    {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
-                                   {ID_BREATH, BREATHS}};
+                                   {ID_BREATH, BREATHS}, {ID_CLSTYLE, CLOCK_STYLES}};
     for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
         if (id >= range[i][0] && id < range[i][0] + range[i][1])
             return range[i][0];
@@ -3929,7 +4172,7 @@ int group_of(int id)
     return row ? row : id;
 }
 
-bool is_slider(int id) { return id == ID_SPEED || id == ID_BRIGHT || is_prop_slider(id); }
+bool is_slider(int id) { return id == ID_SPEED || id == ID_BRIGHT || id == ID_CLSIZE || is_prop_slider(id); }
 
 int tile_index(int id)
 {
@@ -4028,6 +4271,9 @@ void slider_key(int id, UINT vk)
     } else if (id == ID_SPEED) {
         int v = (int)cfg.speed + dir * (big ? 25 : 5);
         cfg.speed = end ? (dir < 0 ? 25 : 200) : (UINT)(v < 25 ? 25 : v > 200 ? 200 : v);
+    } else if (id == ID_CLSIZE) {
+        int v = (int)cfg.clock_size + dir * (big ? 25 : 5), lo = CLOCK_SIZE_MIN, hi = CLOCK_SIZE_MAX;
+        cfg.clock_size = end ? (UINT)(dir < 0 ? lo : hi) : (UINT)(v < lo ? lo : v > hi ? hi : v);
     } else {
         int v = (int)cfg.brightness + dir * (big ? 20 : 5);
         cfg.brightness = end ? (dir < 0 ? 20 : 100) : (UINT)(v < 20 ? 20 : v > 100 ? 100 : v);
@@ -4040,7 +4286,7 @@ void slider_key(int id, UINT vk)
 void press(int id)
 {
     static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_SCENES, ID_SBACK},
-                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}};
+                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}, {ID_CLOCK, ID_CLBACK}};
     activate(id);
     for (UINT i = 0; i < sizeof pair / sizeof pair[0]; i++) {
         if (id == pair[i][0])
@@ -4075,6 +4321,8 @@ bool on_key(UINT vk)
             press(ID_RBACK);
         else if (s.tab == 0 && s.scenes)
             press(ID_SBACK);
+        else if (s.tab == 0 && s.clock)
+            press(ID_CLBACK);
         else if (s.tab == 0 && s.rules)
             press(ID_RUBACK);
         else
@@ -4091,6 +4339,10 @@ bool on_key(UINT vk)
     }
     if (arrow && is_slider(id)) {
         slider_key(id, vk);
+        return true;
+    }
+    if (arrow && id == ID_CLMAP) {
+        clock_key(vk);
         return true;
     }
     if (arrow && g == ID_CARD && s.tile_n) {
@@ -4263,6 +4515,8 @@ bool slider_range(int id, double *v, double *lo, double *hi, double *step, doubl
         *v = cfg.speed / 100.0, *lo = 0.25, *hi = 2, *step = 0.05, *big = 0.25;
     } else if (id == ID_BRIGHT) {
         *v = cfg.brightness, *lo = 20, *hi = 100, *step = 5, *big = 20;
+    } else if (id == ID_CLSIZE) {
+        *v = cfg.clock_size, *lo = CLOCK_SIZE_MIN, *hi = CLOCK_SIZE_MAX, *step = 5, *big = 25;
     } else if (is_prop_slider(id)) {
         Prop &p = s.props->p[id - ID_PROP];
         *v = prop_num(p.lit), *lo = p.min, *hi = p.max, *step = p.step, *big = p.step * 10;
@@ -4284,6 +4538,9 @@ void slider_set(int id, double v)
         apply(false);
     } else if (id == ID_BRIGHT) {
         cfg.brightness = (UINT)(v + 0.5);
+        apply(false);
+    } else if (id == ID_CLSIZE) {
+        cfg.clock_size = (UINT)(v + 0.5);
         apply(false);
     } else {
         Prop &p = s.props->p[id - ID_PROP];
@@ -4880,6 +5137,14 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 invalidate();
             }
         }
+        if (s.clock && s.tab == 0 && !s.appset && cfg.clock != CLOCK_OFF) { /* its picture tells the time too */
+            static WORD shown;
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            if (cfg.clock == CLOCK_HANDS || t.wMinute != shown)
+                invalidate();
+            shown = t.wMinute;
+        }
         refresh_engine();
         trim_if_quiet();
         return 0;
@@ -4887,7 +5152,10 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         note_input();
         float x = dip(GET_X_LPARAM(l)), y = dip(GET_Y_LPARAM(l));
         if (s.drag) {
-            set_slider(s.drag, x);
+            if (s.drag == ID_CLMAP)
+                clock_drag(x, y);
+            else
+                set_slider(s.drag, x);
             return 0;
         }
         int id = hit_at(x, y);
@@ -4918,7 +5186,10 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
             invalidate();
         }
         SetCapture(h);
-        if (s.pressed == ID_SPEED || s.pressed == ID_BRIGHT || is_prop_slider(s.pressed)) {
+        if (s.pressed == ID_CLMAP) {
+            s.drag = s.pressed;
+            clock_grab(x, y);
+        } else if (is_slider(s.pressed)) {
             s.drag = s.pressed;
             set_slider(s.drag, x);
         }
@@ -4966,6 +5237,11 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (s.key_slider && w != VK_SHIFT && w != VK_CONTROL) { /* save the slider moved with the keys */
             int d = s.key_slider;
             s.key_slider = 0;
+            if (d == ID_CLMAP) {
+                WCHAR at[64];
+                clock_place_text(at);
+                uia_say(at);
+            }
             if (d >= ID_PROP)
                 prop_commit(d - ID_PROP);
             else

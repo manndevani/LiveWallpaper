@@ -35,7 +35,7 @@ extern const char icon_start[], icon_end[], entry_start[], entry_end[]; /* docs/
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
 typedef enum { F_ALL, F_ANIMATED, F_VIDEOS, F_PICTURES, F_SCENES, F_COMMUNITY } Filter;
-typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_APPSET, V_LOCK, VIEWS } View;
+typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_CLOCK, V_APPSET, V_LOCK, VIEWS } View;
 
 static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "Community"};
 static const char *const kTabs[] = {"Desktop", "Lock screen"};
@@ -44,6 +44,7 @@ static const int kFps[] = {15, 30, 60};
 static const char *const kQuality[] = {"Auto", "Full", "Half"};
 static const char *const kBreath[] = {"Calm", "Box", "4-7-8"}; /* lw.h, Breath */
 static const char *const kBreathSay[] = {"In 5 s, out 5 s", "In, hold, out, hold: 4 s each", "In 4 s, hold 7 s, out 8 s"};
+static const char *const kClock[] = {"Off", "Bold", "Thin", "Hands", "Small"}; /* clockface.h, ClockStyle */
 static const char *const kFit[] = {"Cover", "Contain", "Stretch"};
 static const char *const kOrder[] = {"In order", "Shuffle"};
 static const struct { int minutes; const char *label, *brief; } kEvery[] = {
@@ -81,6 +82,13 @@ static struct {
     guint props_sig;
     GtkWidget **prop_row, **prop_val;
     int prop_moved;             /* the author's slider waiting to be saved, or -1 */
+    /* Clock */
+    GtkWidget *clock_v, *clock_style, *clock_box, *clock_map, *clock_reset, *clock_size, *clock_size_v;
+    bool size_moved;            /* its size waits to be saved (slide) */
+    struct { int n, on; char id[SCREEN_MAX][SCREEN_ID]; GdkRectangle at[SCREEN_MAX]; } map; /* the screens on its picture */
+    GdkRectangle clock_r;       /* the clock there */
+    bool clock_held, clock_keys; /* being dragged; moved with the keys, not saved yet */
+    double clock_dx, clock_dy;  /* from the pointer to its middle */
     /* Playback rules and the panels it opens */
     GtkWidget *covered, *battery, *apps_v, *fps, *fit_box, *fit, *quality_box, *quality, *scenes_row, *scenes_v, *web_box, *web_net, *web_sound;
     GtkWidget *apps_list, *apps_add, *rot_on, *rot_every, *rot_order, *rot_count, *rot_clear, *rot_hint;
@@ -1338,6 +1346,13 @@ static gboolean slid(gpointer d)
         if (props_parse(&S.props, &S.props.p[i], v, lit, sizeof lit, why, sizeof why)) prop_keep(i, lit);
         return G_SOURCE_REMOVE;
     }
+    if (S.size_moved) {
+        int size = (int)gtk_range_get_value(GTK_RANGE(S.clock_size));
+        S.size_moved = false;
+        edit()->clock_size = size;
+        saved(true);
+        return G_SOURCE_REMOVE;
+    }
     int speed = (int)gtk_range_get_value(GTK_RANGE(S.speed)), bright = (int)gtk_range_get_value(GTK_RANGE(S.bright));
     Config *c = edit();
     c->speed = speed;
@@ -1360,7 +1375,7 @@ static void on_slide(GtkRange *r, gpointer d)
     double step = r == GTK_RANGE(S.speed) ? 5 : 1, v = gtk_range_get_value(r), to = round(v / step) * step;
     if (fabs(v - to) > 1e-6) { gtk_range_set_value(r, to); return; }
     show_speed();
-    if (S.prop_moved >= 0) slide_flush();
+    if (S.prop_moved >= 0 || S.size_moved) slide_flush();
     if (S.slide) g_source_remove(S.slide);
     S.slide = g_timeout_add(120, slid, NULL);
 }
@@ -1766,7 +1781,317 @@ static void build_desktop(void)
     add(S.author, sep);
     add(p, S.author);
 
+    add(p, link_row("Clock", &S.clock_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_CLOCK)));
     add(p, link_row("Playback rules", &S.rules_v, G_CALLBACK(on_go), GINT_TO_POINTER(V_RULES)));
+}
+
+/* ---- Clock (clock.c) ------------------------------------------------------- */
+
+#define MAP_W 240 /* the picture of the screens, at most */
+#define MAP_H 150
+
+static void clock_where(int *x, int *y)
+{
+    ClockLook l = {.style = S.c.clock, .x = S.c.clock_x, .y = S.c.clock_y};
+    clock_place(&l, x, y);
+}
+
+/* Where each screen goes on the picture. */
+static void map_layout(int w)
+{
+    GdkDisplay *d = gdk_display_get_default();
+    GdkScreen *gs = gdk_screen_get_default();
+    GdkRectangle r[SCREEN_MAX], all = {0};
+    int n = MIN(gdk_display_get_n_monitors(d), SCREEN_MAX), main = 0; /* the main one, or the leftmost, as the engine picks */
+    bool known_main = false;
+    S.map.n = n;
+    S.map.on = -1;
+    for (int i = 0; i < n; i++) {
+        GdkMonitor *m = gdk_display_get_monitor(d, i);
+        gdk_monitor_get_geometry(m, &r[i]);
+        if (i) gdk_rectangle_union(&all, &r[i], &all);
+        else all = r[i];
+        if (gdk_monitor_is_primary(m)) { main = i; known_main = true; }
+        else if (!known_main && (r[i].x < r[main].x || (r[i].x == r[main].x && r[i].y < r[main].y))) main = i;
+        char *name = gdk_screen_get_monitor_plug_name(gs, i);
+        g_strlcpy(S.map.id[i], name ? name : "", SCREEN_ID);
+        g_free(name);
+        bool known = false; /* a name the engine doesn't know is no use: then by their order */
+        for (int k = 0; k < S.nscreens; k++) known |= !strcmp(S.ids[k], S.map.id[i]);
+        if (!known) g_strlcpy(S.map.id[i], i < S.nscreens ? S.ids[i] : "", SCREEN_ID);
+        if (S.c.clock_screen[0] && !strcmp(S.c.clock_screen, S.map.id[i])) S.map.on = i;
+    }
+    if (S.map.on < 0) S.map.on = main;
+    if (!n || all.width < 1 || all.height < 1) { S.map.n = 0; return; }
+    double k = MIN((double)MIN(w, MAP_W) / all.width, (double)MAP_H / all.height);
+    int x0 = (int)((w - all.width * k) / 2), gap = n > 1 ? 2 : 0;
+    for (int i = 0; i < n; i++) {
+        int l = (int)((r[i].x - all.x) * k + 0.5), t = (int)((r[i].y - all.y) * k + 0.5);
+        int rt = (int)((r[i].x + r[i].width - all.x) * k + 0.5), b = (int)((r[i].y + r[i].height - all.y) * k + 0.5);
+        S.map.at[i] = (GdkRectangle){x0 + l, t, MAX(1, rt - l - gap), MAX(1, b - t - gap)};
+    }
+}
+
+/* The clock as it is on the desktop, drawn at the picture's own size, so it is
+   as sharp there. Kept until something it shows changes. */
+static void map_clock(cairo_t *g, const GdkRectangle *m)
+{
+    static cairo_surface_t *kept;
+    static ClockPic pic;
+    static struct { int style, size, x, y, w, h; gint64 time; } was, now;
+    int px = gtk_widget_get_scale_factor(S.clock_map);
+    memset(&now, 0, sizeof now); /* also between its fields: it is compared whole */
+    now.style = S.c.clock;
+    now.size = S.c.clock_size;
+    now.x = S.c.clock_x;
+    now.y = S.c.clock_y;
+    now.w = m->width * px;
+    now.h = m->height * px;
+    now.time = g_get_real_time() / G_USEC_PER_SEC / (S.c.clock == CLOCK_HANDS ? 1 : 60);
+    if (!kept || memcmp(&was, &now, sizeof now)) {
+        was = now;
+        if (kept) { cairo_surface_destroy(kept); clock_free(pic.px); }
+        kept = NULL;
+        if (!clock_picture(&S.c, now.w, now.h, &pic)) return;
+        kept = cairo_image_surface_create_for_data((unsigned char *)pic.px, CAIRO_FORMAT_ARGB32, pic.w, pic.h, pic.w * 4);
+        cairo_surface_set_device_scale(kept, px, px);
+    }
+    cairo_save(g);
+    gdk_cairo_rectangle(g, m);
+    cairo_clip(g);
+    cairo_set_source_surface(g, kept, m->x + (double)pic.x / px, m->y + (double)pic.y / px);
+    cairo_paint(g);
+    cairo_restore(g);
+    S.clock_r = (GdkRectangle){m->x + (pic.x + pic.cx) / px, m->y + (pic.y + pic.cy) / px, pic.cw / px, pic.ch / px};
+}
+
+static gboolean map_draw(GtkWidget *w, cairo_t *g, gpointer d)
+{
+    (void)d;
+    GtkStyleContext *st = gtk_widget_get_style_context(w);
+    GdkRGBA accent = {1, 0.4, 0.4, 1}, edge = {0.5, 0.5, 0.5, 1};
+    gtk_style_context_lookup_color(st, "lw_accent", &accent);
+    gtk_style_context_lookup_color(st, "lw_line", &edge);
+    map_layout(gtk_widget_get_allocated_width(w));
+    for (int i = 0; i < S.map.n; i++) {
+        const GdkRectangle *m = &S.map.at[i];
+        const char *own = screen_wall_of(&S.c, S.map.id[i]);
+        cairo_surface_t *pic = g_hash_table_lookup(S.thumbs, own ? own : S.c.current);
+        cairo_save(g);
+        gdk_cairo_rectangle(g, m);
+        cairo_clip(g);
+        if (pic) { /* fills it, the middle kept */
+            double k = MAX(m->width / (THUMB_W / 2.0), m->height / (THUMB_H / 2.0));
+            cairo_translate(g, m->x + (m->width - k * THUMB_W / 2) / 2, m->y + (m->height - k * THUMB_H / 2) / 2);
+            cairo_scale(g, k, k);
+            cairo_set_source_surface(g, pic, 0, 0);
+            cairo_pattern_set_extend(cairo_get_source(g), CAIRO_EXTEND_PAD);
+        } else cairo_set_source_rgb(g, 0.12, 0.12, 0.14);
+        cairo_paint(g);
+        cairo_restore(g);
+    }
+    if (!S.map.n) return FALSE;
+    const GdkRectangle *m = &S.map.at[S.map.on];
+    S.clock_r = *m;
+    if (S.c.clock != CLOCK_OFF) map_clock(g, m);
+    cairo_set_line_width(g, 1);
+    gdk_cairo_set_source_rgba(g, &accent);
+    if (S.clock_held && S.c.clock_x == 500) { /* it is held in the middle */
+        cairo_move_to(g, m->x + m->width / 2 + 0.5, m->y);
+        cairo_line_to(g, m->x + m->width / 2 + 0.5, m->y + m->height);
+        cairo_stroke(g);
+    }
+    if (S.map.n < 2) gdk_cairo_set_source_rgba(g, &edge);
+    cairo_rectangle(g, m->x + 0.5, m->y + 0.5, m->width - 1, m->height - 1);
+    cairo_stroke(g);
+    if (gtk_widget_has_visible_focus(w)) gtk_render_focus(st, g, m->x, m->y, m->width, m->height);
+    return FALSE;
+}
+
+static void map_say(void)
+{
+    int x, y;
+    clock_where(&x, &y);
+    char *t = g_strdup_printf("Where the clock is: %d%% across, %d%% down. The arrow keys move it", (x + 5) / 10, (y + 5) / 10);
+    set_name(S.clock_map, t);
+    g_free(t);
+}
+
+/* Keeps where it was moved to. */
+static void map_keep(void)
+{
+    int x = S.c.clock_x, y = S.c.clock_y;
+    char id[SCREEN_ID];
+    g_strlcpy(id, S.c.clock_screen, sizeof id);
+    Config *c = edit();
+    c->clock_x = x;
+    c->clock_y = y;
+    g_strlcpy(c->clock_screen, id, SCREEN_ID);
+    saved(true);
+}
+
+/* The clock's middle follows the pointer, onto another screen too. */
+static void map_drag(double x, double y)
+{
+    int on = S.map.on;
+    for (int i = 0; i < S.map.n; i++) {
+        const GdkRectangle *m = &S.map.at[i];
+        if (x >= m->x && x < m->x + m->width && y >= m->y && y < m->y + m->height) on = i;
+    }
+    if (on < 0 || on >= S.map.n) return;
+    const GdkRectangle *m = &S.map.at[on];
+    double fx = (x + S.clock_dx - m->x) / m->width, fy = (y + S.clock_dy - m->y) / m->height;
+    int px = (int)(CLAMP(fx, 0, 1) * 1000 + 0.5);
+    S.c.clock_x = px > 485 && px < 515 ? 500 : px; /* the middle is easy to find */
+    S.c.clock_y = (int)(CLAMP(fy, 0, 1) * 1000 + 0.5);
+    if (on != S.map.on) g_strlcpy(S.c.clock_screen, S.map.id[on], SCREEN_ID);
+    gtk_widget_queue_draw(S.clock_map);
+}
+
+static gboolean map_press(GtkWidget *w, GdkEventButton *e, gpointer d)
+{
+    (void)d;
+    if (e->type != GDK_BUTTON_PRESS || e->button != 1 || !S.map.n) return FALSE;
+    gtk_widget_grab_focus(w);
+    S.clock_held = true;
+    S.clock_dx = S.clock_dy = 0;
+    const GdkRectangle *r = &S.clock_r;
+    if (e->x >= r->x - 4 && e->x < r->x + r->width + 4 && e->y >= r->y - 4 && e->y < r->y + r->height + 4) {
+        S.clock_dx = r->x + r->width / 2.0 - e->x; /* it moves when the pointer does */
+        S.clock_dy = r->y + r->height / 2.0 - e->y;
+    } else map_drag(e->x, e->y);
+    return TRUE;
+}
+static gboolean map_motion(GtkWidget *w, GdkEventMotion *e, gpointer d) { (void)w; (void)d; if (S.clock_held) map_drag(e->x, e->y); return S.clock_held; }
+static gboolean map_release(GtkWidget *w, GdkEventButton *e, gpointer d)
+{
+    (void)w; (void)d;
+    if (!S.clock_held || e->button != 1) return FALSE;
+    S.clock_held = false;
+    map_keep();
+    return TRUE;
+}
+
+/* Arrows: 1 % of the screen; Page Up and Down: 10 %; Home and End: the sides. Saved when the key is let go. */
+static gboolean map_key(GtkWidget *w, GdkEventKey *e, gpointer d)
+{
+    (void)d;
+    int x, y, dx = 0, dy = 0;
+    switch (e->keyval) {
+    case GDK_KEY_Left: case GDK_KEY_KP_Left: dx = -10; break;
+    case GDK_KEY_Right: case GDK_KEY_KP_Right: dx = 10; break;
+    case GDK_KEY_Up: case GDK_KEY_KP_Up: dy = -10; break;
+    case GDK_KEY_Down: case GDK_KEY_KP_Down: dy = 10; break;
+    case GDK_KEY_Page_Up: dy = -100; break;
+    case GDK_KEY_Page_Down: dy = 100; break;
+    case GDK_KEY_Home: dx = -1000; break;
+    case GDK_KEY_End: dx = 1000; break;
+    default: return FALSE;
+    }
+    clock_where(&x, &y);
+    if (S.map.n) { /* from where it is seen: the screen's edge can hold it back */
+        const GdkRectangle *m = &S.map.at[S.map.on], *r = &S.clock_r;
+        int sx = (int)((r->x + r->width / 2.0 - m->x) / m->width * 1000), sy = (int)((r->y + r->height / 2.0 - m->y) / m->height * 1000);
+        if (ABS(sx - x) > 14) x = sx;
+        if (ABS(sy - y) > 14) y = sy;
+    }
+    S.c.clock_x = CLAMP(x + dx, 0, 1000);
+    S.c.clock_y = CLAMP(y + dy, 0, 1000);
+    S.clock_keys = true;
+    gtk_widget_queue_draw(w);
+    return TRUE;
+}
+static gboolean map_keep_keys(GtkWidget *w, GdkEvent *e, gpointer d)
+{
+    (void)w; (void)e; (void)d;
+    if (S.clock_keys) { S.clock_keys = false; map_keep(); map_say(); }
+    return FALSE;
+}
+
+static void on_clock(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->clock = GPOINTER_TO_INT(i); saved(true); } }
+static void on_clock_reset(GtkButton *b, gpointer d)
+{
+    (void)b; (void)d;
+    Config *c = edit();
+    c->clock_x = c->clock_y = CLOCK_AUTO;
+    c->clock_screen[0] = 0;
+    saved(true);
+}
+
+static void show_clock_size(void)
+{
+    char t[16];
+    snprintf(t, sizeof t, "%d%%", (int)gtk_range_get_value(GTK_RANGE(S.clock_size)));
+    set_label(S.clock_size_v, t);
+}
+
+static void on_clock_size(GtkRange *r, gpointer d)
+{
+    (void)d;
+    if (S.quiet) return;
+    double v = gtk_range_get_value(r), to = round(v / 5) * 5;
+    if (fabs(v - to) > 1e-6) { gtk_range_set_value(r, to); return; }
+    if (S.slide && !S.size_moved) slide_flush();
+    if (S.slide) g_source_remove(S.slide);
+    S.c.clock_size = (int)to;
+    S.size_moved = true;
+    show_clock_size();
+    gtk_widget_queue_draw(S.clock_map);
+    S.slide = g_timeout_add(120, slid, NULL);
+}
+
+static void build_clock(void)
+{
+    GtkWidget *p = panel(V_CLOCK, "Clock", V_DESKTOP), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *say = text_label("Drag the clock to move it", "faint");
+    add(p, para("Shows the time on top of any wallpaper.", "faint"));
+    add(p, S.clock_style = segmented(kClock, COUNT(kClock), NULL, "Clock", G_CALLBACK(on_clock)));
+    S.clock_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    S.clock_map = gtk_drawing_area_new();
+    gtk_widget_set_can_focus(S.clock_map, TRUE);
+    gtk_widget_set_margin_top(S.clock_map, 6);
+    gtk_widget_add_events(S.clock_map, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_BUTTON1_MOTION_MASK | GDK_KEY_PRESS_MASK | GDK_KEY_RELEASE_MASK);
+    g_signal_connect(S.clock_map, "draw", G_CALLBACK(map_draw), NULL);
+    g_signal_connect(S.clock_map, "button-press-event", G_CALLBACK(map_press), NULL);
+    g_signal_connect(S.clock_map, "motion-notify-event", G_CALLBACK(map_motion), NULL);
+    g_signal_connect(S.clock_map, "button-release-event", G_CALLBACK(map_release), NULL);
+    g_signal_connect(S.clock_map, "key-press-event", G_CALLBACK(map_key), NULL);
+    g_signal_connect(S.clock_map, "key-release-event", G_CALLBACK(map_keep_keys), NULL);
+    g_signal_connect(S.clock_map, "focus-out-event", G_CALLBACK(map_keep_keys), NULL);
+    add(S.clock_box, S.clock_map);
+    S.clock_reset = gtk_button_new_with_label("Reset");
+    gtk_button_set_relief(GTK_BUTTON(S.clock_reset), GTK_RELIEF_NONE);
+    css(S.clock_reset, "link");
+    set_name(S.clock_reset, "Put the clock back where it was at first");
+    g_signal_connect(S.clock_reset, "clicked", G_CALLBACK(on_clock_reset), NULL);
+    gtk_box_pack_start(GTK_BOX(h), say, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(h), S.clock_reset, FALSE, FALSE, 0);
+    GtkSizeGroup *same = gtk_size_group_new(GTK_SIZE_GROUP_VERTICAL); /* as tall without Reset: nothing under it moves */
+    gtk_size_group_add_widget(same, say);
+    gtk_size_group_add_widget(same, S.clock_reset);
+    g_object_unref(same);
+    add(S.clock_box, h);
+    S.clock_size = slider(S.clock_box, "Size", CLOCK_SIZE_MIN, CLOCK_SIZE_MAX, 5, &S.clock_size_v, G_CALLBACK(on_clock_size), NULL);
+    gtk_widget_show_all(S.clock_box);
+    gtk_widget_set_no_show_all(S.clock_box, TRUE);
+    gtk_widget_set_no_show_all(S.clock_reset, TRUE);
+    add(p, S.clock_box);
+}
+
+static void clock_refresh(void)
+{
+    const Config *c = &S.c;
+    link_value(S.clock_v, kClock[c->clock], true);
+    segment_set(S.clock_style, c->clock);
+    set_shown(S.clock_box, c->clock != CLOCK_OFF);
+    set_shown(S.clock_reset, c->clock_x != CLOCK_AUTO || c->clock_y != CLOCK_AUTO || c->clock_screen[0]);
+    if (!S.size_moved) gtk_range_set_value(GTK_RANGE(S.clock_size), c->clock_size);
+    show_clock_size();
+    int tall = 0;
+    map_layout(MAP_W);
+    for (int i = 0; i < S.map.n; i++) tall = MAX(tall, S.map.at[i].y + S.map.at[i].height);
+    gtk_widget_set_size_request(S.clock_map, -1, tall);
+    gtk_widget_queue_draw(S.clock_map);
+    map_say();
 }
 
 static void on_fps(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->fps = kFps[GPOINTER_TO_INT(i)]; saved(true); } }
@@ -2360,6 +2685,7 @@ static gboolean tick(gpointer d)
     pid_t pid = engine_pid(&S.state);
     engine_rate(&S.drawn_fps, &S.draw_w, &S.draw_h);
     if (S.ticks++ % 2 == 0) S.mem_kb = pid ? memory_of(pid, 0) : 0;
+    if (S.view == V_CLOCK && S.c.clock) gtk_widget_queue_draw(S.clock_map); /* its picture tells the time too */
     if (S.state != was) refresh();
     else status_refresh();
     return G_SOURCE_CONTINUE;
@@ -2449,6 +2775,7 @@ static void refresh(void)
     segment_set(S.breath, c->breath);
     set_label(S.breath_v, kBreathSay[c->breath]);
     props_refresh();
+    clock_refresh();
     snprintf(t, sizeof t, "%d fps", c->fps);
     link_value(S.rules_v, t, true);
 
@@ -2609,7 +2936,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
     bool ctrl = (e->state & gtk_accelerator_get_default_mod_mask()) == GDK_CONTROL_MASK, plain = !(e->state & gtk_accelerator_get_default_mod_mask());
     guint key = gdk_keyval_to_lower(e->keyval);
     if (key == GDK_KEY_Escape && plain) {
-        static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_RULES, [V_APPS] = V_RULES, [V_SCENES] = V_DESKTOP};
+        static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_RULES, [V_APPS] = V_RULES, [V_SCENES] = V_DESKTOP, [V_CLOCK] = V_DESKTOP};
         if (S.view == V_DESKTOP || S.view == V_LOCK) gtk_window_close(GTK_WINDOW(S.win));
         else show_view(S.view == V_APPSET ? S.before_appset : back[S.view]);
         return TRUE;
@@ -2941,6 +3268,7 @@ static GtkWidget *build_right(void)
     build_apps();
     build_rot();
     build_scenes();
+    build_clock();
     build_appset();
     build_lock();
     gtk_box_pack_start(GTK_BOX(v), S.side, TRUE, TRUE, 0);

@@ -251,6 +251,7 @@ static void draw_all(double now)
         if (!B->begin(i, &w, &h)) continue;
         draw_one(i, w, h, now, 0);
         if (fade > 0.0f) fade_draw(i, fade);
+        clock_over(w, h);
         B->end(i);
         if (page_old() && !KIND_IN_PAGE(E.kind)) page_drop_old(); /* the new wallpaper is there */
     }
@@ -475,6 +476,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     E.app = -1;
     if (!lockbg && !screen) tray_open(&E.cfg);
     if (!lockbg && B == &wayland_backend) kwin_open(E.screen);
+    bool hidden = false; /* a window covers the whole desktop, whatever "pause when covered" says */
     double due = E.last; /* when the next frame is */
     double next_poll = 0, next_update = E.last + 180; /* as on Windows: 3 minutes after start, then every 6 hours */
     bool timer_on = false, quit = false;
@@ -482,7 +484,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     while (!quit) {
         double now = now_s();
         if (now >= next_poll) {
-            bool covered = E.cfg.pause_covered && (B->covered() || kwin_hides_all());
+            hidden = (E.cfg.pause_covered || E.cfg.clock) && (B->covered() || kwin_hides_all());
+            bool covered = E.cfg.pause_covered && hidden;
             bool battery = E.cfg.pause_battery && on_battery();
             int app = lockbg ? -1 : app_in_front(&E.cfg, B);
             bool p = E.user_paused || covered || battery || app >= 0;
@@ -533,13 +536,16 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             if (want_timer && now - E.last > HELD_S) E.last = now; /* paused or hidden: the animation stood still */
         }
 
+        /* The clock is the engine's alone, and goes on while the wallpaper is paused. */
+        bool mine = !lockbg && !screen, over = mine && clock_poll(&E.cfg, B, !hidden);
         if (!B->dispatch(false)) break;
-        struct pollfd pf[7] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}, {page_fd(), POLLIN, 0},
-                               {tray_fd(), tray_events(), 0}, {kwin_fd(), kwin_events(), 0}}; /* -1: not polled */
+        struct pollfd pf[8] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}, {page_fd(), POLLIN, 0},
+                               {tray_fd(), tray_events(), 0}, {kwin_fd(), kwin_events(), 0}, {clock_fd(), POLLIN, 0}}; /* -1: not polled */
         double wake = next_poll;
         if (E.held && E.kind == KIND_MEDIA && !E.paused && !B->waiting()) wake = fmin(wake, E.open - CAP_SLACK / E.cfg.fps);
+        if (mine) wake = fmin(wake, now + clock_wait());
         int timeout = (int)((wake - now) * 1000) + 1;
-        if (poll(pf, 7, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
+        if (poll(pf, 8, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
         now = now_s();
 
         /* A closed connection (the desktop or the locker went away) ends the
@@ -620,6 +626,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             }
         }
         if (pf[6].revents && kwin_service()) next_poll = 0;
+        if (pf[7].revents && clock_fd() >= 0) over |= clock_service(B);
+        if (over && (E.shader || (E.kind == KIND_MEDIA && media_ready()))) draw_all(now); /* it is drawn into the wallpaper here */
         /* The next one is written to config.ini; read it as any other choice. */
         if (pf[5].revents && tray_service() && rotate_now()) kill(getpid(), SIGHUP);
     }
@@ -630,6 +638,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     }
     tray_close();
     kwin_close();
+    clock_close(B);
     media_close();
     page_close();
     B->shutdown();
@@ -929,6 +938,13 @@ static void usage(void)
          "  livewall -react-to-sound on|off let pages and scenes move with the sound this PC plays\n"
          "  livewall -show-playing on|off   let scenes show the song another app plays\n"
          "  livewall -ultra on|off       Ultra glow for scenes made for it (uses more graphics power)\n"
+         "\nA clock on top of the wallpaper:\n"
+         "  livewall -clock              show its settings\n"
+         "  livewall -clock off|bold|thin|hands|small\n"
+         "  livewall -clock size <50-200>           in percent\n"
+         "  livewall -clock place <across> <down>   its middle, in percent of the screen (0 0: top left)\n"
+         "  livewall -clock screen <name|main>      which screen it is on (see -screens)\n"
+         "  livewall -clock reset        its own place again, on the main screen\n"
          "\nPause while a program is in front (X11, Sway, Hyprland):\n"
          "  livewall -pause-apps         show the list\n"
          "  livewall -pause-apps add|remove <program>   e.g. blender, steam\n"
@@ -1078,6 +1094,40 @@ static int set_screen(Config *c, const char *screen, const char *what)
     return set_and_reload(c);
 }
 
+/* livewall -clock … */
+static int clock_cmd(Config *c, int argc, char **argv)
+{
+    static const char *names[CLOCK_STYLES] = {"off", "bold", "thin", "hands", "small"};
+    const char *a = argc > 2 ? argv[2] : "";
+    if (!*a) {
+        ClockLook l = {.style = c->clock, .x = c->clock_x, .y = c->clock_y};
+        int x, y;
+        clock_place(&l, &x, &y);
+        printf("clock: %s, size %d%%, %d%% across and %d%% down, on %s\n", names[c->clock], c->clock_size, (x + 5) / 10, (y + 5) / 10,
+               c->clock_screen[0] ? c->clock_screen : "the main screen");
+        return 0;
+    }
+    for (int i = 0; i < CLOCK_STYLES; i++)
+        if (!strcasecmp(a, names[i])) { c->clock = i; return set_and_reload(c); }
+    if (!strcmp(a, "size") && argc > 3) {
+        int v = atoi(argv[3]);
+        c->clock_size = v < CLOCK_SIZE_MIN ? CLOCK_SIZE_MIN : v > CLOCK_SIZE_MAX ? CLOCK_SIZE_MAX : v;
+    } else if (!strcmp(a, "place") && argc > 4) {
+        double x = atof(argv[3]), y = atof(argv[4]);
+        c->clock_x = (int)(fmin(fmax(x, 0), 100) * 10 + 0.5);
+        c->clock_y = (int)(fmin(fmax(y, 0), 100) * 10 + 0.5);
+    } else if (!strcmp(a, "screen") && argc > 3) {
+        snprintf(c->clock_screen, sizeof c->clock_screen, "%s", strcasecmp(argv[3], "main") ? argv[3] : "");
+    } else if (!strcmp(a, "reset")) {
+        c->clock_x = c->clock_y = CLOCK_AUTO;
+        c->clock_screen[0] = 0;
+    } else {
+        fprintf(stderr, "livewall: the clock can be off, bold, thin, hands or small; see livewall -help\n");
+        return 1;
+    }
+    return set_and_reload(c);
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
@@ -1088,6 +1138,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "screen") && argc > 2) /* started by the engine for a screen with its own wallpaper */
         return engine_run(false, false, argv[2], argc > 3 && !strcmp(argv[3], "1"));
     if (!strcmp(cmd, "crash")) return crash_run(argc, argv); /* started by a part that has just faulted */
+    if (!strcmp(cmd, "clock-draw")) return clock_draw_run(argc, argv); /* started by clock.c */
     if (!strcmp(cmd, "decode")) return decoder_run();         /* started by media.c, sandboxed */
     if (!strcmp(cmd, "report")) return crash_report(argc > 2 && !strcmp(argv[2], "open"));
     if (!strcmp(cmd, "settings")) { /* the window: a program of its own (settings.c) */
@@ -1118,7 +1169,7 @@ int main(int argc, char **argv)
        moment), so it never loses a change the engine makes at the same time. */
     static const char *writers[] = {"set", "lock-set", "speed", "breathing", "brightness", "fps", "resolution", "fit",
                                     "autostart", "change", "pause-apps", "updates", "page", "web-internet",
-                                    "react-to-sound", "show-playing", "ultra"};
+                                    "react-to-sound", "show-playing", "ultra", "clock"};
     for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
         if (!strcmp(cmd, writers[i])) { config_lock(); break; }
     if (!strcmp(cmd, "help") || !strcmp(cmd, "h") || !strcmp(cmd, "version")) { usage(); return 0; }
@@ -1165,6 +1216,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "lock")) return lock_now(argc, argv);
     if (!strcmp(cmd, "lockbg")) return engine_run(true, false, NULL, false);
     if (!strcmp(cmd, "change")) { config_load(&c); return change_cmd(&c, argc, argv); }
+    if (!strcmp(cmd, "clock")) { config_load(&c); return clock_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "pause-apps")) { config_load(&c); return pause_apps_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "page")) { config_load(&c); return page_cmd(&c, argc, argv); }
     if ((!strcmp(cmd, "web-internet") || !strcmp(cmd, "react-to-sound") || !strcmp(cmd, "show-playing") || !strcmp(cmd, "ultra")) && argc > 2) {

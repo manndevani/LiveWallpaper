@@ -7,6 +7,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 ## The same on both (checked 2026-12-14)
 
 - The seven built-in animated wallpapers (same picture as Windows), and Halo's breathing rhythm (2026-12-24; Linux: `-breathing`), the same `[wallpaper] breathing` key.
+- The desktop clock (2026-12-24; Linux also: `-clock`), the same `[clock]` keys, styles and drawing (`src/clockface.c`). The font is the desktop's own.
 - Videos, GIFs and pictures (libmpv on Linux).
 - Speed, brightness, frame cap, fit, resolution.
 - Pausing when covered and on battery; pause and resume by hand.
@@ -42,5 +43,6 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 | Installing itself to `%LOCALAPPDATA%` | Windows-only; Linux users unpack it or use a package | `make install` to `~/.local/bin` |
 | Graphics card switch in Settings | Linux has no per-program choice livewall could set | The desktop's or driver's own setting (`DRI_PRIME`, `prime-run`) |
 | Lock screen tab: waiting time and the screen saver switch | The screen locker or idle tool decides when to lock | Choosing the wallpaper, **Lock now**, and a still picture |
+| The clock over web pages and scenes on X11 without a compositor | See-through windows don't exist there, and the page draws its own window | The clock works over every other wallpaper there, and over all of them with a compositor (most desktops have one) or on Wayland |
 | GNOME | GNOME doesn't let apps draw behind the windows | None yet |
 | Pause for apps on Wayland desktops without a way to ask (river, niri…) | They don't tell other programs which window is in front | Works on X11, Sway, Hyprland and KDE Plasma 6 |

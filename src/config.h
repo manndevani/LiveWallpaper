@@ -4,6 +4,7 @@
 #pragma once
 #include "common.h"
 #include "screens.h"
+#include "clockface.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,6 +46,10 @@ typedef struct {
     BOOL lock_picture;       /* also set the Windows lock screen picture to match */
     BOOL lock_hotkey;        /* Ctrl+Alt+L starts the screen saver (and so the lock) */
     BOOL update_check;       /* look for a new version of livewall once a day (update.h) */
+    UINT clock;              /* the desktop clock (clock.h): a ClockStyle, CLOCK_OFF = none */
+    UINT clock_size;         /* percent */
+    UINT clock_x, clock_y;   /* its middle, thousandths of its screen; CLOCK_AUTO = the style's own place */
+    WCHAR clock_screen[SCREEN_ID_MAX]; /* "" = the main screen */
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
     BOOL scene_ultra;        /* scenes made for Wallpaper Engine's Ultra get its glow (docs/SCENES.md) */
     BOOL scene_sound;        /* sound-reactive scenes hear what this PC plays (web.c, audio capture) */

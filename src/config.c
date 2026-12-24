@@ -60,6 +60,11 @@ BOOL config_load(Config *c)
     c->lock_hotkey = get_uint(path, L"lockscreen", L"shortcut", 1, 0, 1);
     GetPrivateProfileStringW(L"lockscreen", L"grace_before", L"", c->grace_before, 16, path);
     c->update_check = get_uint(path, L"update", L"check", 1, 0, 1);
+    c->clock = get_uint(path, L"clock", L"style", CLOCK_OFF, 0, CLOCK_STYLES - 1);
+    c->clock_size = get_uint(path, L"clock", L"size", 100, CLOCK_SIZE_MIN, CLOCK_SIZE_MAX);
+    c->clock_x = get_uint(path, L"clock", L"x", CLOCK_AUTO, 0, CLOCK_AUTO);
+    c->clock_y = get_uint(path, L"clock", L"y", CLOCK_AUTO, 0, CLOCK_AUTO);
+    GetPrivateProfileStringW(L"clock", L"screen", L"", c->clock_screen, SCREEN_ID_MAX, path);
     c->web_internet = get_uint(path, L"web", L"internet", 0, 0, 1);
     c->scene_ultra = get_uint(path, L"scene", L"ultra", 0, 0, 1);
     c->scene_sound = get_uint(path, L"scene", L"sound", 0, 0, 1);
@@ -149,6 +154,11 @@ void config_save(const Config *c)
     put_uint(path, L"lockscreen", L"shortcut", c->lock_hotkey ? 1 : 0);
     WritePrivateProfileStringW(L"lockscreen", L"grace_before", c->grace_before[0] ? c->grace_before : NULL, path);
     put_uint(path, L"update", L"check", c->update_check ? 1 : 0);
+    put_uint(path, L"clock", L"style", c->clock);
+    put_uint(path, L"clock", L"size", c->clock_size);
+    put_uint(path, L"clock", L"x", c->clock_x);
+    put_uint(path, L"clock", L"y", c->clock_y);
+    WritePrivateProfileStringW(L"clock", L"screen", c->clock_screen, path);
     put_uint(path, L"web", L"internet", c->web_internet ? 1 : 0);
     put_uint(path, L"scene", L"ultra", c->scene_ultra ? 1 : 0);
     put_uint(path, L"scene", L"sound", c->scene_sound ? 1 : 0);
