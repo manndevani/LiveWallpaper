@@ -10,7 +10,7 @@ Thanks for wanting to help! livewall aims to be **the lightest live wallpaper th
   - what you expected and what happened;
   - the last lines of `%APPDATA%\livewall\livewall.log`.
 - **Share a shader.** Write a wallpaper (see [docs/CUSTOM_SHADERS.md](docs/CUSTOM_SHADERS.md)) and open a pull request adding it to `examples/`. Good built-in candidates are calm, dark enough for icons to stay readable, and cheap.
-- **Request a wallpaper.** Paste its link in [a request](https://github.com/manndevani/LiveWallpaper/issues/new?template=wallpaper-request.yml). It can join the Community gallery when its maker allows sharing.
+- **Request a wallpaper.** Paste its link in [a request](https://github.com/manndevani/livewall-gallery/issues/new?template=request.yml). It can join the Community gallery when its maker allows sharing.
 - **Test on your machine.** Windows 10, pre-24H2 Windows 11, multi-monitor and AMD GPUs are all under-tested. See [docs/STATUS.md](docs/STATUS.md).
 - **Port it.** Linux, macOS and Android are on the roadmap in the README. Open an issue first so we can agree on the shared core.
 

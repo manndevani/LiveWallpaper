@@ -69,7 +69,7 @@ livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, wi
 
 **Community wallpapers:** the **Community** tab has free wallpapers shared in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
 
-**Want one that isn't there?** [Request a wallpaper](https://github.com/manndevani/LiveWallpaper/issues/new?template=wallpaper-request.yml): paste its link, from the Steam Workshop or any other site. We can add it when its maker allows sharing, so we check that first, or ask them.
+**Want one that isn't there?** [Request a wallpaper](https://github.com/manndevani/livewall-gallery/issues/new?template=request.yml): paste its link, from the Steam Workshop or any other site. You get an answer there within a few minutes, with a link if the gallery already has it. We can add a wallpaper when its maker allows sharing.
 
 ## Settings
 
