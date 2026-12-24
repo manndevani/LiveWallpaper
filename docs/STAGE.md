@@ -32,7 +32,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 
 ## Steps
 
-1. Read a `.glb` in the helper and show it in the room (Windows), with one made-up model for tests. **Written 2026-12-24, not ready for release:** memory grows when models are changed (see STATUS.md).
+1. Read a `.glb` in the helper and show it in the room (Windows), with one made-up model for tests. **Written 2026-12-24;** what is still unchecked is in STATUS.md.
    - Not read yet: animations, shape keys (morph targets), the file's own cameras and lights, points and lines, sparse data, rotated pictures. Refused with a reason: Draco, meshopt and Basis compression, files with parts in other files.
    - The model is drawn once at the screen's size into a picture, and everything else is freed.
 2. Animations from the file, and a slow turn.

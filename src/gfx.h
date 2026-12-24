@@ -85,6 +85,10 @@ BOOL gfx_fade_save(void);
 void gfx_fade_draw(float opacity);
 void gfx_fade_free(void);
 void gfx_unbind(void);
+/* After a lot of drawing memory was released and nothing more will be drawn:
+   the driver gives it back now, not after frames that never come. Waits for
+   the card, so not for every frame. */
+void gfx_give_back(void);
 HRESULT gfx_present(void);
 
 /* GPU time of one frame: call begin before drawing and end after it (before

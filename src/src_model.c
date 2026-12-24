@@ -813,6 +813,10 @@ static BOOL draw_view(ID3D11Texture2D *to, UINT x, UINT y, UINT w, UINT h)
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 6, none);
         ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
         ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
+        set_mesh(NULL, NULL);
+        cbs[0] = cbs[1] = NULL;
+        ID3D11DeviceContext_VSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
+        ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
         ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
         if (samples > 1)
             ID3D11DeviceContext_ResolveSubresource(gfx.ctx, (ID3D11Resource *)flat, 0, (ID3D11Resource *)col, 0,
@@ -873,7 +877,7 @@ static BOOL make_picture(void)
     RELEASE(rtv);
     RELEASE(t);
     unload(); /* it is all in the picture now */
-    ID3D11DeviceContext_Flush(gfx.ctx);
+    gfx_give_back();
     md.pw = gfx.bw;
     md.ph = gfx.bh;
     if (!ok)

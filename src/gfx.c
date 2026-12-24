@@ -292,6 +292,31 @@ void gfx_unbind(void)
         ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 0, NULL, NULL);
 }
 
+void gfx_give_back(void)
+{
+    static const D3D11_QUERY_DESC kDone = {D3D11_QUERY_EVENT, 0};
+    ID3D11Query *q = NULL;
+    IDXGIDevice3 *d = NULL;
+    BOOL done;
+    UINT i;
+    DWORD t;
+    if (!gfx.dev || FAILED(ID3D11Device_CreateQuery(gfx.dev, &kDone, &q)))
+        return;
+    for (i = 0; i < 4; i++) { /* the driver looks at what it can free once per finished batch */
+        ID3D11DeviceContext_End(gfx.ctx, (ID3D11Asynchronous *)q);
+        ID3D11DeviceContext_Flush(gfx.ctx);
+        t = GetTickCount();
+        while (ID3D11DeviceContext_GetData(gfx.ctx, (ID3D11Asynchronous *)q, &done, sizeof done, 0) == S_FALSE &&
+               GetTickCount() - t < 1000)
+            Sleep(1);
+    }
+    RELEASE(q);
+    if (SUCCEEDED(ID3D11Device_QueryInterface(gfx.dev, &IID_IDXGIDevice3, (void **)&d))) {
+        IDXGIDevice3_Trim(d);
+        RELEASE(d);
+    }
+}
+
 void gfx_detach(void)
 {
     gfx_unbind();
