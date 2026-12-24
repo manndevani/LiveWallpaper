@@ -17,10 +17,10 @@ float4 ps_main(float4 pos : SV_Position) : SV_Target
 
     // The glow: far outside, short inside.
     float glow = d > 0.0 ? 0.70 * exp(-d * (20.0 - 6.0 * breath)) + 0.45 * exp(-d * (6.5 - 2.0 * breath))
-                         : 1.15 * exp(d * 70.0);
-    // The ring itself: at least about a pixel wide.
-    float w = 0.0016 + 1.0 / res.y;
-    float ring = exp(-d * d / (2.0 * w * w));
+                         : 0.50 * exp(d * 110.0);
+    // The ring itself: a line with sharp edges, blended over one pixel, at least two wide.
+    float w = max(0.0014, 1.0 / res.y);
+    float ring = saturate((w - abs(d)) * res.y + 0.5);
 
     float3 col = float3(0.010, 0.013, 0.026) + float3(0.012, 0.017, 0.040) * exp(-2.0 * r);
     col += tint * lit * glow * (0.22 + 0.42 * breath);

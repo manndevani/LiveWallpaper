@@ -340,11 +340,15 @@ static void ensure_low(int w, int h)
     }
 }
 
-int pick_scale(int w, int h, int res)
+int pick_scale(int w, int h, int res, const Builtin *b)
 {
     if (res == 1) return 1;
     if (res >= 2) return res;
-    long px = (long)w * h, budget = 2560L * 1600L; /* Auto: full resolution up to 2560x1600 */
+    /* Auto: as sharp as the screen, since a stretched picture looks blurry. The built-in ones are
+       light enough for any screen; a shader from elsewhere is only up to 2560x1600, because nothing
+       here steps down one that is too heavy (Windows has its speed guard). */
+    if (b) return 1;
+    long px = (long)w * h, budget = 2560L * 1600L;
     int s = 1;
     while (px / ((long)s * s) > budget) s++;
     return s;

@@ -146,7 +146,8 @@ Shader *shader_load(const char *id);    /* builtin:<name> or a .glsl/.frag file 
 const char *shader_why(void);           /* why the last shader_load failed, in a short sentence */
 void shader_draw(Shader *s, int w, int h, const Frame *f, int scale);
 void shader_free(Shader *s);
-int  pick_scale(int w, int h, int res); /* how many times smaller to draw, for the resolution setting */
+int  pick_scale(int w, int h, int res, const Builtin *b); /* how many times smaller to draw, for the resolution
+                                                             setting; b: the built-in, NULL for another shader */
 void fake_mouse(Frame *f, int w, int h, double at); /* for pictures of an interactive wallpaper */
 void dim_draw(float brightness);        /* darkens what is already drawn */
 /* For a pass of a caller's own over the whole surface: fs is a fragment shader

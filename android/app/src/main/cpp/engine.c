@@ -70,6 +70,7 @@ static struct {
     Config conf;
     Shader *shader;
     char shown[PATH_LEN];
+    const Builtin *own;     /* the built-in being shown, NULL for another shader */
     int soft;               /* its Builtin's */
     Show show;
     bool paused;            /* each surface keeps the frame it has */
@@ -110,7 +111,7 @@ static void let_go(Surf *s)
 
 static void size_buffer(Surf *s)
 {
-    int k = R.show == SHOW_SHADER ? pick_scale(s->w, s->h, R.conf.resolution) : 1;
+    int k = R.show == SHOW_SHADER ? pick_scale(s->w, s->h, R.conf.resolution, R.own) : 1;
     if (R.show == SHOW_SHADER && R.conf.resolution == 0 && k < R.soft) k = R.soft;
     int w = (s->w + k - 1) / k, h = (s->h + k - 1) / k;
     if (w == s->bw && h == s->bh) return;
@@ -257,6 +258,7 @@ static bool show_shader(const char *id)
     clear();
     R.shader = shader_load(id);
     if (!R.shader) return false;
+    R.own = b;
     R.soft = b ? b->soft : 1;
     R.show = SHOW_SHADER;
     return true;

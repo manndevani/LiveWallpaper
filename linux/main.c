@@ -149,9 +149,9 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     B->pointer(i, &f, now);
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
-    else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution));
+    else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current)));
     if (!i && !fbo) {
-        int s = E.kind == KIND_MEDIA ? 1 : pick_scale(w, h, E.cfg.resolution);
+        int s = E.kind == KIND_MEDIA ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current));
         E.frames++;
         E.draw_w = (w + s - 1) / s;
         E.draw_h = (h + s - 1) / s;

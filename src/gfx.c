@@ -224,23 +224,19 @@ void gfx_free(void)
     RELEASE(gfx.dev);
 }
 
-/* Most pixels a shader draws when the resolution is "Auto" (2560x1600).
-   Up to this the shader renders 1:1 with the screen; larger desktops
-   (4K, wide multi-monitor) render at 1/2 or less and the compositor scales
-   them up, so the GPU cost stays about the same on any display. */
-#define AUTO_MAX_PIXELS (2560u * 1600u)
-/* With software rendering every pixel costs CPU, so Auto aims much lower
-   (1080p -> 640x360). */
+/* scale 0 means "Auto": as sharp as the screen, whatever its size (a stretched
+   picture looks blurry). The engine's speed guard steps down a shader that is
+   too heavy for the card. Two cases draw smaller and let the compositor scale:
+   - software rendering, where every pixel costs CPU (1080p -> 640x360);
+   - a desktop wider than the largest picture a card can hold. */
 #define AUTO_MAX_PIXELS_SOFTWARE (640u * 360u)
-
-/* scale 0 means "Auto": pick it from the desktop size. */
 static UINT pick_scale(UINT w, UINT h, UINT scale)
 {
-    ULONGLONG budget = gfx.software ? AUTO_MAX_PIXELS_SOFTWARE : AUTO_MAX_PIXELS;
     UINT ease = gfx.ease > 1 ? gfx.ease : 1; /* the speed guard's extra step */
     if (!scale) {
         scale = 1;
-        while (scale < 4 && (ULONGLONG)(w / scale) * (h / scale) > budget)
+        while (scale < 4 && ((gfx.software && (ULONGLONG)(w / scale) * (h / scale) > AUTO_MAX_PIXELS_SOFTWARE) ||
+                             max(w, h) / scale >= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION))
             scale++;
     }
     scale *= ease;

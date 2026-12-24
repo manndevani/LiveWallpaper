@@ -11,6 +11,7 @@ Last updated: 2026-12-24
   - **Checked:** Windows and Linux pictures at 0, 2.5 and 5 s, at most 1 of 255 apart; a test engine with the screen split in two and Speed at 4×: Box kept its real 4 s steps; a full ring in each half (picture); 3.2 MB, 62 µs of graphics time a frame at 1920×1080. Both Settings windows show and save the rhythm.
   - **Not checked:** live on Linux; on two real monitors; as the lock screen; how it feels to breathe along with. When Halo is only the lock screen wallpaper, its rhythm can't be changed in Settings (it follows the last one chosen).
   - **Not on Android:** the app is declared to Google as having no health features, and the form counts relaxation as one ([PLAY_STORE.md](PLAY_STORE.md)). The shared C files still compile for it.
+  - Sharpened the same day: the ring now has a crisp edge.
   - The Linux program is 226 KB; the build's limit went from 220 to 230 KB.
 - [x] Custom HLSL shaders (Shadertoy-style `mainImage`): `examples/plasma.hlsl` compiles and renders.
 - [x] Still images (PNG), animated GIF and MP4 video: each renders correctly through `-snapshot`, using generated test files.
@@ -33,6 +34,8 @@ Last updated: 2026-12-24
 - [x] If Windows refuses a picture, livewall falls back to drawing it itself (seen in testing).
 
 - [x] Public release v0.1.0 on GitHub (2026-11-20), with the zip attached; a fresh download matched the local build.
+- [x] **Wallpapers drawn at full size on every screen (2026-12-24).** Auto drew at half size on 4K and on two 1080p monitors, which was blurry. Now it is the screen's own size on Windows, and on Linux and Android for the built-in ones (Aurora and Ripples stay smaller on Android, where the difference is at most 2 of 255). All seven were compared up close at 4K, and their cost measured (FINDINGS.md).
+  - **Not checked:** a real 4K screen or two real monitors; graphics memory there (a 4K picture is 4 times the size); a heavy shader of the user's own as the lock screen on 4K (the speed guard is only in the desktop engine); on a phone (it only compiles; it comes with the next Android build).
 - [x] Shader resolution **Auto** (default), Full or Half (2026-11-20):
   - Auto renders 1:1 on this 1920×1080 screen, measured at ~100 ms/s GPU vs ~27 at half.
   - The settings switch saves `resolution=` and removes the old `scale=` key; both directions were clicked and checked.
