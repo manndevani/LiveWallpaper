@@ -25,7 +25,12 @@ void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from); /* same size and format */
 uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h);
 
 /* why: what the compiler says when it returns NULL. */
-GfxProg *gfx_program(Gfx *g, const Shader *s, Str *why);
+/* What a program is drawn with: one flat picture (GfxDraw.quad), or many small pieces of 4 corners each (gfx_corners),
+ * every corner so many numbers. Sprites: a_Position 3, a_TexCoordVec4 4, a_TexCoordC2 2, a_Color 4, a_TexCoordVec4C1 4.
+ * Pieces of a rope: a_PositionVec4, a_TexCoordVec4 and its C1, C2 and C3 4 each, a_TexCoordC4 2, a_Color 4. */
+enum { GFX_QUAD, GFX_SPRITES, GFX_ROPE };
+enum { GFX_SPRITE_FLOATS = 17, GFX_ROPE_FLOATS = 26 };
+GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why);
 void gfx_program_free(GfxProg *p);
 
 typedef struct {
@@ -36,8 +41,15 @@ typedef struct {
     const uint8_t *values[2]; /* the constants of the vertex and the pixel half */
     float quad[8];            /* x0 y0 x1 y1, then the texture's u0 v0 u1 v1 */
     uint8_t blend;
+    uint32_t pieces;          /* for sprites and ropes: how many of those gfx_corners was given to draw */
 } GfxDraw;
 void gfx_draw(Gfx *g, const GfxDraw *d);
+/* Where to write the corners of the next drawing's pieces: 4 for each, in order and written only once, never read (it is
+   the graphics card's memory). At most GFX_PIECES at a time. NULL: it can't. gfx_draw comes next. */
+enum { GFX_PIECES = 4096 };
+float *gfx_corners(Gfx *g, int corners, uint32_t pieces);
+/* A picture's pixels, 4 bytes each, back from the graphics card (slow: it waits for it). 0: it can't. */
+int gfx_read(Gfx *g, GfxTex *t, uint8_t *rgba);
 
 /* Compiled shaders, kept between runs. gfx_kept takes what gfx_keep wrote the time before; it must stay
    where it is until gfx_keep, which writes the ones used this time and forgets them. */

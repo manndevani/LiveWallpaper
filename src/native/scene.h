@@ -22,6 +22,7 @@ const char *scene_cannot(const Scene *s);
 void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_t h);
 int scene_set(Scene *s, Bytes settings);         /* the user changed some: {"name": value, ...} */
 void scene_pointer(Scene *s, float x, float y); /* the mouse as a part of the screen, 0,0 its top left */
+void scene_clock(Scene *s, double day);          /* the time of day, 0 to 1 */
 
 /* ---- values (values.c) ---- */
 typedef struct { const Js *j; uint32_t v; } Ref; /* a value in a JSON file; v 0: none */
@@ -38,9 +39,10 @@ typedef struct {        /* a keyframe animation, worked out for every whole fram
 } Anim;
 enum { ANIM_LOOP, ANIM_MIRROR, ANIM_SINGLE };
 
-enum { V_BOOL, V_NUM, V_VEC };
+enum { V_BOOL, V_NUM, V_VEC, V_EXACT }; /* V_EXACT: numbers written as doubles */
 typedef struct {        /* a value that can change while the scene plays: by keyframes, or by one of its settings */
-    float *to, def[4];
+    void *to;
+    float def[4];
     int32_t anim, prop; /* -1: not by that */
     char *equals;       /* on when the setting is this, off when not */
     uint8_t kind, n, *count;
@@ -91,7 +93,8 @@ typedef struct {            /* what a material is made from */
     uint32_t options, given; /* given: how many objects in `values`, the last one counts most */
     Ref values[3], by_setting;
     char *tex[GFX_UNITS];
-    uint8_t blend;
+    uint8_t blend, corners; /* corners: GFX_QUAD, or the particles' */
+    uint8_t sheet;          /* particles: when their picture is a sprite sheet, 1: its frames, 2: blended into each other */
 } Recipe;
 
 /* ---- layers (layers.c) ---- */
@@ -134,6 +137,7 @@ typedef struct {
     uint8_t camera, perspective, wanted, may_show, shown;
     float m[16];
     Layer *layer;
+    struct Parts *parts;
 } Node;
 
 typedef struct {             /* scene.json's "general", as far as it is used here */
@@ -180,7 +184,8 @@ struct Scene {
     uint32_t program_count;
     Material *copy, *tinted, *bloom[4], *hdr[5];
     /* this frame */
-    double time, dt;
+    double time, dt, day, mouse[2]; /* mouse: where it is in the scene */
+    float sound[2][16];      /* how loud each band is, left and right (part 5) */
     uint32_t w, h;
     float pointer[2], para_size[2], para[2], proj[16], persp[16], margin[2];
     int para_on, screen_hdr;
@@ -194,6 +199,7 @@ struct Scene {
     uint8_t *bytes;
     uint32_t bytes_n, bytes_cap;
     int taking;
+    uint32_t pieces;         /* of the next drawing: particles */
     uint32_t notes_id;
     uint64_t *note;
     uint32_t notes, note_cap, *mark, marks, mark_cap, reused;
@@ -223,18 +229,29 @@ char *text_of(Scene *s, Ref r);       /* kept; NULL when it isn't text */
 double number(Ref r, double def);     /* of a plain value */
 int truth(Ref r, int def);
 uint32_t numbers(Ref r, float *out, uint32_t n);
-void tie(Scene *s, Ref r, int kind, uint32_t n, float *to, const float *def, uint8_t *count);
+uint32_t numbers_exact(Ref r, double *out, uint32_t n);
+void tie(Scene *s, Ref r, int kind, uint32_t n, void *to, const float *def, uint8_t *count);
 int32_t anim_make(Scene *s, Ref r, Ref a);
 void anim_step(Anim *a, double dt);
 void anim_read(const Anim *a, float *out);
 
-int base_picture(const char *name, Bytes random, uint8_t *level[8], uint32_t *w, uint32_t *h, uint32_t *levels, int *format, int *flags, int *nomip);
+typedef struct {            /* one of livewall's own; nat_free its levels and frames, also when it couldn't be made */
+    uint8_t *level[8];
+    uint32_t w, h, levels, frame_count;
+    int format, flags, nomip;
+    TexFrame *frames;        /* a sprite sheet's */
+    float frame_w, frame_h;
+} OwnPicture;
+int base_picture(const char *name, Bytes random, OwnPicture *o); /* 0: there is none of that name, or no memory */
 
 void recipe_option(Recipe *r, const char *name, int32_t v);
 void recipe_options(Scene *s, Recipe *r, Ref o);
 uint8_t blend_named(Scene *s, Ref r, uint8_t def);
 Material *material(Scene *s, const Recipe *r);
 Material *material_file(Scene *s, const char *path, Ref values); /* one of the bloom chain's */
+void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user);
+void sources(Scene *s, Material *m, const Node *n, const Layer *l, int32_t effect);
+int32_t node_of(const Scene *s, double id);
 void materials_loaded(Scene *s);      /* lets go of what only loading needs */
 void targets_unused(Scene *s);
 Pic *target(Scene *s, double w, double h, int format, int how);
@@ -244,19 +261,40 @@ void sheet_frame(Scene *s, Pic *p, float uv[4]);
 typedef struct { int16_t what; uint8_t n; float v[4]; } Over;
 typedef struct {
     const float *mvp, *model, *vp, *fx, *fx_back; /* NULL: the identity */
-    float color[4], frame[4];
+    float color[4], frame[4], eye; /* eye: how far the camera is, when it isn't 1 */
     const Pic *tex[GFX_UNITS];
     Over over[5];
     uint32_t overs;
 } Ctx;
-enum { E_NONE = -1, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_TEXEL = 1 };
+enum { E_NONE = -1, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_TEXEL = 1 };
 int16_t engine_named(Bytes name, int16_t *unit);
 void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2]);
 
 extern const float kIdentity[16];
 void mul4(float *o, const float *a, const float *b);
+void place_turn_size(float *m, const double *at, const float *turn, const float *size);
 void invert4(float *o, const float *m);
 
 int layers_open(Scene *s);
 void layers_draw(Scene *s, GfxTex *out);
 void layers_close(Scene *s);
+
+/* ---- particles (particles.c) ---- */
+typedef struct Parts Parts;
+typedef struct {             /* one drawing: a system's particles in one space, by one of its renderers */
+    const Material *mat;
+    float model[16], trail[4], sheet[4];
+    uint32_t quads;
+    uint8_t corners, started, all;
+    /* where parts_next and parts_corners are */
+    const void *system;
+    uint32_t def, group, view, now, at, seg, first;
+    int32_t space;
+    double size;
+} Flock;
+Parts *parts_open(Scene *s, Node *n, Recipe *r);
+void parts_close(Parts *p);
+void parts_step(Parts *p, const float *m, const double *pointer);
+int parts_next(Parts *p, Flock *f);
+void parts_corners(Flock *f, float *out, uint32_t quads);
+int parts_look(const Parts *p, uint32_t system, uint32_t i, double out[21]);

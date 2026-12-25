@@ -67,7 +67,7 @@ void invert4(float *o, const float *m) /* the identity if it has none */
 }
 
 /* Place, turn (x, then y, then z) and size as one transform. */
-static void place(float *m, const double *at, const float *turn, const float *size)
+void place_turn_size(float *m, const double *at, const float *turn, const float *size)
 {
     double c[3], s[3], r[9];
     int i;
@@ -126,7 +126,7 @@ static int has(const char *text, const char *part)
     return 0;
 }
 
-static int32_t node_of(const Scene *s, double id)
+int32_t node_of(const Scene *s, double id)
 {
     uint32_t i;
     for (i = 0; i < s->nodes; i++)
@@ -243,14 +243,14 @@ static Source source(Scene *s, const char *name, const Node *n, const Layer *l, 
         r.at = (int16_t)node_of(s, id);
     } else {
         r.kind = FROM_BUFFER;
-        r.at = buffer_named(l, name, effect);
+        r.at = l ? buffer_named(l, name, effect) : -1;
         if (r.at < 0 && text_after(name, "_rt_"))
             cannot(s, "a picture of the player's own", name);
     }
     return r;
 }
 
-static void sources(Scene *s, Material *m, const Node *n, const Layer *l, int32_t effect)
+void sources(Scene *s, Material *m, const Node *n, const Layer *l, int32_t effect)
 {
     uint32_t i;
     for (i = 0; m && i < GFX_UNITS; i++) {
@@ -265,7 +265,7 @@ static void sources(Scene *s, Material *m, const Node *n, const Layer *l, int32_
 }
 
 /* A pass's pictures: the scene's, else the material file's; a setting (the picture the user picked) replaces either. */
-static void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user)
+void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user)
 {
     uint32_t i, p;
     for (i = 0; i < GFX_UNITS; i++) {
@@ -554,10 +554,15 @@ static void shape(Scene *s, Node *n, Recipe *r)
 
 static void node(Scene *s, Node *n, Recipe *r)
 {
-    static const struct { const char *key, *what; } kLater[] = { { "particle", "particles" }, { "text", "text" }, { "sound", "sound" },
+    static const struct { const char *key, *what; } kLater[] = { { "text", "text" }, { "sound", "sound" },
         { "light", "lights" }, { "model", "a 3D model" } };
     int may = n->shown || n->may_show;
     uint32_t i;
+    if (type_of(in(n->o, "particle")) == JS_STRING) {
+        if (may && !parts_open(s, n, r))
+            cannot(s, "particles that couldn't be made", n->name);
+        return;
+    }
     for (i = 0; i < sizeof kLater / sizeof *kLater; i++) {
         Ref v = in(n->o, kLater[i].key);
         if (v.v && type_of(v) != JS_NULL && truth(v, 0)) {
@@ -586,7 +591,15 @@ static void find_wanted(Scene *s)
 {
     uint32_t i, k, p, t;
     for (i = 0; i < s->nodes; i++) {
-        Ref list = in(s->node[i].o, "effects");
+        Ref list = in(s->node[i].o, "dependencies");
+        for (k = 0; k < length_of(list); k++) { /* particles start on their pictures */
+            char type[16];
+            Ref o = item(list, k), x = in(o, "type");
+            int32_t id = node_of(s, number(in(o, "id"), -1e9));
+            if (type_of(x) == JS_STRING && js_str(x.j, x.v, type, sizeof type) < sizeof type && text_is(type, "emitterimage") && id >= 0)
+                s->node[id].wanted = 1;
+        }
+        list = in(s->node[i].o, "effects");
         for (k = 0; k < length_of(list); k++)
             for (p = 0; p < length_of(in(item(list, k), "passes")); p++) {
                 Ref tex = in(item(in(item(list, k), "passes"), p), "textures");
@@ -759,6 +772,8 @@ void scene_close(Scene *s)
     Program *p;
     if (!s)
         return;
+    for (i = 0; s->node && i < s->nodes; i++)
+        parts_close(s->node[i].parts);
     materials_loaded(s);
     values_close(s);
     layers_close(s);
@@ -785,6 +800,8 @@ void scene_pointer(Scene *s, float x, float y)
     s->pointer[0] = x;
     s->pointer[1] = y;
 }
+
+void scene_clock(Scene *s, double day) { s->day = day; }
 
 /* ---- one frame: where everything stands ---- */
 
@@ -866,7 +883,7 @@ static void places(Scene *s)
             if (s->para_on && n->parent < 0 && !n->camera)
                 at[c] += g->parallax_amount * (at[c] - s->para[c]) * n->depth[c];
         }
-        place(own, at, n->angles, n->scale);
+        place_turn_size(own, at, n->angles, n->scale);
         if (n->parent < 0)
             memcpy(n->m, own, sizeof own);
         else
@@ -877,6 +894,8 @@ static void places(Scene *s)
         cx += cam->m[12];
         cy += cam->m[13];
     }
+    s->mouse[0] = (s->pointer[0] - 0.5) * s->w / fit + s->flat[0] / 2 + cx;
+    s->mouse[1] = s->flat[1] / 2 - (s->pointer[1] - 0.5) * s->h / fit + cy;
     /* The flat camera keeps what lies within 2000 in front of or behind it. Depth runs from 0 to 1 here. */
     sx = 2 * fit / s->w;
     sy = 2 * fit / s->h;

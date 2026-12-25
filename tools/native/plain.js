@@ -1,5 +1,5 @@
 // plain.js <scene folder> <new folder>: a copy of a scene with only what the C player does so far (docs/NATIVE_SCENES.md):
-// without particles, text, sound, lights, models and jointed figures, and with scripts' values standing still. Both
+// without text, sound, lights, models and jointed figures, and with scripts' values standing still. Both
 // players can then draw the same scene and be compared. For testing only: the scenes belong to their makers.
 const fs = require('fs'), path = require('path');
 const [, , from, to] = process.argv;
@@ -15,7 +15,7 @@ const scene = json(main);
 if (!scene) { console.log('unreadable'); process.exit(1); }
 const still = v => { if (Array.isArray(v)) v.forEach(still); else if (v && typeof v === 'object') { delete v.script; delete v.scriptproperties; Object.values(v).forEach(still); } };
 still(scene);
-const later = x => x.particle || x.text != null || x.sound || x.light || x.model || (typeof x.image === 'string' && (json(x.image) || {}).puppet);
+const later = x => x.text != null || x.sound || x.light || x.model || (typeof x.image === 'string' && (json(x.image) || {}).puppet);
 const all = scene.objects.length, users = JSON.stringify(scene).includes('"type":"system"');
 scene.objects = scene.objects.filter(x => !later(x));
 if (scene.objects.length !== all) for (const x of scene.objects) delete x.dependencies;

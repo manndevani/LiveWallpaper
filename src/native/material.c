@@ -257,22 +257,42 @@ static int loose_file(Scene *s, Pic *p)
 
 static int own_picture(Scene *s, Pic *p)
 {
-    uint8_t *px[8] = { 0 };
-    uint32_t w, h, n, i;
-    int nomip, ok = base_picture(p->name, s->host.random, px, &w, &h, &n, &p->format, &p->flags, &nomip);
+    OwnPicture o;
+    uint32_t i;
+    int ok = base_picture(p->name, s->host.random, &o);
     if (ok) {
-        p->tex = gfx_texture(s->g, w, h, p->format, (const uint8_t *const *)px, n, n == 1 && !nomip ? GFX_MAKE_MIPS : 0);
+        p->tex = gfx_texture(s->g, o.w, o.h, o.format, (const uint8_t *const *)o.level, o.levels, o.levels == 1 && !o.nomip ? GFX_MAKE_MIPS : 0);
         ok = p->tex != NULL;
-        sized(p, w, h);
-        for (p->mips = 1; !nomip && n == 1 && (w | h) >> p->mips; p->mips++)
+        sized(p, o.w, o.h);
+        p->format = o.format;
+        p->flags = o.flags;
+        for (p->mips = 1; !o.nomip && o.levels == 1 && (o.w | o.h) >> p->mips; p->mips++)
             ;
-        if (n > 1)
-            p->mips = (int)n;
+        if (o.levels > 1)
+            p->mips = (int)o.levels;
         p->how = p->flags & TEX_CLAMP ? GFX_CLAMP : 0;
         p->still = ++s->stills;
+        if (ok && o.frames) {
+            p->pages = keep(s, sizeof *p->pages);
+            p->sizes = keep(s, sizeof *p->sizes);
+            p->frames = keep(s, o.frame_count * sizeof *p->frames);
+            ok = p->pages && p->sizes && p->frames;
+        }
+        if (ok && o.frames) {
+            p->pages[p->page_count++] = p->tex;
+            p->sizes[0][0] = (float)o.w;
+            p->sizes[0][1] = (float)o.h;
+            memcpy(p->frames, o.frames, o.frame_count * sizeof *p->frames);
+            for (i = 0; i < o.frame_count; i++)
+                p->total += o.frames[i].time;
+            p->frame_count = o.frame_count;
+            p->frame_w = o.frame_w;
+            p->frame_h = o.frame_h;
+        }
     }
     for (i = 0; i < 8; i++)
-        nat_free(px[i]);
+        nat_free(o.level[i]);
+    nat_free(o.frames);
     return ok;
 }
 
@@ -521,7 +541,7 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
         goto done;
     for (i = 0; i < defines.n; i++)
         key = (key ^ (uint8_t)defines.p[i]) * 1099511628211ull;
-    key ^= (uint64_t)(uintptr_t)o * 0x9E3779B97F4A7C15ull;
+    key ^= (uint64_t)(uintptr_t)o * 0x9E3779B97F4A7C15ull + r->corners;
     for (p = s->programs; p; p = p->next)
         if (p->key == key)
             goto done;
@@ -536,7 +556,7 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
     p = keep(s, sizeof *p);
     if (!p)
         goto close;
-    p->prog = gfx_program(s->g, &sh, &why);
+    p->prog = gfx_program(s->g, &sh, r->corners, &why);
     if (!p->prog) {
         cannot(s, "a shader that couldn't be made", o->name);
         if (why.p)
@@ -643,6 +663,11 @@ Material *material(Scene *s, const Recipe *recipe)
                 recipe_option(r, name, 1);
         }
     }
+    if (r->sheet && m->file[0] && m->file[0]->frame_count) {
+        recipe_option(r, "SPRITESHEET", 1);
+        recipe_option(r, "SPRITESHEETBLEND", r->sheet == 2);
+        recipe_option(r, "SPRITESHEETBLENDNPOT", m->file[0]->w != (uint32_t)m->file[0]->res[0]);
+    }
     if (m->blend == BLEND_COVERAGE)
         recipe_option(r, "ALPHATOCOVERAGE", 1);
     if (m->blend == BLEND_ADDITIVE || m->blend == BLEND_COVERAGE)
@@ -708,7 +733,7 @@ void materials_loaded(Scene *s)
 
 /* ---- what the player itself puts into a shader's constants ---- */
 
-enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_NORMAL, E_VP, E_ONE,
+enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
     E_SCREEN, E_POINTER, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_AHEAD, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
     E_MIPS, E_RESOLUTION, E_TEXEL4, E_SOUND };
 static const struct { const char *name; int16_t what; } kEngine[] = {
@@ -717,14 +742,14 @@ static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_EffectTextureProjectionMatrix", E_FX }, { "g_EffectTextureProjectionMatrixInverse", E_FX_BACK },
     { "g_EffectModelViewProjectionMatrixInverse", E_IDENTITY }, { "g_EffectModelViewProjectionMatrix", E_IDENTITY }, { "g_EffectModelMatrix", E_IDENTITY },
     { "g_ModelViewProjectionMatrix", E_MVP }, { "g_ModelViewProjectionMatrixInverse", E_MVP_BACK },
-    { "g_ModelMatrix", E_MODEL }, { "g_LayerModelMatrix", E_MODEL }, { "g_ModelViewMatrix", E_MODEL }, { "g_NormalModelMatrix", E_NORMAL },
+    { "g_ModelMatrix", E_MODEL }, { "g_LayerModelMatrix", E_MODEL }, { "g_ModelViewMatrix", E_MODEL }, { "g_NormalModelMatrix", E_NORMAL }, { "g_ModelMatrixInverse", E_MODEL_BACK },
     { "g_ViewProjectionMatrix", E_VP }, { "g_TextureReductionScale", E_ONE }, { "g_Screen", E_SCREEN },
     { "g_PointerPosition", E_POINTER }, { "g_PointerPositionLast", E_POINTER }, { "g_ParallaxPosition", E_PARALLAX }, { "g_EyePosition", E_EYE },
     { "g_ViewUp", E_UP }, { "g_OrientationUp", E_UP }, { "g_ViewRight", E_RIGHT }, { "g_OrientationRight", E_RIGHT }, { "g_OrientationForward", E_AHEAD },
     { "g_Texture0Rotation", E_TURN }, { "g_Texture0Translation", E_MOVE }, { "g_TexelSize", E_TEXEL }, { "g_TexelSizeHalf", E_HALF_TEXEL },
     { "g_Color4", E_COLOR4 }, { "g_Color", E_COLOR }, { "g_Alpha", E_ALPHA }, { "g_LightAmbientColor", E_AMBIENT }, { "g_LightSkylightColor", E_SKYLIGHT },
     { "g_LightsPosition", E_ZERO }, { "g_LightsColorRadius", E_ZERO }, { "g_LightsColorPremultiplied", E_ZERO }, { "g_Texture3MipMapInfo", E_MIPS },
-    { "g_Brightness", E_BRIGHTNESS }, { "g_UserAlpha", E_USER_ALPHA }, { "g_RenderVar0", E_RENDER0 }, { "g_BloomStrength", E_BLOOM_STRENGTH },
+    { "g_Brightness", E_BRIGHTNESS }, { "g_UserAlpha", E_USER_ALPHA }, { "g_RenderVar0", E_RENDER0 }, { "g_RenderVar1", E_RENDER1 }, { "g_BloomStrength", E_BLOOM_STRENGTH },
     { "g_BloomTint", E_BLOOM_TINT }, { "g_BloomBlendParams", E_BLOOM_PARAMS }, { "g_BloomScatter", E_BLOOM_SCATTER } };
 
 int16_t engine_named(Bytes name, int16_t *unit)
@@ -776,6 +801,9 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
     case E_MVP_BACK:
         invert4(v, c->mvp ? c->mvp : kIdentity);
         return 16;
+    case E_MODEL_BACK:
+        invert4(v, c->model ? c->model : kIdentity);
+        return 16;
     case E_NORMAL: { /* turns normals with the model: the inverse transpose of its 3x3 part */
         float b[16];
         uint32_t r;
@@ -789,7 +817,7 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
     case E_POINTER: return TWO(s->pointer[0], s->pointer[1]);
     case E_PARALLAX: /* the mouse, y up, held inside the window */
         return s->para_on ? TWO(held(s->para[0] / s->para_size[0]), held(s->para[1] / s->para_size[1])) : TWO(held(s->pointer[0]), 1 - held(s->pointer[1]));
-    case E_EYE: return THREE(0, 0, 1);
+    case E_EYE: return THREE(0, 0, c->eye != 0 ? c->eye : 1);
     case E_UP: return THREE(0, 1, 0);
     case E_RIGHT: return THREE(1, 0, 0);
     case E_AHEAD: return THREE(0, 0, -1);

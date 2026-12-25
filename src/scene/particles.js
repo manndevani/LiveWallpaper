@@ -479,7 +479,10 @@ class ParticleSystem {
   }
   advance(t, pointerLocal) {
     if (pointerLocal) this.local.pointer = pointerLocal;
-    if (t < this.t - 1e-6 || t - this.t > 600) this.reset();
+    if (t < this.t - 1e-6) this.reset();
+    // After more than 10 minutes unseen (a layer first shown hours in) only the last one is worked out: nearly
+    // everything older would be gone by now, and hours of steps froze the wallpaper.
+    if (t - this.t > 600) this.t = t - 60;
     while (t - this.t > 1e-6) this.step(Math.min(1 / 30, t - this.t));
   }
   step(dt) {

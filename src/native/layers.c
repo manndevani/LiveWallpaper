@@ -97,10 +97,11 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
 {
     const Program *p = m->p;
     uint8_t *out[2];
-    uint32_t need = p->size[0] + p->size[1], i;
+    uint32_t need = p->size[0] + p->size[1], pieces = s->pieces, i;
     uint64_t h;
     int known = 1;
     Op *o;
+    s->pieces = 0;
     if (!to || !to->tex)
         return;
     if (blend < 0)
@@ -119,6 +120,7 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
     o->d.prog = p->prog;
     o->d.blend = blend == BLEND_ADDITIVE ? GFX_ADD : blend == BLEND_TRANSLUCENT ? GFX_OVER : GFX_COPY;
     memcpy(o->d.quad, quad, sizeof o->d.quad);
+    o->d.pieces = pieces;
     for (i = 0; i < GFX_UNITS; i++) {
         const Pic *t = p->samples >> i & 1 ? c->tex[i] : NULL;
         o->d.tex[i] = t ? t->tex : NULL;
@@ -395,7 +397,7 @@ static Pic *from(Scene *s, Source x, const Layer *l, Pic *before, Pic *input)
     case FROM_SCREEN: return screen_copy(s);
     case FROM_LAST: return last_frame(s);
     case FROM_LAYER: return x.at >= 0 && s->node[x.at].layer ? s->node[x.at].layer->composite : NULL;
-    case FROM_BUFFER: return x.at >= 0 ? l->buffer[x.at].pic : NULL;
+    case FROM_BUFFER: return x.at >= 0 && l ? l->buffer[x.at].pic : NULL;
     }
     return NULL;
 }
@@ -759,6 +761,41 @@ static void draw_layer(Scene *s, Node *n)
     let_go(now);
 }
 
+/* ---- particles ---- */
+
+static void draw_parts(Scene *s, Node *n)
+{
+    const float *proj = n->perspective ? s->persp : s->proj;
+    Flock f;
+    if (!n->shown)
+        return;
+    parts_step(n->parts, n->m, s->mouse);
+    memset(&f, 0, sizeof f);
+    while (parts_next(n->parts, &f)) {
+        float mvp[16];
+        Ctx c = plain();
+        mul4(mvp, proj, f.model);
+        c.mvp = mvp;
+        c.model = f.model;
+        c.vp = proj;
+        c.eye = 1e5f;
+        over(&c, E_RENDER0, 4, f.trail[0], f.trail[1], f.trail[2], f.trail[3]);
+        over(&c, E_RENDER1, 4, f.sheet[0], f.sheet[1], f.sheet[2], f.sheet[3]);
+        textures(s, f.mat, NULL, NULL, NULL, NULL, &c);
+        while (f.quads) {
+            uint32_t k = f.quads < GFX_PIECES ? f.quads : GFX_PIECES;
+            float *to = gfx_corners(s->g, f.corners, k);
+            if (!to)
+                break;
+            parts_corners(&f, to, k);
+            f.quads -= k;
+            s->pieces = k;
+            draw(s, f.mat, s->screen, &c, -1, kFull);
+        }
+    }
+    s->copied = 0;
+}
+
 /* ---- bloom: the scene's bright parts, blurred and added back ---- */
 
 static void draw_bloom(Scene *s, Pic *out)
@@ -923,6 +960,8 @@ void layers_draw(Scene *s, GfxTex *out)
             group_start(s, s->turn[i].node);
             continue;
         }
+        if (n->parts)
+            draw_parts(s, n);
         if (n->layer) {
             draw_layer(s, n);
             group_end(s, n->layer); /* hidden, or drew nothing */

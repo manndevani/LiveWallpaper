@@ -28,6 +28,9 @@ double nat_floor(double x)
 /* Sine and cosine together: the angle less whole quarter turns, then the two series. */
 void nat_sincos(double x, double *s, double *c)
 {
+    static const double kSin[8] = { -1.0 / 6, 1.0 / 120, -1.0 / 5040, 1.0 / 362880, -1.0 / 39916800, 1.0 / 6227020800.0, -1.0 / 1307674368000.0, 1.0 / 355687428096000.0 };
+    static const double kCos[9] = { -1.0 / 2, 1.0 / 24, -1.0 / 720, 1.0 / 40320, -1.0 / 3628800, 1.0 / 479001600, -1.0 / 87178291200.0, 1.0 / 20922789888000.0,
+        -1.0 / 6402373705728000.0 };
     double q, r, r2, a, b;
     int k, turn;
     if (!(x > -1e9 && x < 1e9)) {
@@ -38,12 +41,14 @@ void nat_sincos(double x, double *s, double *c)
     q = nat_floor(x * 0.63661977236758134308 + 0.5);
     r = x - q * 1.57079632673412561417 - q * 6.07710050650619224932e-11; /* half pi in two pieces */
     r2 = r * r;
-    a = b = 1;
-    for (k = 17; k > 1; k -= 2)
-        a = 1 - a * r2 / (k * (k - 1));
-    for (k = 18; k > 0; k -= 2)
-        b = 1 - b * r2 / (k * (k - 1));
-    a *= r;
+    a = kSin[7];
+    b = kCos[8];
+    for (k = 6; k >= 0; k--)
+        a = a * r2 + kSin[k];
+    for (k = 7; k >= 0; k--)
+        b = b * r2 + kCos[k];
+    a = r + r * r2 * a;
+    b = 1 + r2 * b;
     turn = (int)((int64_t)q & 3);
     *s = turn == 0 ? a : turn == 1 ? b : turn == 2 ? -a : -b;
     *c = turn == 0 ? b : turn == 1 ? -a : turn == 2 ? -b : a;
@@ -64,16 +69,13 @@ static double two_to(int k)
     return d;
 }
 
-/* x to the power y, for x of 0 and more. */
-double nat_pow(double x, double y)
+double nat_log(double x) /* of more than 0 */
 {
     uint64_t bits;
-    double m, f, f2, l, e, r;
-    int k, i;
-    if (y == 0 || x == 1)
-        return 1;
+    double m, f, f2, l;
+    int k;
     if (!(x > 2.3e-308 && x < 1.7e308))
-        return 0;
+        return x > 1 ? 709 : -745;
     memcpy(&bits, &x, 8);
     k = (int)(bits >> 52) - 1023;
     bits = (bits & 0xFFFFFFFFFFFFFull) | 0x3FF0000000000000ull;
@@ -84,18 +86,40 @@ double nat_pow(double x, double y)
     }
     f = (m - 1) / (m + 1); /* ln m = 2 (f + f^3 / 3 + f^5 / 5 ...) */
     f2 = f * f;
-    l = 0;
-    for (i = 23; i > 0; i -= 2)
-        l = l * f2 + 1.0 / i;
-    l = (2 * f * l + k * 0.69314718055994530942) * y;
-    if (l < -700)
+    l = 1.0 / 23;
+#define NEXT(i) l = l * f2 + 1.0 / i
+    NEXT(21); NEXT(19); NEXT(17); NEXT(15); NEXT(13); NEXT(11); NEXT(9); NEXT(7); NEXT(5); NEXT(3); NEXT(1);
+#undef NEXT
+    return 2 * f * l + k * 0.69314718055994530942;
+}
+
+double nat_exp(double x)
+{
+    static const double kOne[13] = { 1.0, 1.0 / 2, 1.0 / 6, 1.0 / 24, 1.0 / 120, 1.0 / 720, 1.0 / 5040, 1.0 / 40320, 1.0 / 362880, 1.0 / 3628800, 1.0 / 39916800,
+        1.0 / 479001600, 1.0 / 6227020800.0 };
+    double r, e;
+    int k, i;
+    if (!(x > -700))
         return 0;
-    if (l > 700)
-        l = 700;
-    k = (int)nat_floor(l * 1.44269504088896340736 + 0.5);
-    r = l - k * 0.693147180369123816490 - k * 1.90821492927058770002e-10;
-    e = 1;
-    for (i = 14; i > 0; i--)
-        e = 1 + e * r / i;
-    return e * two_to(k);
+    if (x > 700)
+        x = 700;
+    k = (int)nat_floor(x * 1.44269504088896340736 + 0.5);
+    r = x - k * 0.693147180369123816490 - k * 1.90821492927058770002e-10;
+    e = kOne[12];
+    for (i = 11; i >= 0; i--)
+        e = e * r + kOne[i];
+    return (1 + e * r) * two_to(k);
+}
+
+double nat_pow(double x, double y) /* x of 0 and more */
+{
+    if (y == 0 || x == 1)
+        return 1;
+    if (y == 1)
+        return x;
+    if (y == 2)
+        return x * x;
+    if (!(x > 2.3e-308 && x < 1.7e308))
+        return 0;
+    return nat_exp(nat_log(x) * y);
 }

@@ -48,6 +48,8 @@ double nat_sqrt(double x);
 double nat_floor(double x);
 void nat_sincos(double x, double *s, double *c);
 double nat_tan(double x);
+double nat_log(double x); /* x of more than 0 */
+double nat_exp(double x);
 double nat_pow(double x, double y); /* x of 0 and more */
 
 /* ---- .tex (tex.c) ---- */

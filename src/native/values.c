@@ -197,14 +197,14 @@ int truth(Ref r, int def)
 }
 
 /* "1 0.5 0", or one number for all. Returns how many there are, 4 at most; 0: none, or not numbers. */
-uint32_t numbers(Ref r, float *out, uint32_t n)
+uint32_t numbers_exact(Ref r, double *out, uint32_t n)
 {
     const char *p, *e, *after;
     uint32_t i;
     int t = type_of(r);
     if (t == JS_NUMBER || t == JS_TRUE || t == JS_FALSE) {
         for (i = 0; i < n && i < 3; i++)
-            out[i] = (float)number(r, 0);
+            out[i] = number(r, 0);
         return i;
     }
     if (t != JS_STRING)
@@ -218,10 +218,19 @@ uint32_t numbers(Ref r, float *out, uint32_t n)
         d = nat_number(p, e, &after);
         if (after == p)
             return p == e ? i : 0;
-        out[i] = (float)d;
+        out[i] = d;
         p = after;
     }
     return i;
+}
+
+uint32_t numbers(Ref r, float *out, uint32_t n)
+{
+    double d[4];
+    uint32_t i, k = numbers_exact(r, d, n < 4 ? n : 4);
+    for (i = 0; i < k; i++)
+        out[i] = (float)d[i];
+    return k;
 }
 
 /* ---- the scene's settings ---- */
@@ -322,21 +331,29 @@ int changeable(Ref r) { return there(in(r, "user")) || there(in(r, "script")) ||
 
 /* ---- values that change ---- */
 
+static void write(const Link *l, const double *f, uint32_t k) /* k numbers there are; the rest as for none */
+{
+    uint32_t i;
+    for (i = 0; i < l->n; i++) {
+        double d = i < k ? f[i] : l->def[i];
+        if (l->kind == V_EXACT)
+            ((double *)l->to)[i] = d;
+        else
+            ((float *)l->to)[i] = (float)d;
+    }
+}
+
 static void put(const Link *l, Ref v)
 {
-    uint32_t i, k = 0;
-    float f[4] = { 0 };
-    if (l->kind == V_BOOL) {
-        l->to[0] = (float)truth(v, l->def[0] != 0);
-        return;
-    }
-    if (l->kind == V_NUM) {
-        l->to[0] = (float)number(v, l->def[0]);
-        return;
-    }
-    k = numbers(v, f, l->n);
-    for (i = 0; i < l->n; i++)
-        l->to[i] = i < k ? f[i] : l->def[i];
+    uint32_t k = 1;
+    double f[4] = { 0 };
+    if (l->kind == V_BOOL)
+        f[0] = truth(v, l->def[0] != 0);
+    else if (l->kind == V_NUM || (l->kind == V_EXACT && l->n == 1))
+        f[0] = number(v, l->def[0]);
+    else
+        k = numbers_exact(v, f, l->n);
+    write(l, f, k);
     if (l->count)
         *l->count = (uint8_t)k;
 }
@@ -345,17 +362,17 @@ static void put_anim(const Scene *s, const Link *l)
 {
     const Anim *a = &s->anim[l->anim];
     float f[4];
-    uint32_t i;
+    double d[4];
+    uint32_t i, k = a->base_n == 1 ? 3 : a->base_n; /* one number counts for all three */
     anim_read(a, f);
-    if (l->kind == V_BOOL)
-        f[0] = f[0] != 0 ? 1.0f : 0.0f;
-    for (i = 0; i < l->n; i++)
-        l->to[i] = i < a->base_n ? f[i] : a->base_n == 1 && i < 3 ? f[0] : l->def[i];
+    for (i = 0; i < 4; i++)
+        d[i] = l->kind == V_BOOL ? f[0] != 0 : f[a->base_n == 1 ? 0 : i];
+    write(l, d, k < 4 ? k : 4);
     if (l->count)
-        *l->count = (uint8_t)(a->base_n == 1 ? 3 : a->base_n);
+        *l->count = (uint8_t)k;
 }
 
-void tie(Scene *s, Ref r, int kind, uint32_t n, float *to, const float *def, uint8_t *count)
+void tie(Scene *s, Ref r, int kind, uint32_t n, void *to, const float *def, uint8_t *count)
 {
     Link l = { 0 };
     uint32_t i;
@@ -415,7 +432,7 @@ int scene_set(Scene *s, Bytes settings)
         for (k = 0; k < s->links; k++) {
             const Link *l = &s->link[k];
             if (l->prop == (int32_t)i && l->equals)
-                l->to[0] = same_text(v, l->equals) ? 1.0f : 0.0f;
+                write(l, (double[1]){ same_text(v, l->equals) }, 1);
             else if (l->prop == (int32_t)i)
                 put(l, v);
         }

@@ -2,8 +2,9 @@
  * here by a stand-in that draws nothing but checks what it is asked. First the scene as it is, then damaged copies of
  * it, each made from its own number so a crash can be repeated. Built with the address checker by scenes.ps1; also
  * runs on Linux:
- *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,base,material,layers,scene}.c
- *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ... */
+ *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,base,material,particles,layers,scene}.c
+ *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ...
+ *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for particles.js here */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,7 @@ void nat_free(void *p) { if (p) g_blocks--; free(p); }
 
 struct Gfx { int none; };
 struct GfxTex { uint32_t w, h; int format, how, alive; };
-struct GfxProg { uint32_t size[2]; };
+struct GfxProg { uint32_t size[2]; int corners; };
 static struct Gfx g_gfx;
 
 static void wrong(const char *what) { if (g_wrong++ < 20) printf("  WRONG: %s\n", what); }
@@ -56,25 +57,43 @@ void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
         wrong("copying between unlike pictures");
 }
 uint8_t *gfx_decode(Gfx *g, Bytes f, uint32_t *w, uint32_t *h) { (void)g; (void)f; *w = 8; *h = 4; return nat_alloc(8 * 4 * 4); }
-GfxProg *gfx_program(Gfx *g, const Shader *s, Str *why)
+GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
 {
     GfxProg *p = calloc(1, sizeof *p);
     (void)g;
     (void)why;
     p->size[0] = s->vs.const_size;
     p->size[1] = s->fs.const_size;
+    p->corners = corners;
     g_tex++;
     return p;
 }
 void gfx_program_free(GfxProg *p) { if (p) { g_tex--; free(p); } }
 void gfx_kept(Gfx *g, Bytes f) { (void)g; (void)f; }
 int gfx_keep(Gfx *g, Str *f) { (void)g; (void)f; return 0; }
+static float *g_corners;
+static uint32_t g_pieces;
+static int g_kind;
+float *gfx_corners(Gfx *g, int corners, uint32_t pieces) /* exactly as long as asked for, so writing past it is seen */
+{
+    (void)g;
+    if (!pieces || pieces > GFX_PIECES)
+        wrong("too many corners at once");
+    free(g_corners);
+    g_pieces = pieces;
+    g_kind = corners;
+    return g_corners = malloc((size_t)pieces * 4 * (corners == GFX_ROPE ? GFX_ROPE_FLOATS : GFX_SPRITE_FLOATS) * 4);
+}
+int gfx_read(Gfx *g, GfxTex *t, uint8_t *rgba) { (void)g; memset(rgba, 200, (size_t)t->w * t->h * 4); return 1; }
+
 void gfx_draw(Gfx *g, const GfxDraw *d)
 {
     volatile uint8_t sum = 0;
     int i;
     (void)g;
     g_draws++;
+    if (d->prog->corners != GFX_QUAD && (d->pieces != g_pieces || d->prog->corners != g_kind))
+        wrong("particles drawn without their corners");
     if (!(d->to->how & GFX_TARGET))
         wrong("drawing into a picture from a file");
     for (i = 0; i < GFX_UNITS; i++) {
@@ -109,17 +128,86 @@ static Bytes read_file(const char *path)
 static Pkg g_scene, g_base;
 static const char *g_main;
 static char g_project[300];
+static Bytes g_whole; /* the scene's own project.json, when it isn't made up */
 static Bytes find(void *with, const char *name, size_t len)
 {
     Bytes b;
     (void)with;
     if (len == 12 && !memcmp(name, "project.json", 12)) {
+        if (g_whole.p)
+            return g_whole;
         b.p = (const uint8_t *)g_project;
         b.n = strlen(g_project);
         return b;
     }
     b = pkg_get(&g_scene, name, len);
     return b.p ? b : pkg_get(&g_base, name, len);
+}
+
+/* Plays a scene and writes, for each frame, where each particle layer and the mouse are; and for some frames every
+   particle of it: "F" time; "L" id, 16 + 2 numbers; "P" system, count, 21 numbers each; "E" at the end. */
+static void parts(Bytes random, Bytes pkg, double seconds, const char *out, double jump) /* jump: seconds skipped after frame 30 */
+{
+    SceneHost h = { 0 };
+    FILE *f = fopen(out, "wb");
+    GfxTex *to = gfx_texture(&g_gfx, 1280, 720, TEX_RGBA8, NULL, 0, GFX_TARGET);
+    Scene *s;
+    double t = 0, v[21];
+    clock_t spent = 0, start;
+    uint32_t i, k, frame = 0, n, most = 0;
+    int left;
+    if (!f || !pkg_open(&g_scene, pkg))
+        return;
+    h.find = find;
+    h.random = random;
+    h.gfx = &g_gfx;
+    s = scene_open(&h);
+    for (left = s != NULL; left; frame++) {
+        start = clock();
+        scene_pointer(s, 0.2f + (float)(frame % 60) / 100, 0.7f);
+        scene_frame(s, t, frame ? 1 / 30.0 : 0, to, 1280, 720);
+        spent += clock() - start;
+        left = t + 1 / 30.0 <= seconds + 1e-6;
+        fputc('F', f);
+        fwrite(&t, 8, 1, f);
+        for (i = 0, n = 0; i < s->nodes; i++) {
+            const Node *p = &s->node[i];
+            if (!p->parts || !p->shown)
+                continue;
+            fputc('L', f);
+            v[0] = p->id;
+            v[1] = s->mouse[0];
+            v[2] = s->mouse[1];
+            fwrite(v, 8, 3, f);
+            fwrite(p->m, 4, 16, f);
+            for (k = 0; parts_look(p->parts, k, 0, v) >= 0; k++) {
+                uint32_t c = 0;
+                while (parts_look(p->parts, k, c, v) > 0)
+                    c++;
+                n += c;
+                if (frame && frame != 30 && left)
+                    continue;
+                fputc('P', f);
+                fwrite(&k, 4, 1, f);
+                fwrite(&c, 4, 1, f);
+                for (c = 0; parts_look(p->parts, k, c, v) > 0; c++)
+                    fwrite(v, 8, 21, f);
+            }
+        }
+        most = n > most ? n : most;
+        t += 1 / 30.0;
+        if (frame == 30) {
+            t += jump;
+            seconds += jump;
+        }
+    }
+    fputc('E', f);
+    fclose(f);
+    printf("%u particles at most, %.2f ms a frame\n", most, spent * 1000.0 / CLOCKS_PER_SEC / (frame ? frame : 1));
+    if (s)
+        printf("%s", scene_cannot(s));
+    scene_close(s);
+    gfx_free(to);
 }
 
 static uint32_t g_seed;
@@ -202,6 +290,24 @@ int main(int argc, char **argv)
     random = read_file(argv[2]);
     if (!pkg_open(&g_base, base))
         return 2;
+    if (!strcmp(argv[3], "parts")) {
+        char path[600];
+        char *slash;
+        Bytes pkg = read_file(argv[5]);
+        snprintf(path, sizeof path, "%s", argv[5]);
+        slash = strrchr(path, '/');
+        snprintf(slash ? slash + 1 : path, 20, "project.json");
+        g_whole = read_file(path);
+        parts(random, pkg, atof(argv[4]), argv[6], argc > 7 ? atof(argv[7]) : 0);
+        pkg_close(&g_scene);
+        pkg_close(&g_base);
+        free((void *)pkg.p);
+        free((void *)base.p);
+        free((void *)random.p);
+        free((void *)g_whole.p);
+        free(g_corners);
+        return g_wrong != 0;
+    }
     for (a = 5; a < argc; a++) {
         Bytes pkg = read_file(argv[a]), copy;
         uint32_t k, n = (uint32_t)atoi(argv[4]);
@@ -254,6 +360,7 @@ int main(int argc, char **argv)
     pkg_close(&g_base);
     free((void *)base.p);
     free((void *)random.p);
+    free(g_corners);
     printf(g_wrong ? "%ld WRONG\n" : "all right\n", g_wrong);
     return g_wrong != 0;
 }

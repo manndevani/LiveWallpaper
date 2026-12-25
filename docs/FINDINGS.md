@@ -1826,3 +1826,15 @@ Part 3 of NATIVE_SCENES.md. Both players drew the same scenes at the same fixed 
 - **What playing costs in C** (Intel card, 30 frames a second, 6 s each): 0 to 23 ms of processor time a second for four scenes, 2 to 35 ms of graphics time a frame. The first is too short to be exact. Not yet compared with the browser player: that comes when it runs inside livewall (part 5).
 - **Damaged files:** more than 5,000 damaged copies of 7 scenes under the address and undefined-behaviour checkers (`tools/native/scenebreak.c`, no graphics card needed): no crash, nothing left behind. It found one harmless fault (clearing an empty buffer), fixed.
 - `-scenetest` ignores `ultra=1` in its options, because the address already carries the setting from config.ini and the first one counts. Set `[scene] ultra=1` in the test copy's own config.ini.
+
+## Particles in C (2026-12-25)
+
+Part 4 of NATIVE_SCENES.md. `tools/native/partcheck.js` runs the browser player's own rules without a graphics card and compares every particle (place, speed, turn, colour, size, age, trail: 21 numbers) with the C player's at 0, 1 and 4 s.
+
+- **41 scenes:** the same number of particles everywhere, at most 3.0e-8 apart. One of them (2936703786) has only a hidden particle layer, so it compares nothing.
+- **Made-up scenes for the rules no scene here uses** (flocking, collisions, remap, inherit and others; 12 scenes, 288 layers, about 61,000 particles): the same counts, and at most 5.5e-5 apart in 11 of them. Probably rounding: it is largest in child systems, and keeping the browser player's places in 64 bits instead of 32 changes the numbers by about as much. Not traced to one line.
+- **One made-up scene differs by 0.12 in one particle, and it is not a different rule.** Two screen-edge rules follow each other: the first puts a particle exactly on the edge, the second asks if it is beyond it. Of 180 such close calls, 122 were exactly 0 and 57 more within a billionth, so the last digit decides. Changing only the browser player's last digit (`Math.hypot` or a plain square root) moves the difference to another particle.
+- **A setting must be kept as written.** `0.03` stored as a 32-bit number and read back gives another count of births after a few seconds. The C player keeps such settings in 64 bits.
+- **Pictures:** 11 scenes on the same card at 4 s (sprites, trails, ropes, picture sheets, refraction, child systems): 6 identical, 5 at most 2 of 255 apart.
+- **Processor time of the rules, C (gcc) beside the same rules in Node, a frame:** 39,868 particles 4.4 ms and 47; 5,198 particles 0.48 and 21; 1,566 particles 0.08 and 9.5; 255 particles 0.05 and 1.8. Averages; the C number includes the rest of the scene except drawing. Node is not the browser, so the real gain is measured in part 5.
+- **Damaged files:** about 400 damaged copies of 7 scenes under the address and undefined-behaviour checkers: no crash. A damaged head start time could have kept it busy for minutes, so there is now a limit on the work (30 million steps of a particle).
