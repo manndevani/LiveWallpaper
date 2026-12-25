@@ -30,7 +30,7 @@ const ROWS = Math.ceil(50 * LATER / STEP) + 3;
 const rows = Array.from({ length: ROWS }, () => new Float32Array(POINTS));
 const edge = Float32Array.from({ length: POINTS }, (_, i) => Math.pow(Math.cos((i / MID - 1) * Math.PI / 2), 1.6));
 let head = 0, since = 0, last = 0, time = 0, music = 0, peak = 0.3, heardAt = -99;
-const raw = new Float32Array(POINTS), level = new Float32Array(POINTS);
+const raw = new Float32Array(POINTS), level = new Float32Array(POINTS), swell = new Float32Array(POINTS);
 let heard = new Float32Array(128), cover = null, song = { title: '', state: 0 }, at = { position: 0, duration: 0, when: 0 };
 let front = [...set.front], back = [...set.back];
 
@@ -42,7 +42,8 @@ addEventListener('resize', resize);
 resize();
 
 // The newest shape: bass in the middle, left channel to the left, right to the right. Without music, slow hills.
-const RISE = 1 - Math.exp(-STEP / 0.16), FALL = 1 - Math.exp(-STEP / 0.5);   // quick up, slow down, never a jump
+// Mostly the song's slow swell, with a little of each beat on top: a line that leaps with every beat tires the eyes.
+const ease = (s) => 1 - Math.exp(-STEP / s), SWELL = [ease(0.5), ease(1.2)], BEAT = [ease(0.14), ease(0.4)];
 function newRow() {
   let loud = 0;
   for (const v of heard) loud = Math.max(loud, v);
@@ -61,10 +62,11 @@ function newRow() {
   for (let i = 0; i < POINTS; i++) {
     const at = (d) => raw[Math.max(0, Math.min(POINTS - 1, i + d))];
     const beat = (at(-2) + 4 * at(-1) + 6 * at(0) + 4 * at(1) + at(2)) / 16;   // no single band sticks out
-    level[i] += (beat - level[i]) * (beat > level[i] ? RISE : FALL);
+    swell[i] += (beat - swell[i]) * SWELL[beat > swell[i] ? 0 : 1];
+    level[i] += (beat - level[i]) * BEAT[beat > level[i] ? 0 : 1];
     const x = i / MID - 1;
     const calm = 0.16 + 0.15 * Math.sin(x * 5.1 + time * 0.31) * Math.sin(x * 2.3 - time * 0.23) + 0.09 * Math.sin(x * 13 - time * 0.5) + 0.05 * Math.sin(x * 29 + time * 0.8);
-    row[i] = Math.max(0, calm * (1 - music) + level[i] * 0.85 * music);
+    row[i] = Math.max(0, calm * (1 - music) + (swell[i] * 0.9 + level[i] * 0.14) * music);
   }
 }
 

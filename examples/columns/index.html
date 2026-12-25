@@ -157,7 +157,7 @@ function draw(now) {
   if (on) { const p = ground(...cursor); if (p) spot = lift < 0.02 ? p : spot.map((v, i) => v + (p[i] - v) * ease(9)); }
   lift += ((on ? 1 : 0) - lift) * ease(3);
   for (const r of rings) { r[2] += dt; r[3] = r[2] < 4 ? Math.min(1, r[2] * 6) * Math.pow(1 - r[2] / 4, 2) : 0; }
-  for (let i = 0; i < 3; i++) beat[i] += ((set.sound ? heard[i] : 0) - beat[i]) * ease(heard[i] > beat[i] ? 22 : 7);
+  for (let i = 0; i < 3; i++) beat[i] += ((set.sound ? heard[i] : 0) - beat[i]) * ease(heard[i] > beat[i] ? 7 : 2.5);
   gl.uniform1f(at.time, time);
   gl.uniform1f(at.waves, set.waves / 100);
   gl.uniform1f(at.radius, radius);
