@@ -1,0 +1,65 @@
+# Plan: playing Steam scenes in C
+
+Started 2026-12-25 (the user's decision, after the trial in FINDINGS.md, "A Steam scene played in C"). This page says how the scene player moves from the browser to C, in which order, and how far it is.
+
+## Why
+
+Today a scene plays in a browser helper: 7 programs, 36 to 61 MB of memory, 138 MB of card memory and about 100 ms of processor time a second for one simple scene. The same scene in C: one program, 18 MB, 83 MB, 14 ms, and the same picture. The user's rule: every millisecond, frame, megabyte and percent counts, as long as the wallpaper keeps its original look.
+
+These numbers come from a trial that knows one scene. They are what we aim for, not what is promised. Each part below is measured again.
+
+## Rules for the move
+
+- **Nothing gets worse on the way.** The browser player stays. livewall asks the C player first; if a scene needs anything it can't do yet, the browser player shows it, as today. A scene moves over only when it looks the same.
+- **Same look, proven.** Each scene is drawn by both players at the same fixed clock and compared (the trial reached 3 of 255 at most). A scene that differs more stays in the browser until the reason is found.
+- **One set of rules.** The browser player is the reference while both exist. A fix in one is made in the other in the same piece of work.
+- **Shared by Windows and Linux.** Reading files, preparing shaders, particles, layers and scripts are plain C in `src/native/`, without Windows or Linux calls. Only drawing, windows, sound and fonts differ.
+- **Locked down.** Scenes come from strangers. Everything that reads them runs in a helper without network or access to files (`sandbox.c`), like videos and 3D models. Every size and offset in a file is checked.
+- **Tests one at a time**, never while the PC is warm or Unreal is open (`ok.ps1` stops them).
+
+## What the scenes need
+
+Counted in the 61 packed Steam scenes on the user's PC. How many scenes need each: effects 51, particles 41, their own settings 39, music 38, scripts 34, sound 30, layers made of other layers 29, jointed figures 29, text 28, keyframe animations 18, layers inside layers 18, depth with the mouse 15, bloom 14, blend modes 13, the playing song 12, HDR 7, lights 7, camera shake 6, 3D 6.
+
+How many scenes can play in C once each group is there, all earlier ones included:
+
+| Group | Scenes |
+|---|---|
+| Pictures, effects, particles, own settings, sound, bloom, keyframe animations | 11 |
+| + music, HDR, lights | 16 |
+| + jointed figures | 24 |
+| + scripts, text, the playing song | 55 |
+| + 3D | 61 |
+
+Scripts are the big step. Text alone unlocks nothing, because scenes with text have scripts too.
+
+## The parts
+
+Each part ends with something that can be checked, and each can be the last one: what is done by then stays useful.
+
+1. **Reading the files.** The package (`scene.pkg`), its JSON (with the mistakes Wallpaper Engine puts up with) and its textures. *Done when:* every file of the 61 scenes reads the same as in the browser player, and damaged files are refused without a crash.
+2. **Preparing the shaders.** Includes, options (`[COMBO]`), names and types put right (now in `player.js`), then to Direct3D's language with the converter that is proven for 170 programs. On Linux the result goes to the driver as it is. Compiled shaders are kept on disk. *Done when:* all programs of the 61 scenes give the same numbers in both.
+3. **Layers and effects.** Drawing into textures, effects one after another, blend modes, layers in layers, layers made of other layers, mouse depth, camera shake, bloom, keyframe animations, the scene's settings. Effects that stand still are kept, as today. *Done when:* scenes without particles match in picture.
+4. **Particles.** All starting rules, movements, trails and child systems, moved over from `particles.js`. *Done when:* the particles stand in the same places (the numbers compared, not only pictures).
+5. **In livewall on Windows.** The locked-down helper draws into a shared texture, the engine shows it, as with videos. Pause, brightness, frame cap, per screen, snapshots, sound and music. Then memory, processor time, card memory, frames and start time are measured beside the browser player. **First release: about 16 scenes play in C.**
+6. **Linux.** The same C, drawing with OpenGL ES. The same scenes.
+7. **Jointed figures** (`.mdl` puppets). 24 scenes.
+8. **Scripts and text.** A small script engine built in. Candidates: QuickJS and QuickJS-ng (nearly all of today's JavaScript); MicroQuickJS is smaller, but only knows an older, smaller JavaScript, so the scenes' scripts have to be checked against it first. Before choosing: size, memory with a real scene's scripts, speed and licence are measured for each. Text with FreeType, which the browser player uses already. 55 scenes.
+9. **3D scenes and models, and the rest.** All 61.
+10. **Without the browser.** When nothing needs it any more, the browser player goes, and with it the packed player inside livewall.exe. Web page wallpapers keep the browser helper.
+
+## Risks, said plainly
+
+- **Scripts may take back much of the saving.** Not known until part 8 measures it. If so, scenes with scripts stay in the browser and the others keep the gain.
+- **livewall.exe grows** while both players are in it (limit in the build: 1040 KB). Measured with each part; the limit is raised only by what is needed.
+- **Heavy scenes gain less in graphics work.** The same picture costs the card about the same. The gain is in memory and processor time.
+- **Two players to keep in step** until part 10. That is the price of never breaking a scene.
+- Scenes of other people may use things none of the 61 do. The C player must notice that and hand the scene over.
+
+## Progress
+
+| Part | State |
+|---|---|
+| 1 Reading the files | done 2026-12-25: `src/native/` (`pkg.c`, `json.c`, `tex.c`), checked with `tools\native\check.ps1`: all files of the 61 scenes read the same as in the browser player, damaged copies never read or write outside their buffer. Not in livewall.exe yet: nothing uses it until part 3 |
+| 2 Preparing the shaders | converter proven as a prototype (FINDINGS.md) |
+| 3 to 10 | not started |

@@ -1798,3 +1798,10 @@ Yes, for the 16 simple scenes. The browser player already finishes each shader i
 - What needs care: `vec3(x)` with one value is a cast in HLSL; `matrix * vector` must become `mul` with the order turned round (our base shaders write it so); globals need `static`; matrices are packed by row; `mod` rounds down and `fmod` toward zero; comments and `#if` parts go first, or declarations that are switched off are counted.
 - Edge no longer ships its own translator as a separate file (WebView2 159), so it can't be borrowed.
 - **Not done:** the step before the converter, which finishes a scene's shader (includes, options, type fixes), is still the player's JavaScript and would have to be written in C too. Whole pictures of the other 15 scenes in C, memory with many shaders, and the other 45 scenes were not checked.
+
+## What the Steam scenes are made of (2026-12-25)
+
+- Counted in the 61 packed scenes on the user's PC; the table is in NATIVE_SCENES.md. Text never stands alone: every scene with text has scripts too. Scripts, not text or 3D, decide how many scenes a player can show.
+- Textures: raw RGBA in 46 scenes, whole PNG or JPEG files in 40, compressed ones (DXT5, DXT1, DXT3) in up to 15, one or two channels in 27 and 19, video in 3, sprite sheets in 15.
+- Wallpaper Engine writes its 32-bit numbers with 17 digits (`0.64999997615814209`). Reading them digit by digit into a double is off in the last bit for about 2% of them; dividing in whole numbers and rounding once gives the browser's value every time (200,000 random numbers and all in the scenes compared).
+- `cmd` started from a tool here doesn't run a program from the current folder by its bare name: write `.\name.exe`.
