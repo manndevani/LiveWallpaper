@@ -61,6 +61,25 @@ double nat_tan(double x)
     return c ? s / c : 0;
 }
 
+double nat_atan2(double y, double x)
+{
+    double a = y < 0 ? -y : y, b = x < 0 ? -x : x, t, t2, r;
+    int k;
+    if (!(a + b > 0))
+        return 0;
+    t = a < b ? a / b : b / a;
+    for (k = 0; k < 3; k++) /* half the angle, three times: a tangent of at most 0.1 */
+        t = t / (1 + nat_sqrt(1 + t * t));
+    t2 = t * t;
+    r = 1.0 / 17;
+    for (k = 15; k > 0; k -= 2) /* t - t^3 / 3 + t^5 / 5 ... */
+        r = 1.0 / k - r * t2;
+    r *= t * 8;
+    r = a < b ? r : 1.57079632679489661923 - r;
+    r = x < 0 ? 3.14159265358979323846 - r : r;
+    return y < 0 ? -r : r;
+}
+
 static double two_to(int k)
 {
     uint64_t bits = (uint64_t)(1023 + k) << 52;

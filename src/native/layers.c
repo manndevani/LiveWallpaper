@@ -101,7 +101,9 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
     uint64_t h;
     int known = 1;
     Op *o;
+    const GfxMesh *mesh = s->mesh;
     s->pieces = 0;
+    s->mesh = NULL;
     if (!to || !to->tex)
         return;
     if (blend < 0)
@@ -121,6 +123,7 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
     o->d.blend = blend == BLEND_ADDITIVE ? GFX_ADD : blend == BLEND_TRANSLUCENT ? GFX_OVER : GFX_COPY;
     memcpy(o->d.quad, quad, sizeof o->d.quad);
     o->d.pieces = pieces;
+    o->d.mesh = mesh;
     for (i = 0; i < GFX_UNITS; i++) {
         const Pic *t = p->samples >> i & 1 ? c->tex[i] : NULL;
         o->d.tex[i] = t ? t->tex : NULL;
@@ -541,6 +544,22 @@ static void one_pass(Scene *s, Layer *l, const Pass *p, const Pass *last, Pic **
     }
 }
 
+/* A figure's mesh in the layer's place; its anchor moves it as it moves a picture. uv: a sprite sheet's frame,
+   which the mesh's texture positions are within. */
+static void draw_figure(Scene *s, const Layer *l, Ctx *c)
+{
+    float shift[16], mvp[16], model[16];
+    memcpy(shift, kIdentity, sizeof shift);
+    shift[12] = l->ax * l->w;
+    shift[13] = l->ay * l->h;
+    mul4(mvp, c->mvp, shift);
+    mul4(model, c->model, shift);
+    c->mvp = mvp;
+    c->model = model;
+    figure_values(s, l->figure, c);
+    draw(s, l->base, s->screen, c, -1, kFull);
+}
+
 static void draw_layer(Scene *s, Node *n)
 {
     static const float kClear[4] = { 0, 0, 0, 0 };
@@ -593,7 +612,11 @@ static void draw_layer(Scene *s, Node *n)
         textures(s, l->base, l, NULL, NULL, NULL, &c);
         sheet_frame(s, file, uv);
         layer_values(n, &c, 1);
-        if (l->fullscreen) {
+        if (l->figure) {
+            if (file && file->frame_count)
+                memcpy(c.frame, uv, sizeof uv);
+            draw_figure(s, l, &c);
+        } else if (l->fullscreen) {
             c.mvp = NULL;
             draw(s, l->base, s->screen, &c, -1, kFull);
         } else {
@@ -754,7 +777,10 @@ static void draw_layer(Scene *s, Node *n)
             d.color[0] = d.color[1] = d.color[2] = s->screen_hdr ? n->brightness : 1;
             layer_values(n, &d, 0);
             textures(s, l->base, l, now, NULL, NULL, &d);
-            draw(s, l->base, s->screen, &d, -1, q);
+            if (l->figure)
+                draw_figure(s, l, &d);
+            else
+                draw(s, l->base, s->screen, &d, -1, q);
         }
         s->copied = 0;
     }
@@ -988,8 +1014,10 @@ void layers_close(Scene *s)
 {
     uint32_t i;
     for (i = 0; i < s->nodes; i++)
-        if (s->node && s->node[i].layer)
+        if (s->node && s->node[i].layer) {
             nat_free(s->node[i].layer->kept.list);
+            figure_close(s->node[i].layer->figure);
+        }
     nat_free(s->op);
     nat_free(s->bytes);
     nat_free(s->note);

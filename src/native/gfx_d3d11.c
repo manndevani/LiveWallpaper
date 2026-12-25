@@ -27,8 +27,11 @@ struct GfxProg {
     uint8_t *last[2];      /* what the buffers hold, so the same values aren't sent again */
     uint32_t size[2];
     uint16_t units[2];     /* textures each half reads */
-    uint8_t corners;       /* GFX_QUAD, GFX_SPRITES or GFX_ROPE */
+    uint8_t corners;       /* GFX_QUAD, GFX_SPRITES, GFX_ROPE or GFX_MESH */
+    UINT stride;           /* a mesh's corner in bytes */
 };
+
+struct GfxMesh { ID3D11Buffer *corners, *order; uint32_t count; uint8_t wide; };
 
 typedef struct Made { struct Made *next; uint64_t key; uint32_t n; ID3DBlob *blob; const uint8_t *p; int fresh; } Made;
 
@@ -69,13 +72,14 @@ static DXGI_FORMAT format_of(int f)
     case GFX_R16F: return DXGI_FORMAT_R16_FLOAT;
     case GFX_RG16F: return DXGI_FORMAT_R16G16_FLOAT;
     case GFX_RGBA16F: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    case GFX_RGBA16S: return DXGI_FORMAT_R16G16B16A16_SNORM;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
 
 static UINT row_of(int f, uint32_t w)
 {
-    return f == TEX_RGBA8 ? w * 4 : f == TEX_RG8 ? w * 2 : f == TEX_R8 ? w : f == TEX_DXT1 ? (w + 3) / 4 * 8 : (w + 3) / 4 * 16;
+    return f == TEX_RGBA8 ? w * 4 : f == GFX_RGBA16S ? w * 8 : f == TEX_RG8 ? w * 2 : f == TEX_R8 ? w : f == TEX_DXT1 ? (w + 3) / 4 * 8 : (w + 3) / 4 * 16;
 }
 
 GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how)
@@ -353,6 +357,7 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
     const uint8_t *code[2];
     uint32_t n[2], i, k;
     int half;
+    MeshPart part[MESH_PARTS];
     GfxProg *p = nat_alloc(sizeof *p);
     if (!p)
         return NULL;
@@ -360,6 +365,8 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
     p->corners = (uint8_t)corners;
     if (s->vs.input_count > 16 || !compiled(g, &s->vs.hlsl, 0, &code[0], &n[0], why) || !compiled(g, &s->fs.hlsl, 1, &code[1], &n[1], why))
         goto no;
+    if (corners == GFX_MESH)
+        p->stride = mesh_lay(s, part);
     for (i = 0; i < s->vs.input_count; i++) {
         const ShaderInput *v = &s->vs.inputs[i];
         in[i].SemanticName = "A";
@@ -370,7 +377,12 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
                 in[i].AlignedByteOffset = kCorner[k].at * 4u;
                 break;
             }
-        if (k == sizeof kCorner / sizeof *kCorner) { /* what these corners don't have reads as 0, 0, 0, 1 */
+        for (k = 0; corners == GFX_MESH && k < MESH_PARTS; k++)
+            if (part[k].input == (int16_t)i) {
+                in[i].Format = part[k].whole ? DXGI_FORMAT_R8G8B8A8_UINT : kFloats[part[k].numbers - 1];
+                in[i].AlignedByteOffset = part[k].at;
+            }
+        if (!in[i].Format) { /* what these corners don't have reads as 0, 0, 0, 1 */
             in[i].InputSlot = 1;
             in[i].Format = v->type == SV_FLOAT ? DXGI_FORMAT_R32G32B32A32_FLOAT : kWhole[v->type != SV_INT][(v->cols - 1) & 3];
         }
@@ -397,6 +409,31 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
 no:
     gfx_program_free(p);
     return NULL;
+}
+
+GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide)
+{
+    GfxMesh *m = bytes && count ? nat_alloc(sizeof *m) : NULL;
+    if (!m)
+        return NULL;
+    m->corners = buffer(g, bytes, D3D11_BIND_VERTEX_BUFFER, corners);
+    m->order = buffer(g, count * (wide ? 4 : 2), D3D11_BIND_INDEX_BUFFER, order);
+    m->count = count;
+    m->wide = (uint8_t)wide;
+    if (!m->corners || !m->order) {
+        gfx_mesh_free(m);
+        return NULL;
+    }
+    return m;
+}
+
+void gfx_mesh_free(GfxMesh *m)
+{
+    if (!m)
+        return;
+    FREE(m->corners);
+    FREE(m->order);
+    nat_free(m);
 }
 
 void gfx_program_free(GfxProg *p)
@@ -444,8 +481,6 @@ static int piece_order(Gfx *g) /* two triangles for every 4 corners */
     if (at)
         g->order = buffer(g, GFX_PIECES * 6 * sizeof *at, D3D11_BIND_INDEX_BUFFER, at);
     nat_free(at);
-    if (g->order)
-        ID3D11DeviceContext_IASetIndexBuffer(g->ctx, g->order, DXGI_FORMAT_R16_UINT, 0);
     return g->order != NULL;
 }
 
@@ -507,14 +542,19 @@ int gfx_read(Gfx *g, GfxTex *t, uint8_t *rgba)
 }
 
 /* The corners as this drawing's program reads them. */
-static void lay(Gfx *g, int corners)
+static void lay(Gfx *g, const GfxProg *p, const GfxMesh *m)
 {
-    ID3D11Buffer *b = corners == GFX_QUAD ? g->corners : g->many;
-    UINT stride = stride_of(corners), at = corners == GFX_QUAD ? 0 : g->many_start;
+    int corners = p->corners;
+    ID3D11Buffer *b = m ? m->corners : corners == GFX_QUAD ? g->corners : g->many;
+    UINT stride = m ? p->stride : stride_of(corners), at = m || corners == GFX_QUAD ? 0 : g->many_start;
     if (corners == GFX_QUAD && g->laid == GFX_QUAD)
         return;
     if ((corners == GFX_QUAD) != (g->laid == GFX_QUAD))
         ID3D11DeviceContext_IASetPrimitiveTopology(g->ctx, corners == GFX_QUAD ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if (m)
+        ID3D11DeviceContext_IASetIndexBuffer(g->ctx, m->order, m->wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT, 0);
+    else if (corners != GFX_QUAD && (g->laid == GFX_QUAD || g->laid == GFX_MESH))
+        ID3D11DeviceContext_IASetIndexBuffer(g->ctx, g->order, DXGI_FORMAT_R16_UINT, 0);
     ID3D11DeviceContext_IASetVertexBuffers(g->ctx, 0, 1, &b, &stride, &at);
     g->laid = (uint8_t)corners;
 }
@@ -524,13 +564,16 @@ void gfx_put(Gfx *g, const GfxDraw *d)
     GfxProg *p = d->prog;
     UINT i;
     int half;
-    if (p->corners != GFX_QUAD) {
+    if (p->corners == GFX_MESH) {
+        if (!d->mesh)
+            return;
+    } else if (p->corners != GFX_QUAD) {
         unmap(g);
         if (!d->pieces || !g->many)
             return;
     }
     aim(g, d->to);
-    lay(g, p->corners);
+    lay(g, p, p->corners == GFX_MESH ? d->mesh : NULL);
     if (p != g->prog) {
         ID3D11DeviceContext_VSSetShader(g->ctx, p->vs, NULL, 0);
         ID3D11DeviceContext_PSSetShader(g->ctx, p->ps, NULL, 0);
@@ -575,7 +618,9 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         ID3D11DeviceContext_OMSetBlendState(g->ctx, g->blends[d->blend], NULL, ~0u);
         g->blend = d->blend;
     }
-    if (p->corners == GFX_QUAD)
+    if (p->corners == GFX_MESH)
+        ID3D11DeviceContext_DrawIndexed(g->ctx, d->mesh->count, 0, 0);
+    else if (p->corners == GFX_QUAD)
         ID3D11DeviceContext_Draw(g->ctx, 4, 0);
     else
         ID3D11DeviceContext_DrawIndexed(g->ctx, d->pieces * 6, 0, 0);

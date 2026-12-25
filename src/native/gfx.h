@@ -6,9 +6,10 @@
 typedef struct Gfx Gfx;
 typedef struct GfxTex GfxTex;
 typedef struct GfxProg GfxProg;
+typedef struct GfxMesh GfxMesh;
 
 /* The numbers of TEX_RGBA8 and the others in native.h, then those only drawn into. */
-enum { GFX_R16F = 32, GFX_RG16F, GFX_RGBA16F };
+enum { GFX_R16F = 32, GFX_RG16F, GFX_RGBA16F, GFX_RGBA16S }; /* RGBA16S: from -1 to 1, not drawn into */
 enum { GFX_TARGET = 1, GFX_MAKE_MIPS = 2 };          /* can be drawn into; has smaller copies made from it */
 enum { GFX_POINT = 1, GFX_CLAMP = 2, GFX_ANISO = 4 }; /* how a texture is read */
 enum { GFX_COPY, GFX_OVER, GFX_ADD };                 /* how a drawing goes onto what is there */
@@ -27,11 +28,25 @@ uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h);
 /* why: what the compiler says when it returns NULL. */
 /* What a program is drawn with: one flat picture (GfxDraw.quad), or many small pieces of 4 corners each (gfx_corners),
  * every corner so many numbers. Sprites: a_Position 3, a_TexCoordVec4 4, a_TexCoordC2 2, a_Color 4, a_TexCoordVec4C1 4.
- * Pieces of a rope: a_PositionVec4, a_TexCoordVec4 and its C1, C2 and C3 4 each, a_TexCoordC4 2, a_Color 4. */
-enum { GFX_QUAD, GFX_SPRITES, GFX_ROPE };
+ * Pieces of a rope: a_PositionVec4, a_TexCoordVec4 and its C1, C2 and C3 4 each, a_TexCoordC4 2, a_Color 4.
+ * Or a mesh of its own (GfxDraw.mesh): mesh_lay says which numbers its corners have.
+ */
+enum { GFX_QUAD, GFX_SPRITES, GFX_ROPE, GFX_MESH };
 enum { GFX_SPRITE_FLOATS = 17, GFX_ROPE_FLOATS = 26 };
 GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why);
 void gfx_program_free(GfxProg *p);
+
+/* A figure's mesh. Its corners hold only the parts the program reads, one after the other (figure.c). */
+enum { MESH_PARTS = 8 };
+typedef struct {
+    int16_t input;            /* which of the vertex half's inputs it is; -1: not read */
+    uint16_t at;              /* bytes into the corner */
+    uint8_t numbers, whole;   /* whole: 4 bytes of whole numbers; else floats */
+} MeshPart;
+uint32_t mesh_lay(const Shader *s, MeshPart part[MESH_PARTS]); /* a corner's size in bytes */
+/* order: which corners make the triangles, 16 bits each or, when wide, 32. NULL: it can't. */
+GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide);
+void gfx_mesh_free(GfxMesh *m);
 
 typedef struct {
     GfxProg *prog;
@@ -41,6 +56,7 @@ typedef struct {
     const uint8_t *values[2]; /* the constants of the vertex and the pixel half */
     float quad[8];            /* x0 y0 x1 y1, then the texture's u0 v0 u1 v1 */
     uint8_t blend;
+    const GfxMesh *mesh;      /* for a mesh */
     uint32_t pieces;          /* for sprites and ropes: how many of those gfx_corners was given to draw */
 } GfxDraw;
 void gfx_put(Gfx *g, const GfxDraw *d);

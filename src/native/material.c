@@ -571,6 +571,8 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
     }
     p->key = key;
     p->id = ++s->program_count;
+    if (r->corners == GFX_MESH)
+        mesh_lay(&sh, p->mesh);
     for (half = 0; half < 2; half++) {
         const ShaderHalf *h = half ? &sh.fs : &sh.vs;
         p->n[half] = h->const_count;
@@ -756,7 +758,9 @@ static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_Color4", E_COLOR4 }, { "g_Color", E_COLOR }, { "g_Alpha", E_ALPHA }, { "g_LightAmbientColor", E_AMBIENT }, { "g_LightSkylightColor", E_SKYLIGHT },
     { "g_LightsPosition", E_ZERO }, { "g_LightsColorRadius", E_ZERO }, { "g_LightsColorPremultiplied", E_ZERO }, { "g_Texture3MipMapInfo", E_MIPS },
     { "g_Brightness", E_BRIGHTNESS }, { "g_UserAlpha", E_USER_ALPHA }, { "g_RenderVar0", E_RENDER0 }, { "g_RenderVar1", E_RENDER1 }, { "g_BloomStrength", E_BLOOM_STRENGTH },
-    { "g_BloomTint", E_BLOOM_TINT }, { "g_BloomBlendParams", E_BLOOM_PARAMS }, { "g_BloomScatter", E_BLOOM_SCATTER } };
+    { "g_BloomTint", E_BLOOM_TINT }, { "g_BloomBlendParams", E_BLOOM_PARAMS }, { "g_BloomScatter", E_BLOOM_SCATTER },
+    { "g_Bones", E_BONES }, { "g_MorphTargetCount", E_SHAPE_COUNT }, { "g_MorphPositionScale", E_SHAPE_SCALE }, { "g_MorphOffsets", E_SHAPE_OFFSETS },
+    { "g_MorphWeights", E_SHAPE_WEIGHTS } };
 
 int16_t engine_named(Bytes name, int16_t *unit)
 {
@@ -886,10 +890,16 @@ void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2])
                 n = engine(s, c, d, buf, &v);
             for (k = 0; d->engine != E_NONE && k < c->overs; k++)
                 if (c->over[k].what == d->engine) {
-                    v = c->over[k].v;
+                    v = c->over[k].list ? c->over[k].list : c->over[k].v;
                     n = c->over[k].n;
                 }
-            for (r = 0; r < rows && r * d->cols < n; r++)
+            for (r = 0; r < rows && r * d->cols < n; r++) {
+                if (d->type == SV_FLOAT && (r + 1) * d->cols <= n) {
+                    if (d->at + r * 16 + d->cols * 4u > m->p->size[half])
+                        return;
+                    memcpy(out[half] + d->at + r * 16, v + r * d->cols, d->cols * 4u);
+                    continue;
+                }
                 for (q = 0; q < d->cols && r * d->cols + q < n; q++) {
                     uint8_t *to = out[half] + d->at + r * 16 + q * 4;
                     float x = v[r * d->cols + q];
@@ -901,9 +911,10 @@ void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2])
                         continue;
                     }
                     w = whole(x);
-                    w = d->type == SV_BOOL ? w != 0 : d->type == SV_UINT && w < 0 ? 0 : w;
+                    w = d->type == SV_BOOL ? w != 0 : d->type == SV_UINT && w < 0 && d->engine != E_SHAPE_OFFSETS ? 0 : w;
                     memcpy(to, &w, 4);
                 }
+            }
         }
     }
 }

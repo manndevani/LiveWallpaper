@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,9 @@
 #define KEPT_FILES 80        /* shaders and answers together; the oldest go */
 #define UNUSED_S 5.0         /* a size no screen has any more: a screen that wakes up finds its scene still there */
 #define LISTEN_S 1.0         /* no frame asked for this long: nobody sees it, so nothing listens */
+#ifndef STUCK_S
+#define STUCK_S 60.0         /* no sign of life for so long: the browser player takes over */
+#endif
 
 typedef struct {
     Frames f;
@@ -37,7 +41,8 @@ typedef struct {
     int asked, got;          /* the last frame asked for */
     bool ready, kept, hears, redraw; /* redraw: something but the time changed, so a paused scene is drawn again too */
     float x, y;              /* the mouse, as a part of the screen */
-    double used;
+    double used, looked, waited; /* waited: seconds without a sign of life */
+    int seen;                /* the last frame it had drawn then */
 } Copy;
 
 static struct {
@@ -192,7 +197,7 @@ static bool copy_start(Copy *c, int w, int h)
 {
     char file[PATH_LEN + 64], prog[PATH_LEN + 32];
     int pkg = own_file(S.pkg), fds[3] = {own_file(S.path), text_file(S.settings), -1};
-    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s()};
+    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s()};
     if (kept_file(S.path, "shaders", file, sizeof file)) fds[2] = open(file, O_RDONLY | O_CLOEXEC);
     snprintf(prog, sizeof prog, "%s", sibling(PROGRAM));
     char *argv[] = {prog, LW_VERSION, NULL};
@@ -301,12 +306,26 @@ void scene_ask(const Config *cfg, double t, bool tick)
     }
 }
 
+/* A helper that hangs (a graphics driver can). At most a second for each look, so a PC that slept doesn't count. */
+static bool stuck(Copy *c, double now)
+{
+    if (c->ready && (c->got != c->seen || c->got == c->asked)) c->waited = 0;
+    else c->waited += fmin(now - c->looked, 1);
+    c->looked = now;
+    c->seen = c->got;
+    return c->waited > STUCK_S;
+}
+
 void scene_poll(void)
 {
     double now = now_s();
     if (S.listening && now - S.asked > LISTEN_S) listen(false);
     for (int i = 0; i < SCREEN_MAX; i++)
         if (S.copy[i].w && now - S.copy[i].used > UNUSED_S) copy_close(&S.copy[i]);
+        else if (S.copy[i].w && !S.failed && stuck(&S.copy[i], now)) {
+            lw_log("scene: the player for %s doesn't answer any more", S.path);
+            S.failed = true;
+        }
 }
 
 int scene_fds(struct pollfd *pf)

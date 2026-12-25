@@ -1848,6 +1848,35 @@ Part 4 of NATIVE_SCENES.md. `tools/native/partcheck.js` runs the browser player'
 - **The size of `livewall`:** built for size where code only runs now and then (`-Os`), it is 250,528 bytes with scenes, against 250,432 without.
 - **A fault on Windows too, found here:** with memory running out at the wrong moment, a shader's options were counted lower than they were then written (`details` in `shader.c`). Fixed; 126,000 tries with failing memory, no crash. So is reading past the end of a texture file that claims one of three formats it can't have (`raw_pixels`).
 
+## Jointed figures in C (2026-12-25)
+
+Part 7 of NATIVE_SCENES.md. `src/native/figure.c`, on Windows and Linux.
+
+- **Numbers:** `tools/native/figcheck.js` works the figures out with the browser player's own rules and compares what the shaders get. 62 figures in 23 scenes, 6 s at 30 frames a second, with the scene's switches and sliders changed half way: at most 1.2e-4 apart in one scene, 1e-5 or less in most, exactly the same in 9.
+- **Pictures** at 4 s, 1280x720, same card, with scripts, text and lights taken out of both players: 23 scenes, at most 2 of 255 apart.
+- **Processor time:** working out where the bones are takes 0.0001 to 0.017 ms a figure (gcc, 12 to 700 numbers); the same rules in Node 0.004 to 1 ms. The angles in the file are turned into quaternions once, when the scene opens, so no sines are worked out while it plays.
+- **An animation's numbers mostly stand still** (a flat figure turns about one axis). What never changes is kept once, only the rest for each frame. No rounding, the same poses.
+- **The rate of an animation layer adds up** (read in WE 2.9: 0x1403168D0 multiplies the time gone by with the rate and gives it to the layer's own clock, 0x14029E100, which adds it). So a rate of 0 holds the figure where it is. The browser player started over from the first frame at 0. Fixed there.
+- **Settings tied to an animation layer** (`visible`, `rate`, `blend`; 9 of the 61 scenes) only worked in the browser player after loading the scene again. Fixed.
+- **Layers that show what is under them have no figure** (0x1401FBB91). The browser player loaded one anyway. Fixed. No scene here has one.
+- **A damaged figure file could keep both players busy without end:** with 1 to 3 bytes left, reading a number gave 0 but didn't move on, so a list with a made-up length of 4 billion ran to its end. Found with damaged copies; fixed in both.
+- **Live on the desktop** (test engine, 1920x1080, 30 frames a second, RTX A3000, same card for both players):
+
+| Scene | Player | In memory | All theirs | Card memory | Processor a second | Card busy |
+|---|---|---|---|---|---|---|
+| 2541606883 (one figure) | browser | 104.5 MB | 320 MB | 144 MB | 59 ms | 18.2% |
+| | C | 3.4 MB | 194 MB | 139 MB | 12 ms | 12.6% |
+| 3383204832 (six layers) | browser | 122.2 MB | 465 MB | 271 MB | 76 ms | 23.2% |
+| | C | 4.1 MB | 289 MB | 232 MB | 29 ms | 23.7% |
+
+- **Linux against Windows**, 4 s, 1280x720, same card: 8 scenes at most 3 of 255 apart; the ninth, 2936703786, is the next point.
+- **`pow(0, 0)` is 1 on Direct3D (NVIDIA) and NaN in Mesa.** An effect that follows music with an exponent of 0 made a whole layer vanish on Linux as long as it was quiet (the rings of 2936703786). Both players now say 1 themselves. Not a figure's fault: the scene only got into the C player with this part.
+- **2936703786's ring pieces differ between Windows and Linux, and that stays.** Its shader makes "random" lengths with `frac(x * 675.672)` of numbers in the thousands, where a 32-bit float has hardly any decimals left. Worked out by hand in 32 bits: all 13 pieces change with whether `a * b + c` is rounded once or twice, which the compiler chooses. 6% of the picture is more than 3 of 255 apart.
+- **WSL's `d3d12` driver can hang while a scene's pictures are loaded:** the main thread waits in the driver for a lock while every other thread is idle. 2936703786 (2 GB of pictures) hung in 1 of 4 starts, 3383204832 once. `glFlush` every 64 MB: also 1 of 4; `glFinish`: 3 of 4. So not ours to avoid. Real Linux PCs don't use this driver.
+- **A helper that hangs is now noticed** on both systems: no sign of life for 60 s, and the browser player shows the scene. Tested by freezing the helper with the limit set to 4 s.
+- **A comparison must delete its old picture first.** The hanging scene "matched" with 0 difference, because the picture from an earlier try was compared.
+- **This PC's processor reached 96 C with two address-checker runs side by side**, each under half a minute. One at a time with 14 s between them stays cooler.
+
 ## The C scene player inside livewall (2026-12-25)
 
 Part 5 of NATIVE_SCENES.md. Measured with a test engine on the real desktop, 1920x1080, 30 frames a second (1959836574: 60), RTX A3000, both players on the same card. "In memory" is what the programs hold for themselves in RAM; the C helper hands back what only loading needed after 5 s of playing. "All theirs" also counts what Windows has put aside, mostly the graphics driver's.

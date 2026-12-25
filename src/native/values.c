@@ -451,6 +451,9 @@ int scene_set(Scene *s, Bytes settings)
         }
     }
     js_close(&j);
+    for (i = 0; i < s->nodes; i++)
+        if (s->node[i].layer && s->node[i].layer->figure)
+            figure_settings(s, s->node[i].layer->figure);
     return said;
 }
 

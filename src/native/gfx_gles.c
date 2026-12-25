@@ -56,8 +56,12 @@ struct GfxProg {
     uint8_t *last[2];      /* the numbers put there last, so the same values aren't sent again */
     uint32_t size[2];
     uint16_t units;        /* textures it reads */
-    uint8_t corners;       /* GFX_QUAD, GFX_SPRITES or GFX_ROPE */
+    uint8_t corners;       /* GFX_QUAD, GFX_SPRITES, GFX_ROPE or GFX_MESH */
+    MeshPart mesh[MESH_PARTS]; /* what a mesh's corner holds, in stride bytes */
+    uint32_t stride;
 };
+
+struct GfxMesh { GLuint corners, order; uint32_t count; uint8_t wide; };
 
 typedef struct Made { struct Made *next; uint64_t key; uint32_t n, kind; const uint8_t *p; uint8_t *own; } Made;
 
@@ -128,6 +132,37 @@ static int aim(Gfx *g, GfxTex *t)
     return 1;
 }
 
+/* 16 bits from -1 to 1 aren't in OpenGL ES itself: kept as floats. */
+static GfxTex *exact(Gfx *g, uint32_t w, uint32_t h, const uint8_t *px)
+{
+    size_t i, n = (size_t)w * h * 4;
+    float *f = px && w <= 16384 && h <= 16384 ? nat_alloc(n * sizeof *f) : NULL;
+    GfxTex *t = f ? nat_alloc(sizeof *t) : NULL;
+    if (t) {
+        for (i = 0; i < n; i++) {
+            int16_t v;
+            memcpy(&v, px + i * 2, 2);
+            f[i] = v < -32767 ? -1 : (float)(v / 32767.0);
+        }
+        t->g = g;
+        t->w = w;
+        t->h = h;
+        t->format = GFX_RGBA16S;
+        while (glGetError() != GL_NO_ERROR)
+            ;
+        glGenTextures(1, &t->t);
+        hold(g, t);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, (GLsizei)w, (GLsizei)h);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_FLOAT, f);
+        if (glGetError() != GL_NO_ERROR) {
+            gfx_drop(t);
+            t = NULL;
+        }
+    }
+    nat_free(f);
+    return t;
+}
+
 GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how)
 {
     static const float kNone[4] = { 0, 0, 0, 0 };
@@ -135,6 +170,8 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     GfxTex *t;
     uint32_t i, levels = count ? count : 1, most = 1;
     int make = how & GFX_MAKE_MIPS;
+    if (format == GFX_RGBA16S)
+        return exact(g, w, h, count ? mips[0] : NULL);
     if (!w || !h || w > 16384 || h > 16384 || count > 15 || !f || (!f->as && (!g->dxt || how)))
         return NULL;
     t = nat_alloc(sizeof *t);
@@ -411,7 +448,15 @@ static uint32_t floats_of(int corners) { return corners == GFX_QUAD ? 5 : corner
 static void lay(const GfxProg *p, uint32_t start)
 {
     uint32_t i;
-    for (i = 0; i < CORNERS; i++)
+    for (i = 0; p->corners == GFX_MESH && i < MESH_PARTS; i++) {
+        const MeshPart *m = &p->mesh[i];
+        const void *at = (const void *)(uintptr_t)m->at;
+        if (m->input >= 0 && m->whole)
+            glVertexAttribIPointer((GLuint)m->input, m->numbers, GL_UNSIGNED_BYTE, (GLsizei)p->stride, at);
+        else if (m->input >= 0)
+            glVertexAttribPointer((GLuint)m->input, m->numbers, GL_FLOAT, GL_FALSE, (GLsizei)p->stride, at);
+    }
+    for (i = 0; p->corners != GFX_MESH && i < CORNERS; i++)
         if (p->at[i] >= 0)
             glVertexAttribPointer((GLuint)p->at[i], kCorner[i].n, GL_FLOAT, GL_FALSE, (GLsizei)floats_of(p->corners) * 4,
                                   (const void *)(uintptr_t)(start + kCorner[i].at * 4u));
@@ -442,7 +487,12 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
                 glEnableVertexAttribArray(i);
             }
     }
-    if (corners == GFX_QUAD) {
+    if (corners == GFX_MESH) {
+        p->stride = mesh_lay(s, p->mesh);
+        for (i = 0; i < MESH_PARTS; i++)
+            if (p->mesh[i].input >= 0)
+                glEnableVertexAttribArray((GLuint)p->mesh[i].input);
+    } else if (corners == GFX_QUAD) {
         glBindBuffer(GL_ARRAY_BUFFER, g->corners.b);
         lay(p, 0);
     } else {
@@ -477,6 +527,39 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
 no:
     gfx_program_free(p);
     return NULL;
+}
+
+GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide)
+{
+    GfxMesh *m = bytes && count ? nat_alloc(sizeof *m) : NULL;
+    if (!m)
+        return NULL;
+    while (glGetError() != GL_NO_ERROR)
+        ;
+    glBindVertexArray(0); /* which corners make a triangle is part of the list that is set */
+    g->prog = NULL;
+    glGenBuffers(1, &m->corners);
+    glBindBuffer(GL_ARRAY_BUFFER, m->corners);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes, corners, GL_STATIC_DRAW);
+    glGenBuffers(1, &m->order);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->order);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)count * (wide ? 4 : 2), order, GL_STATIC_DRAW);
+    m->count = count;
+    m->wide = (uint8_t)wide;
+    if (glGetError() != GL_NO_ERROR) {
+        gfx_mesh_free(m);
+        return NULL;
+    }
+    return m;
+}
+
+void gfx_mesh_free(GfxMesh *m)
+{
+    if (!m)
+        return;
+    glDeleteBuffers(1, &m->corners);
+    glDeleteBuffers(1, &m->order);
+    nat_free(m);
 }
 
 void gfx_program_free(GfxProg *p)
@@ -604,7 +687,10 @@ void gfx_put(Gfx *g, const GfxDraw *d)
     GfxProg *p = d->prog;
     uint32_t i;
     int moved = p != g->prog;
-    if (p->corners != GFX_QUAD) {
+    if (p->corners == GFX_MESH) {
+        if (!d->mesh)
+            return;
+    } else if (p->corners != GFX_QUAD) {
         unmap(g);
         if (!d->pieces || !g->many.at)
             return;
@@ -655,7 +741,12 @@ void gfx_put(Gfx *g, const GfxDraw *d)
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
         g->blend = d->blend;
     }
-    if (p->corners == GFX_QUAD) {
+    if (p->corners == GFX_MESH) {
+        glBindBuffer(GL_ARRAY_BUFFER, d->mesh->corners);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d->mesh->order);
+        lay(p, 0);
+        glDrawElements(GL_TRIANGLES, (GLsizei)d->mesh->count, d->mesh->wide ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, NULL);
+    } else if (p->corners == GFX_QUAD) {
         glDrawArrays(GL_TRIANGLE_STRIP, (GLint)g->quad_start, 4);
     } else {
         glBindBuffer(GL_ARRAY_BUFFER, g->many.b);

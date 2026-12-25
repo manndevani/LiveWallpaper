@@ -470,14 +470,17 @@ static void image(Scene *s, Node *n, Recipe *r)
         cannot(s, "a layer's file that isn't there", file);
         return;
     }
-    if (type_of(in(model, "puppet")) == JS_STRING) {
-        cannot(s, "a jointed figure", n->name);
-        return;
-    }
     l->fullscreen = (uint8_t)truth(in(model, "fullscreen"), 0);
     l->passthrough = (uint8_t)(l->fullscreen || truth(in(model, "passthrough"), 0));
     l->solid = (uint8_t)truth(in(model, "solidlayer"), 0);
     l->keep = n->wanted;
+    if (type_of(in(model, "puppet")) == JS_STRING && !l->passthrough) { /* those that show what is under them have none */
+        l->figure = figure_open(s, text_of(s, in(model, "puppet")), in(o, "animationlayers"));
+        if (!l->figure) {
+            cannot(s, "a jointed figure that couldn't be read", n->name);
+            return;
+        }
+    }
     memset(r, 0, sizeof *r);
     r->shader = text_of(s, in(pass, "shader"));
     if (!r->shader)
@@ -486,6 +489,15 @@ static void image(Scene *s, Node *n, Recipe *r)
     recipe_options(s, r, in(inst, "combos"));
     if (blend > 0 && blend < 100)
         recipe_option(r, "BLENDMODE", (int32_t)blend);
+    if (l->figure) {
+        r->corners = GFX_MESH;
+        if (figure_bones(l->figure)) {
+            recipe_option(r, "SKINNING", 1);
+            recipe_option(r, "BONECOUNT", (int32_t)figure_bones(l->figure));
+        }
+        if (figure_shapes(l->figure))
+            recipe_option(r, "MORPHING", 1);
+    }
     pictures(s, r, in(inst, "textures").v ? in(inst, "textures") : in(pass, "textures"), in(inst, "none"),
              in(inst, "usertextures").v ? in(inst, "usertextures") : in(pass, "usertextures"));
     if (!r->tex[0] && !l->passthrough)
@@ -497,7 +509,12 @@ static void image(Scene *s, Node *n, Recipe *r)
     r->blend = blend_named(s, in(pass, "blending"), BLEND_TRANSLUCENT);
     l->base = material(s, r);
     if (!l->base)
+        return; /* it is left out, as in the browser player */
+    r->corners = GFX_QUAD;
+    if (l->figure && !figure_mesh(s, l->figure, l->base->p)) {
+        cannot(s, "a jointed figure's mesh", n->name);
         return;
+    }
     effects(s, n, l, r);
     /* A passthrough layer without effects only copies what is under it. */
     if (l->passthrough && !l->fullscreen && !l->effects && !l->keep)

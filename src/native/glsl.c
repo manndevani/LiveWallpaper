@@ -34,7 +34,7 @@ typedef struct { Ty t; uint8_t how; } Param;
 typedef struct { const PpTok *name; Ty t; uint32_t first, count; } Fn;
 typedef struct { const PpTok *name; Ty t; uint8_t of; } Field; /* of: which struct's */
 
-enum { H_FMOD = 1, H_CLIP = 2 }; /* helpers of our own it turned out to need */
+enum { H_FMOD = 1, H_CLIP = 2, H_POW = 4 }; /* helpers of our own it turned out to need */
 
 typedef struct {
     Str *s;
@@ -509,7 +509,7 @@ static int number(P *p, Ex *e)
 enum { SAME,     /* decimal, all of one size; so is what comes out */
        ANY,      /* the same, but whole numbers stay whole */
        ONE,      /* decimal, all of one size; one number comes out */
-       SIGN, CROSS, MUL, SAT, FMOD, CLIP, BITS_F, BITS_I, BITS_U, ALL, TURN, TURNED, MIX, REFRACT, BACK,
+       SIGN, CROSS, MUL, SAT, FMOD, POW, CLIP, BITS_F, BITS_I, BITS_U, ALL, TURN, TURNED, MIX, REFRACT, BACK,
        TEX, TEX_LOD, TEX_GRAD, TEX_LOAD };
 static const struct { const char *name, *as; uint8_t how, args; } kCalls[] = {
     { "mul", "wl_mul(", MUL, 2 }, { "texSample2D", "texture(", TEX, 2 }, { "texSample2DLod", "textureLod(", TEX_LOD, 3 },
@@ -520,7 +520,7 @@ static const struct { const char *name, *as; uint8_t how, args; } kCalls[] = {
     { "rcp", "wl_rcp(", SAME, 1 }, { "log10", "wl_log10(", SAME, 1 }, { "fmod", "wl_fmod(", FMOD, 2 }, { "clip", "wl_clip(", CLIP, 1 }, { "mad", "wl_mad(", SAME, 3 },
     { "sin", "sin(", SAME, 1 }, { "cos", "cos(", SAME, 1 }, { "tan", "tan(", SAME, 1 }, { "asin", "asin(", SAME, 1 }, { "acos", "acos(", SAME, 1 },
     { "sinh", "sinh(", SAME, 1 }, { "cosh", "cosh(", SAME, 1 }, { "tanh", "tanh(", SAME, 1 }, { "exp", "exp(", SAME, 1 }, { "exp2", "exp2(", SAME, 1 },
-    { "log", "log(", SAME, 1 }, { "log2", "log2(", SAME, 1 }, { "sqrt", "sqrt(", SAME, 1 }, { "pow", "pow(", SAME, 2 }, { "floor", "floor(", SAME, 1 },
+    { "log", "log(", SAME, 1 }, { "log2", "log2(", SAME, 1 }, { "sqrt", "sqrt(", SAME, 1 }, { "pow", "pow(", POW, 2 }, { "floor", "floor(", SAME, 1 },
     { "ceil", "ceil(", SAME, 1 }, { "trunc", "trunc(", SAME, 1 }, { "radians", "radians(", SAME, 1 }, { "degrees", "degrees(", SAME, 1 }, { "step", "step(", SAME, 2 },
     { "smoothstep", "smoothstep(", SAME, 3 }, { "normalize", "normalize(", SAME, 1 }, { "reflect", "reflect(", SAME, 2 }, { "faceforward", "faceforward(", SAME, 3 },
     { "refract", "refract(", REFRACT, 3 }, { "abs", "abs(", ANY, 1 }, { "min", "min(", ANY, 2 }, { "max", "max(", ANY, 2 }, { "clamp", "clamp(", ANY, 3 },
@@ -624,12 +624,16 @@ static int call_known(P *p, Ex *e, Ex *a, uint32_t n, uint32_t which)
     e->to = p->s->n;
     if (kCalls[which].how == MUL && how == BACK)
         around(p, e, "dot(", ")");
+    else if (how == POW && !e->fixed)
+        around(p, e, "wl_pow(", ")");
     else
         around(p, e, kCalls[which].as, ")");
     if (how >= TEX || kCalls[which].as[0] == 'w' || kCalls[which].as[0] == 'd')
         e->fixed = 0;
     if (how == FMOD)
         p->helpers |= H_FMOD;
+    if (how == POW && !e->fixed)
+        p->helpers |= H_POW;
     if (how == CLIP)
         p->helpers |= H_CLIP;
     if (how == ONE)
@@ -1610,6 +1614,12 @@ static const char kFmod[] =
     "vec2 wl_fmod(vec2 a, vec2 b) { return a - b * trunc(a / b); }\n"
     "vec3 wl_fmod(vec3 a, vec3 b) { return a - b * trunc(a / b); }\n"
     "vec4 wl_fmod(vec4 a, vec4 b) { return a - b * trunc(a / b); }\n";
+/* 0 to the power 0: 1 on Direct3D's drivers, nothing in particular in OpenGL (Mesa's NaN made a whole layer vanish). */
+static const char kPow[] =
+    "float wl_pow(float a, float b) { return a == 0.0 && b == 0.0 ? 1.0 : pow(a, b); }\n"
+    "vec2 wl_pow(vec2 a, vec2 b) { return mix(pow(a, b), vec2(1.0), equal(abs(a) + abs(b), vec2(0.0))); }\n"
+    "vec3 wl_pow(vec3 a, vec3 b) { return mix(pow(a, b), vec3(1.0), equal(abs(a) + abs(b), vec3(0.0))); }\n"
+    "vec4 wl_pow(vec4 a, vec4 b) { return mix(pow(a, b), vec4(1.0), equal(abs(a) + abs(b), vec4(0.0))); }\n";
 static const char kClip[] =
     "void wl_clip(float a) { if (a < 0.0) discard; }\n"
     "void wl_clip(vec2 a) { if (any(lessThan(a, vec2(0.0)))) discard; }\n"
@@ -1652,6 +1662,8 @@ int glsl_write(Str *out, const PpText *text, const uint8_t *drop, const GlslName
     str_z(out, kHelpers);
     if (p.helpers & H_FMOD)
         str_z(out, kFmod);
+    if (p.helpers & H_POW)
+        str_z(out, kPow);
     if (p.helpers & H_CLIP)
         str_z(out, kClip);
     str_add(out, s.p ? s.p : "", s.n);

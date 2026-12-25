@@ -2,9 +2,10 @@
  * here by a stand-in that draws nothing but checks what it is asked. First the scene as it is, then damaged copies of
  * it, each made from its own number so a crash can be repeated. Built with the address checker by scenes.ps1; also
  * runs on Linux:
- *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,base,material,particles,layers,scene}.c
+ *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,particles,layers,scene}.c
  *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ...
- *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for particles.js here */
+ *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for partcheck.js here
+ *   scenebreak <base.pkg> <base_random.bin> bones <seconds> <scene package> <out> [settings.json]   every figure's bones, for figcheck.js */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +19,8 @@ void nat_free(void *p) { if (p) g_blocks--; free(p); }
 
 struct Gfx { int none; };
 struct GfxTex { uint32_t w, h; int format, how, alive; };
-struct GfxProg { uint32_t size[2]; int corners; };
+struct GfxProg { uint32_t size[2]; int corners; uint32_t stride; };
+struct GfxMesh { uint32_t bytes, corners; };
 static struct Gfx g_gfx;
 
 static void wrong(const char *what) { if (g_wrong++ < 20) printf("  WRONG: %s\n", what); }
@@ -33,7 +35,7 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
         return NULL;
     for (i = 0; mips && i < count; i++) { /* the whole level must be there to read */
         uint32_t x = w >> i ? w >> i : 1, y = h >> i ? h >> i : 1;
-        size_t n = format == TEX_RGBA8 ? (size_t)x * y * 4 : format == TEX_RG8 ? (size_t)x * y * 2 : format == TEX_R8 ? (size_t)x * y
+        size_t n = format == TEX_RGBA8 ? (size_t)x * y * 4 : format == TEX_RG8 ? (size_t)x * y * 2 : format == TEX_R8 ? (size_t)x * y : format == GFX_RGBA16S ? (size_t)x * y * 8
                                        : (size_t)((x + 3) / 4) * ((y + 3) / 4) * (format == TEX_DXT1 ? 8 : 16);
         if (mips[i])
             sum = (uint8_t)(sum + mips[i][0] + mips[i][n - 1]);
@@ -65,12 +67,40 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
     p->size[0] = s->vs.const_size;
     p->size[1] = s->fs.const_size;
     p->corners = corners;
+    if (corners == GFX_MESH) {
+        MeshPart part[MESH_PARTS];
+        p->stride = mesh_lay(s, part);
+    }
     g_tex++;
     return p;
 }
 void gfx_program_free(GfxProg *p) { if (p) { g_tex--; free(p); } }
 void gfx_kept(Gfx *g, Bytes f) { (void)g; (void)f; }
 int gfx_keep(Gfx *g, Str *f) { (void)g; (void)f; return 0; }
+GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide)
+{
+    GfxMesh *m = calloc(1, sizeof *m);
+    const uint8_t *p = corners, *q = order;
+    volatile uint8_t sum = 0;
+    uint32_t i, v, most = 0;
+    (void)g;
+    if (!bytes || !count) {
+        free(m);
+        return NULL;
+    }
+    for (i = 0; i < bytes; i++)
+        sum = (uint8_t)(sum + p[i]);
+    for (i = 0; i < count; i++) {
+        v = 0;
+        memcpy(&v, q + (size_t)i * (wide ? 4 : 2), wide ? 4 : 2);
+        most = v > most ? v : most;
+    }
+    m->bytes = bytes;
+    m->corners = most + 1;
+    g_tex++;
+    return m;
+}
+void gfx_mesh_free(GfxMesh *m) { if (m) { g_tex--; free(m); } }
 static float *g_corners;
 static uint32_t g_pieces;
 static int g_kind;
@@ -92,7 +122,12 @@ void gfx_put(Gfx *g, const GfxDraw *d)
     int i;
     (void)g;
     g_draws++;
-    if (d->prog->corners != GFX_QUAD && (d->pieces != g_pieces || d->prog->corners != g_kind))
+    if (d->prog->corners == GFX_MESH) {
+        if (!d->mesh)
+            wrong("a figure drawn without its mesh");
+        else if ((uint64_t)d->mesh->corners * d->prog->stride > d->mesh->bytes)
+            wrong("a triangle of a corner that isn't there");
+    } else if (d->prog->corners != GFX_QUAD && (d->pieces != g_pieces || d->prog->corners != g_kind))
         wrong("particles drawn without their corners");
     if (!(d->to->how & GFX_TARGET))
         wrong("drawing into a picture from a file");
@@ -210,6 +245,75 @@ static void parts(Bytes random, Bytes pkg, double seconds, const char *out, doub
     gfx_drop(to);
 }
 
+/* Plays a scene and writes what each figure's shader gets, for each frame: "F" time; "L" id, then for its bones and its
+   blend shapes how many numbers and the numbers; "S" where the settings are changed, half way; "E" at the end. */
+static void bones(Bytes random, Bytes pkg, double seconds, const char *out, const char *settings)
+{
+    SceneHost h = { 0 };
+    FILE *f = fopen(out, "wb");
+    GfxTex *to = gfx_texture(&g_gfx, 1280, 720, TEX_RGBA8, NULL, 0, GFX_TARGET);
+    Bytes set = { 0 };
+    Scene *s;
+    double t = 0;
+    clock_t spent = 0, start;
+    uint32_t i, k, n, frame = 0, poses = 0;
+    if (!f || !pkg_open(&g_scene, pkg))
+        return;
+    if (settings)
+        set = read_file(settings);
+    h.find = find;
+    h.random = random;
+    h.gfx = &g_gfx;
+    s = scene_open(&h);
+    for (; s && t <= seconds; frame++, t += 1 / 30.0) {
+        if (set.p && frame == (uint32_t)(seconds * 15)) {
+            scene_set(s, set);
+            fputc('S', f);
+        }
+        scene_frame(s, t, frame ? 1 / 30.0 : 0, to, 1280, 720);
+        fputc('F', f);
+        fwrite(&t, 8, 1, f);
+        for (i = 0; i < s->nodes; i++) {
+            const Layer *l = s->node[i].layer;
+            double id = s->node[i].id;
+            Ctx c = { 0 };
+            if (!l || !l->figure)
+                continue;
+            start = clock();
+            s->time = t + 0.001; /* the frame has worked out its own already, if the layer shows */
+            figure_pose(s, l->figure);
+            s->time = t;
+            figure_pose(s, l->figure);
+            spent += clock() - start;
+            poses += 2;
+            figure_values(s, l->figure, &c);
+            s->mesh = NULL;
+            fputc('L', f);
+            fwrite(&id, 8, 1, f);
+            for (n = 0; n < 2; n++) {
+                uint32_t count = 0;
+                const float *v = NULL;
+                for (k = 0; k < c.overs; k++)
+                    if (c.over[k].what == (n ? E_SHAPE_WEIGHTS : E_BONES)) {
+                        count = c.over[k].n;
+                        v = c.over[k].list;
+                    }
+                fwrite(&count, 4, 1, f);
+                if (count)
+                    fwrite(v, 4, count, f);
+            }
+        }
+    }
+    fputc('E', f);
+    fclose(f);
+    printf("%u poses in %.1f ms\n", poses, spent * 1000.0 / CLOCKS_PER_SEC);
+    if (s)
+        printf("%s", scene_cannot(s));
+    scene_close(s);
+    gfx_drop(to);
+    free((void *)set.p);
+}
+
 static uint32_t g_seed;
 static uint32_t rnd(uint32_t n)
 {
@@ -239,6 +343,36 @@ static void damage(uint8_t *p, size_t n, size_t body)
             break;
         default: p[rnd((uint32_t)(n < 4096 ? n : 4096))] ^= (uint8_t)(1 << rnd(8)); /* the package's own table */
         }
+    }
+}
+
+/* Damages one of the package's figures: near its start, or near the start of one of its sections, where its sizes and counts are. */
+static void damage_figure(uint8_t *p, size_t n)
+{
+    static const uint32_t kOdd[] = { 0, 1, 0x7F, 0x80, 0xFF, 0x7FFF, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000u, 0xFFFFFFFFu, 0x7FC00000 };
+    Bytes whole, m = { 0 };
+    Pkg k;
+    uint32_t i, hits = 1 + rnd(6), seen = 0;
+    whole.p = p;
+    whole.n = n;
+    if (!pkg_open(&k, whole))
+        return;
+    for (i = 0; i < k.count; i++)
+        if (k.files[i].name_len > 4 && !memcmp(k.files[i].name + k.files[i].name_len - 4, ".mdl", 4) && rnd(++seen) == 0)
+            m = k.files[i].data;
+    pkg_close(&k);
+    while (m.n > 64 && hits--) {
+        size_t at = 9, end, s;
+        uint32_t skip = rnd(4), v = kOdd[rnd(sizeof kOdd / 4)];
+        for (s = 0; skip && s + 8 < m.n; s++)
+            if (m.p[s] == 'M' && m.p[s + 1] == 'D' && m.p[s + 2] == 'L' && m.p[s + 3] >= 'A' && s && --skip)
+                at = s + 9;
+            else if (m.p[s] == 'M' && m.p[s + 1] == 'D' && m.p[s + 2] == 'L' && s)
+                at = s + 9;
+        end = at + (rnd(3) ? 300 : 20000);
+        end = end < m.n - 4 ? end : m.n - 4;
+        if (at < end)
+            memcpy(p + (m.p - p) + at + rnd((uint32_t)(end - at)), &v, rnd(2) ? 4 : 1);
     }
 }
 
@@ -290,7 +424,7 @@ int main(int argc, char **argv)
     random = read_file(argv[2]);
     if (!pkg_open(&g_base, base))
         return 2;
-    if (!strcmp(argv[3], "parts")) {
+    if (!strcmp(argv[3], "parts") || !strcmp(argv[3], "bones")) {
         char path[600];
         char *slash;
         Bytes pkg = read_file(argv[5]);
@@ -298,7 +432,10 @@ int main(int argc, char **argv)
         slash = strrchr(path, '/');
         snprintf(slash ? slash + 1 : path, 20, "project.json");
         g_whole = read_file(path);
-        parts(random, pkg, atof(argv[4]), argv[6], argc > 7 ? atof(argv[7]) : 0);
+        if (argv[3][0] == 'b')
+            bones(random, pkg, atof(argv[4]), argv[6], argc > 7 ? argv[7] : NULL);
+        else
+            parts(random, pkg, atof(argv[4]), argv[6], argc > 7 ? atof(argv[7]) : 0);
         pkg_close(&g_scene);
         pkg_close(&g_base);
         free((void *)pkg.p);
@@ -339,8 +476,10 @@ int main(int argc, char **argv)
             g_seed = k * 7919 + 13;
             copy.p = p;
             copy.n = rnd(10) ? pkg.n : rnd((uint32_t)pkg.n);
-            if (copy.n > 5000)
+            if (copy.n > 5000 && (k % 4 || copy.n < pkg.n))
                 damage(p, copy.n, body);
+            if (copy.n == pkg.n && k % 4 != 1)
+                damage_figure(p, copy.n);
             if (getenv("SAY")) {
                 printf(" %u", k);
                 fflush(stdout);

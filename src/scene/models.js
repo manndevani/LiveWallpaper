@@ -30,12 +30,13 @@ const vertexStride = flags => VERTEX_PARTS.reduce((s, [bit, bytes]) => s + (flag
 function fileReader(buf) {
   const u8 = new Uint8Array(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength);
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const none = () => { r.p = u8.length; return 0; };     // so that a list with a made-up length ends
   const r = {
     p: 0, length: u8.length,
-    u8: () => r.p + 1 <= u8.length ? u8[r.p++] : 0,
-    u16: () => { if (r.p + 2 > u8.length) return 0; const v = dv.getUint16(r.p, true); r.p += 2; return v; },
-    u32: () => { if (r.p + 4 > u8.length) return 0; const v = dv.getUint32(r.p, true); r.p += 4; return v; },
-    f32: () => { if (r.p + 4 > u8.length) return 0; const v = dv.getFloat32(r.p, true); r.p += 4; return v; },
+    u8: () => r.p + 1 <= u8.length ? u8[r.p++] : none(),
+    u16: () => { if (r.p + 2 > u8.length) return none(); const v = dv.getUint16(r.p, true); r.p += 2; return v; },
+    u32: () => { if (r.p + 4 > u8.length) return none(); const v = dv.getUint32(r.p, true); r.p += 4; return v; },
+    f32: () => { if (r.p + 4 > u8.length) return none(); const v = dv.getFloat32(r.p, true); r.p += 4; return v; },
     str: () => {
       let e = u8.indexOf(0, r.p); if (e < 0) e = u8.length;
       const s = new TextDecoder().decode(u8.subarray(r.p, e)); r.p = e + 1; return s;
@@ -58,7 +59,7 @@ function readMdl(buf) {
   const meshes = [];
   for (let i = 0; i < count && r.p < r.length; i++) {
     const materials = [];
-    for (let k = 0; k < skins; k++) materials.push(r.str());
+    for (let k = 0; k < skins && r.p < r.length; k++) materials.push(r.str());
     const word = version >= 4 ? r.u32() : 0;            // the mesh's word: bit 2 adds one more; its blend shapes read 0x400, 0x1000, 0x2000
     if (word & 2) r.u32();
     if (version >= 17) r.skip(24);                     // bounding box
@@ -122,7 +123,7 @@ function readSkeleton(r, v) {
       if (i < n) bones[i].ref = m;
     }
     morphs = r.u32();
-    for (let i = 0; i < morphs; i++) { r.u32(); r.u32(); r.u32(); if (v >= 4 && r.u32() & 2) r.skip(8); }
+    for (let i = 0; i < morphs && r.p < r.length; i++) { r.u32(); r.u32(); r.u32(); if (v >= 4 && r.u32() & 2) r.skip(8); }
   }
   return { bones, attachments, morphs, points };
 }
@@ -174,12 +175,12 @@ function readMorphs(r, mdl) {
 // with its events.
 function readAnimations(r, v, mdl) {
   const count = r.u32(), out = [], { attachments, morphs } = mdl.skeleton;
-  const skipTracks = n => { for (let i = 0; i < n; i++) { r.u32(); r.blob(); } };
+  const skipTracks = n => { for (let i = 0; i < n && r.p < r.length; i++) { r.u32(); r.blob(); } };
   for (let a = 0; a < count && r.p < r.length; a++) {
     const lo = r.u32(), hi = r.u32();
     const anim = { id: hi * 4294967296 + lo, name: r.str(), mode: r.str(), fps: r.f32(), length: r.u32(), tracks: [] };
     const flags = r.u32(), tracks = r.u32();
-    for (let i = 0; i < tracks; i++) { r.u32(); anim.tracks.push(new Float32Array(asFloats(r.blob()))); }
+    for (let i = 0; i < tracks && r.p < r.length; i++) { r.u32(); anim.tracks.push(new Float32Array(asFloats(r.blob()))); }
     if (v >= 2) {   // the attachments' tracks (the same 9 floats a frame, in the model's space), then the morphs'
       anim.points = [];
       for (let i = 0; i < attachments; i++) { r.u32(); anim.points.push(new Float32Array(asFloats(r.blob()))); }
@@ -403,7 +404,15 @@ function puppetMorphWeights(P, layers, t, w, at) {
 }
 
 function layerSeconds(l, t) {
-  return l.paused != null ? l.paused : (t - (l.start || 0)) * l.rate;
+  return l.paused != null ? l.paused : (l.at || 0) + (t - (l.start || 0)) * l.rate;
+}
+function moveLayer(l, s) { if (l.paused != null) l.paused = s; else { l.at = s; l.start = time; } }
+// It goes on from where it is, faster, slower or not at all: WE adds up the time gone by times the rate
+// (0x1403168D0, the clock at 0x14029E100).
+function setLayerRate(l, rate) {
+  const s = layerSeconds(l, time);
+  l.rate = rate;
+  moveLayer(l, s);
 }
 function animFrame(anim, t) {
   const n = anim.length, f = Math.max(0, t * anim.fps);

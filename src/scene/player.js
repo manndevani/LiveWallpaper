@@ -523,17 +523,17 @@ const PRELUDE = `
 #define sampler2DBackBuffer sampler2D
 #define texSample2DBackBuffer(s, u, r) texture(s, (u))
 #define texLoad2D(s, u, r) texelFetch(s, ivec2((u) * (r)), 0)
-float wl_pow(float a, float b) { return pow(a, b); }
-vec2 wl_pow(vec2 a, vec2 b) { return pow(a, b); }
-vec3 wl_pow(vec3 a, vec3 b) { return pow(a, b); }
-vec4 wl_pow(vec4 a, vec4 b) { return pow(a, b); }
-vec2 wl_pow(vec2 a, float b) { return pow(a, vec2(b)); }
-vec3 wl_pow(vec3 a, float b) { return pow(a, vec3(b)); }
-vec4 wl_pow(vec4 a, float b) { return pow(a, vec4(b)); }
-float wl_pow(float a, int wl_n) { return pow(a, float(wl_n)); }
-vec2 wl_pow(vec2 a, int wl_n) { return pow(a, vec2(wl_n)); }
-vec3 wl_pow(vec3 a, int wl_n) { return pow(a, vec3(wl_n)); }
-vec4 wl_pow(vec4 a, int wl_n) { return pow(a, vec4(wl_n)); }
+float wl_pow(float a, float b) { return a == 0.0 && b == 0.0 ? 1.0 : pow(a, b); }
+vec2 wl_pow(vec2 a, vec2 b) { return mix(pow(a, b), vec2(1.0), equal(abs(a) + abs(b), vec2(0.0))); }
+vec3 wl_pow(vec3 a, vec3 b) { return mix(pow(a, b), vec3(1.0), equal(abs(a) + abs(b), vec3(0.0))); }
+vec4 wl_pow(vec4 a, vec4 b) { return mix(pow(a, b), vec4(1.0), equal(abs(a) + abs(b), vec4(0.0))); }
+vec2 wl_pow(vec2 a, float b) { return wl_pow(a, vec2(b)); }
+vec3 wl_pow(vec3 a, float b) { return wl_pow(a, vec3(b)); }
+vec4 wl_pow(vec4 a, float b) { return wl_pow(a, vec4(b)); }
+float wl_pow(float a, int wl_n) { return wl_pow(a, float(wl_n)); }
+vec2 wl_pow(vec2 a, int wl_n) { return wl_pow(a, vec2(wl_n)); }
+vec3 wl_pow(vec3 a, int wl_n) { return wl_pow(a, vec3(wl_n)); }
+vec4 wl_pow(vec4 a, int wl_n) { return wl_pow(a, vec4(wl_n)); }
 #define pow wl_pow
 #define float2 vec2
 #define float3 vec3
@@ -1739,6 +1739,13 @@ function applySettings(changes) {
       const raw = (n.o.effects || [])[fx.index];
       if (raw && uses(raw.visible)) fx.visible = bool(raw.visible, true);
     }
+    for (const [i, l] of ((n.L && n.L.puppet && n.L.puppet.layers) || []).entries()) {
+      const raw = n.o.animationlayers[i];
+      if (uses(raw.visible)) l.visible = bool(raw.visible, true);
+      if (uses(raw.blend)) l.blend = num(raw.blend, 1);
+      if (uses(raw.additive)) l.additive = bool(raw.additive, false);
+      if (uses(raw.rate)) setLayerRate(l, num(raw.rate, 1));
+    }
   }
   if (typeof settingsChanged === 'function') settingsChanged(changed);
 }
@@ -1876,7 +1883,8 @@ async function loadNode(n) {
   const model = await getJson(o.image);
   if (!model) return;
   // A puppet: the model's mesh, moved by its bones; the layer's shader then compiles with SKINNING.
-  const puppet = typeof model.puppet === 'string' ? await loadPuppet(model.puppet, o.name) : null;
+  // Layers that show what is under them have none (0x1401FBB91).
+  const puppet = typeof model.puppet === 'string' && !model.passthrough && !model.fullscreen ? await loadPuppet(model.puppet, o.name) : null;
   const mat = await getJson(model.material);
   const pass = mat && mat.passes && mat.passes[0];
   if (!pass) return;

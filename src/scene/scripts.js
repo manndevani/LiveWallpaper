@@ -634,12 +634,12 @@ function animationLayerApi(l) {
   if (animationLayerApis.has(l)) return animationLayerApis.get(l);
   const a = l.anim || { fps: 30, length: 0, mode: 'loop' };
   const seconds = () => layerSeconds(l, time);
-  const moveTo = s => { if (l.paused != null) l.paused = s; else l.start = time - s / (l.rate || 1); };
+  const moveTo = s => moveLayer(l, s);
   const api = {
     get fps() { return a.fps; }, get frameCount() { return a.length; },
     get duration() { return a.fps > 0 ? a.length / a.fps : 0; },
     get name() { return l.name; }, set name(v) { l.name = String(v); },
-    get rate() { return l.rate; }, set rate(v) { const s = seconds(); l.rate = num(v, 1); moveTo(s); },
+    get rate() { return l.rate; }, set rate(v) { setLayerRate(l, num(v, 1)); },
     get blend() { return l.blend; }, set blend(v) { l.blend = num(v, 1); },
     get visible() { return l.visible; }, set visible(v) { l.visible = !!v; },
     get additive() { return l.additive; }, set additive(v) { l.additive = !!v; },

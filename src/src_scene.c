@@ -20,6 +20,9 @@
 #define FRESH_MAX (32 << 20)  /* compiled shaders kept for one scene: the most taken from a helper */
 #define KEPT_FILES 40         /* scenes whose compiled shaders are kept */
 #define PREVIEW_LOAD_MS 60000
+#ifndef STUCK_MS
+#define STUCK_MS 60000         /* no sign of life for so long: the browser player takes over */
+#endif
 #define PREVIEW_DRAW_MS 120000 /* a graphics card done by the processor is slow */
 #define LETTERS 65536          /* as web.c gives a page */
 
@@ -38,6 +41,8 @@ static struct {
     HANDLE fresh;    /* the memory the helper puts its shaders in */
     LONG fresh_size;
     DWORD opened;
+    DWORD waited, looked; /* ms without a sign of life, and when that was looked at last */
+    LONG seen;       /* the frames it had drawn then */
     WCHAR path[MAX_PATH];
 } sc;
 
@@ -280,7 +285,7 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
 
     memset(&sc, 0, sizeof sc);
     str_copy(sc.path, path, MAX_PATH);
-    sc.opened = GetTickCount();
+    sc.opened = sc.looked = GetTickCount();
     files[0] = open_file(path);
     files[1] = package_of(path, file) ? open_file(file) : NULL;
     files[2] = kept_file(file) ? open_file(file) : NULL;
@@ -513,6 +518,20 @@ static const WCHAR *stage(LONG at)
     return at > 0 && at < (LONG)(sizeof kAt / sizeof kAt[0]) ? kAt[at] : kAt[0];
 }
 
+/* TRUE: the helper hangs (a graphics driver can). At most a second for each look, so a PC that slept doesn't count. */
+static BOOL stuck(LONG state)
+{
+    DWORD now = GetTickCount(), gone = now - sc.looked;
+    LONG drawn = sc.sh->drawn;
+    sc.looked = now;
+    if (state == SCENE_READY && (drawn != sc.seen || drawn == sc.sh->want))
+        sc.waited = 0;
+    else
+        sc.waited += gone < 1000 ? gone : 1000;
+    sc.seen = drawn;
+    return sc.waited > STUCK_MS;
+}
+
 /* TRUE: this copy is done. The engine opens the scene again: with the browser
    player if scene_in_page says so now, else in C (a setting needs that). */
 static BOOL s_failed(void)
@@ -543,7 +562,9 @@ static BOOL s_failed(void)
     else if (sc.helper.process && WaitForSingleObject(sc.helper.process, 0) == WAIT_OBJECT_0 && sc.sh->state == state) {
         GetExitCodeProcess(sc.helper.process, &code);
         log_line(L"scene: the helper for %s stopped (0x%08X)", sc.path, code);
-    } else if (!sc.broken)
+    } else if (stuck(state))
+        log_line(L"scene: the helper for %s doesn't answer any more", sc.path);
+    else if (!sc.broken)
         return FALSE;
     use_page(FALSE);
     return TRUE;

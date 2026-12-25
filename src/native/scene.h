@@ -74,6 +74,7 @@ typedef struct {
 typedef struct { int16_t engine; int16_t unit; uint16_t count, at; uint8_t type, cols, rows; Bytes name; } Const;
 typedef struct Program {
     struct Program *next;
+    MeshPart mesh[MESH_PARTS]; /* a figure's: what its corners hold */
     uint64_t key;
     GfxProg *prog;
     Const *c[2];
@@ -103,7 +104,7 @@ typedef struct {            /* what a material is made from */
     uint32_t options, given; /* given: how many objects in `values`, the last one counts most */
     Ref values[3], by_setting;
     char *tex[GFX_UNITS];
-    uint8_t blend, corners; /* corners: GFX_QUAD, or the particles' */
+    uint8_t blend, corners; /* corners: GFX_QUAD, the particles' or a figure's */
     uint8_t sheet;          /* particles: when their picture is a sprite sheet, 1: its frames, 2: blended into each other */
 } Recipe;
 
@@ -127,7 +128,10 @@ typedef struct {             /* an effect chain that may stand still */
     Pic *pic;
 } Kept;
 
+typedef struct Figure Figure; /* a jointed one (figure.c) */
+
 typedef struct Layer {
+    Figure *figure;
     Material *base, *blend_out;
     Effect *effect;
     Buffer *buffer;
@@ -218,6 +222,7 @@ struct Scene {
     uint32_t bytes_n, bytes_cap;
     int taking;
     uint32_t pieces;         /* of the next drawing: particles */
+    const GfxMesh *mesh;     /* the next drawing's: a figure */
     uint32_t notes_id;
     uint64_t *note;
     uint32_t notes, note_cap, *mark, marks, mark_cap, reused;
@@ -280,15 +285,16 @@ Pic *target(Scene *s, double w, double h, int format, int how);
 void pic_free(Scene *s, Pic *p);
 void sheet_frame(Scene *s, Pic *p, float uv[4]);
 
-typedef struct { int16_t what; uint8_t n; float v[4]; } Over;
+typedef struct { int16_t what; uint16_t n; float v[4]; const float *list; } Over; /* list: the numbers, when they are more than 4 */
 typedef struct {
     const float *mvp, *model, *vp, *fx, *fx_back; /* NULL: the identity */
     float color[4], frame[4], eye; /* eye: how far the camera is, when it isn't 1 */
     const Pic *tex[GFX_UNITS];
-    Over over[5];
+    Over over[7];
     uint32_t overs;
 } Ctx;
-enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_TEXEL = 1 };
+enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER,
+    E_BONES, E_SHAPE_COUNT, E_SHAPE_SCALE, E_SHAPE_OFFSETS, E_SHAPE_WEIGHTS, E_TEXEL = 1 };
 int16_t engine_named(Bytes name, int16_t *unit);
 void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2]);
 
@@ -300,6 +306,16 @@ void invert4(float *o, const float *m);
 int layers_open(Scene *s);
 void layers_draw(Scene *s, GfxTex *out);
 void layers_close(Scene *s);
+
+/* ---- jointed figures (figure.c) ---- */
+Figure *figure_open(Scene *s, const char *path, Ref layers); /* NULL: not there, or damaged. layers: the scene's "animationlayers" */
+uint32_t figure_bones(const Figure *f);
+int figure_shapes(const Figure *f);   /* it has blend shapes */
+int figure_mesh(Scene *s, Figure *f, const Program *p); /* onto the graphics card, for this program. 0: it couldn't */
+const float *figure_pose(Scene *s, Figure *f); /* 12 numbers for each bone, where it is now */
+void figure_values(Scene *s, Figure *f, Ctx *c); /* for the next drawing, which draws it */
+void figure_settings(const Scene *s, Figure *f); /* what the settings decide may have changed */
+void figure_close(Figure *f);
 
 /* ---- particles (particles.c) ---- */
 typedef struct Parts Parts;
