@@ -51,7 +51,7 @@ Each part ends with something that can be checked, and each can be the last one:
 ## Risks, said plainly
 
 - **Scripts may take back much of the saving.** Not known until part 8 measures it. If so, scenes with scripts stay in the browser and the others keep the gain.
-- **livewall.exe grows** while both players are in it (limit in the build: 1040 KB). Measured with each part; the limit is raised only by what is needed.
+- **livewall.exe grows** while both players are in it (limit in the build: 1240 KB since part 5). Measured with each part; the limit is raised only by what is needed.
 - **Heavy scenes gain less in graphics work.** The same picture costs the card about the same. The gain is in memory and processor time.
 - **Two players to keep in step** until part 10. That is the price of never breaking a scene.
 - Scenes of other people may use things none of the 61 do. The C player must notice that and hand the scene over.
@@ -64,8 +64,11 @@ Each part ends with something that can be checked, and each can be the last one:
 | 2 Preparing the shaders | done for Direct3D 2026-12-25: `prep.c` (includes, `#if`, `#define`) and `shader.c` (options, settings, HLSL), checked with `tools\native\shaders.ps1`: all 1,144 shader and option pairs of the 61 scenes are prepared, the 1,129 without lights compile and give the same numbers as the browser player's. Still open: the 15 pairs with lights (their light code is written in by the player; it comes with the lights), keeping compiled shaders on disk (part 3), Linux (part 6) |
 | 3 Layers and effects | done for Direct3D 2026-12-25: `scene.c` (the scene, the camera, places), `layers.c` (drawing, effects, groups, bloom), `material.c`, `values.c` (settings), `anim.c` (keyframes), `base.c`, with everything that touches the graphics card behind `gfx.h` (`gfx_d3d11.c`). Compared with `tools\native\scenes.ps1`: 32 flat scenes, with what comes later taken out of both players, at 4 s on the same card: 25 identical, 7 at most 2 of 255 apart. Compiled shaders can be kept between runs. Still open: see below |
 | 4 Particles | done for Direct3D 2026-12-25: `particles.c` (rules, trails, child systems) and `shapes.h` (the ready-made particle pictures, written by `tools\native\shapes.js`). The numbers of every particle compared with `particles.js` in the 41 scenes that have some: the same counts, at most 3e-8 apart. Rules no scene here uses are compared in made-up scenes (`tools\native\partscenes.js`). Pictures of 11 scenes: at most 2 of 255 apart. Still open: see below |
-| 5 to 10 | not started |
+| 5 In livewall on Windows | done 2026-12-25, not released: 17 of the 61 scenes play in C (`src_scene.c`, `scenehelp.c`, `sound.c`), the rest in the browser player. Numbers in FINDINGS.md. Still open: see below |
+| 6 to 10 | not started |
+
+**Part 5, not checked or not there:** a scene moving to music that really plays (the arithmetic was compared, 3,000 made-up frames, no difference; listening starts); two screens and a wallpaper of its own on each; the graphics card being reset or changed while a scene plays; the *Ultra* switch and a setting that chooses a picture, live; the mouse on the desktop; 4K; longer than three and a half minutes. A scene that is a plain folder without a package goes to the browser player. The screen saver and the sign-in picture don't show scenes, as before.
 
 **Part 4, not checked or not there:** pictures of the other 30 scenes with particles; particles hitting a 3D model or figure (`collisionmodel`: the C player says it can't; no scene here uses it); particles that follow music (3 scenes) with sound playing, compared only in silence; Wallpaper Engine itself; long running.
 
-**Part 3, not checked or not there:** the other 24 flat scenes; the picture of the playing song (7 of the 32 use it) and video textures; more than about 10 seconds of play. The C player says by itself what it can't show (`scene_cannot`), and the browser player is to show those scenes. When it is linked into livewall.exe (part 5) `util.c` needs a `strlen`, and the size it adds is still to be measured.
+**Part 3, not checked or not there:** the other 24 flat scenes; the picture of the playing song (7 of the 32 use it) and video textures; more than about 10 seconds of play. The C player says by itself what it can't show (`scene_cannot`), and the browser player is to show those scenes.

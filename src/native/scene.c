@@ -279,6 +279,7 @@ void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user)
                 if (text_is(s->prop[p].name, t)) {
                     Ref v = s->prop[p].given.v ? s->prop[p].given : in(s->prop[p].self, "value");
                     t = text_of(s, v);
+                    s->prop[p].picture = t ? t : keep_text(s, "", 0);
                     if (t && *t)
                         r->tex[i] = t;
                     break;
@@ -554,7 +555,8 @@ static void shape(Scene *s, Node *n, Recipe *r)
 
 static void node(Scene *s, Node *n, Recipe *r)
 {
-    static const struct { const char *key, *what; } kLater[] = { { "text", "text" }, { "sound", "sound" },
+    /* a sound: nothing to do, as a wallpaper never makes one here (the browser player is mute) */
+    static const struct { const char *key, *what; } kLater[] = { { "text", "text" }, { "sound", NULL },
         { "light", "lights" }, { "model", "a 3D model" } };
     int may = n->shown || n->may_show;
     uint32_t i;
@@ -566,7 +568,7 @@ static void node(Scene *s, Node *n, Recipe *r)
     for (i = 0; i < sizeof kLater / sizeof *kLater; i++) {
         Ref v = in(n->o, kLater[i].key);
         if (v.v && type_of(v) != JS_NULL && truth(v, 0)) {
-            if (may)
+            if (may && kLater[i].what)
                 cannot(s, kLater[i].what, NULL);
             return;
         }
@@ -740,12 +742,14 @@ Scene *scene_open(const SceneHost *h)
     s->flat[1] = (float)number(value(s, in(op, "height")), 0);
     if (has_scripts(s->scene))
         cannot(s, "scripts", NULL);
+    if (h->strict && s->cannot.n)
+        goto done;
     ahead(s);
     if (!layers_open(s))
         goto no;
     nodes(s, in(s->scene, "objects"));
     find_wanted(s);
-    for (i = 0; i < s->nodes && !s->failed; i++)
+    for (i = 0; i < s->nodes && !s->failed && !(h->strict && s->cannot.n); i++)
         node(s, &s->node[i], r);
     if (!(s->flat[0] > 0))
         fit_flat(s);
@@ -756,6 +760,7 @@ Scene *scene_open(const SceneHost *h)
     turns(s);
     if (s->failed)
         goto no;
+done:
     materials_loaded(s);
     values_close(s);
     nat_free(r);
@@ -776,6 +781,7 @@ void scene_close(Scene *s)
         parts_close(s->node[i].parts);
     materials_loaded(s);
     values_close(s);
+    js_close(&s->project);
     layers_close(s);
     for (p = s->programs; p; p = p->next)
         gfx_program_free(p->prog);
@@ -802,6 +808,7 @@ void scene_pointer(Scene *s, float x, float y)
 }
 
 void scene_clock(Scene *s, double day) { s->day = day; }
+void scene_ultra(Scene *s, int on) { s->host.ultra = on; }
 
 /* ---- one frame: where everything stands ---- */
 
@@ -929,6 +936,7 @@ void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_
     s->w = w;
     s->h = h;
     parallax(s, dt);
+    sound_step(s, dt);
     values_step(s, dt);
     places(s);
     layers_draw(s, out);

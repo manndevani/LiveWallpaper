@@ -1838,3 +1838,27 @@ Part 4 of NATIVE_SCENES.md. `tools/native/partcheck.js` runs the browser player'
 - **Pictures:** 11 scenes on the same card at 4 s (sprites, trails, ropes, picture sheets, refraction, child systems): 6 identical, 5 at most 2 of 255 apart.
 - **Processor time of the rules, C (gcc) beside the same rules in Node, a frame:** 39,868 particles 4.4 ms and 47; 5,198 particles 0.48 and 21; 1,566 particles 0.08 and 9.5; 255 particles 0.05 and 1.8. Averages; the C number includes the rest of the scene except drawing. Node is not the browser, so the real gain is measured in part 5.
 - **Damaged files:** about 400 damaged copies of 7 scenes under the address and undefined-behaviour checkers: no crash. A damaged head start time could have kept it busy for minutes, so there is now a limit on the work (30 million steps of a particle).
+
+## The C scene player inside livewall (2026-12-25)
+
+Part 5 of NATIVE_SCENES.md. Measured with a test engine on the real desktop, 1920x1080, 30 frames a second (1959836574: 60), RTX A3000, both players on the same card. "In memory" is what the programs hold for themselves in RAM; the C helper hands back what only loading needed after 5 s of playing. "All theirs" also counts what Windows has put aside, mostly the graphics driver's.
+
+| Scene | Player | In memory | All theirs | Card memory | Processor a second | Card busy |
+|---|---|---|---|---|---|---|
+| 1948961570 (light) | browser | 105.5 MB | 370 MB | 194 MB | 93 ms | 20.7% |
+| | C | 4.1 MB | 231 MB | 175 MB | 39 ms | 13.0% |
+| 3250755486 (light) | browser | 104.9 MB | 349 MB | 174 MB | 57 ms | 16.1% |
+| | C | 3.2 MB | 227 MB | 171 MB | 24 ms | 8.6% |
+| 1959836574 (particles, 60 fps) | browser | 116.9 MB | 377 MB | 189 MB | 82 ms | 30.7% |
+| | C | 3.9 MB | 231 MB | 175 MB | 39 ms | 16.5% |
+| 2185197772 (8192x3240 layers) | browser | 174.5 MB | 1,108 MB | 841 MB | 111 ms | 36.2% |
+| | C | 13.2 MB | 854 MB | 764 MB | 16 ms | 38.7% |
+
+- **First picture** after opening: 0.3 to 0.5 s for most; 1.3 s for the largest. **Slowest frame**, from asked to finished: 7.6 to 18 ms (averages 2 to 14). The browser's slowest was measured for one scene only: a gap of 34 ms where 33 is right, so no hitch.
+- **Three and a half minutes** of 1959836574 at 30 fps: 6,540 frames, slowest 14.9 ms, the helper's memory 120.4 to 120.5 MB throughout.
+- **A paused scene** uses no processor time, and its helper holds 0.1 MB in memory.
+- **Which card matters more than which player.** The browser takes the fast card by itself; the C player draws on the card livewall uses. On the Intel card the 8192x3240 scene takes 79 ms a frame, about 10 frames a second. Compare the two only on the same card.
+- **A keyed mutex doesn't wait for the card on Intel.** With about 100 frames queued, `AcquireSync` succeeded in the engine while the helper's drawing wasn't finished, and the picture was white. The helper now waits for its card (`IDXGIDevice2::EnqueueSetEvent`, no polling) before it lets go of the texture. Not seen on NVIDIA, not tried there.
+- **Pictures:** 17 scenes at 8 s through `-snapshot` (C) and `-scenetest` (browser), 960x540, livewall's whole path with the sandbox: 14 identical, 3 at most 1 of 255 apart.
+- **Program size:** 1,037,312 to 1,248,768 bytes. The player's code built small (`/O1`) except the particle files: `/O2` everywhere is 35 to 58 KB more. The three builds took 1,640 to 1,755 ms on the heaviest scene's particles, which is mostly within the spread; `/O2` was about 3 to 7% quicker than `/O1`.
+- **LZMS packs better in bigger blocks:** 1 MB blocks took the packed players from 622,172 to 565,726 bytes, with the C player's files already in it.

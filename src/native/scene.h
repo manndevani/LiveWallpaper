@@ -12,23 +12,33 @@ typedef struct {
     Gfx *gfx;
     const char *settings;  /* {"name": value, ...}: what the user chose, or NULL */
     int ultra;             /* HDR scenes in floating point */
+    int strict;            /* stop at the first thing scene_cannot would say */
 } SceneHost;
 
-Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns. */
+Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns; project.json until scene_close. */
 void scene_close(Scene *s);
 /* What the scene needs that isn't done here yet, a line each. Not empty: the browser player should show it. */
 const char *scene_cannot(const Scene *s);
 /* One frame at t seconds, dt after the one before, into `out` (a texture of w x h that can be drawn into). */
 void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_t h);
-int scene_set(Scene *s, Bytes settings);         /* the user changed some: {"name": value, ...} */
+/* The user changed some: all that differ from the scene's own, {"name": value, ...}. 0: not readable; 2: a picture was
+ * chosen, which takes opening the scene again. */
+int scene_set(Scene *s, Bytes settings);
 void scene_pointer(Scene *s, float x, float y); /* the mouse as a part of the screen, 0,0 its top left */
 void scene_clock(Scene *s, double day);          /* the time of day, 0 to 1 */
+void scene_ultra(Scene *s, int on);
+int scene_hears(const Scene *s);                /* it moves with sound: scene_sound is worth calling */
+void scene_sound(Scene *s, const float in[128]); /* what the PC plays now: 64 bands left, 64 right */
 
 /* ---- values (values.c) ---- */
 typedef struct { const Js *j; uint32_t v; } Ref; /* a value in a JSON file; v 0: none */
 
 typedef struct Doc { struct Doc *next; char *name; Js j; int ok; } Doc;
-typedef struct { char *name; Ref self, given; int label; } Prop; /* a setting of the scene; given: what the user chose */
+typedef struct {        /* a setting of the scene */
+    char *name, *picture; /* picture: the one it chose, when it chooses one */
+    Ref self, given;      /* given: what the user chose (while loading) */
+    int label, changed;   /* changed: it isn't the scene's own now */
+} Prop;
 
 typedef struct {        /* a keyframe animation, worked out for every whole frame (anim.c) */
     Ref of;             /* the value it drives (while loading) */
@@ -149,6 +159,13 @@ typedef struct {             /* scene.json's "general", as far as it is used her
 enum { OP_DRAW, OP_CLEAR, OP_COPY };
 typedef struct { uint8_t kind; GfxDraw d; GfxTex *from; uint32_t bytes[2]; float color[4]; } Op;
 
+enum { SOUND_IN = 128 };
+typedef struct {             /* what the PC plays (sound.c) */
+    float in[SOUND_IN], state[SOUND_IN], shown[SOUND_IN], gain[SOUND_IN / 8];
+    float band[2][64 + 32 + 16]; /* left and right: how loud each band is, in 64, 32 and 16 of them */
+    int heard;
+} Sound;
+
 typedef struct Block { struct Block *next; size_t used, size; } Block;
 typedef struct { int32_t node; uint8_t group; } Turn;
 typedef struct { int32_t node; Pic *behind; } Group;
@@ -185,7 +202,8 @@ struct Scene {
     Material *copy, *tinted, *bloom[4], *hdr[5];
     /* this frame */
     double time, dt, day, mouse[2]; /* mouse: where it is in the scene */
-    float sound[2][16];      /* how loud each band is, left and right (part 5) */
+    Sound sound;
+    int hears;               /* something in it moves with the sound */
     uint32_t w, h;
     float pointer[2], para_size[2], para[2], proj[16], persp[16], margin[2];
     int para_on, screen_hdr;
@@ -205,6 +223,10 @@ struct Scene {
     uint32_t notes, note_cap, *mark, marks, mark_cap, reused;
     uint64_t kept_bytes;
 };
+
+void sound_step(Scene *s, double dt);
+const float *sound_bands(const Scene *s, int side, int n);
+int sound_named(Bytes rest);
 
 void *keep(Scene *s, size_t n);       /* zeroed memory that lasts as long as the scene; NULL sets s->failed */
 char *keep_text(Scene *s, const char *p, size_t n);
@@ -266,7 +288,7 @@ typedef struct {
     Over over[5];
     uint32_t overs;
 } Ctx;
-enum { E_NONE = -1, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_TEXEL = 1 };
+enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_TEXEL = 1 };
 int16_t engine_named(Bytes name, int16_t *unit);
 void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2]);
 

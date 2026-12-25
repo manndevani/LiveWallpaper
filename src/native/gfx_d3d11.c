@@ -110,12 +110,32 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     if (FAILED(ID3D11Device_CreateTexture2D(g->dev, &d, count && !make ? data : NULL, &t->t)) ||
         FAILED(ID3D11Device_CreateShaderResourceView(g->dev, (ID3D11Resource *)t->t, NULL, &t->srv)) ||
         ((how & GFX_TARGET) && FAILED(ID3D11Device_CreateRenderTargetView(g->dev, (ID3D11Resource *)t->t, NULL, &t->rtv)))) {
-        gfx_free(t);
+        gfx_drop(t);
         return NULL;
     }
     if (make && count) {
         ID3D11DeviceContext_UpdateSubresource(g->ctx, (ID3D11Resource *)t->t, 0, NULL, mips[0], data[0].SysMemPitch, 0);
         ID3D11DeviceContext_GenerateMips(g->ctx, t->srv);
+    }
+    return t;
+}
+
+GfxTex *gfx_wrap(Gfx *g, void *texture)
+{
+    D3D11_TEXTURE2D_DESC d;
+    GfxTex *t = nat_alloc(sizeof *t);
+    if (!t)
+        return NULL;
+    t->g = g;
+    t->t = texture;
+    ID3D11Texture2D_AddRef(t->t);
+    ID3D11Texture2D_GetDesc(t->t, &d);
+    t->w = d.Width;
+    t->h = d.Height;
+    if (FAILED(ID3D11Device_CreateShaderResourceView(g->dev, (ID3D11Resource *)t->t, NULL, &t->srv)) ||
+        FAILED(ID3D11Device_CreateRenderTargetView(g->dev, (ID3D11Resource *)t->t, NULL, &t->rtv))) {
+        gfx_drop(t);
+        return NULL;
     }
     return t;
 }
@@ -149,7 +169,7 @@ static void aim(Gfx *g, GfxTex *t)
     g->to = t;
 }
 
-void gfx_free(GfxTex *t)
+void gfx_drop(GfxTex *t)
 {
     if (!t)
         return;
@@ -169,7 +189,7 @@ void gfx_make_mips(Gfx *g, GfxTex *t)
     ID3D11DeviceContext_GenerateMips(g->ctx, t->srv);
 }
 
-void gfx_clear(Gfx *g, GfxTex *t, const float *rgba) { ID3D11DeviceContext_ClearRenderTargetView(g->ctx, t->rtv, rgba); }
+void gfx_fill(Gfx *g, GfxTex *t, const float *rgba) { ID3D11DeviceContext_ClearRenderTargetView(g->ctx, t->rtv, rgba); }
 
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
 {
@@ -499,7 +519,7 @@ static void lay(Gfx *g, int corners)
     g->laid = (uint8_t)corners;
 }
 
-void gfx_draw(Gfx *g, const GfxDraw *d)
+void gfx_put(Gfx *g, const GfxDraw *d)
 {
     GfxProg *p = d->prog;
     UINT i;

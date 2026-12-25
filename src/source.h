@@ -23,9 +23,11 @@ typedef struct Source {
     /* optional: after a long pause, free the decoder (TRUE) and bring it
        back where it stopped (FALSE). The last frame stays on screen. */
     void (*park)(BOOL park);
+    /* optional: config.ini may have changed (a scene's own settings) */
+    void (*again)(void);
 } Source;
 
-extern const Source src_shader, src_video, src_image, src_model;
+extern const Source src_shader, src_video, src_image, src_model, src_scene;
 
 /* The shader that draws a picture with a fit (blit.hlsl), new each time; NULL if the card can't. */
 ID3D11PixelShader *picture_shader(void);
@@ -35,8 +37,21 @@ ID3D11PixelShader *picture_shader(void);
    picture. Waits (up to ~3 s) for the length to be known and the jump done. */
 void video_preview_seek(double at);
 
+/* A Steam scene (src_scene.c) that the browser player has to show (web.c), because the C player can't, or
+   couldn't just now. */
+BOOL scene_in_page(const WCHAR *path);
+/* Previews only: the open scene played up to `at` seconds; its picture is ready when this returns TRUE. */
+BOOL scene_preview(double at);
+
+static __inline BOOL kind_in_page(Kind k, const WCHAR *path)
+{
+    return k == KIND_WEB || (k == KIND_SCENE && scene_in_page(path));
+}
+
 static __inline const Source *source_for(Kind k)
 {
+    if (k == KIND_SCENE)
+        return &src_scene;
     if (k == KIND_VIDEO)
         return &src_video;
     if (k == KIND_GIF || k == KIND_IMAGE)

@@ -41,7 +41,17 @@ jobs:
           # Wallpaper Engine (docs/BASE_FILES.md; its random pictures alone are about 280 KB, the user's
           # choice): 924,160 bytes.
           # Raised to 1040 KB (2026-12-24) for 3D models: 1,019,392 bytes.
-          if ($size -gt 1040KB) { throw "livewall.exe grew past 1040 KB" }
+          # Raised to 1240 KB (2026-12-25) for the scene player in C (docs/NATIVE_SCENES.md), beside the
+          # browser one until it can show every scene: 1,248,768 bytes.
+          if ($size -gt 1240KB) { throw "livewall.exe grew past 1240 KB" }
+
+      - name: Check both scene players have the same files of livewall's own
+        shell: pwsh
+        run: |
+          node tools\native\basepack.js "$env:RUNNER_TEMP\base.pkg"
+          if ((Get-FileHash "$env:RUNNER_TEMP\base.pkg").Hash -ne (Get-FileHash src\native\base.pkg).Hash) {
+            throw "src\scene\base.js changed: run node tools\native\basepack.js src\native\base.pkg"
+          }
 
       - name: Package
         id: package

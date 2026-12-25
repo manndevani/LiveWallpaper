@@ -119,11 +119,18 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     else
         fake_mouse(&f, w, h, at);
 
-    /* A scene is drawn by the scene player in the web helper's view, which
+    /* A scene the C player can't show is drawn by the one in the web helper's view, which
        saves its frame at "at" as a PNG (web_snapshot); that picture is then
        drawn like any other. A web page has no frame of its own here (web.h):
        its package's preview picture stands in for it. */
-    if (kind_of(id) == KIND_SCENE) {
+    if (kind_of(id) == KIND_SCENE && !scene_in_page(id) && src_scene.open(id, &info)) {
+        ok = scene_preview(at);
+        if (!ok)
+            src_scene.close();
+    }
+    if (ok) {
+        ; /* the scene player in C has it (src_scene.c) */
+    } else if (kind_of(id) == KIND_SCENE) {
         static WCHAR pic[MAX_PATH + 40];
         DWORD n = GetTempPathW(MAX_PATH, pic);
         if (!n || n >= MAX_PATH)
@@ -140,7 +147,8 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
         id = pic;
     }
     s = source_for(kind_of(id));
-    if (kind_of(id) != KIND_UNKNOWN && s->open(id, &info)) {
+    if (kind_of(id) != KIND_UNKNOWN && (ok || s->open(id, &info))) {
+        ok = FALSE;
         if (s->play)
             s->play(TRUE);
         /* Video needs a moment to decode its first frame. A forced draw

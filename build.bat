@@ -39,14 +39,21 @@ rem The scene player (src\scene), packed and compressed into one resource. Only 
 rem helper unpacks it (web.c); the engine never loads it.
 cl /nologo /O1 /W3 tools\pack.c /Fobuild\ /Fe:build\pack.exe >nul || exit /b 1
 set PLAYER=
-for %%f in (src\scene\*.html src\scene\*.js src\scene\*.wasm src\scene\*.bin) do call set "PLAYER=%%PLAYER%% %%f"
+for %%f in (src\native\base.pkg src\scene\*.html src\scene\*.js src\scene\*.wasm src\scene\*.bin) do call set "PLAYER=%%PLAYER%% %%f"
 build\pack.exe build\player.bin %PLAYER% || exit /b 1
 
 rem File details (product name and version), shown in Explorer and required for code signing.
 rc /nologo /Isrc /Ibuild /fo build\livewall.res src\livewall.rc || exit /b 1
 
+rem The scene player in C (docs\NATIVE_SCENES.md), its sums done as written (no /fp:fast): small, except the two
+rem files that work out particles, made again for speed.
+if not exist build\native mkdir build\native
+set NATIVE=/nologo /c /utf-8 /GS- /Gy /Zl /W4 /wd4201 /wd4204 /wd4221 /wd4706 /Zi /Fdbuild\native\ /Fobuild\native\
+cl %NATIVE% /O1 src\native\*.c || exit /b 1
+cl %NATIVE% /O2 src\native\particles.c src\native\maths.c || exit /b 1
+
 cl /nologo /utf-8 /O1 /GS- /Gy /Zl /W4 /wd4201 /fp:fast /GR- /EHs-c- /Zc:threadSafeInit- /Zi /Fdbuild\ ^
-   /Ibuild /Isrc src\*.c src\*.cpp build\livewall.res /Fobuild\ /Fe:build\livewall.exe ^
+   /Ibuild /Isrc src\*.c src\*.cpp build\native\*.obj build\livewall.res /Fobuild\ /Fe:build\livewall.exe ^
    /link /NODEFAULTLIB /ENTRY:entry /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DEPENDENTLOADFLAG:0x800 ^
    /DEBUG /PDBALTPATH:%%_PDB%% ^
    kernel32.lib user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib uuid.lib ^

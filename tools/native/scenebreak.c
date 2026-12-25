@@ -47,9 +47,9 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     g_tex++;
     return t;
 }
-void gfx_free(GfxTex *t) { if (t) { g_tex--; free(t); } }
+void gfx_drop(GfxTex *t) { if (t) { g_tex--; free(t); } }
 void gfx_make_mips(Gfx *g, GfxTex *t) { (void)g; if (!(t->how & GFX_MAKE_MIPS)) wrong("smaller copies of a picture without them"); }
-void gfx_clear(Gfx *g, GfxTex *t, const float *c) { (void)g; (void)c; if (!(t->how & GFX_TARGET)) wrong("clearing a picture from a file"); }
+void gfx_fill(Gfx *g, GfxTex *t, const float *c) { (void)g; (void)c; if (!(t->how & GFX_TARGET)) wrong("clearing a picture from a file"); }
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
 {
     (void)g;
@@ -86,7 +86,7 @@ float *gfx_corners(Gfx *g, int corners, uint32_t pieces) /* exactly as long as a
 }
 int gfx_read(Gfx *g, GfxTex *t, uint8_t *rgba) { (void)g; memset(rgba, 200, (size_t)t->w * t->h * 4); return 1; }
 
-void gfx_draw(Gfx *g, const GfxDraw *d)
+void gfx_put(Gfx *g, const GfxDraw *d)
 {
     volatile uint8_t sum = 0;
     int i;
@@ -207,7 +207,7 @@ static void parts(Bytes random, Bytes pkg, double seconds, const char *out, doub
     if (s)
         printf("%s", scene_cannot(s));
     scene_close(s);
-    gfx_free(to);
+    gfx_drop(to);
 }
 
 static uint32_t g_seed;
@@ -273,8 +273,8 @@ static void play(Bytes random, const char *path, Bytes pkg)
             scene_frame(s, i / 30.0 + (i == 13 ? 1e6 : 0), 1 / 30.0, out[o], out[o]->w, out[o]->h);
         }
         (void)scene_cannot(s);
-        gfx_free(out[0]);
-        gfx_free(out[1]);
+        gfx_drop(out[0]);
+        gfx_drop(out[1]);
     }
     scene_close(s);
     pkg_close(&g_scene);

@@ -91,6 +91,7 @@ static int check_functions(const unsigned char *p, long size, int file, const ch
 int main(int argc, char **argv)
 {
     size_t cap = 1 << 20, used = 0, out_size = 0;
+    DWORD block = 1 << 20;
     unsigned char *raw = malloc(cap), *out;
     COMPRESSOR_HANDLE c;
     FILE *f;
@@ -132,6 +133,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "pack: no LZMS compressor\n");
         return 1;
     }
+    /* What is alike in a block is stored once. Bigger blocks than Windows picks by itself: 622 KB became 566. */
+    SetCompressorInformation(c, COMPRESS_INFORMATION_CLASS_BLOCK_SIZE, &block, sizeof block);
     Compress(c, raw, used, NULL, 0, &out_size); /* asks for the size */
     out = malloc(out_size);
     if (!Compress(c, raw, used, out, out_size, &out_size)) {

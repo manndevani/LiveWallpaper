@@ -9,7 +9,7 @@ $root = Split-Path (Split-Path $PSScriptRoot)
 $exe = Join-Path $root 'build\livewall.exe'
 foreach ($d in 'plain', 'shaders', 'appdata', 'local') { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-$files = ('pkg json tex prep shader maths values anim base material particles layers scene' -split ' ' | ForEach-Object { "`"$root\src\native\$_.c`"" }) -join ' '
+$files = ('pkg json tex prep shader maths values anim sound base material particles layers scene' -split ' ' | ForEach-Object { "`"$root\src\native\$_.c`"" }) -join ' '
 $bat = Join-Path $Out 'scenes.cmd'
 @"
 @echo off

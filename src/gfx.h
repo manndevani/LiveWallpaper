@@ -60,6 +60,9 @@ extern float source_speed; /* playback speed, 1 = normal */
 extern UINT source_fps;    /* the frame cap: videos show at most this many frames a second */
 extern UINT source_breath; /* Halo's rhythm: config.h, Breath */
 
+extern BOOL source_ultra;   /* [scene] ultra and sound: only scenes look */
+extern BOOL source_sound;
+
 float phase_at(double t);
 float breath_at(double t, UINT rhythm); /* 0..1, breathed out .. in, t seconds into it */
 
@@ -78,6 +81,7 @@ void gfx_draw_in(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const Fra
                  float w, float h); /* only this part of the back buffer */
 void gfx_dim(float amount); /* darken the frame: 0 none, 1 black */
 void gfx_clear(void);
+BOOL gfx_adapter(LUID *out); /* which graphics card this is: a helper must use the same one to share a picture */
 /* The fade between two wallpapers: save copies the frame just drawn (call
    it before present; the swap chain discards the back buffer after), draw
    lays it over the new frame at opacity 0..1, free lets it go. */

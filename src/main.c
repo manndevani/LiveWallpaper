@@ -13,6 +13,7 @@
  *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
  *   livewall.exe -picture ...    the sandboxed picture and GIF helper, started by livewall itself (picdec.c)
+ *   livewall.exe -scene ...      the sandboxed scene player, started by livewall itself (scenehelp.c)
  *   livewall.exe -model ...      the sandboxed 3D model helper, started by livewall itself (glbdec.c)
  *   livewall.exe -web <b> <area> <file> the web page helper, started by livewall itself (web.c)
  *   livewall.exe -screen <id> <pid> <paused>  one screen's own wallpaper, started by the engine (engine.c)
@@ -35,6 +36,7 @@
 #include "install.h"
 #include "picdec.h"
 #include "model.h"
+#include "scenehelp.h"
 #include "crash.h"
 #include <objbase.h> /* CoInitializeEx, for -scenetest */
 
@@ -115,7 +117,7 @@ void __stdcall entry(void)
     /* Every part but the sandboxed decoders (the engine copes when one
        stops) and the crash helper itself: a fault is saved as a report. */
     if (!is_flag(arg, DECODE_FLAG) && !is_flag(arg, PICTURE_FLAG) && !is_flag(arg, MODEL_FLAG) &&
-        !is_flag(arg, CRASH_FLAG))
+        !is_flag(arg, SCENE_FLAG) && !is_flag(arg, CRASH_FLAG))
         crash_watch(is_flag(arg, WEB_FLAG)                                  ? L"web"
                     : is_flag(arg, SCREEN_FLAG)                             ? L"screen"
                     : is_flag(arg, UPDATE_FLAG)                             ? L"update"
@@ -133,6 +135,8 @@ void __stdcall entry(void)
         code = picdec_run(rest); /* the sandboxed picture helper, likewise */
     } else if (is_flag(arg, MODEL_FLAG)) {
         code = glbdec_run(rest); /* and the 3D model helper */
+    } else if (is_flag(arg, SCENE_FLAG)) {
+        code = scenehelp_run(rest); /* and the scene player in C */
     } else if (is_flag(arg, WEB_FLAG)) {
         code = web_run(rest);
     } else if (is_flag(arg, SCREEN_FLAG)) {

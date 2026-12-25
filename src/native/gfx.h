@@ -16,9 +16,9 @@ enum { GFX_UNITS = 16 };
 
 /* mips: count levels, each half the size of the one before (none: an empty picture). NULL: it can't. */
 GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how);
-void gfx_free(GfxTex *t);
+void gfx_drop(GfxTex *t);
 void gfx_make_mips(Gfx *g, GfxTex *t);
-void gfx_clear(Gfx *g, GfxTex *t, const float *rgba);
+void gfx_fill(Gfx *g, GfxTex *t, const float *rgba);
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from); /* same size and format */
 
 /* A whole PNG or JPEG file as RGBA, 4 bytes a pixel (nat_free it). NULL: not readable. */
@@ -43,9 +43,9 @@ typedef struct {
     uint8_t blend;
     uint32_t pieces;          /* for sprites and ropes: how many of those gfx_corners was given to draw */
 } GfxDraw;
-void gfx_draw(Gfx *g, const GfxDraw *d);
+void gfx_put(Gfx *g, const GfxDraw *d);
 /* Where to write the corners of the next drawing's pieces: 4 for each, in order and written only once, never read (it is
-   the graphics card's memory). At most GFX_PIECES at a time. NULL: it can't. gfx_draw comes next. */
+   the graphics card's memory). At most GFX_PIECES at a time. NULL: it can't. gfx_put comes next. */
 enum { GFX_PIECES = 4096 };
 float *gfx_corners(Gfx *g, int corners, uint32_t pieces);
 /* A picture's pixels, 4 bytes each, back from the graphics card (slow: it waits for it). 0: it can't. */
@@ -58,5 +58,6 @@ int gfx_keep(Gfx *g, Str *file); /* 1: something new is in it */
 
 #ifdef _WIN32
 Gfx *gfx_open_d3d11(void *device, void *context, void *wic); /* ID3D11Device and its context, IWICImagingFactory */
+GfxTex *gfx_wrap(Gfx *g, void *texture); /* an ID3D11Texture2D made elsewhere, to draw into; it keeps its own hold on it */
 void gfx_close(Gfx *g);
 #endif

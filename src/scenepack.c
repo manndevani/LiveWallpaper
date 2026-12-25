@@ -67,12 +67,65 @@ static BOOL put_file(const WCHAR *path, const BYTE *data, DWORD n)
     return wrote == n;
 }
 
+#define C_ONLY L"base.pkg" /* for the player in C; the page has the same files in base.js */
+
+/* One file of the block at *at: its name and its bytes. FALSE at the end, or if the block is damaged. */
+static BOOL next_file(const BYTE *all, SIZE_T size, SIZE_T *at, WCHAR *name, int cap, const BYTE **data, DWORD *n)
+{
+    SIZE_T p = *at;
+    int len, i;
+    if (p + 6 > size)
+        return FALSE;
+    len = all[p] | all[p + 1] << 8;
+    if (!len || len >= cap || p + 2 + len + 4 > size)
+        return FALSE;
+    for (i = 0; i < len; i++) {
+        BYTE c = all[p + 2 + i];
+        name[i] = (c == '\\' || c == '/' || c == ':' || c < 0x20) ? '_' : c; /* a plain file name */
+    }
+    name[len] = 0;
+    p += 2 + len;
+    *n = (DWORD)all[p] | (DWORD)all[p + 1] << 8 | (DWORD)all[p + 2] << 16 | (DWORD)all[p + 3] << 24;
+    p += 4;
+    if (*n > size - p)
+        return FALSE;
+    *data = all + p;
+    *at = p + *n;
+    return TRUE;
+}
+
+BOOL scene_base_open(SceneBase *b)
+{
+    WCHAR name[64];
+    const BYTE *data;
+    SIZE_T size, at = 0;
+    DWORD n;
+    memset(b, 0, sizeof *b);
+    b->all = player_bytes(&size);
+    while (b->all && next_file(b->all, size, &at, name, 64, &data, &n)) {
+        if (str_ieq(name, C_ONLY)) {
+            b->base = data;
+            b->base_size = n;
+        } else if (str_ieq(name, L"base_random.bin")) {
+            b->random = data;
+            b->random_size = n;
+        }
+    }
+    if (b->base && b->random)
+        return TRUE;
+    mem_free(b->all);
+    b->all = NULL;
+    return FALSE;
+}
+
 BOOL scene_player_unpack(const WCHAR *data, WCHAR *out)
 {
     static WCHAR path[MAX_PATH];
     SIZE_T size, at = 0;
     BYTE *all = player_bytes(&size);
     BOOL ok = all != NULL;
+    const BYTE *file;
+    DWORD n;
     int dir;
 
     str_copy(out, data, MAX_PATH);
@@ -81,28 +134,9 @@ BOOL scene_player_unpack(const WCHAR *data, WCHAR *out)
     str_copy(path, out, MAX_PATH);
     str_cat(path, L"\\", MAX_PATH);
     dir = str_len(path);
-    while (ok && at + 6 <= size) {
-        WORD nlen = (WORD)(all[at] | all[at + 1] << 8);
-        DWORD n;
-        int i;
-        if (at + 2 + nlen + 4 > size || nlen == 0 || dir + nlen >= MAX_PATH) {
-            ok = FALSE;
-            break;
-        }
-        for (i = 0; i < nlen; i++) {
-            BYTE c = all[at + 2 + i];
-            path[dir + i] = (c == '\\' || c == '/' || c == ':' || c < 0x20) ? '_' : c; /* a plain file name */
-        }
-        path[dir + nlen] = 0;
-        at += 2 + nlen;
-        n = (DWORD)all[at] | (DWORD)all[at + 1] << 8 | (DWORD)all[at + 2] << 16 | (DWORD)all[at + 3] << 24;
-        at += 4;
-        if (at + n > size || !put_file(path, all + at, n)) {
-            ok = FALSE;
-            break;
-        }
-        at += n;
-    }
+    while (ok && at < size)
+        ok = next_file(all, size, &at, path + dir, MAX_PATH - dir, &file, &n) &&
+             (str_ieq(path + dir, C_ONLY) || put_file(path, file, n));
     if (!ok)
         log_line(L"web: the scene player could not be unpacked into %s", out);
     mem_free(all);

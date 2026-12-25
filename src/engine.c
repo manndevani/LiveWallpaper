@@ -699,7 +699,7 @@ static void boot_sync(void)
 {
     static WCHAR sig[MAX_PATH + 64], had[MAX_PATH + 64], ini[MAX_PATH];
     Kind k = kind_of(cfg.current);
-    BOOL want = cfg.autostart && e.src && !e.error && !e.still && k != KIND_IMAGE && k != KIND_UNKNOWN;
+    BOOL want = cfg.autostart && e.src && !e.error && !e.still && k != KIND_IMAGE && k != KIND_UNKNOWN && !KIND_IN_HELPER(k);
 
     if (!e.quiet_mode || e.still || e.screen[0])
         return; /* not during start-up; pictures are handed over by go_still; the engine does this, not a copy */
@@ -753,6 +753,8 @@ static void load_source(BOOL fallback)
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     source_breath = cfg.breath;
+    source_ultra = cfg.scene_ultra;
+    source_sound = cfg.scene_sound;
 
     /* A wallpaper that made Windows reset the graphics card twice (a shader
        too heavy for this GPU) isn't loaded again: each reset freezes the
@@ -767,7 +769,7 @@ static void load_source(BOOL fallback)
         gfx_fade_free();
         return;
     }
-    if (!fallback && KIND_IN_HELPER(k) && go_web()) {
+    if (!fallback && kind_in_page(k, id) && go_web()) {
         gfx_fade_free();
         return;
     }
@@ -777,10 +779,15 @@ static void load_source(BOOL fallback)
         return;
     }
 
-    if (!fallback && k != KIND_UNKNOWN && !KIND_IN_HELPER(k)) {
+    if (!fallback && k != KIND_UNKNOWN && !kind_in_page(k, id)) {
         s = source_for(k);
-        if (!s->open(id, &e.info))
+        if (!s->open(id, &e.info)) {
             s = NULL;
+            if (kind_in_page(k, id) && go_web()) { /* a scene the C player couldn't start */
+                gfx_fade_free();
+                return;
+            }
+        }
     }
     if (!s) {
         log_line(L"could not show %s; showing %s instead", id, g_builtins[0].name);
@@ -1303,8 +1310,14 @@ static void poll(void)
     e.app_front = cfg.pause_app_count && ((e.wall && e.info.animated) || e.web) && !e.locked && !e.display_off &&
                   front_app_listed();
     if (e.src && e.src->failed && e.src->failed()) {
-        log_line(L"playback of %s failed", cfg.current);
-        load_source(TRUE);
+        if (gfx.dev && ID3D11Device_GetDeviceRemovedReason(gfx.dev) != S_OK) {
+            e.lost = TRUE; /* the graphics card was reset: start over below */
+        } else if (e.src == &src_scene) {
+            load_source(FALSE); /* in the browser player, or again in C (src_scene.c) */
+        } else {
+            log_line(L"playback of %s failed", cfg.current);
+            load_source(TRUE);
+        }
     }
 
     QueryPerformanceCounter(&now);
@@ -1375,6 +1388,8 @@ static void reload(void)
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     source_breath = cfg.breath;
+    source_ultra = cfg.scene_ultra;
+    source_sound = cfg.scene_sound;
     if (!e.screen[0])
         clock_config(&cfg);
     if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
@@ -1397,6 +1412,8 @@ static void reload(void)
         update_interval();
         if (scale != cfg.scale && gfx.sc && !gfx_resize(gfx.ww, gfx.wh, want_scale()))
             wall_detach();
+        if (e.src && e.src->again)
+            e.src->again();
         if (speed != cfg.speed && e.running && e.src && e.src->play)
             e.src->play(TRUE); /* applies the new playback rate */
         render(FALSE, TRUE);   /* fit, brightness, quality */

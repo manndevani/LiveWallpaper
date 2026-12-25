@@ -32,9 +32,9 @@ void pic_free(Scene *s, Pic *p)
         return;
     if (p->pages)
         for (i = 0; i < p->page_count; i++)
-            gfx_free(p->pages[i]);
+            gfx_drop(p->pages[i]);
     else
-        gfx_free(p->tex);
+        gfx_drop(p->tex);
     p->tex = NULL;
     p->page_count = 0;
 }
@@ -585,6 +585,7 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
             d->count = (uint16_t)(c->count > 1024 ? 1024 : c->count);
             d->at = (uint16_t)c->at;
             d->engine = engine_named(d->name, &d->unit);
+            s->hears |= d->engine == E_SOUND;
             if (is(d->name, "g_ModelViewProjectionMatrix"))
                 p->in_pixels = 1;
         }
@@ -735,7 +736,7 @@ void materials_loaded(Scene *s)
 
 enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
     E_SCREEN, E_POINTER, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_AHEAD, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
-    E_MIPS, E_RESOLUTION, E_TEXEL4, E_SOUND };
+    E_MIPS, E_RESOLUTION, E_TEXEL4 };
 static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_Time", E_TIME }, { "g_Frametime", E_FRAMETIME }, { "g_PointerState", E_ZERO },
     /* From the effect picture's -1..1 space (y up) to the screen's: how effects find the mouse on the layer. */
@@ -761,8 +762,13 @@ int16_t engine_named(Bytes name, int16_t *unit)
     for (i = 0; i < sizeof kEngine / sizeof *kEngine; i++)
         if (is(name, kEngine[i].name))
             return kEngine[i].what;
-    if (name.n > 15 && !memcmp(name.p, "g_AudioSpectrum", 15))
-        return E_SOUND; /* silent until the sound comes (part 5) */
+    if (name.n > 15 && !memcmp(name.p, "g_AudioSpectrum", 15)) {
+        rest.p = name.p + 15;
+        rest.n = name.n - 15;
+        u = sound_named(rest);
+        *unit = (int16_t)u;
+        return u < 0 ? E_NONE : E_SOUND;
+    }
     if (is(name, "g_TextureShadowAtlasTexel")) {
         *unit = 6;
         return E_TEXEL4;
@@ -843,6 +849,9 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
             n = FOUR(1.0 / r[0], 1.0 / r[1], r[0], r[1]);
         }
         return n;
+    case E_SOUND: /* unit: how many bands, and 1 more for the right */
+        *p = sound_bands(s, k->unit & 1, k->unit & ~1);
+        return (uint32_t)(k->unit & ~1);
     default: return 0;
     }
 #undef ONE

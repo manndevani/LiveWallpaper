@@ -22,6 +22,7 @@ static BOOL time_open; /* begin was issued for times[time_next] */
 float source_speed = 1.0f;
 UINT source_fps = 30;
 UINT source_breath = BREATH_CALM;
+BOOL source_ultra, source_sound;
 
 float phase_at(double t)
 {
@@ -284,6 +285,22 @@ BOOL gfx_attach(HWND wnd, UINT w, UINT h, UINT scale)
     }
     IDXGIFactory2_MakeWindowAssociation(gfx.fac, wnd, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
     return TRUE;
+}
+
+BOOL gfx_adapter(LUID *out)
+{
+    IDXGIDevice *dd = NULL;
+    IDXGIAdapter *ad = NULL;
+    DXGI_ADAPTER_DESC d;
+    BOOL ok;
+    memset(&d, 0, sizeof d);
+    ok = SUCCEEDED(ID3D11Device_QueryInterface(gfx.dev, &IID_IDXGIDevice, (void **)&dd)) &&
+              SUCCEEDED(IDXGIDevice_GetAdapter(dd, &ad)) && SUCCEEDED(IDXGIAdapter_GetDesc(ad, &d));
+    RELEASE(ad);
+    RELEASE(dd);
+    if (ok)
+        *out = d.AdapterLuid;
+    return ok;
 }
 
 void gfx_unbind(void)

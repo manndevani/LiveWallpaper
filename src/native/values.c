@@ -417,18 +417,31 @@ int scene_set(Scene *s, Bytes settings)
 {
     Js j;
     uint32_t i, k;
+    int said = 1;
     if (!js_open(&j, settings)) {
         js_close(&j);
         return 0;
     }
     for (i = 0; i < s->props; i++) {
+        Prop *p = &s->prop[i];
         Ref v;
+        int was = p->changed;
         v.j = &j;
-        v.v = js_get(&j, 1, s->prop[i].name);
-        if (!v.v)
+        v.v = js_get(&j, 1, p->name);
+        p->changed = v.v != 0;
+        if (!v.v && !was)
             continue;
+        if (!v.v)
+            v = p->self; /* back to the scene's own */
         if (in(v, "value").v)
             v = in(v, "value");
+        if (p->picture) {
+            char now[300];
+            now[0] = 0;
+            js_str(v.j, type_of(v) == JS_STRING ? v.v : 0, now, sizeof now);
+            if (!text_is(now, p->picture))
+                said = 2;
+        }
         for (k = 0; k < s->links; k++) {
             const Link *l = &s->link[k];
             if (l->prop == (int32_t)i && l->equals)
@@ -438,7 +451,7 @@ int scene_set(Scene *s, Bytes settings)
         }
     }
     js_close(&j);
-    return 1;
+    return said;
 }
 
 int values_open(Scene *s)
@@ -478,6 +491,7 @@ int values_open(Scene *s)
                 r.j = &s->chosen;
                 r.v = js_get(&s->chosen, 1, s->prop[i].name);
                 s->prop[i].given = in(r, "value").v ? in(r, "value") : r;
+                s->prop[i].changed = r.v != 0;
             }
     }
     return 1;
@@ -490,7 +504,6 @@ void values_close(Scene *s) /* the JSON; what plays doesn't need it */
     for (d = s->docs; d; d = d->next)
         js_close(&d->j);
     s->docs = NULL;
-    js_close(&s->project);
     js_close(&s->chosen);
     for (i = 0; i < s->nodes; i++)
         s->node[i].o.v = 0;

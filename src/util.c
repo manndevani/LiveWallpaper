@@ -6,6 +6,7 @@
 #include <xmmintrin.h>
 #include <stdarg.h>
 #include <string.h>
+#include "native/native.h"
 
 int _fltused = 0;
 
@@ -41,6 +42,19 @@ int memcmp(const void *a, const void *b, size_t n)
             return *x - *y;
     return 0;
 }
+
+/* The scene player in C (src/native) uses this one of the C runtime's too, and gets its memory here. */
+#pragma function(strlen)
+size_t strlen(const char *s)
+{
+    size_t n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+void *nat_alloc(size_t n) { return mem_alloc(n); }
+void nat_free(void *p) { mem_free(p); }
 
 void *mem_alloc(SIZE_T n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
 

@@ -2,6 +2,7 @@
  * tools/native/scenes.ps1.
  *   natscene <scene folder> <base.pkg> <base_random.bin> <out.png or -> <width> <height> <seconds> [name=value ...]
  *     shaders=<file>   compiled shaders kept between runs      settings=<file>  the scene's settings, {"name": value}
+ *     jump=<seconds>   a last frame that much later, as after a hiccup
  *     change=<file>    settings changed after loading           list=1           every picture it holds
  *     gpu=high         the stronger graphics card               live=<seconds>   then plays on at 30 a second and measures
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
@@ -244,6 +245,11 @@ int main(int argc, char **argv)
         if (++frames % 8 == 0)
             ID3D11DeviceContext_Flush(ctx);
     }
+    o = option(argc, argv, "jump");
+    if (o) { /* as after the PC slept: the time goes on by so much, the scene moves on by a quarter of a second */
+        t += atof(o);
+        scene_frame(s, t, 0.25, out, w, h);
+    }
     inside = (void *)out;
     if (argv[4][0] != '-')
         save(inside->t, argv[4], w, h);
@@ -294,7 +300,7 @@ int main(int argc, char **argv)
             printf("  %s %ux%u format %d%s%s\n", s->pic[i]->target ? "working" : "file   ", s->pic[i]->w, s->pic[i]->h, s->pic[i]->format, s->pic[i]->held ? " held" : "",
                    s->pic[i]->in_use ? " in use" : "");
     }
-    gfx_free(out);
+    gfx_drop(out);
     scene_close(s);
     gfx_close(host.gfx);
     return 0;

@@ -513,6 +513,7 @@ static void rule(Scene *s, Ref o, Rule *c)
     blending(s, o, c);
     v[0] = one(s, in(o, "audioprocessingmode"), 0);
     c->sound = (uint8_t)(v[0] == 1 ? 1 : v[0] == 2 ? 2 : v[0] != 0 ? 3 : 0);
+    s->hears |= c->sound != 0;
     v[0] = most(0, least(one(s, in(o, "audioprocessingfrequencystart"), 0), 15));
     v[1] = most(0, least(one(s, in(o, "audioprocessingfrequencyend"), 15), 15));
     c->band[0] = (uint8_t)least(v[0], v[1]);
@@ -1023,11 +1024,13 @@ static double weight(const Rule *c, double f)
 /* The loudest of the rule's bands (1 left, 2 right, 3 both), between its bounds, smoothed. */
 static double loudness(const Parts *q, const Rule *c)
 {
-    const float (*b)[16] = q->s->sound;
+    const float *b[2];
     double v = 0, t, d;
     int i;
     if (!c->sound)
         return 1;
+    b[0] = sound_bands(q->s, 0, 16);
+    b[1] = sound_bands(q->s, 1, 16);
     for (i = c->band[0]; i <= c->band[1]; i++)
         v = most(v, c->sound == 1 ? b[0][i] : c->sound == 2 ? b[1][i] : ((double)b[0][i] + b[1][i]) * 0.5);
     d = c->loud[1] - c->loud[0];

@@ -30,13 +30,13 @@ static uint64_t mix(uint64_t h, const void *p, size_t n)
 static void run(Scene *s, Op *o)
 {
     if (o->kind == OP_CLEAR) {
-        gfx_clear(s->g, o->d.to, o->color);
+        gfx_fill(s->g, o->d.to, o->color);
     } else if (o->kind == OP_COPY) {
         gfx_copy(s->g, o->d.to, o->from);
     } else {
         o->d.values[0] = s->bytes + o->bytes[0];
         o->d.values[1] = s->bytes + o->bytes[1];
-        gfx_draw(s->g, &o->d);
+        gfx_put(s->g, &o->d);
     }
 }
 
@@ -440,7 +440,7 @@ static void group_start(Scene *s, int32_t top)
     if (!g->behind)
         return;
     gfx_copy(s->g, g->behind->tex, s->screen->tex);
-    gfx_clear(s->g, s->screen->tex, kClear);
+    gfx_fill(s->g, s->screen->tex, kClear);
     s->copied = 0;
 }
 
@@ -701,7 +701,7 @@ static void draw_layer(Scene *s, Node *n)
             }
             b->pic = target(s, w, h, b->format, 0);
             if (b->pic)
-                gfx_clear(s->g, b->pic->tex, kClear);
+                gfx_fill(s->g, b->pic->tex, kClear);
         }
         input = now;
         {
@@ -952,7 +952,7 @@ void layers_draw(Scene *s, GfxTex *out)
         return;
     memcpy(cc, g->clear, sizeof g->clear);
     cc[3] = 1;
-    gfx_clear(s->g, s->screen->tex, cc);
+    gfx_fill(s->g, s->screen->tex, cc);
     s->copied = s->last_used = 0;
     for (i = 0; i < s->turns; i++) {
         Node *n = &s->node[s->turn[i].node];

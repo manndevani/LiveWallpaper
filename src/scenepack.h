@@ -13,6 +13,15 @@ extern "C" {
    out with that folder. FALSE if they couldn't be written. */
 BOOL scene_player_unpack(const WCHAR *data, WCHAR *out);
 
+/* For the scene player in C (scenehelp.c): livewall's own scene files and the
+   random pictures, in memory. mem_free(all) when the scene has loaded. */
+typedef struct {
+    BYTE *all;
+    const BYTE *base, *random;
+    DWORD base_size, random_size;
+} SceneBase;
+BOOL scene_base_open(SceneBase *b);
+
 #ifdef __cplusplus
 }
 #endif

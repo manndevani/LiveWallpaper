@@ -66,22 +66,6 @@ static void v_close(void)
     gfx.fix_w = gfx.fix_h = 0;
 }
 
-static BOOL get_adapter(LUID *out)
-{
-    IDXGIDevice *dd = NULL;
-    IDXGIAdapter *ad = NULL;
-    DXGI_ADAPTER_DESC d;
-    BOOL ok;
-    memset(&d, 0, sizeof d);
-    ok = SUCCEEDED(ID3D11Device_QueryInterface(gfx.dev, &IID_IDXGIDevice, (void **)&dd)) &&
-              SUCCEEDED(IDXGIDevice_GetAdapter(dd, &ad)) && SUCCEEDED(IDXGIAdapter_GetDesc(ad, &d));
-    RELEASE(ad);
-    RELEASE(dd);
-    if (ok)
-        *out = d.AdapterLuid;
-    return ok;
-}
-
 static BOOL v_open(const WCHAR *path, SourceInfo *info)
 {
     SECURITY_ATTRIBUTES inh = {sizeof inh, NULL, TRUE};
@@ -102,7 +86,7 @@ static BOOL v_open(const WCHAR *path, SourceInfo *info)
     kick = CreateEventW(&inh, FALSE, FALSE, NULL);
     DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0);
     sh = map ? (DecodeShare *)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(DecodeShare)) : NULL;
-    ok = sh && kick && self && get_adapter(&sh->adapter);
+    ok = sh && kick && self && gfx_adapter(&sh->adapter);
     if (ok) {
         sh->file = (UINT64)(ULONG_PTR)file;
         str_copy(sh->ext, path_ext(path), 16);
