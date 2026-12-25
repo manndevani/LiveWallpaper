@@ -1168,7 +1168,7 @@ void ComputeParticleTangents(in vec3 rotation, out vec3 sideDir, out vec3 upDir)
 // a trail: across is square to the eye and the velocity, along is the velocity, its length scaled
 // and kept between the shortest and longest
 void ComputeParticleTrailTangents(vec3 localPosition, vec3 localVelocity, out vec3 sideDir, out vec3 upDir) {
-  vec3 eye = (g_ModelMatrixInverse * vec4(g_EyePosition, 1.0)).xyz;
+  vec3 eye = mul(vec4(g_EyePosition, 1.0), g_ModelMatrixInverse).xyz;
   sideDir = normalize(cross(localPosition - eye, localVelocity));
   float speed = length(localVelocity);
   upDir = localVelocity / speed * max(g_RenderVar0.z, min(speed * g_RenderVar0.x, g_RenderVar0.y));
@@ -1179,9 +1179,9 @@ vec3 ComputeParticlePosition(vec2 quadUv, float textureRatio, vec4 positionAndSi
 }
 // DEPTHOFFSET moves the depth only, as if the particle were nearer the eye by g_DepthOffset
 vec4 ComputeParticleProjectedPosition(vec3 pos2) {
-  vec4 p = g_ModelViewProjectionMatrix * vec4(pos2, 1.0);
+  vec4 p = mul(vec4(pos2, 1.0), g_ModelViewProjectionMatrix);
 #if DEPTHOFFSET
-  vec4 moved = p - g_ViewProjectionMatrix * vec4(g_ViewForward * g_DepthOffset, 0.0);
+  vec4 moved = p - mul(vec4(g_ViewForward * g_DepthOffset, 0.0), g_ViewProjectionMatrix);
   p.z = moved.z / max(moved.w, 0.0001) * p.w;
 #endif
   return p;
@@ -1271,12 +1271,12 @@ void main() {
   v_TexCoord += (frameSize * step(0.001, a_TexCoordVec4.xy)).xyxy;
 #endif
 #if FOG_DIST || FOG_HEIGHT || LIGHTING
-  vec3 world = (g_ModelMatrix * vec4(pos2, 1.0)).xyz;
+  vec3 world = mul(vec4(pos2, 1.0), g_ModelMatrix).xyz;
   v_ViewDir = vec4(g_EyePosition - world, world.y);
 #endif
 #if LIGHTING
   v_WorldPos = world;
-  v_WorldRight = mat3(g_ModelMatrix) * sideDir;
+  v_WorldRight = mul(sideDir, mat3(g_ModelMatrix));
 #endif
   v_Color = a_Color;
 #if REFRACT && NORMALMAP
@@ -1480,7 +1480,7 @@ void main() {
   // the bones' moves, mixed by the vertex's weights
   mat4x3 bone = g_Bones[a_BlendIndices.x] * a_BlendWeights.x + g_Bones[a_BlendIndices.y] * a_BlendWeights.y
               + g_Bones[a_BlendIndices.z] * a_BlendWeights.z + g_Bones[a_BlendIndices.w] * a_BlendWeights.w;
-  vec3 objPos = bone * vec4(a_Position, 1.0);
+  vec3 objPos = mul(vec4(a_Position, 1.0), bone);
 #else
   vec3 objPos = a_Position;
 #endif
@@ -1501,10 +1501,10 @@ void main() {
   // a flat picture faces +z, its tangent along +x
   vec3 nrm = vec3(0.0, 0.0, 1.0), tan3 = vec3(1.0, 0.0, 0.0);
 #if SKINNING
-  nrm = mat3(bone) * nrm;
-  tan3 = mat3(bone) * tan3;
+  nrm = mul(nrm, mat3(bone));
+  tan3 = mul(tan3, mat3(bone));
 #endif
-  vec4 placed = WL_MODEL * vec4(objPos, 1.0);
+  vec4 placed = mul(vec4(objPos, 1.0), WL_MODEL);
 #if NORMALMAP
   mat3 tbn = BuildTangentSpace(WL_NORMAL, nrm, vec4(tan3, 1.0));
 #if REFLECTION
@@ -1517,20 +1517,20 @@ void main() {
 #if LIGHTING
   vec3 l0 = g_LightsPosition[0] - placed.xyz, l1 = g_LightsPosition[1] - placed.xyz;
   vec3 l2 = g_LightsPosition[2] - placed.xyz, l3 = g_LightsPosition[3] - placed.xyz;
-  gl_Position = WL_VIEWPROJ * placed;
+  gl_Position = mul(placed, WL_VIEWPROJ);
 #if NORMALMAP
   // into the picture's own axes, where the normal map's normals are
-  l0 = l0 * tbn; l1 = l1 * tbn; l2 = l2 * tbn; l3 = l3 * tbn;
+  l0 = mul(tbn, l0); l1 = mul(tbn, l1); l2 = mul(tbn, l2); l3 = mul(tbn, l3);
 #else
-  v_Normal = normalize(WL_NORMAL * nrm);
+  v_Normal = normalize(mul(nrm, WL_NORMAL));
 #endif
   v_Light0DirectionL3X = vec4(l0, l3.x);
   v_Light1DirectionL3Y = vec4(l1, l3.y);
   v_Light2DirectionL3Z = vec4(l2, l3.z);
 #elif (LIGHTING || REFLECTION) && PRELIGHTING
-  gl_Position = g_AltViewProjectionMatrix * (g_AltModelMatrix * vec4(objPos, 1.0));
+  gl_Position = mul(mul(vec4(objPos, 1.0), g_AltModelMatrix), g_AltViewProjectionMatrix);
 #else
-  gl_Position = g_ModelViewProjectionMatrix * vec4(objPos, 1.0);
+  gl_Position = mul(vec4(objPos, 1.0), g_ModelViewProjectionMatrix);
 #endif
 
 #if REFLECTION && NORMALMAP
@@ -1542,9 +1542,9 @@ void main() {
 #if PRELIGHTING
   // drawn into the light's own picture instead (by sheet place with PRELIGHTINGSHEETUV)
 #if PRELIGHTINGSHEETUV
-  gl_Position = g_ModelViewProjectionMatrix * vec4(a_TexCoord, a_Position.z, 1.0);
+  gl_Position = mul(vec4(a_TexCoord, a_Position.z, 1.0), g_ModelViewProjectionMatrix);
 #else
-  gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);
+  gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
 #endif
 #endif
 #if BLENDMODE
@@ -1688,7 +1688,7 @@ varying vec2 v_TexCoord;
 varying vec3 v_ScreenCoord; // where on the screen this corner of the layer is (x, y down, w)
 
 void main() {
-  vec4 onScreen = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);
+  vec4 onScreen = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
   v_ScreenCoord = vec3(onScreen.x, -onScreen.y, onScreen.w);
   // the layer's picture is drawn into its own texture, filled corner to corner (v down)
   gl_Position = vec4(a_TexCoord.x * 2.0 - 1.0, 1.0 - a_TexCoord.y * 2.0, 0.0, 1.0);
@@ -1716,7 +1716,7 @@ varying vec4 v_Color;
 #endif
 
 void main() {
-  gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);
+  gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
 #ifdef VERTEXCOLOR
   v_Color = a_Color;
 #endif
@@ -1748,7 +1748,7 @@ varying vec2 v_TexCoord;
 
 void main() {
 #ifdef TRANSFORM
-  gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);
+  gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
 #else
   gl_Position = vec4(a_Position, 1.0); // already in screen space
 #endif
@@ -1881,7 +1881,7 @@ attribute vec2 a_TexCoord;
 varying vec2 v_TexCoord;
 
 void main() {
-  gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position.xy, 0.0, 1.0);
+  gl_Position = mul(vec4(a_Position.xy, 0.0, 1.0), g_ModelViewProjectionMatrix);
   v_TexCoord = a_TexCoord;
 }
 `;
@@ -2051,8 +2051,8 @@ uniform float g_MorphWeights[16];
 // light list (common_pbr_legacy.h), no fog and a fixed reflection reach.
 let baseImageVert;
 {
-  const bones = (what) => `(mat3(g_Bones[a_BlendIndices.x]) * a_BlendWeights.x + mat3(g_Bones[a_BlendIndices.y]) * a_BlendWeights.y
-      + mat3(g_Bones[a_BlendIndices.z]) * a_BlendWeights.z + mat3(g_Bones[a_BlendIndices.w]) * a_BlendWeights.w) * ${what}`;
+  const bones = (what) => `mul(${what}, mat3(g_Bones[a_BlendIndices.x]) * a_BlendWeights.x + mat3(g_Bones[a_BlendIndices.y]) * a_BlendWeights.y
+      + mat3(g_Bones[a_BlendIndices.z]) * a_BlendWeights.z + mat3(g_Bones[a_BlendIndices.w]) * a_BlendWeights.w)`;
   baseImageVert = `
 #include "common_vertex.h"
 #include "base/morph_vertex_v1.h"
@@ -2187,7 +2187,7 @@ void main() {
     float amount = 1.0;
 #if MORPHING_MODIFIERS
     // a modifier bone limits the morph by distance from it (rule x mixes a round area with a side)
-    vec3 rel = g_MorphBoneTransform[target] * vec4(wl_bone() * vec4(objPos, 1.0), 1.0);
+    vec3 rel = mul(vec4(mul(vec4(objPos, 1.0), wl_bone()), 1.0), g_MorphBoneTransform[target]);
     vec3 rule = g_MorphBoneRules[target];
     amount = mix(smoothstep(rule.y, rule.z, length(rel.xy)), smoothstep(rule.y, rule.z, rel.x), rule.x);
 #endif
@@ -2200,7 +2200,7 @@ void main() {
   objPos += moved * g_MorphPositionScale;
 #endif
 #if SKINNING
-  objPos = wl_bone() * vec4(objPos, 1.0);
+  objPos = mul(vec4(objPos, 1.0), wl_bone());
 #endif
 #if SKINNING_ALPHA
   v_VertexAlpha *= clamp(g_BonesAlpha[a_BlendIndices.x] * a_BlendWeights.x + g_BonesAlpha[a_BlendIndices.y] * a_BlendWeights.y
@@ -2224,16 +2224,16 @@ void main() {
   v_TexCoord.zw = a_TexCoord * g_Texture2Resolution.zw / g_Texture2Resolution.xy;
 #endif
 
-  vec4 placed = WL_MODEL * vec4(objPos, 1.0);
+  vec4 placed = mul(vec4(objPos, 1.0), WL_MODEL);
 #if PUPPET_VIRTUAL_DEPTH && LIGHTING && LIGHTS_SHADOW_MAPPING_QUALITY
   // the shadow is looked up as if the puppet stood out by its bones' heights
   vec3 shadowLocal = objPos;
   float bias = 0.0;
 #if SKINNING
   shadowLocal.z += (g_BonesShadowHeight[uint(a_PuppetShadowData.x)] + a_PuppetShadowData.y) * g_PuppetShadowHeightScale;
-  bias = length((WL_MODEL * vec4(0.0, 0.0, g_PuppetShadowHeightScale, 0.0)).xyz) * 0.025;
+  bias = length(mul(vec4(0.0, 0.0, g_PuppetShadowHeightScale, 0.0), WL_MODEL).xyz) * 0.025;
 #endif
-  v_ShadowWorldPos = vec4((WL_MODEL * vec4(shadowLocal, 1.0)).xyz, bias);
+  v_ShadowWorldPos = vec4(mul(vec4(shadowLocal, 1.0), WL_MODEL).xyz, bias);
 #endif
   vec3 toEye2 = g_EyePosition - placed.xyz;
 
@@ -2248,11 +2248,11 @@ void main() {
 #if NORMALMAP
 #if PATHDEFORMATION
   vec4 tan3 = a_Tangent4;
-  v_Tangent = normalize(mat3(WL_MODEL) * tan3.xyz);
-  v_Normal = normalize(WL_NORMAL * nrm);
+  v_Tangent = normalize(mul(tan3.xyz, mat3(WL_MODEL)));
+  v_Normal = normalize(mul(nrm, WL_NORMAL));
   // square to both, on the side the mesh's own bitangent is
   v_Bitangent = normalize(cross(v_Normal, v_Tangent));
-  if (dot(v_Bitangent, mat3(WL_MODEL) * (cross(nrm, tan3.xyz) * tan3.w)) < 0.0) v_Bitangent = -v_Bitangent;
+  if (dot(v_Bitangent, mul(cross(nrm, tan3.xyz) * tan3.w, mat3(WL_MODEL))) < 0.0) v_Bitangent = -v_Bitangent;
 #else
 #if SKINNING
   vec4 tan3 = vec4(${bones('a_Tangent4.xyz')}, a_Tangent4.w);
@@ -2266,9 +2266,9 @@ void main() {
 #endif
 #else
 #if SKINNING || PATHDEFORMATION
-  v_WorldNormal = WL_NORMAL * a_Normal;
+  v_WorldNormal = mul(a_Normal, WL_NORMAL);
 #else
-  v_WorldNormal = WL_NORMAL * vec3(0.0, 0.0, 1.0);
+  v_WorldNormal = mul(vec3(0.0, 0.0, 1.0), WL_NORMAL);
 #endif
 #endif
   v_WorldPos = placed.xyz;
@@ -2276,11 +2276,11 @@ void main() {
 #endif
 
 #if LIGHTING
-  gl_Position = WL_VIEWPROJ * placed;
+  gl_Position = mul(placed, WL_VIEWPROJ);
 #elif (LIGHTING || REFLECTION) && PRELIGHTING
-  gl_Position = g_AltViewProjectionMatrix * (g_AltModelMatrix * vec4(objPos, 1.0));
+  gl_Position = mul(mul(vec4(objPos, 1.0), g_AltModelMatrix), g_AltViewProjectionMatrix);
 #else
-  gl_Position = g_ModelViewProjectionMatrix * vec4(objPos, 1.0);
+  gl_Position = mul(vec4(objPos, 1.0), g_ModelViewProjectionMatrix);
 #endif
 #if REFLECTION && NORMALMAP || BLENDMODE || CLIPPINGUVS
   v_ScreenPos = gl_Position.xyw;
@@ -2294,7 +2294,7 @@ void main() {
 #elif PRELIGHTINGDUALVERTEX
   pos2 = a_PositionC1;
 #endif
-  gl_Position = g_ModelViewProjectionMatrix * vec4(pos2, 1.0);
+  gl_Position = mul(vec4(pos2, 1.0), g_ModelViewProjectionMatrix);
 #endif
 #if VERTEXCOLOR
   v_Color = a_Color;
@@ -2593,7 +2593,7 @@ void main() {
   vec4 tintTo = a_Color;
   vec2 quadUv = a_TexCoordC3;
 #endif
-  vec3 toEye = mat3(g_ModelMatrixInverse) * g_OrientationForward;
+  vec3 toEye = mul(g_OrientationForward, mat3(g_ModelMatrixInverse));
   vec3 along = end - start;
   vec3 rightStart = cross(toEye, along + controlStart), rightEnd = cross(toEye, along - controlEnd);
 
@@ -2629,7 +2629,7 @@ void main() {
   gl_Position = ComputeParticleProjectedPosition(pos2);
   v_TexCoord = vec2(quadUv.x, vFrom + vStep * quadUv.y);
 #if FOG_DIST || FOG_HEIGHT || LIGHTING
-  vec3 world = (g_ModelMatrix * vec4(pos2, 1.0)).xyz;
+  vec3 world = mul(vec4(pos2, 1.0), g_ModelMatrix).xyz;
   v_ViewDir = vec4(g_EyePosition - world, world.y);
 #endif
 #if LIGHTING
@@ -2670,7 +2670,7 @@ attribute vec4 a_Tangent4;
 // Morph data as one long row of floats, four to a texel, the texture read in rows (texel: 1/size in
 // xy, size in zw; the row is the index over the height, as Wallpaper Engine has it). Per vertex and
 // target: a position offset (3 floats), and with MORPHING_NORMALS a normal offset too (6 floats).
-float wl_morphFloat(sampler2D data, vec4 texel, uint i) {
+float wl_morphFloat(DECLARE_SAMPLER2D_PARAMETER(data), vec4 texel, uint i) {
   uint at = i / 4u;
   vec4 v = texSample2DLod(data, (vec2(float(at % uint(texel.z)), float(at / uint(texel.w))) + 0.5) * texel.xy, 0.0);
   uint k = i % 4u;
@@ -2681,15 +2681,15 @@ float wl_morphFloat(sampler2D data, vec4 texel, uint i) {
 #else
 #define WL_MORPH_FLOATS 3u
 #endif
-void wl_morph(uint vertexID, sampler2D data, vec4 texel, uint offsets[MORPH_UNIFORM_COUNT], float weights[MORPH_UNIFORM_COUNT],
+void wl_morph(uint vertexID, DECLARE_SAMPLER2D_PARAMETER(data), vec4 texel, uint offsets[MORPH_UNIFORM_COUNT], float weights[MORPH_UNIFORM_COUNT],
               inout vec3 objPos, inout vec3 objNrm, bool normals) {
   vec3 moved = vec3(0.0), turned = vec3(0.0);
   for (uint target = 0u; target < MORPH_TARGET_COUNT(offsets); ++target) {
     uint i = (vertexID + offsets[MORPH_TARGET_INDEX(target)]) * WL_MORPH_FLOATS;
     float w = weights[MORPH_TARGET_INDEX(target)];
-    moved += vec3(wl_morphFloat(data, texel, i), wl_morphFloat(data, texel, i + 1u), wl_morphFloat(data, texel, i + 2u)) * w;
+    moved += vec3(wl_morphFloat(MAKE_SAMPLER2D_ARGUMENT(data), texel, i), wl_morphFloat(MAKE_SAMPLER2D_ARGUMENT(data), texel, i + 1u), wl_morphFloat(MAKE_SAMPLER2D_ARGUMENT(data), texel, i + 2u)) * w;
 #if MORPHING_NORMALS
-    turned += vec3(wl_morphFloat(data, texel, i + 3u), wl_morphFloat(data, texel, i + 4u), wl_morphFloat(data, texel, i + 5u)) * w;
+    turned += vec3(wl_morphFloat(MAKE_SAMPLER2D_ARGUMENT(data), texel, i + 3u), wl_morphFloat(MAKE_SAMPLER2D_ARGUMENT(data), texel, i + 4u), wl_morphFloat(MAKE_SAMPLER2D_ARGUMENT(data), texel, i + 5u)) * w;
 #endif
   }
   objPos += moved * MORPH_POSITION_SCALE(weights);
@@ -2698,14 +2698,14 @@ void wl_morph(uint vertexID, sampler2D data, vec4 texel, uint offsets[MORPH_UNIF
   if (normals) objNrm = normalize(objNrm + turned * 3.465);
 #endif
 }
-void ApplyMorphPositionNormal(in uint vertexID, sampler2D data, in vec4 texel, in uint offsets[MORPH_UNIFORM_COUNT], in float weights[MORPH_UNIFORM_COUNT],
+void ApplyMorphPositionNormal(in uint vertexID, DECLARE_SAMPLER2D_PARAMETER(data), in vec4 texel, in uint offsets[MORPH_UNIFORM_COUNT], in float weights[MORPH_UNIFORM_COUNT],
                               inout vec3 objPos, inout vec3 objNrm) {
-  wl_morph(vertexID, data, texel, offsets, weights, objPos, objNrm, true);
+  wl_morph(vertexID, MAKE_SAMPLER2D_ARGUMENT(data), texel, offsets, weights, objPos, objNrm, true);
 }
-void ApplyMorphPosition(in uint vertexID, sampler2D data, in vec4 texel, in uint offsets[MORPH_UNIFORM_COUNT], in float weights[MORPH_UNIFORM_COUNT],
+void ApplyMorphPosition(in uint vertexID, DECLARE_SAMPLER2D_PARAMETER(data), in vec4 texel, in uint offsets[MORPH_UNIFORM_COUNT], in float weights[MORPH_UNIFORM_COUNT],
                         inout vec3 objPos) {
   vec3 unused = vec3(0.0);
-  wl_morph(vertexID, data, texel, offsets, weights, objPos, unused, false);
+  wl_morph(vertexID, MAKE_SAMPLER2D_ARGUMENT(data), texel, offsets, weights, objPos, unused, false);
 }
 #endif
 
@@ -2718,24 +2718,24 @@ mat3 wl_skinTurn(uvec4 i, vec4 w) {
 void ApplySkinningPositionNormal(in vec3 pos2, inout vec3 localSkinnedNormal, in uvec4 blendIndices, in vec4 blendWeights,
                                  out vec4 placed4, out vec3 nrmPlaced) {
 #if SKINNING
-  pos2 = wl_skin(blendIndices, blendWeights) * vec4(pos2, 1.0);
+  pos2 = mul(vec4(pos2, 1.0), wl_skin(blendIndices, blendWeights));
   localSkinnedNormal = wl_skinTurn(blendIndices, blendWeights) * localSkinnedNormal;
 #endif
-  placed4 = g_ModelMatrix * vec4(pos2, 1.0);
-  nrmPlaced = g_NormalModelMatrix * localSkinnedNormal;
+  placed4 = mul(vec4(pos2, 1.0), g_ModelMatrix);
+  nrmPlaced = mul(localSkinnedNormal, g_NormalModelMatrix);
 }
 void ApplyPositionNormal(in vec3 pos2, in vec3 nrm, out vec4 placed4, out vec3 nrmPlaced) {
-  placed4 = g_ModelMatrix * vec4(pos2, 1.0);
-  nrmPlaced = g_NormalModelMatrix * nrm;
+  placed4 = mul(vec4(pos2, 1.0), g_ModelMatrix);
+  nrmPlaced = mul(nrm, g_NormalModelMatrix);
 }
 void ApplySkinningPosition(in vec3 pos2, in uvec4 blendIndices, in vec4 blendWeights, out vec4 placed4) {
 #if SKINNING
-  pos2 = wl_skin(blendIndices, blendWeights) * vec4(pos2, 1.0);
+  pos2 = mul(vec4(pos2, 1.0), wl_skin(blendIndices, blendWeights));
 #endif
-  placed4 = g_ModelMatrix * vec4(pos2, 1.0);
+  placed4 = mul(vec4(pos2, 1.0), g_ModelMatrix);
 }
 void ApplyPosition(in vec3 pos2, out vec4 placed4) {
-  placed4 = g_ModelMatrix * vec4(pos2, 1.0);
+  placed4 = mul(vec4(pos2, 1.0), g_ModelMatrix);
 }
 void ApplySkinningTangentSpace(in vec3 objNrm, in vec4 objTan, in uvec4 blendIndices, in vec4 blendWeights,
                                out vec3 tanPlaced, out vec3 bitanPlaced) {
@@ -2862,7 +2862,7 @@ void main() {
 #else
   ApplyPositionNormal(objPos, objNrm, placed, nrmPlaced);
 #endif
-  gl_Position = g_ViewProjectionMatrix * placed;
+  gl_Position = mul(placed, g_ViewProjectionMatrix);
 #if SOFTBLENDING
   v_ScreenCoord = gl_Position * vec4(1.0, -1.0, 1.0, 1.0);
 #endif
@@ -3114,9 +3114,9 @@ varying vec3 v_ScreenPos;
 #endif
 varying vec3 v_LightAmbientColor;
 void main() {
-  vec4 placed = g_ModelMatrix * vec4(a_Position, 1.0);
-  gl_Position = g_ViewProjectionMatrix * placed;
-  vec3 nrm = normalize(mat3(g_ModelMatrix) * a_Normal);
+  vec4 placed = mul(vec4(a_Position, 1.0), g_ModelMatrix);
+  gl_Position = mul(placed, g_ViewProjectionMatrix);
+  vec3 nrm = normalize(mul(a_Normal, mat3(g_ModelMatrix)));
   v_TexCoord = ${two ? 'a_TexCoord' : 'WL_UV'};
 #if REFLECTION
   v_ScreenPos = gl_Position.xyw;
@@ -3257,7 +3257,7 @@ varying vec2 v_TexCoord2;
 #endif
 vec2 wl_speed(vec2 s) { return sign(s) * pow(s, vec2(2.0)); }
 void main() {
-  gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 1.0);
+  gl_Position = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
 #if SPRITESHEET
   v_TexCoord = g_Texture0Translation + a_TexCoord.x * g_Texture0Rotation.xy + a_TexCoord.y * g_Texture0Rotation.zw;
 #else

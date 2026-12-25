@@ -68,3 +68,68 @@ typedef struct {
 int tex_open(Tex *t, Bytes file); /* 0: unknown or damaged. `file` must stay where it is. */
 void tex_close(Tex *t);
 int tex_unpack(const TexMip *m, uint8_t *out); /* out: m->unpacked bytes. 0: damaged */
+
+/* ---- text that grows (prep.c) ---- */
+typedef struct { char *p; size_t n, cap; int bad; } Str; /* bad: no memory, or past its limit */
+void str_add(Str *s, const char *p, size_t n);
+void str_z(Str *s, const char *z);
+void str_int(Str *s, int32_t v);
+void str_free(Str *s);
+
+/* ---- a shader's text, without its macros (prep.c) ----
+ * Includes put in, #if decided and macros written out, as Direct3D's own preprocessor would, so what is
+ * left can be read piece by piece. An unknown name in #if counts as 0, an #endif too many is passed over. */
+enum { PP_NAME = 1, PP_NUMBER, PP_SIGN };
+typedef struct {
+    const char *s;
+    uint32_t len;
+    uint8_t kind, space, line, fixed; /* fixed: a macro's own name inside itself, not written out again */
+} PpTok;
+typedef struct { PpTok *t; uint32_t n, cap; void *memory; } PpText;
+
+/* Finds a file by name ("shaders/common.h"). */
+typedef Bytes (*FindFile)(void *with, const char *name, size_t len);
+
+int pp_include(Str *out, Bytes text, FindFile find, void *with, Str *missing);
+int pp_run(PpText *out, const char *defines, Bytes text); /* defines: "#define A 1\n..." 0: too big, or no memory */
+void pp_free(PpText *t);
+int pp_is(const PpTok *t, const char *name);
+int32_t pp_number(const PpTok *t, uint32_t n); /* a sum of whole numbers, such as an array's size */
+
+/* ---- shaders (shader.c) ---- */
+typedef struct { Bytes name; int32_t value; } ShaderOption;      /* a [COMBO] and its default, as the file writes the name */
+typedef struct { Bytes name, about; } ShaderSetting;             /* a uniform and the {JSON} behind it */
+typedef struct {
+    Str vs, fs;                /* the two halves, includes put in */
+    ShaderOption *options;
+    ShaderSetting *settings;
+    uint32_t option_count, setting_count;
+} ShaderFile;
+
+int shader_open(ShaderFile *f, const char *name, FindFile find, void *with, Str *missing);
+void shader_close(ShaderFile *f);
+
+enum { SV_FLOAT, SV_INT, SV_UINT, SV_BOOL };
+typedef struct {
+    Bytes name;
+    uint8_t type, cols, rows;  /* float3: 3, 1. float4x3: 3 numbers in each of 4 rows */
+    uint32_t count, at;        /* an array's length (0: not one); bytes into the constants, each row and item on 16 */
+} ShaderConst;
+typedef struct { Bytes name; uint8_t unit, cube3d, compare; } ShaderTexture;
+typedef struct { Bytes name; uint8_t type, cols; } ShaderInput; /* the vertex half's input i has the semantic "A<i>" */
+typedef struct {
+    Str hlsl;
+    ShaderConst *consts;
+    ShaderTexture *textures;
+    ShaderInput *inputs;
+    uint32_t const_count, texture_count, input_count, const_size;
+} ShaderHalf;
+typedef struct {
+    ShaderHalf vs, fs;
+    int needs_light;           /* it asks for the scene's lights (PerformLighting_V1), which isn't done here yet */
+    PpText text[2];            /* the names above point into these */
+} Shader;
+
+/* options: "#define NAME value\n" for each. 0: it couldn't be read. */
+int shader_make(Shader *s, const ShaderFile *f, const char *options);
+void shader_free(Shader *s);

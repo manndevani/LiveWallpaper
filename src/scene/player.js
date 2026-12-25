@@ -500,7 +500,7 @@ const PRELUDE = `
 #define ddx dFdx
 #define ddy dFdy
 #define lerp mix
-#define fmod mod
+#define fmod wl_fmod
 #define log10(x) (log2(x) * 0.30102999566)
 #define mul(a, b) ((b) * (a))
 #define HINT_LOOP
@@ -978,8 +978,10 @@ function boolIfs(line) {
 // Names that GLSL ES 3.00 keeps for itself but these shaders use for variables.
 const RESERVED = /\b(sample|input|output|filter|active|common|half|fixed|texture|union|cast|partition|this|resource|smooth|flat|centroid|layout|precise|noperspective|patch|subroutine|buffer|shared|coherent|readonly|writeonly|superp|namespace|using|class|template|goto|inline|noinline|volatile|public|static|extern|external|interface|long|short|double|unsigned|sizeof)\b/g;
 function prepare(src, known) {
-  return hoistUniforms(fixIfs(builtins(d3dOnly(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1'))), known));
+  return hoistUniforms(fixIfs(builtins(d3dOnly(arrayLists(src.replace(/^[ \t]*#[ \t]*require\b.*$/gm, '').replace(RESERVED, 'wl_$1')))), known));
 }
+// vec2 k[3] = {a, b, c}: how Direct3D writes a list (bokeh, under "#if HLSL"); GLSL ES writes vec2[](a, b, c).
+function arrayLists(src) { return src.replace(/\b(\w+)([ \t]+\w+[ \t]*\[[^\]\n]*\]\s*=\s*)\{([^{}]*?),?\s*\}/g, '$1$2$1[]($3)'); }
 // Wallpaper Engine 2.9's shaders read morph data from Direct3D byte buffers under "HLSL && SHADERVERSION
 // >= 70" and from a texture otherwise (its OpenGL path). WebGL has no byte buffers, so those branches
 // take the texture path, though HLSL is defined here for its screen layout (see program()).
@@ -1028,7 +1030,7 @@ function program(sh, combos) {
   const key = sh.name + JSON.stringify(Object.entries(combos).sort()) + (slots ? '|lights' + slots.join(',') : '');
   if (programs.has(key)) return programs.get(key);
   const defs = Object.entries(combos).map(([k, v]) => `#define ${k} ${v | 0}\n`).join('');
-  const known = new Set([...PRELUDE_NAMES, ...Object.keys(combos)]);
+  const known = new Set([...PRELUDE_NAMES, 'HLSL', 'HLSL_SM40', 'SHADERVERSION', ...Object.keys(combos)]);   // the three of head, below
   for (const m of (sh.vs + sh.fs).matchAll(/#[ \t]*define[ \t]+(\w+)/g)) known.add(m[1]);
   // Wallpaper Engine compiles every shader for Direct3D 11 with these two defined (its program holds
   // "#define HLSL 1" and "#define HLSL_SM40 1"). Their branches turn y over for screen positions and

@@ -9,7 +9,9 @@
  *
  * In .js files, lines that are only a // comment are emptied (their line break
  * stays, so line numbers in error reports still match the source). About a
- * fifth of the player is such comments. */
+ * fifth of the player is such comments. A "// [COMBO]" line stays: in the
+ * shaders inside base.js it is a setting with its default, not a comment
+ * (until 2026-12-25 it went too, and lighting and fog lost their defaults). */
 #include <windows.h>
 #include <compressapi.h>
 #include <ctype.h>
@@ -20,8 +22,8 @@
 #pragma comment(lib, "cabinet.lib")
 
 /* Empties every line whose first characters after spaces are //, in place;
-   returns the new size. (Checked: no multi-line string in the player has
-   such a line.) */
+   returns the new size. The shaders in the player's multi-line strings have
+   such lines too; only their [COMBO] ones mean something. */
 static long drop_comment_lines(unsigned char *p, long size)
 {
     long r = 0, w = 0;
@@ -31,9 +33,14 @@ static long drop_comment_lines(unsigned char *p, long size)
             s++;
         for (e = s; e < size && p[e] != '\n' && p[e] != '\r'; e++)
             ;
-        if (!(e - s >= 2 && p[s] == '/' && p[s + 1] == '/'))
+        if (!(e - s >= 2 && p[s] == '/' && p[s + 1] == '/') || (e - s >= 10 && !memcmp(p + s, "// [COMBO]", 10)))
             while (r < e)
                 p[w++] = p[r++];
+        for (; r + 9 <= e; r++)
+            if (!memcmp(p + r, "[COMBO] {", 9)) { /* written another way: the build stops, rather than lose it */
+                fprintf(stderr, "pack: a [COMBO] line would be lost: %.*s\n", (int)(e - s), (const char *)p + s);
+                exit(1);
+            }
         r = e;
         if (r < size) { /* the line's own break */
             int crlf = p[r] == '\r' && r + 1 < size && p[r + 1] == '\n';
