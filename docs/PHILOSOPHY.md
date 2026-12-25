@@ -73,6 +73,8 @@ The README promises numbers, so they are the budget every change is held to:
 - 0.3 MB once paused for a while;
 - nothing at all for a still picture, which Windows shows itself.
 
+Our own wallpapers have a memory limit (2026-12-25): **3 MB** for a shader and **60 MB** for a web page in `examples/`, browser included, once settled. `tools\memcheck.ps1` measures them all in about two minutes and ends with an error when one is over. Run it for a wallpaper that is new or changed (`-Only <name>`), and for all of them when the engine's or the web helper's memory use may have changed. A wallpaper that is over is made lighter; the limit isn't raised to fit it.
+
 A change that breaks one of these needs a very good reason and a README update.
 
 ### Measure first, and measure the right thing

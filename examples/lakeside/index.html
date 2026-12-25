@@ -48,7 +48,7 @@ function palette(h) {
 }
 
 // ---- the still parts, drawn again only when the size or the light changes ----
-let W, H, U, shore, layers = [], sky, above, onto, range, over, ridgeTop, stillAt = null, pal, hour, madeAt = 0;   // U: a thousandth of the height; shore: where the water starts
+let W, H, U, shore, layers = [], sky, above, onto, range, over, ridgeTop, stillAt = null, tint, foot, ink, rim, pal, hour, madeAt = 0;   // U: a thousandth of the height; shore: where the water starts
 const layer = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
 const PAD = 0.04;                                              // spare width at both sides, for the depth
 
@@ -77,6 +77,9 @@ function build() {
   hour = hourNow(); pal = palette(hour); madeAt = performance.now();
   const rand = dice(11);
   let c;
+  tint = g.createLinearGradient(0, shore, 0, H);               // colours that change only with the light
+  tint.addColorStop(0, css(mix(pal.low, pal.near, 0.35), 0.18)); tint.addColorStop(1, css(mix(pal.top, pal.near, 0.65), 0.8));
+  foot = css(mix(pal.low, [255, 255, 255], 0.25), 0.3); ink = css(mix(pal.near, [0, 0, 0], 0.5)); rim = css(mix(pal.near, pal.glow, 0.35));
   [above, onto] = layer(W, shore);                             // all above the water, which also mirrors it
   [range, over] = layer(W, shore);                             // the hills as they stand now
   stillAt = null; ridgeTop = shore;
@@ -259,15 +262,13 @@ function draw(now) {
     const from = clamp(shore - (y + strip) * 1.9 - Math.sin(y / U * 0.13 - time * 1.9) * U * 3 * t, 0, shore - strip);
     g.drawImage(above, 0, from, W, strip, sway - U * 16, shore + y, W + U * 32, strip);
   }
-  const tint = g.createLinearGradient(0, shore, 0, H);
-  tint.addColorStop(0, css(mix(pal.low, pal.near, 0.35), 0.18)); tint.addColorStop(1, css(mix(pal.top, pal.near, 0.65), 0.8));
   g.fillStyle = tint; g.fillRect(0, shore, W, deep);
-  g.fillStyle = css(mix(pal.low, [255, 255, 255], 0.25), 0.3); g.fillRect(0, shore, W, Math.max(1, U * 1.2));
+  g.fillStyle = foot; g.fillRect(0, shore, W, Math.max(1, U * 1.2));
   for (const l of lanterns) lantern(g, l, true);
   for (const l of lanterns) if (l.z >= 0.7) lantern(g, l);
 
-  const ink = css(mix(pal.near, [0, 0, 0], 0.5)), px = W * 0.8 - look[0] * U * 60;
-  const deck = jetty(px, ink, css(mix(pal.near, pal.glow, 0.35)));
+  const px = W * 0.8 - look[0] * U * 60;
+  const deck = jetty(px, ink, rim);
   if (set.cat) cat(px - H * 0.12, deck + 1, H * 0.105, ink);
 
   const many = Math.round(set.amount / 100 * { rain: 230, snow: 230, fireflies: 45 * clamp(pal.dark * 1.4 - 0.2) }[set.weather] || 0);
@@ -304,7 +305,7 @@ function draw(now) {
       const x = (d.x + Math.sin(time * 0.17 * d.q + d.p) * 0.03) * W - look[0] * U * 50 * d.z, y = (0.62 + 0.32 * d.y + Math.sin(time * 0.29 * d.q + d.p * 2) * 0.03) * H;
       if (a < 0.02) continue;
       g.globalAlpha = a; g.drawImage(FLY, x - s * 6, y - s * 6, s * 12, s * 12); g.globalAlpha = 1;
-      g.fillStyle = css([246, 255, 196], a); g.beginPath(); g.arc(x, y, s * 0.75, 0, 7); g.fill();
+      g.globalAlpha = a; g.fillStyle = '#f6ffc4'; g.beginPath(); g.arc(x, y, s * 0.75, 0, 7); g.fill(); g.globalAlpha = 1;
     }
   }
 }
