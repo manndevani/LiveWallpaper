@@ -36,54 +36,11 @@
 #include <sys/prctl.h>
 #include <math.h>
 
-#ifndef EGL_PLATFORM_SURFACELESS_MESA
-#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
-#endif
-
-EGLDisplay g_egl_dpy;
-EGLContext g_egl_ctx;
-EGLConfig g_egl_cfg;
-
 static double now_s(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
-
-/* ---- EGL ---------------------------------------------------------------- */
-
-bool egl_setup(EGLenum platform, void *native)
-{
-    PFNEGLGETPLATFORMDISPLAYEXTPROC get_dpy =
-        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
-    g_egl_dpy = get_dpy && platform ? get_dpy(platform, native, NULL) : eglGetDisplay((EGLNativeDisplayType)native);
-    if (g_egl_dpy == EGL_NO_DISPLAY || !eglInitialize(g_egl_dpy, NULL, NULL)) {
-        lw_log("EGL: no display");
-        return false;
-    }
-    eglBindAPI(EGL_OPENGL_ES_API);
-    EGLint want[] = {
-        EGL_SURFACE_TYPE, platform == EGL_PLATFORM_SURFACELESS_MESA ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 0,
-        EGL_NONE,
-    };
-    EGLint n = 0;
-    if (!eglChooseConfig(g_egl_dpy, want, &g_egl_cfg, 1, &n) || n < 1) {
-        want[1] = 0; /* surfaceless drivers may list no pbuffer configs */
-        if (!eglChooseConfig(g_egl_dpy, want, &g_egl_cfg, 1, &n) || n < 1) {
-            lw_log("EGL: no suitable config");
-            return false;
-        }
-    }
-    EGLint es3[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, es2[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-    g_egl_ctx = eglCreateContext(g_egl_dpy, g_egl_cfg, EGL_NO_CONTEXT, es3);
-    if (g_egl_ctx == EGL_NO_CONTEXT) g_egl_ctx = eglCreateContext(g_egl_dpy, g_egl_cfg, EGL_NO_CONTEXT, es2);
-    if (g_egl_ctx == EGL_NO_CONTEXT) { lw_log("EGL: can't create an OpenGL ES context"); return false; }
-    eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_egl_ctx);
-    lw_log("GPU: %s (%s)", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
-    return true;
 }
 
 /* ---- battery ------------------------------------------------------------ */
@@ -119,6 +76,7 @@ static bool on_battery(void)
 typedef struct {
     Config cfg;
     Kind kind;
+    bool page;            /* a web page, or a scene for the browser player: page.c shows it */
     Shader *shader;
     bool user_paused, paused;
     int app;              /* Pause for apps: the listed program in front, or -1 */
@@ -138,6 +96,43 @@ static const Backend *B;
 
 static bool screen_mine(const char *id);
 
+/* A scene the engine shows itself, with the C player (scene.c). */
+static bool own_scene(void) { return E.kind == KIND_SCENE && !E.page; }
+
+/* On X11 one surface covers every screen; a scene is drawn on each by itself. None: a surface is one screen. */
+static struct { int x, y, w, h; } area[SCREEN_MAX];
+static int areas;
+static unsigned owed; /* the surfaces, as bits, that haven't shown the wallpaper yet, or the scene's newest frame */
+
+/* Tells the scene which sizes of screens show it. */
+static void scene_sizes(void)
+{
+    static int before[SCREEN_MAX][4];
+    int now[SCREEN_MAX][4] = {{0}};
+    char ids[SCREEN_MAX][SCREEN_ID];
+    int n = B->part ? B->screens(ids, SCREEN_MAX) : 0, w, h;
+    areas = 0;
+    for (int k = 0; k < n; k++)
+        if (screen_mine(ids[k]) && B->part(ids[k], &area[areas].x, &area[areas].y, &area[areas].w, &area[areas].h)) areas++;
+    for (int k = 0; k < areas; k++) scene_want(area[k].w, area[k].h);
+    for (int i = 0; i < B->outputs() && !areas; i++) if (B->target(i, &w, &h)) {
+        scene_want(w, h);
+        if (i < SCREEN_MAX) { now[i][2] = w; now[i][3] = h; }
+    }
+    if (areas) memcpy(now, area, (size_t)areas * sizeof area[0]);
+    if (memcmp(now, before, sizeof now)) { memcpy(before, now, sizeof now); owed = ~0u; } /* a screen came, went or moved */
+}
+
+static void scene_on(int w, int h, const Frame *f)
+{
+    bool on = f->mouse_on > 0;
+    for (int k = 0; k < (areas ? areas : 1); k++) {
+        int x = areas ? area[k].x : 0, y = areas ? area[k].y : 0, aw = areas ? area[k].w : w, ah = areas ? area[k].h : h;
+        glViewport(x, h - y - ah, aw, ah);
+        scene_draw(aw, ah, on ? (f->mouse[0] - x) / aw : -1, on ? (f->mouse[1] - y) / ah : -1);
+    }
+}
+
 /* The wallpaper as it is now, on surface i (already current), into fbo
    (0: the surface itself). */
 static void draw_one(int i, int w, int h, double now, int fbo)
@@ -149,9 +144,10 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     B->pointer(i, &f, now);
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
+    else if (E.kind == KIND_SCENE) scene_on(w, h, &f);
     else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current)));
     if (!i && !fbo) {
-        int s = E.kind == KIND_MEDIA ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current));
+        int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current));
         E.frames++;
         E.draw_w = (w + s - 1) / s;
         E.draw_h = (h + s - 1) / s;
@@ -178,12 +174,12 @@ static bool kwin_hides_all(void)
 
 /* The old wallpaper's last frame on each screen. Only while it plays: a
    paused one has no frames to fade with. */
-static void fade_start(void)
+static void fade_start(bool to_page)
 {
     double now = now_s();
     bool any = false;
     fade_stop();
-    if (!B || E.paused || KIND_IN_PAGE(kind_of(E.cfg.current)) || !(E.shader || (E.kind == KIND_MEDIA && media_ready()))) return;
+    if (!B || E.paused || to_page || !(E.shader || (E.kind == KIND_MEDIA && media_ready()) || (own_scene() && scene_ready()))) return;
     for (int i = 0; i < B->outputs() && i < FADE_MAX; i++) {
         int w, h;
         if (!B->target(i, &w, &h)) continue;
@@ -208,14 +204,20 @@ static void page_screens_update(void)
 
 static void open_wallpaper(void)
 {
-    fade_start();
+    Kind kind = kind_of(E.cfg.current);
+    bool page = kind == KIND_WEB || (kind == KIND_SCENE && scene_in_page(&E.cfg, E.cfg.current));
+    fade_start(page);
     eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_egl_ctx); /* GL objects are shared by every surface */
     shader_free(E.shader);
     E.shader = NULL;
     media_close();
-    if (KIND_IN_PAGE(E.kind)) { page_leave(); E.page_left = now_s(); } /* it stays until the new one has drawn */
-    E.kind = kind_of(E.cfg.current);
-    if (!KIND_IN_PAGE(E.kind) && E.page_shown) {
+    scene_close();
+    if (E.page) { page_leave(); E.page_left = now_s(); } /* it stays until the new one has drawn */
+    E.kind = kind;
+    owed = ~0u;
+    E.page = page || (kind == KIND_SCENE && !scene_open(&E.cfg, E.cfg.current));
+    if (E.page) fade_stop();
+    if (!E.page && E.page_shown) {
         E.page_shown = false;
         B->refresh(); /* our own surfaces again */
     }
@@ -224,7 +226,9 @@ static void open_wallpaper(void)
         if (!E.shader) lw_log("could not show %s", E.cfg.current);
     } else if (E.kind == KIND_MEDIA) {
         if (!media_open(E.cfg.current, E.cfg.fit)) lw_log("could not show %s", E.cfg.current);
-    } else if (KIND_IN_PAGE(E.kind)) {
+    } else if (own_scene()) {
+        scene_sizes();
+    } else if (E.page) {
         page_pause(E.paused);
         page_screens_update();
         if (!page_open(E.cfg.current)) lw_log("could not show %s", E.cfg.current);
@@ -238,23 +242,37 @@ static void open_wallpaper(void)
 /* Is the chosen wallpaper working? (Settings says so if not.) */
 static bool can_draw(void)
 {
-    if (KIND_IN_PAGE(E.kind)) return page_running();
+    if (E.page) return page_running();
+    if (E.kind == KIND_SCENE) return true; /* one that can't be shown goes to the page's helper */
     if (E.kind == KIND_MEDIA) return media_ready() || media_fd() >= 0;
     return E.shader != NULL;
 }
 
-static void draw_all(double now)
+static void draw_on(unsigned which, double now)
 {
+    if (E.page || (own_scene() && !scene_ready())) return; /* what is on the screens stays until then */
     float fade = fade_opacity(now);
     for (int i = 0; i < B->outputs(); i++) {
         int w, h;
-        if (!B->begin(i, &w, &h)) continue;
+        if (!(which >> i & 1) || !B->begin(i, &w, &h)) continue;
+        owed &= ~(1u << i);
         draw_one(i, w, h, now, 0);
         if (fade > 0.0f) fade_draw(i, fade);
         clock_over(w, h);
         B->end(i);
-        if (page_old() && !KIND_IN_PAGE(E.kind)) page_drop_old(); /* the new wallpaper is there */
+        if (page_old() && !E.page) page_drop_old(); /* the new wallpaper is there */
     }
+}
+
+static void draw_all(double now) { draw_on(~0u, now); }
+
+/* A scene's new frame, or a wallpaper chosen while paused, on the screens
+   that can take it now; the others get it when they can. */
+static void draw_owed(double now)
+{
+    if (own_scene() && scene_fresh()) { scene_drawn(); owed = ~0u; }
+    owed &= (1u << B->outputs()) - 1;
+    if (owed && (E.shader || own_scene()) && !B->waiting()) draw_on(owed, now);
 }
 
 #define HELD_S 0.5 /* no frame for longer than this: we were held, not just waiting for the screen */
@@ -479,7 +497,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     bool hidden = false; /* a window covers the whole desktop, whatever "pause when covered" says */
     double due = E.last; /* when the next frame is */
     double next_poll = 0, next_update = E.last + 180; /* as on Windows: 3 minutes after start, then every 6 hours */
-    bool timer_on = false, quit = false;
+    int timer_on = -1; /* -1: neither, it has to be set again */
+    bool quit = false;
 
     while (!quit) {
         double now = now_s();
@@ -510,14 +529,19 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 tray_config();
                 open_wallpaper();
                 if (E.kind == KIND_MEDIA) media_pause(E.paused);
-                timer_on = false;
+                timer_on = -1;
                 if (E.shader) draw_all(now);
             }
             if (!lockbg && !screen && now >= next_update) {
                 next_update = now + 6 * 3600;
                 if (E.cfg.update_check) spawn_self("-update", NULL, NULL);
             }
-            if (KIND_IN_PAGE(E.kind)) page_screens_update(); /* one was plugged in, or got its own wallpaper */
+            if (own_scene()) {
+                scene_sizes();
+                scene_poll();
+                if (scene_service(&E.cfg) == SCENE_ENDED) open_wallpaper(), timer_on = -1; /* it couldn't even start */
+            }
+            if (E.page) page_screens_update(); /* one was plugged in, or got its own wallpaper */
             else if (page_old() && now - E.page_left > FADE_WAIT_S) page_drop_old(); /* the new one never drew */
             if (screen && copy_done()) break;
             if (!screen && !lockbg) copies_sync(now);
@@ -526,7 +550,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* Shaders tick on a timer; media draws when mpv has a new frame.
            The timer is off while paused or while the compositor holds us. */
         /* While fading, media ticks too: a picture has no more frames to come. */
-        bool want_timer = !E.paused && (E.shader || fade_on()) && !B->waiting();
+        bool want_timer = !E.paused && (E.shader || own_scene() || fade_on()) && !B->waiting();
         if (want_timer != timer_on) {
             /* On Wayland it goes off and on around every frame, so it goes on
                from when the next frame is due: starting over here would add the
@@ -539,13 +563,17 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* The clock is the engine's alone, and goes on while the wallpaper is paused. */
         bool mine = !lockbg && !screen, over = mine && clock_poll(&E.cfg, B, !hidden);
         if (!B->dispatch(false)) break;
-        struct pollfd pf[8] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}, {page_fd(), POLLIN, 0},
+        if (own_scene()) scene_ask(&E.cfg, E.anim, false);
+        struct pollfd pf[8 + SCREEN_MAX] = {{B->fd(), POLLIN, 0}, {sfd, POLLIN, 0}, {tfd, POLLIN, 0}, {media_fd(), POLLIN, 0}, {page_fd(), POLLIN, 0},
                                {tray_fd(), tray_events(), 0}, {kwin_fd(), kwin_events(), 0}, {clock_fd(), POLLIN, 0}}; /* -1: not polled */
+        /* While a scene plays, its frames are taken with the next tick: no waking up for each. */
+        int scenes = own_scene() && (E.paused || !scene_ready()) ? scene_fds(pf + 8) : 0;
+        bool scene_said = false;
         double wake = next_poll;
         if (E.held && E.kind == KIND_MEDIA && !E.paused && !B->waiting()) wake = fmin(wake, E.open - CAP_SLACK / E.cfg.fps);
         if (mine) wake = fmin(wake, now + clock_wait());
         int timeout = (int)((wake - now) * 1000) + 1;
-        if (poll(pf, 8, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
+        if (poll(pf, 8 + (nfds_t)scenes, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
         now = now_s();
 
         /* A closed connection (the desktop or the locker went away) ends the
@@ -569,15 +597,17 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     /* The user chose a wallpaper or changed the timing: a full wait from now. */
                     if (!lock_bg && !screen && E.cfg.rot_on && (strcmp(old, E.cfg.current) || !old_rot || old_every != E.cfg.rot_every))
                         rot_touch();
-                    if (strcmp(old, E.cfg.current) || (!KIND_IN_PAGE(E.kind) && !can_draw()) || /* or try again: the file may be repaired */
+                    if (strcmp(old, E.cfg.current) || (!E.page && !can_draw()) || /* or try again: the file may be repaired */
                         (E.kind == KIND_MEDIA && old_fit != E.cfg.fit) ||
                         /* a page is given these when it starts, as on Windows */
-                        (KIND_IN_PAGE(E.kind) && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
-                    else if (KIND_IN_PAGE(E.kind)) page_reload();
+                        (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
+                    else if (E.page) page_reload();
+                    else if (E.kind == KIND_SCENE) scene_again(&E.cfg);
                     if (E.kind == KIND_MEDIA) media_pause(E.paused);
-                    timer_on = false; /* re-arm with the new fps */
+                    timer_on = -1; /* re-arm with the new fps */
                     next_poll = 0;
-                    if (E.shader) draw_all(now);
+                    if (own_scene()) scene_sizes(); /* refresh() may have moved the surface */
+                    if (E.shader || own_scene()) draw_all(now);
                 } else if (si.ssi_signo == SIGUSR1) { E.user_paused = true; next_poll = 0; }
                 else if (si.ssi_signo == SIGUSR2) { E.user_paused = false; next_poll = 0; }
                 else if (si.ssi_signo == SIGURG) { /* Settings is open: how many frames since it last asked? */
@@ -594,11 +624,19 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         if (pf[2].revents & POLLIN) {
             uint64_t ticks;
             if (read(tfd, &ticks, sizeof ticks) > 0 && !E.paused) {
-                E.anim += (now - E.last) * (breathes(E.cfg.current) ? 100 : E.cfg.speed) / 100.0;
+                E.anim += (now - E.last) * (breathes(E.cfg.current) || E.kind == KIND_SCENE ? 100 : E.cfg.speed) / 100.0;
                 E.last = now;
                 due += 1.0 / E.cfg.fps;
                 if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
-                if (E.kind != KIND_MEDIA || media_ready()) draw_all(now);
+                if (own_scene()) { /* the frame asked for a tick ago, then the next */
+                    scene_said = scene_service(&E.cfg) == SCENE_ENDED;
+                    if (fade_on()) owed = ~0u;
+                    draw_owed(now);
+                    scene_ask(&E.cfg, E.anim, true);
+                }
+                bool there = E.kind == KIND_MEDIA ? media_ready() : !own_scene() || scene_ready();
+                if (there && !own_scene()) draw_all(now);
+                else if (there) {}
                 else if (fade_late(now)) fade_stop(); /* the new one never drew */
             }
         }
@@ -617,7 +655,10 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 draw_all(now);
             }
         }
-        if (pf[4].revents & (POLLIN | POLLHUP | POLLERR)) {
+        for (int i = 0; i < scenes; i++) if (pf[8 + i].revents && !scene_said) scene_said = scene_service(&E.cfg) == SCENE_ENDED;
+        if (scene_said) { open_wallpaper(); timer_on = -1; next_poll = 0; }
+        else if (E.paused) draw_owed(now);
+        if (pf[4].revents & (POLLIN | POLLHUP | POLLERR) && pf[4].fd == page_fd()) { /* not one that was closed just now */
             PageEvent ev = page_service();
             if (ev != PAGE_NOTHING) {
                 page_drop_old();
@@ -627,7 +668,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         }
         if (pf[6].revents && kwin_service()) next_poll = 0;
         if (pf[7].revents && clock_fd() >= 0) over |= clock_service(B);
-        if (over && (E.shader || (E.kind == KIND_MEDIA && media_ready()))) draw_all(now); /* it is drawn into the wallpaper here */
+        if (over && (E.shader || (E.kind == KIND_MEDIA && media_ready()) || own_scene())) draw_all(now); /* it is drawn into the wallpaper here */
         /* The next one is written to config.ini; read it as any other choice. */
         if (pf[5].revents && tray_service() && rotate_now()) kill(getpid(), SIGHUP);
     }
@@ -640,6 +681,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     kwin_close();
     clock_close(B);
     media_close();
+    scene_close();
     page_close();
     B->shutdown();
     return 0;
@@ -647,19 +689,22 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
 
 /* ---- -snapshot ---------------------------------------------------------- */
 
+static int snapshot_page(const char *id, const char *out, double at, int w, int h)
+{
+    char why[512];
+    if (!page_usable(why, sizeof why)) { fprintf(stderr, "livewall: %s\n", why); return 1; }
+    int r = page_snapshot(id, out, at, w, h);
+    if (r) fprintf(stderr, "livewall: no picture of the page (see ~/.config/livewall/livewall.log)\n");
+    return r;
+}
+
 static int snapshot(const char *id, const char *out, double at, int w, int h)
 {
     Kind k = kind_of(id);
     if (k == KIND_UNKNOWN) { fprintf(stderr, "livewall: unknown wallpaper %s\n", id); return 1; }
-    if (KIND_IN_PAGE(k)) {
-        char why[512];
-        if (!page_usable(why, sizeof why)) { fprintf(stderr, "livewall: %s\n", why); return 1; }
-        int r = page_snapshot(id, out, at, w, h);
-        if (r) fprintf(stderr, "livewall: no picture of the page (see ~/.config/livewall/livewall.log)\n");
-        return r;
-    }
-    if (!egl_setup(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY) &&
-        !egl_setup(0, EGL_DEFAULT_DISPLAY)) {
+    if (k == KIND_WEB) return snapshot_page(id, out, at, w, h);
+    if (!egl_offscreen()) {
+        if (k == KIND_SCENE) return snapshot_page(id, out, at, w, h);
         fprintf(stderr, "livewall: no OpenGL ES available\n");
         return 1;
     }
@@ -691,6 +736,10 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
         } else {
             fprintf(stderr, "livewall: can't open %s\n", id);
         }
+    } else if (k == KIND_SCENE) {
+        config_load(&E.cfg); /* as the user set it up */
+        ok = scene_snapshot(&E.cfg, id, at, w, h, (int)fbo);
+        if (!ok) return snapshot_page(id, out, at, w, h);
     } else {
         Shader *s = shader_load(id);
         if (s) {
@@ -727,7 +776,7 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
 static int check(const char *file)
 {
     if (kind_of(file) != KIND_CUSTOM_SHADER) { puts("not a shader file"); return 1; }
-    if (!egl_setup(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY) && !egl_setup(0, EGL_DEFAULT_DISPLAY)) {
+    if (!egl_offscreen()) {
         puts("the graphics driver isn't available");
         return 1;
     }

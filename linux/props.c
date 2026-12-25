@@ -420,7 +420,7 @@ bool props_picked_file(const Config *c, const char *page, const char *key, char 
     return path[0] == '/';
 }
 
-/* {"key":"the value's JSON as a string", …} */
+/* {"key":"the value's JSON as a string", …}, or without a base the values themselves */
 char *props_page_json(const Config *c, const char *page, const char *base)
 {
     Props ps;
@@ -433,7 +433,7 @@ char *props_page_json(const Config *c, const char *page, const char *base)
     while (page_next(c, page, &at, key, sizeof key, lit, sizeof lit)) {
         Prop *p = any && !ps.lively ? find_prop(&ps, key) : NULL;
         Json j = {lit, lit + strlen(lit)};
-        if (p && p->type == PROP_FILE && j_string(&j, path, sizeof path) && path[0]) {
+        if (base && p && p->type == PROP_FILE && j_string(&j, path, sizeof path) && path[0]) {
             unsigned h = 2166136261u; /* a new pick is a new address */
             for (const unsigned char *s = (const unsigned char *)path; *s; s++) h = (h ^ *s) * 16777619u;
             const char *ext = strrchr(path, '.');
@@ -442,7 +442,8 @@ char *props_page_json(const Config *c, const char *page, const char *base)
         }
         if (n > 1) out[n++] = ',';
         if (j_quote(key, q, sizeof q)) n += (size_t)sprintf(out + n, "%s:", q);
-        if (j_quote(lit, q, sizeof q)) n += (size_t)sprintf(out + n, "%s", q);
+        if (!base) n += (size_t)sprintf(out + n, "%s", lit);
+        else if (j_quote(lit, q, sizeof q)) n += (size_t)sprintf(out + n, "%s", q);
     }
     strcpy(out + n, "}");
     if (any) props_free(&ps);

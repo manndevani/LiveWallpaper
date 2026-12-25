@@ -12,9 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#include <GLES2/gl2.h>
+#include "helper.h"           /* EGL and OpenGL ES, and the helpers' messages */
 #include "../src/clockface.h" /* the desktop clock, drawn the same as on Windows */
 
 #ifndef LW_VERSION
@@ -192,31 +190,29 @@ void media_close(void);
 
 /* decoder.c - the helper (livewall -decode), started by media.c with the
    file on fd 3 and a SOCK_SEQPACKET socket on fd 4. It runs sandboxed and
-   hands frames back on the graphics card (dma-buf), or in shared memory where
-   the driver can't share them. One DecMsg per packet; fds ride along with
-   BUFFER and SHM. */
-enum {
-    DEC_BUFFER = 1, /* helper: frame buffer index of count (w x h), as a dma-buf: fourcc, modifier, planes, stride, offset */
-    DEC_SHM,        /* helper: count frame buffers of w x h RGBA in one shared memory block, one after another */
-    DEC_FRAME,      /* helper: buffer index holds a new frame (of generation gen), shown after seek number value */
-    DEC_ERROR,      /* helper: text says why it stopped */
-    DEC_LOG,        /* helper: a line for livewall.log (the helper can't write files) */
-    DEC_PAUSE = 16, /* engine: value 1 pause, 0 play */
-    DEC_SEEK,       /* engine: to t seconds; value numbers the seeks, so frames from before it can be told apart */
-    DEC_RELEASE,    /* engine: done with buffer index of generation gen */
-    DEC_SIZE,       /* engine: the largest area drawn, w x h (the helper draws no bigger than needed) */
-    DEC_NO_IMPORT,  /* engine: couldn't use the dma-buf; send shared memory instead */
-};
-typedef struct {
-    int type, gen, index, count, w, h, planes, value;
-    uint32_t fourcc;
-    uint64_t modifier;
-    int stride[4], offset[4];
-    double t;
-    char text[200];
-} DecMsg;
+   hands frames back (helper.h). */
 int decoder_run(void);                  /* livewall -decode */
 void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y); /* gl.c: a texture, fitted */
+
+/* scene.c - Wallpaper Engine scenes, played in C by a helper program of their
+   own, livewall-scene (scenehelp.c). What it can't show yet, livewall-web shows. */
+typedef enum { SCENE_PLAYS, SCENE_ENDED } SceneEvent; /* ENDED: open the wallpaper again; scene_in_page says how */
+struct pollfd;
+bool scene_in_page(const Config *c, const char *path); /* the browser player has to show it */
+bool scene_open(const Config *c, const char *path);    /* false: the browser player has to */
+void scene_close(void);
+void scene_want(int w, int h);          /* a screen of this size shows it */
+bool scene_ready(void);                 /* there is a picture for every screen it started with */
+bool scene_fresh(void);                 /* a new one, since scene_drawn() */
+void scene_drawn(void);
+void scene_draw(int w, int h, float mx, float my); /* into the viewport as it is; the mouse as a part of it, y down */
+void scene_ask(const Config *c, double t, bool tick); /* the next frame, for the ones that are done with the last; tick
+                                           false: only where something but the time changed */
+void scene_poll(void);                  /* now and then: what isn't needed any more goes */
+int  scene_fds(struct pollfd *pf);      /* room for SCREEN_MAX; how many */
+SceneEvent scene_service(const Config *c); /* when one of them is readable */
+void scene_again(const Config *c);      /* config.ini changed */
+bool scene_snapshot(const Config *c, const char *path, double at, int w, int h, int fbo);
 
 /* png.c */
 bool png_write(const char *path, const uint8_t *rgba, int w, int h);
@@ -231,6 +227,8 @@ typedef struct {
     bool (*begin)(int i, int *w, int *h); /* make surface i current; false = skip it now */
     bool (*target)(int i, int *w, int *h); /* make surface i current even between frames (to copy it, not to swap) */
     void (*end)(int i);                 /* swap */
+    bool (*part)(const char *id, int *x, int *y, int *w, int *h); /* where that screen is in the one surface for all; NULL:
+                                          each screen has a surface of its own */
     bool (*covered)(void);             /* a fullscreen/maximized window hides the desktop */
     bool (*waiting)(void);             /* every surface is waiting for the compositor (hidden) */
     bool (*missed)(void);              /* a surface that was skipped can be drawn now */
@@ -295,7 +293,7 @@ bool props_file(const char *page, char *file, size_t cap, bool *lively); /* the 
 bool props_show(const Config *c, const char *page);     /* prints them; false if it has none */
 bool props_set(Config *c, const char *page, const char *key, const char *value); /* says what is wrong itself */
 char *props_page_json(const Config *c, const char *page, const char *base); /* for the page: {"speed":"7"}, to free();
-                                           a picked file is given as an address under base */
+                                           a picked file is given as an address under base. base NULL: {"speed":7}, a file as its path */
 bool props_picked_file(const Config *c, const char *page, const char *key, char *path, size_t cap);
 
 /* import.c - Wallpaper Engine (project.json) and Lively (LivelyInfo.json)
@@ -336,7 +334,3 @@ int crash_report(bool open_page);        /* livewall -report [open] */
 /* apps.c - which program is in front (Pause for apps). */
 int app_in_front(const Config *c, const Backend *b); /* index into c->app, or -1 */
 
-extern EGLDisplay g_egl_dpy;
-extern EGLContext g_egl_ctx;
-extern EGLConfig  g_egl_cfg;
-bool egl_setup(EGLenum platform, void *native_display);

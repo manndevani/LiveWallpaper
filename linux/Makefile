@@ -7,7 +7,7 @@
 # What can't be built is left out, and said.
 #
 #   make            -> build/livewall (and build/livewall.debug, for reading crash reports)
-#                      build/livewall-web and build/livewall-settings
+#                      build/livewall-scene (scenes), build/livewall-web and build/livewall-settings
 #   make install    -> ~/.local/bin (PREFIX=/usr/local for everyone)
 
 CC      ?= cc
@@ -31,14 +31,18 @@ GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
        $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c \
        $(BUILD)/xdg-output-client-protocol.h $(BUILD)/xdg-output-protocol.c
-SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c gl.c import.c json.c kwin.c media.c page.c png.c props.c tray.c wayland.c x11.c
-OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/clockface.o $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-output-protocol.o
+SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c egl.c frames.c gl.c helper.c import.c json.c kwin.c media.c page.c png.c props.c scene.c tray.c wayland.c x11.c
+OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/clockface.o $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-output-protocol.o
 WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/player.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
+
+# livewall-scene: the scene player in C (../src/native) with OpenGL ES.
+NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c,$(wildcard ../src/native/*.c)))
+SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
 
-all: $(BUILD)/livewall $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
+all: $(BUILD)/livewall $(BUILD)/livewall-scene $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
 ifneq ($(HAVE_WEB),yes)
 	@echo "livewall-web (web pages and scenes) was not built: it needs the development files of webkit2gtk-4.1 and gtk-layer-shell"
 endif
@@ -49,6 +53,11 @@ endif
 $(BUILD)/livewall: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
 	objcopy --only-keep-debug $@ $(BUILD)/livewall.debug  # for reading crash reports: addr2line -f -e livewall.debug 0x...
+	strip $@
+
+$(BUILD)/livewall-scene: $(SCENE_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -lm
+	objcopy --only-keep-debug $@ $(BUILD)/livewall-scene.debug
 	strip $@
 
 $(BUILD)/livewall-web: $(WEB_OBJ)
@@ -70,7 +79,24 @@ $(BUILD)/files.S: ../docs/images/logo.png livewall-settings.desktop | $(BUILD)
 $(BUILD)/files.o: $(BUILD)/files.S
 	$(CC) -c -o $@ $<
 
-$(BUILD)/tray.o $(BUILD)/kwin.o $(BUILD)/bus.o: CFLAGS += -Os  # small rather than fast: they only answer now and then
+# As on Windows: small, but for what is worked out every frame.
+$(BUILD)/native/%.o: ../src/native/%.c $(wildcard ../src/native/*.h)
+	@mkdir -p $(BUILD)/native
+	$(CC) $(CFLAGS) -Os $(NATIVE_FAST) -Wno-missing-field-initializers -DNAT_GLES -c -o $@ $<
+$(BUILD)/native/particles.o $(BUILD)/native/maths.o: NATIVE_FAST := -O2
+$(BUILD)/scenehelp.o: $(wildcard ../src/native/*.h)
+$(BUILD)/scenehelp.o: CFLAGS += -DNAT_GLES -Wno-missing-field-initializers
+$(BUILD)/scenebase.S: ../src/native/base.pkg ../src/scene/base_random.bin | $(BUILD)
+	{ echo '.section .rodata'; echo '.global scene_base, scene_base_end, scene_random, scene_random_end'; echo '.balign 4096'; \
+	  echo 'scene_base: .incbin "../src/native/base.pkg"'; echo 'scene_base_end:'; \
+	  echo 'scene_random: .incbin "../src/scene/base_random.bin"'; echo 'scene_random_end:'; \
+	  echo '.section .note.GNU-stack,"",%progbits'; } > $@
+$(BUILD)/scenebase.o: $(BUILD)/scenebase.S
+	$(CC) -c -o $@ $<
+
+# Small rather than fast: these only answer now and then, or pass on what others drew.
+NOW_AND_THEN := tray kwin bus config import props json crash apps ctl page decoder helper frames scene sound
+$(NOW_AND_THEN:%=$(BUILD)/%.o): CFLAGS += -Os -Wno-format-truncation # a name that is too long is cut on purpose
 $(BUILD)/tray.o $(BUILD)/kwin.o $(BUILD)/bus.o: bus.h
 $(BUILD)/web.o $(BUILD)/playing.o: CFLAGS += $(shell pkg-config --cflags $(WEB_PKGS)) -Wno-deprecated-declarations -Wno-pedantic
 $(BUILD)/web.o: ../src/page_js.h sound.h playing.h
@@ -88,7 +114,7 @@ $(BUILD)/player.S: player.sh $(wildcard ../src/scene/*) | $(BUILD)
 $(BUILD)/player.o: $(BUILD)/player.S
 	$(CC) -c -o $@ $<
 
-$(BUILD)/%.o: %.c lw.h ../src/clockface.h $(GEN) | $(BUILD)
+$(BUILD)/%.o: %.c lw.h helper.h frames.h ../src/clockface.h $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/%.o: $(BUILD)/%.c | $(BUILD)
@@ -115,6 +141,7 @@ $(BUILD):
 
 install: all
 	install -Dm755 $(BUILD)/livewall $(DESTDIR)$(PREFIX)/bin/livewall
+	install -Dm755 $(BUILD)/livewall-scene $(DESTDIR)$(PREFIX)/bin/livewall-scene
 	$(if $(HAVE_WEB),install -Dm755 $(BUILD)/livewall-web $(DESTDIR)$(PREFIX)/bin/livewall-web)
 ifeq ($(HAVE_SET),yes)
 	install -Dm755 $(BUILD)/livewall-settings $(DESTDIR)$(PREFIX)/bin/livewall-settings

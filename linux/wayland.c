@@ -590,5 +590,5 @@ static void w_shutdown(void)
 }
 
 const Backend wayland_backend = {
-    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_clock_size, w_clock_show, w_pointer, w_shutdown,
+    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, NULL, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_clock_size, w_clock_show, w_pointer, w_shutdown,
 };

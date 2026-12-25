@@ -127,7 +127,7 @@ typedef struct {
 typedef struct { Bytes name; uint8_t unit, cube3d, compare; } ShaderTexture;
 typedef struct { Bytes name; uint8_t type, cols; } ShaderInput; /* the vertex half's input i has the semantic "A<i>" */
 typedef struct {
-    Str hlsl;
+    Str hlsl;                  /* or GLSL ES, with NAT_GLES */
     ShaderConst *consts;
     ShaderTexture *textures;
     ShaderInput *inputs;
@@ -137,6 +137,9 @@ typedef struct {
     ShaderHalf vs, fs;
     int needs_light;           /* it asks for the scene's lights (PerformLighting_V1), which isn't done here yet */
     PpText text[2];            /* the names above point into these */
+#ifdef NAT_GLES
+    Str why;                   /* when shader_make returns 0: what it didn't know, or empty */
+#endif
 } Shader;
 
 /* options: "#define NAME value\n" for each. 0: it couldn't be read. */

@@ -18,7 +18,7 @@ The same seven animated wallpapers as on Windows, plus your own videos, GIFs, pi
    - Ubuntu, Debian, Mint: `sudo apt install libmpv2`
    - Fedora: `sudo dnf install mpv-libs`
    - Arch: `sudo pacman -S mpv`
-3. For web pages and Wallpaper Engine scenes, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web` in the same folder as `livewall`:
+3. For web pages and Wallpaper Engine scenes, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web` and `livewall-scene` in the same folder as `livewall`. Simpler scenes are drawn by `livewall-scene` with less memory; the others use WebKitGTK:
    - Ubuntu, Debian, Mint: `sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0`
    - Fedora: `sudo dnf install webkit2gtk4.1 gtk-layer-shell`
    - Arch: `sudo pacman -S webkit2gtk-4.1 gtk-layer-shell`
@@ -195,9 +195,9 @@ sudo apt install libgtk-3-dev   # for the Settings window (comes with the line a
 make -C linux
 ```
 
-The result is `linux/build/livewall` (about 185 KB) and `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
+The result is `linux/build/livewall` (about 245 KB), `linux/build/livewall-scene` (about 1.1 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
 
 ## Uninstall
 
 1. `livewall -autostart off`, then `livewall -quit`
-2. Delete the `livewall`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`
+2. Delete the `livewall`, `livewall-scene`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`

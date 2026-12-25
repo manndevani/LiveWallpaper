@@ -1,0 +1,400 @@
+/* scene.c - a Steam scene, played by the scene player in C in a sandboxed
+ * helper program, livewall-scene (scenehelp.c): the Linux twin of Windows'
+ * src_scene.c.
+ *
+ * This side opens the scene's files, starts a helper with them for each size of
+ * screen (so each is sharp and framed for itself; screens of one size share),
+ * and every tick shows the frames asked for a tick ago and asks for the next,
+ * so nobody waits and the scene keeps to the frame cap and the pauses.
+ *
+ * A scene the C player can't show (all of) yet is shown by the browser player
+ * instead (page.c). Finding that out takes a moment, so it is remembered, for
+ * these files, these settings, this graphics card and this livewall. */
+#include "lw.h"
+#include "frames.h"
+#include "sound.h"
+#include <dirent.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define PROGRAM "livewall-scene"
+#define KEPT_MOST (32 << 20) /* compiled shaders kept for one scene: the most taken from a helper */
+#define KEPT_FILES 80        /* shaders and answers together; the oldest go */
+#define UNUSED_S 5.0         /* a size no screen has any more: a screen that wakes up finds its scene still there */
+#define LISTEN_S 1.0         /* no frame asked for this long: nobody sees it, so nothing listens */
+
+typedef struct {
+    Frames f;
+    int w, h;                /* 0: not in use */
+    int asked, got;          /* the last frame asked for */
+    bool ready, kept, hears, redraw; /* redraw: something but the time changed, so a paused scene is drawn again too */
+    float x, y;              /* the mouse, as a part of the screen */
+    double used;
+} Copy;
+
+static struct {
+    Copy copy[SCREEN_MAX];
+    char path[PATH_LEN], pkg[PATH_LEN], *settings;
+    bool open, ultra, shown, listening, deaf, again;
+    char cannot[200];        /* why the browser player has to show it; "": it needn't */
+    bool failed;
+    double asked;            /* when a frame was last asked for */
+    float heard[SPECTRUM_VALUES];
+} S;
+
+static char page_for[PATH_LEN]; /* shown by the browser player until another scene is chosen */
+
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+/* ---- what is kept: ~/.cache/livewall/scenes ------------------------------- */
+
+static uint64_t hash(uint64_t h, const char *p, size_t n)
+{
+    while (n--) h = (h ^ (uint8_t)*p++) * 1099511628211ull;
+    return h;
+}
+
+#define HASH0 14695981039346656037ull
+
+static bool kept_dir(char *out, size_t cap) { return user_dir("XDG_CACHE_HOME", ".cache", "livewall/scenes", out, cap); }
+
+static bool kept_file(const char *path, const char *kind, char *out, size_t cap)
+{
+    char dir[PATH_LEN];
+    return kept_dir(dir, sizeof dir) &&
+           (size_t)snprintf(out, cap, "%s/%016llx.%s", dir, (unsigned long long)hash(HASH0, path, strlen(path)), kind) < cap;
+}
+
+/* Written whole or not at all: a screen's own copy of livewall may write the same one. */
+static void keep(const char *path, const char *kind, const void *p, size_t n)
+{
+    char file[PATH_LEN + 64], part[PATH_LEN + 96], dir[PATH_LEN], old[PATH_LEN + 300] = "", one[PATH_LEN + 300];
+    if (!kept_file(path, kind, file, sizeof file)) return;
+    snprintf(part, sizeof part, "%s.%d", file, (int)getpid());
+    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    bool ok = write(fd, p, n) == (ssize_t)n;
+    ok = !close(fd) && ok;
+    if (!ok || rename(part, file)) unlink(part);
+    DIR *d = kept_dir(dir, sizeof dir) ? opendir(dir) : NULL;
+    struct stat st;
+    time_t first = 0;
+    int count = 0;
+    for (struct dirent *e; d && (e = readdir(d)); ) {
+        snprintf(one, sizeof one, "%s/%s", dir, e->d_name);
+        if (e->d_name[0] == '.' || stat(one, &st)) continue;
+        if (!count++ || st.st_mtime < first) { first = st.st_mtime; memcpy(old, one, sizeof old); }
+    }
+    if (d) closedir(d);
+    if (count > KEPT_FILES) unlink(old);
+}
+
+/* The scene's package: the one .pkg beside its project.json. */
+static bool package_of(const char *path, char *out, size_t cap)
+{
+    char dir[PATH_LEN];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return false;
+    *slash = 0;
+    DIR *d = opendir(dir);
+    bool found = false;
+    for (struct dirent *e; d && !found && (e = readdir(d)); ) {
+        size_t n = strlen(e->d_name);
+        found = n > 4 && !strcasecmp(e->d_name + n - 4, ".pkg") && (size_t)snprintf(out, cap, "%s/%s", dir, e->d_name) < cap;
+    }
+    if (d) closedir(d);
+    return found;
+}
+
+/* What the answer "the C player can't show it" depends on. */
+static void page_stamp(const Config *c, const char *path, char out[20])
+{
+    char pkg[PATH_LEN] = "", *said = props_page_json(c, path, NULL);
+    const char *files[] = {self_exe(), path, pkg}; /* the programs come together, so ours stands for the helper's */
+    uint64_t h = hash(HASH0, g_card, strlen(g_card));
+    package_of(path, pkg, sizeof pkg);
+    for (int i = 0; i < 3; i++) {
+        struct stat st;
+        if (stat(files[i], &st)) continue;
+        h = hash(h, (char *)&st.st_mtim, sizeof st.st_mtim);
+        h = hash(h, (char *)&st.st_size, sizeof st.st_size);
+    }
+    if (said) h = hash(h, said, strlen(said));
+    free(said);
+    snprintf(out, 20, "%016llx", (unsigned long long)h);
+}
+
+bool scene_in_page(const Config *c, const char *path)
+{
+    char file[PATH_LEN + 64], had[20] = "", now[20];
+    if (!strcmp(page_for, path)) return true;
+    page_for[0] = 0; /* another one was shown since: try it in C again */
+    if (!kept_file(path, "page", file, sizeof file)) return false;
+    int fd = open(file, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t n = read(fd, had, sizeof had - 1);
+    close(fd);
+    page_stamp(c, path, now);
+    return n > 0 && !strcmp(had, now);
+}
+
+static void use_page(const Config *c, const char *path, bool remember)
+{
+    char now[20];
+    snprintf(page_for, sizeof page_for, "%s", path);
+    if (!remember) return;
+    page_stamp(c, path, now);
+    keep(path, "page", now, strlen(now));
+}
+
+/* ---- the helpers ------------------------------------------------------------- */
+
+static int text_file(const char *s) /* a text as a file in memory, for a helper to read */
+{
+    int fd = memfd_create("livewall-settings", MFD_CLOEXEC);
+    size_t n = strlen(s);
+    if (fd >= 0 && write(fd, s, n) != (ssize_t)n) { close(fd); fd = -1; }
+    return fd;
+}
+
+/* A file inside the scene's folder, and a plain one: a scene could come with a link to something else. */
+static int own_file(const char *path)
+{
+    char dir[PATH_MAX], real[PATH_MAX];
+    struct stat st;
+    snprintf(dir, sizeof dir, "%s", S.path);
+    char *slash = strrchr(dir, '/');
+    if (slash) *slash = 0;
+    char *root = realpath(dir, NULL);
+    size_t n = root ? strlen(root) : 0;
+    bool ok = root && realpath(path, real) && !strncmp(real, root, n) && real[n] == '/';
+    free(root);
+    int fd = ok ? open(real, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : -1;
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode))) { close(fd); fd = -1; }
+    return fd;
+}
+
+static bool copy_start(Copy *c, int w, int h)
+{
+    char file[PATH_LEN + 64], prog[PATH_LEN + 32];
+    int pkg = own_file(S.pkg), fds[3] = {own_file(S.path), text_file(S.settings), -1};
+    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s()};
+    if (kept_file(S.path, "shaders", file, sizeof file)) fds[2] = open(file, O_RDONLY | O_CLOEXEC);
+    snprintf(prog, sizeof prog, "%s", sibling(PROGRAM));
+    char *argv[] = {prog, LW_VERSION, NULL};
+    DecMsg open = {.type = SCN_OPEN, .value = S.ultra}, size = {.type = DEC_SIZE, .w = w, .h = h};
+    bool ok = pkg >= 0 && fds[0] >= 0 && fds[1] >= 0 && frames_start(&c->f, "scene helper", argv, pkg) &&
+              frames_send(&c->f, &open, NULL, 0, fds, fds[2] >= 0 ? 3 : 2) && frames_send(&c->f, &size, NULL, 0, NULL, 0);
+    if (pkg >= 0) close(pkg);
+    for (int i = 0; i < 3; i++) if (fds[i] >= 0) close(fds[i]);
+    if (!ok) S.failed = true;
+    return ok;
+}
+
+static void copy_close(Copy *c)
+{
+    if (!c->w) return;
+    frames_close(&c->f);
+    c->w = 0;
+}
+
+bool scene_open(const Config *c, const char *path)
+{
+    scene_close();
+    snprintf(S.path, sizeof S.path, "%s", path);
+    if (!package_of(path, S.pkg, sizeof S.pkg) || !(S.settings = props_page_json(c, path, NULL))) {
+        use_page(c, path, false); /* loose files, say: the browser player reads those */
+        return false;
+    }
+    S.ultra = c->scene_ultra;
+    S.open = true;
+    lw_log("playing %s", path);
+    return true;
+}
+
+static void listen(bool on)
+{
+    if (on == S.listening || (on && S.deaf)) return;
+    S.listening = on;
+    if (!on) { sound_stop(); memset(S.heard, 0, sizeof S.heard); }
+    else if (!sound_start()) { S.listening = false; S.deaf = true; }
+    else lw_log("scene: listening to the sound this PC plays");
+}
+
+void scene_close(void)
+{
+    listen(false);
+    for (int i = 0; i < SCREEN_MAX; i++) copy_close(&S.copy[i]);
+    free(S.settings);
+    memset(&S, 0, sizeof S);
+}
+
+/* ---- playing -------------------------------------------------------------------- */
+
+static Copy *copy_of(int w, int h)
+{
+    for (int i = 0; i < SCREEN_MAX; i++) if (S.copy[i].w == w && S.copy[i].h == h) return &S.copy[i];
+    return NULL;
+}
+
+void scene_want(int w, int h)
+{
+    Copy *c = copy_of(w, h);
+    if (c) { c->used = now_s(); return; }
+    for (int i = 0; i < SCREEN_MAX && !c; i++) if (!S.copy[i].w) c = &S.copy[i];
+    if (c && S.open && !S.failed && w > 0 && h > 0) copy_start(c, w, h);
+}
+
+bool scene_ready(void)
+{
+    bool all = true, any = false;
+    for (int i = 0; i < SCREEN_MAX; i++)
+        if (S.copy[i].w) { any |= S.copy[i].f.ready; all &= S.copy[i].f.ready; }
+    if (any && all) S.shown = true; /* a screen that comes later doesn't hold up the others */
+    return any && S.shown;
+}
+
+bool scene_fresh(void)
+{
+    for (int i = 0; i < SCREEN_MAX; i++) if (S.copy[i].w && S.copy[i].f.fresh) return true;
+    return false;
+}
+
+void scene_drawn(void) { for (int i = 0; i < SCREEN_MAX; i++) S.copy[i].f.fresh = false; }
+
+void scene_draw(int w, int h, float mx, float my)
+{
+    Copy *c = copy_of(w, h);
+    scene_want(w, h);
+    if (c && mx >= 0 && mx <= 1 && my >= 0 && my <= 1) { c->x = mx; c->y = my; }
+    for (int i = 0; i < SCREEN_MAX && (!c || !c->f.ready); i++) /* its own is still loading: another screen's, for now */
+        if (S.copy[i].w && S.copy[i].f.ready) c = &S.copy[i];
+    GLuint t = c ? frames_tex(&c->f) : 0;
+    if (t) tex_draw(t, c->f.w, c->f.h, w, h, FIT_COVER, true);
+}
+
+void scene_ask(const Config *cfg, double t, bool tick)
+{
+    bool hears = false, any = false;
+    for (int i = 0; i < SCREEN_MAX; i++) hears |= S.copy[i].w && S.copy[i].hears;
+    for (int i = 0; i < SCREEN_MAX; i++) {
+        Copy *c = &S.copy[i];
+        if (!c->w || !c->ready || c->asked != c->got || !(tick || c->redraw)) continue;
+        if (!any && tick) { S.asked = now_s(); listen(hears && cfg->scene_sound); if (S.listening) sound_read(S.heard); }
+        any = true;
+        DecMsg m = {.type = SCN_ASK, .t = t, .x = c->x, .y = c->y, .value = c->asked + 1};
+        if (frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0)) { c->asked++; c->redraw = false; }
+    }
+}
+
+void scene_poll(void)
+{
+    double now = now_s();
+    if (S.listening && now - S.asked > LISTEN_S) listen(false);
+    for (int i = 0; i < SCREEN_MAX; i++)
+        if (S.copy[i].w && now - S.copy[i].used > UNUSED_S) copy_close(&S.copy[i]);
+}
+
+int scene_fds(struct pollfd *pf)
+{
+    int n = 0;
+    for (int i = 0; i < SCREEN_MAX; i++) if (S.copy[i].w && S.copy[i].f.sock >= 0) pf[n++] = (struct pollfd){S.copy[i].f.sock, POLLIN, 0};
+    return n;
+}
+
+/* A helper compiled shaders: they are kept, so the next start is quick. */
+static void keep_shaders(int fd)
+{
+    struct stat st;
+    char *p = !fstat(fd, &st) && st.st_size > 0 && st.st_size <= KEPT_MOST ? malloc((size_t)st.st_size) : NULL;
+    if (p && pread(fd, p, (size_t)st.st_size, 0) == st.st_size) keep(S.path, "shaders", p, (size_t)st.st_size);
+    free(p);
+}
+
+static bool on_message(void *with, const DecMsg *m, const int *fds, int nfds)
+{
+    Copy *c = with;
+    if (m->type == SCN_READY) { c->ready = true; c->hears = m->value != 0; }
+    else if (m->type == SCN_SHADERS && nfds > 0 && !c->kept) { c->kept = true; keep_shaders(fds[0]); }
+    else if (m->type == SCN_CANNOT) { snprintf(S.cannot, sizeof S.cannot, "%s", m->text[0] ? m->text : "something"); return false; }
+    else if (m->type == SCN_AGAIN) { S.again = true; return false; }
+    return true;
+}
+
+SceneEvent scene_service(const Config *cfg)
+{
+    char path[PATH_LEN];
+    for (int i = 0; i < SCREEN_MAX && !S.failed && !S.again; i++) {
+        Copy *c = &S.copy[i];
+        if (!c->w) continue;
+        if (!frames_service(&c->f, on_message, c)) S.failed = true;
+        c->got = c->f.ready ? c->f.value : c->got;
+    }
+    if (S.again) { S.again = false; return SCENE_ENDED; }
+    if (!S.failed) return SCENE_PLAYS;
+    memcpy(path, S.path, sizeof path);
+    if (S.cannot[0]) lw_log("scene: %s needs the browser player: %.150s", path, S.cannot);
+    else lw_log("scene: showing %s with the browser player", path);
+    use_page(cfg, path, S.cannot[0] != 0);
+    return SCENE_ENDED;
+}
+
+/* config.ini may have changed. */
+void scene_again(const Config *c)
+{
+    char *now = props_page_json(c, S.path, NULL);
+    bool other = now && S.settings && strcmp(now, S.settings), ultra = S.ultra != c->scene_ultra;
+    S.deaf = false;
+    if (!c->scene_sound) listen(false);
+    S.ultra = c->scene_ultra;
+    if (other) { free(S.settings); S.settings = now; } else free(now);
+    for (int i = 0; i < SCREEN_MAX; i++) {
+        Copy *p = &S.copy[i];
+        if (!p->w || !(other || ultra)) continue;
+        if (ultra) frames_send(&p->f, &(DecMsg){.type = SCN_ULTRA, .value = S.ultra}, NULL, 0, NULL, 0);
+        int fd = other ? text_file(S.settings) : -1;
+        if (fd >= 0) { frames_send(&p->f, &(DecMsg){.type = SCN_SETTINGS}, NULL, 0, &fd, 1); close(fd); }
+        p->redraw = true;
+    }
+}
+
+bool scene_snapshot(const Config *cfg, const char *path, double at, int w, int h, int fbo)
+{
+    double load = now_s() + 60, until = load + 120;
+    bool sent = false, ok = false;
+    if (scene_in_page(cfg, path) || !scene_open(cfg, path)) return false;
+    scene_want(w, h);
+    Copy *c = copy_of(w, h);
+    while (c && now_s() < (sent ? until : load)) {
+        struct pollfd pf[SCREEN_MAX];
+        poll(pf, (nfds_t)scene_fds(pf), 100);
+        if (scene_service(cfg) != SCENE_PLAYS) break;
+        if (c->ready && !sent) {
+            DecMsg m = {.type = SCN_ASK, .t = at, .x = 0.5f, .y = 0.5f, .value = 1, .index = 1};
+            sent = frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0);
+        }
+        if (c->f.ready) {
+            glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
+            glViewport(0, 0, w, h);
+            tex_draw(frames_tex(&c->f), c->f.w, c->f.h, w, h, FIT_COVER, true);
+            ok = true;
+            break;
+        }
+    }
+    scene_close();
+    return ok;
+}

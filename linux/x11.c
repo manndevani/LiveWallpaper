@@ -317,20 +317,27 @@ static void desktop_window(Window w, const char *name)
     XSetClassHint(dpy, w, &ch);
 }
 
-static bool x_clock_size(const char *id, int *x, int *y, int *w, int *h)
+/* One window covers all the monitors. */
+static bool x_part(const char *id, int *x, int *y, int *w, int *h)
 {
     Mon m[SCREEN_MAX];
     int n = monitors(dpy, m, SCREEN_MAX), at = -1;
     for (int i = 0; i < n; i++) if (id[0] && !strcmp(m[i].id, id)) at = i;
     for (int i = 0; i < n && at < 0; i++) if (m[i].primary) at = i;
     if (at < 0) at = 0;
-    ck_sx = m[at].x;
-    ck_sy = m[at].y;
-    *x = ck_sx - wx;
-    *y = ck_sy - wy;
+    *x = m[at].x - wx;
+    *y = m[at].y - wy;
     *w = m[at].w;
     *h = m[at].h;
     return n > 0;
+}
+
+static bool x_clock_size(const char *id, int *x, int *y, int *w, int *h)
+{
+    if (!x_part(id, x, y, w, h)) return false;
+    ck_sx = *x + wx;
+    ck_sy = *y + wy;
+    return true;
 }
 
 /* Clicks go to what is under it (the Shape extension, loaded as libXrandr is). */
@@ -401,5 +408,5 @@ static void x_shutdown(void)
 }
 
 const Backend x11_backend = {
-    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_covered, x_waiting, NULL /* never skipped */, x_focused_pid, place, x_screens, x_clock_size, x_clock_show, x_pointer, x_shutdown,
+    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_part, x_covered, x_waiting, NULL /* never skipped */, x_focused_pid, place, x_screens, x_clock_size, x_clock_show, x_pointer, x_shutdown,
 };

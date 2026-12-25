@@ -3,8 +3,14 @@
  * The shaders are written in a mix of GLSL's and HLSL's names, for a program that turns them into HLSL
  * itself. This does the same: its names become HLSL's (kNames), what the shader declares at its top
  * (uniform, attribute, varying) becomes constants, textures and an input and output, and the rest stays
- * as it is. Direct3D's own rules for mixing number types then apply, as the shaders' makers saw them. */
+ * as it is. Direct3D's own rules for mixing number types then apply, as the shaders' makers saw them.
+ *
+ * With NAT_GLES (Linux) it is made ready for OpenGL ES instead: read the same way, so the same parts of it
+ * are used, and written out by glsl.c. */
 #include "native.h"
+#ifdef NAT_GLES
+#include "glsl.h"
+#endif
 #include <string.h>
 
 /* The names Wallpaper Engine gives its shaders (their list is in its program), in HLSL's words. */
@@ -28,6 +34,11 @@ static const char kNames[] =
     "#define CASTI(a) ((int)(a))\n#define CASTU(a) ((uint)(a))\n#define CASTF(a) ((float)(a))\n"
     "#define CAST2(a) ((float2)(a))\n#define CAST3(a) ((float3)(a))\n#define CAST4(a) ((float4)(a))\n"
     "#define CAST4U(a) ((uint4)(a))\n#define CAST3X3(a) ((float3x3)(a))\n"
+#ifdef NAT_GLES
+    "#define sampler2DBackBuffer sampler2D\n#define sampler2DShadow sampler2DComparison\n"
+    "#define DECLARE_SAMPLER2D_PARAMETER(t) sampler2D t\n#define MAKE_SAMPLER2D_ARGUMENT(t) t\n"
+    "#define texture2D texSample2D\n#define texSample2DBackBuffer texLoad2D\n"
+#else
     "#define sampler2DBackBuffer sampler2D\n#define sampler2DShadow sampler2DComparison\n"
     "#define DECLARE_SAMPLER2D_PARAMETER(t) Texture2D t, SamplerState t ## _wls\n"
     "#define MAKE_SAMPLER2D_ARGUMENT(t) t, t ## _wls\n"
@@ -41,6 +52,7 @@ static const char kNames[] =
     "#define texSample2DCompare(t, u, d) t.SampleCmpLevelZero(t ## _wls, u, d)\n"
     "#define texLoad2D(t, u, r) t.Load(int3((u)*(r), 0))\n"
     "#define texSample2DBackBuffer(t, u, r) t.Load(int3((u)*(r), 0))\n"
+#endif
     "#define MapTexCoordToFrameBuffer(u) (u)\n"
     "#define MapNDCToFrameBuffer(n) ((n)*float2(0.5, -0.5)+0.5)\n"
     "#define MapEffectSpaceToFrameBuffer(n) ((n)*float2(0.5, -0.5)+0.5)\n";
@@ -90,8 +102,9 @@ static Bytes braces(const char *p, const char *e) /* the {...} that starts here 
     return e > p ? piece(p, e) : none;
 }
 
-/* The options and settings one half names; only counts them while the lists are missing. */
-static void details(ShaderFile *f, const Str *text)
+/* The options and settings one half names; only counts them while the lists are missing.
+   most: the options that were counted (with memory short, the two times can differ). */
+static void details(ShaderFile *f, const Str *text, uint32_t most)
 {
     const char *p = text->p, *end = p + text->n, *e, *q, *n;
     for (; p < end; p = e + 1) {
@@ -105,7 +118,7 @@ static void details(ShaderFile *f, const Str *text)
                 uint32_t v;
                 if (!b.p || !js_open(&j, b))
                     break;
-                if ((v = js_get(&j, 1, "combo")) && j.t[v].type == JS_STRING && j.t[v].len) {
+                if ((v = js_get(&j, 1, "combo")) && j.t[v].type == JS_STRING && j.t[v].len && f->option_count < most) {
                     if (f->options) {
                         ShaderOption *o = &f->options[f->option_count];
                         uint32_t d = js_get(&j, 1, "default");
@@ -148,6 +161,7 @@ static void details(ShaderFile *f, const Str *text)
 int shader_open(ShaderFile *f, const char *name, FindFile find, void *with, Str *missing)
 {
     int half, ok = 1;
+    uint32_t most;
     memset(f, 0, sizeof *f);
     for (half = 0; half < 2; half++) {
         Str path = { 0 };
@@ -166,14 +180,15 @@ int shader_open(ShaderFile *f, const char *name, FindFile find, void *with, Str 
         str_add(half ? &f->fs : &f->vs, "\n", 1); /* never empty */
     }
     if (ok && !f->vs.bad && !f->fs.bad) {
-        details(f, &f->vs);
-        details(f, &f->fs);
+        details(f, &f->vs, UINT32_MAX);
+        details(f, &f->fs, UINT32_MAX);
+        most = f->option_count;
         f->options = nat_alloc(((size_t)f->option_count + 1) * sizeof *f->options);
         f->settings = nat_alloc(((size_t)f->setting_count + 1) * sizeof *f->settings);
         f->option_count = f->setting_count = 0;
         if (f->options && f->settings) {
-            details(f, &f->vs);
-            details(f, &f->fs);
+            details(f, &f->vs, most);
+            details(f, &f->fs, most);
             return 1;
         }
     }
@@ -365,6 +380,7 @@ static int uses(Half *h)
 
 /* ---- writing HLSL ---- */
 
+#ifndef NAT_GLES
 /* Names Direct3D keeps for itself, which the shaders use for variables. */
 static int taken(const PpTok *t)
 {
@@ -383,6 +399,7 @@ static void tok(Str *s, const PpTok *t)
         str_z(s, "wl_");
     str_add(s, t->s, t->len);
 }
+#endif
 
 static void number_after(Str *s, const char *z, uint32_t v)
 {
@@ -390,6 +407,7 @@ static void number_after(Str *s, const char *z, uint32_t v)
     str_int(s, (int32_t)v);
 }
 
+#ifndef NAT_GLES
 /* inverse(mat3) is part of GLSL, and Wallpaper Engine's common_perspective.h has it for HLSL; ours can't,
    as the browser player reads the same file. */
 static void inverse(Str *s, const Half *h)
@@ -481,6 +499,8 @@ static void write_text(Str *s, const Half *h)
     nat_free(close);
 }
 
+#endif
+
 static uint32_t unit_of(const PpTok *name, uint32_t *others)
 {
     uint32_t i = 9, v = 0;
@@ -499,6 +519,23 @@ static uint32_t unit_of(const PpTok *name, uint32_t *others)
 
 static Bytes named(const PpTok *t) { return piece(t->s, t->s + t->len); }
 
+#ifdef NAT_GLES
+#define BLOCK(vertex) ((vertex) ? "layout(std140) uniform WlV {\n" : "layout(std140) uniform WlF {\n")
+static void plain(Str *s, const Decl *d, const char *half) /* vec3 w_name[4] */
+{
+    glsl_type(s, d->type->type, d->type->cols, d->type->rows);
+    str_z(s, " ");
+    str_z(s, half);
+    glsl_name(s, d->name);
+    if (d->count) {
+        number_after(s, "[", d->count);
+        str_z(s, "]");
+    }
+}
+#else
+#define BLOCK(vertex) "cbuffer wl_constants : register(b0) {\n"
+#endif
+
 /* The constants, each at a place we choose, so nobody has to ask the compiler where they went. */
 static int constants(ShaderHalf *o, const Half *h)
 {
@@ -516,9 +553,13 @@ static int constants(ShaderHalf *o, const Half *h)
         if (d->kind != D_UNIFORM || !d->used)
             continue;
         if (!o->const_count)
-            str_z(s, "cbuffer wl_constants : register(b0) {\n");
+            str_z(s, BLOCK(h->vertex));
         regs = d->type->rows * (d->count ? d->count : 1);
-        if (part && (regs > 1 || part + d->type->cols > 4)) {
+#ifdef NAT_GLES /* its rules (std140): two numbers start at an even place, three at a new row */
+        if (part && regs == 1 && !d->count && d->type->cols > 1)
+            part = d->type->cols == 3 ? 4 : (part + 1) & ~1u;
+#endif
+        if (part && (regs > 1 || d->count || part + d->type->cols > 4)) {
             reg++;
             part = 0;
         }
@@ -529,6 +570,10 @@ static int constants(ShaderHalf *o, const Half *h)
         c->rows = d->type->rows;
         c->count = d->count;
         c->at = reg * 16 + part * 4;
+#ifdef NAT_GLES
+        plain(s, d, h->vertex ? "v" : "f"); /* the same name in both halves would be one constant */
+        str_z(s, ";\n");
+#else
         str_z(s, d->type->rows > 1 ? "  row_major " : "  ");
         str_z(s, d->type->name);
         str_z(s, " ");
@@ -540,6 +585,7 @@ static int constants(ShaderHalf *o, const Half *h)
         number_after(s, " : packoffset(c", reg);
         str_z(s, part == 1 ? ".y" : part == 2 ? ".z" : part == 3 ? ".w" : "");
         str_z(s, ");\n");
+#endif
         if (regs > 1 || d->count) {
             reg += regs;
         } else if ((part += d->type->cols) == 4) {
@@ -551,6 +597,16 @@ static int constants(ShaderHalf *o, const Half *h)
     }
     if (o->const_count)
         str_z(s, "};\n");
+#ifdef NAT_GLES
+    for (i = 0; i < h->n; i++)
+        if (h->d[i].kind == D_UNIFORM && h->d[i].used) {
+            str_z(s, "#define ");
+            glsl_name(s, h->d[i].name);
+            str_z(s, h->vertex ? " v" : " f");
+            glsl_name(s, h->d[i].name);
+            str_z(s, "\n");
+        }
+#endif
     o->const_size = (reg + (part ? 1 : 0)) * 16;
     for (i = 0; i < h->n; i++) {
         const Decl *d = &h->d[i];
@@ -564,6 +620,15 @@ static int constants(ShaderHalf *o, const Half *h)
         x->compare = (uint8_t)pp_is(d->what, "sampler2DComparison");
         if (x->unit > 15)
             return 0;
+#ifdef NAT_GLES
+        if (x->cube3d || x->compare)
+            return 0;
+        number_after(s, h->vertex ? "uniform sampler2D wl_v" : "uniform sampler2D wl_f", x->unit);
+        str_z(s, ";\n#define ");
+        glsl_name(s, d->name);
+        number_after(s, h->vertex ? " wl_v" : " wl_f", x->unit);
+        str_z(s, "\n");
+#else
         str_z(s, x->cube3d ? "Texture3D " : "Texture2D ");
         tok(s, d->name);
         number_after(s, " : register(t", x->unit);
@@ -571,10 +636,12 @@ static int constants(ShaderHalf *o, const Half *h)
         tok(s, d->name);
         number_after(s, "_wls : register(s", x->unit);
         str_z(s, ");\n");
+#endif
     }
     return !s->bad;
 }
 
+#ifndef NAT_GLES
 /* One value passed from the vertex to the pixel half: its type is the vertex half's. Numbers in an array
    travel four together, as there is only room for so many values. Vectors in an array take a whole row
    each: with another value put beside them, Direct3D's compiler can't step through them in a loop. */
@@ -658,6 +725,8 @@ static void copy(Str *s, const Decl *from, const Decl *to, int out)
     str_z(s, ";\n");
 }
 
+#endif
+
 static int is_gl(const PpTok *t) { return t->len > 3 && !memcmp(t->s, "gl_", 3); }
 
 static int finds(const Half *h, const PpTok *name)
@@ -669,12 +738,204 @@ static int finds(const Half *h, const PpTok *name)
     return 0;
 }
 
+#ifdef NAT_GLES
+
+/* ---- writing GLSL ES ---- */
+
+static int travels(const Half *h, const Decl *d) /* whether the pixel half reads this value of the vertex half */
+{
+    const Decl *p = declared((Half *)&h[1], d->name, D_PASSED);
+    return d->kind == D_PASSED && !is_gl(d->name) && p && p->used;
+}
+
+/* The way a value travels: numbers in an array four together, as there is only room for so many rows. */
+static void travel(Str *s, const Decl *d, const char *way)
+{
+    int packed = d->count && d->type->rows == 1 && d->type->cols == 1 && d->type->type == SV_FLOAT;
+    if (d->type->type != SV_FLOAT)
+        str_z(s, "flat ");
+    str_z(s, way);
+    glsl_type(s, d->type->type == SV_BOOL ? SV_INT : d->type->type, packed ? 4 : d->type->cols, d->type->rows);
+    str_z(s, " v_");
+    glsl_name(s, d->name);
+    if (d->count) {
+        number_after(s, "[", packed ? (d->count + 3) / 4 : d->count);
+        str_z(s, "]");
+    }
+    str_z(s, ";\n");
+}
+
+/* Copies it between the variable and the way it travels. from: the vertex half's, whose kind it travels as. */
+static void carry(Str *s, const Decl *from, const Decl *to, int out)
+{
+    static const char kParts[] = ".xyzw";
+    uint32_t i, n = from->count < to->count ? from->count : to->count, cols = from->type->cols < to->type->cols ? from->type->cols : to->type->cols;
+    int packed = from->count && from->type->rows == 1 && from->type->cols == 1 && from->type->type == SV_FLOAT, part = from->type != to->type && from->type->cols > 1;
+    const Type *t = out ? from->type : to->type;
+    if (from->type != to->type && (from->count || to->count || from->type->rows != 1 || to->type->rows != 1))
+        return; /* different kinds: nothing sensible to hand over */
+    for (i = 0; i < (n ? n : 1); i++) {
+        int side;
+        for (side = 0; side < 2; side++) {
+            int road = side != out; /* the way it travels, or the variable */
+            if (side)
+                str_z(s, " = ");
+            else
+                str_z(s, "  ");
+            if (side && from->type != to->type) { /* its own kind, and only as many numbers as both have */
+                glsl_type(s, t->type, (int)cols, 1);
+                str_z(s, "(");
+            } else if (side && from->type->type == SV_BOOL) {
+                glsl_type(s, out ? SV_INT : SV_BOOL, t->cols, 1);
+                str_z(s, "(");
+            }
+            str_z(s, road ? "v_" : "");
+            glsl_name(s, from->name);
+            if (n) {
+                number_after(s, "[", road && packed ? i / 4 : i);
+                str_z(s, "]");
+            }
+            if (road && packed) {
+                str_z(s, ".");
+                str_add(s, kParts + 1 + i % 4, 1);
+            } else if (part && !out && side) {
+                str_add(s, kParts, cols + 1);
+            } else if (from->type != to->type && !out && !side && to->type->cols > 1) {
+                str_add(s, kParts, cols + 1);
+            }
+            if (side && (from->type != to->type || from->type->type == SV_BOOL))
+                str_z(s, ")");
+        }
+        str_z(s, ";\n");
+    }
+}
+
+/* Row 0 is the top of every picture, as in Direct3D: what is drawn is turned over, so nothing has to be when it is
+   read. How deep something lies goes from 0 to 1 in Direct3D and from -1 to 1 here. */
+static int write_half(Shader *r, const Half *h, int half)
+{
+    ShaderHalf *o = half ? &r->fs : &r->vs;
+    const Half *me = &h[half];
+    Str *s = &o->hlsl;
+    GlslName *names = nat_alloc(((size_t)me->n + 4) * sizeof *names);
+    static const PpTok kOut[] = { { "gl_Position", 11, PP_NAME, 0, 0, 0 }, { "gl_FragColor", 12, PP_NAME, 0, 0, 0 },
+        { "gl_FragCoord", 12, PP_NAME, 0, 0, 0 }, { "gl_FrontFacing", 14, PP_NAME, 0, 0, 0 } };
+    uint32_t i, n = 0, k = 0;
+    int ok = 0;
+    if (!names)
+        return 0;
+    str_z(s, "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n");
+    if (!constants(o, me))
+        goto done;
+    for (i = 0; i < me->n; i++) {
+        const Decl *d = &me->d[i];
+        GlslName *v = &names[n];
+        if (d->kind == D_TEXTURE ? !d->used : d->kind == D_UNIFORM && !d->used)
+            continue;
+        n++;
+        v->name = d->name;
+        v->texture = d->kind == D_TEXTURE;
+        if (v->texture)
+            continue;
+        v->type = d->type->type;
+        v->cols = d->type->cols;
+        v->rows = d->type->rows;
+        v->count = d->count;
+        if (d->kind == D_UNIFORM)
+            continue;
+        plain(s, d, ""); /* what comes in and goes out can be written to: a variable of its own */
+        str_z(s, ";\n");
+        if (d->kind == D_INPUT && d->used && !d->count && d->type->rows == 1 && !is_gl(d->name)) {
+            number_after(s, "layout(location = ", k);
+            str_z(s, ") in ");
+            glsl_type(s, d->type->type == SV_BOOL ? SV_INT : d->type->type, d->type->cols, 1);
+            str_z(s, " a_");
+            glsl_name(s, d->name);
+            str_z(s, ";\n");
+            o->inputs[k].name = named(d->name);
+            o->inputs[k].type = d->type->type;
+            o->inputs[k++].cols = d->type->cols;
+        }
+    }
+    o->input_count = k;
+    for (i = 0; i < h[0].n; i++)
+        if (travels(h, &h[0].d[i]))
+            travel(s, &h[0].d[i], half ? "in " : "out ");
+    for (i = half ? 1 : 0; i < (half ? 4u : 1u); i++) {
+        if ((i == 2 && !h[1].coord) || (i == 3 && !h[1].front) || declared((Half *)me, &kOut[i], -1))
+            continue;
+        names[n].name = &kOut[i];
+        names[n].type = i == 3 ? SV_BOOL : SV_FLOAT;
+        names[n].cols = i == 3 ? 1 : 4;
+        names[n++].rows = 1;
+        str_z(s, i == 3 ? "bool " : "vec4 ");
+        glsl_name(s, &kOut[i]);
+        str_z(s, ";\n");
+    }
+    if (half)
+        str_z(s, "layout(location = 0) out vec4 wl_color;\n");
+    if (!glsl_write(s, me->text, me->drop, names, n, &r->why))
+        goto done;
+    str_z(s, "void main() {\n");
+    str_z(s, half ? "  w_gl_FragColor = vec4(0.0);\n" : "  w_gl_Position = vec4(0.0);\n");
+    for (i = 0; i < me->n; i++) { /* what nobody gives a value is nothing */
+        const Decl *d = &me->d[i];
+        if (d->kind == D_PASSED && !d->count && d->type->rows == 1) {
+            str_z(s, "  ");
+            glsl_name(s, d->name);
+            str_z(s, " = ");
+            glsl_type(s, d->type->type, d->type->cols, 1);
+            str_z(s, "(0);\n");
+        }
+    }
+    if (half && h[1].coord)
+        str_z(s, "  w_gl_FragCoord = gl_FragCoord;\n");
+    if (half && h[1].front)
+        str_z(s, "  w_gl_FrontFacing = gl_FrontFacing;\n");
+    for (i = 0; i < me->n; i++) {
+        const Decl *d = &me->d[i];
+        if (d->kind != D_INPUT || !d->used || d->count || d->type->rows > 1)
+            continue;
+        str_z(s, "  ");
+        glsl_name(s, d->name);
+        str_z(s, " = ");
+        glsl_type(s, d->type->type, d->type->cols, 1);
+        str_z(s, is_gl(d->name) ? "(" : "(a_");
+        if (is_gl(d->name))
+            str_add(s, d->name->s, d->name->len);
+        else
+            glsl_name(s, d->name);
+        str_z(s, ");\n");
+    }
+    for (i = 0; half && i < h[0].n; i++)
+        if (travels(h, &h[0].d[i]))
+            carry(s, &h[0].d[i], declared((Half *)&h[1], h[0].d[i].name, D_PASSED), 0);
+    str_z(s, "  wl_start();\n  f_main();\n");
+    if (half)
+        str_z(s, "  wl_color = w_gl_FragColor;\n");
+    else
+        str_z(s, "  gl_Position = vec4(w_gl_Position.x, -w_gl_Position.y, w_gl_Position.z * 2.0 - w_gl_Position.w, w_gl_Position.w);\n");
+    for (i = 0; !half && i < h[0].n; i++)
+        if (travels(h, &h[0].d[i]))
+            carry(s, &h[0].d[i], &h[0].d[i], 1);
+    str_z(s, "}\n");
+    ok = !s->bad;
+done:
+    nat_free(names);
+    return ok;
+}
+#endif
+
 int shader_make(Shader *r, const ShaderFile *f, const char *options)
 {
     Half h[2] = { 0 };
-    Str defines = { 0 }, both = { 0 };
-    uint32_t i, k, at = 0;
+    Str defines = { 0 };
+    uint32_t i;
     int half, ok = 0;
+#ifndef NAT_GLES
+    Str both = { 0 };
+    uint32_t k, at = 0;
+#endif
     memset(r, 0, sizeof *r);
     str_z(&defines, kNames);
     str_z(&defines, options);
@@ -701,6 +962,10 @@ int shader_make(Shader *r, const ShaderFile *f, const char *options)
         for (i = 0; i < h[half].text->n; i++)
             if (h[half].drop[i] != 1 && pp_is(&h[half].text->t[i], "PerformLighting_V1"))
                 r->needs_light = 1;
+#ifdef NAT_GLES
+    if (!r->needs_light && (!write_half(r, h, 0) || !write_half(r, h, 1)))
+        goto done;
+#else
     /* What travels between them: all the pixel half reads that the vertex half has. */
     str_z(&both, "struct WlPassed {\n  float4 wl_at : SV_Position;\n");
     for (i = 0; i < h[0].n; i++) {
@@ -781,6 +1046,7 @@ int shader_make(Shader *r, const ShaderFile *f, const char *options)
         if (s->bad)
             goto done;
     }
+#endif
     ok = 1;
 done:
     for (half = 0; half < 2; half++) {
@@ -788,15 +1054,28 @@ done:
         nat_free(h[half].drop);
     }
     str_free(&defines);
+#ifndef NAT_GLES
     str_free(&both);
-    if (!ok)
+#endif
+    if (!ok) {
+#ifdef NAT_GLES
+        Str why = r->why;
+        memset(&r->why, 0, sizeof why);
         shader_free(r);
+        r->why = why; /* what it didn't know, for who asked; shader_free lets it go */
+#else
+        shader_free(r);
+#endif
+    }
     return ok;
 }
 
 void shader_free(Shader *r)
 {
     int half;
+#ifdef NAT_GLES
+    str_free(&r->why);
+#endif
     for (half = 0; half < 2; half++) {
         ShaderHalf *o = half ? &r->fs : &r->vs;
         str_free(&o->hlsl);

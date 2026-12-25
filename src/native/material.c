@@ -149,7 +149,7 @@ static GfxTex *raw_pixels(Scene *s, const Tex *f, const TexMip *mips, uint32_t n
             break;
         px[i] = open[i];
     }
-    if (i)
+    if (i && f->format < GFX_R16F) /* a file can say any number; ours from there on have no length check */
         t = gfx_texture(s->g, w, h, f->format, px, i, 0);
     *levels = (int)i;
     for (i = 0; i < 15; i++)
@@ -546,7 +546,12 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
         if (p->key == key)
             goto done;
     if (!shader_make(&sh, &o->f, defines.p ? defines.p : "")) {
+#ifdef NAT_GLES
+        cannot(s, sh.why.n ? sh.why.p : "a shader that couldn't be read", o->name);
+        shader_free(&sh);
+#else
         cannot(s, "a shader that couldn't be read", o->name);
+#endif
         goto done;
     }
     if (sh.needs_light) {

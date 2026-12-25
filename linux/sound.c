@@ -50,7 +50,7 @@ static void *listen_thread(void *arg)
     while (wanted()) {
         void *s = pa_new(NULL, "livewall", PA_STREAM_RECORD, "@DEFAULT_MONITOR@", "wallpaper", &spec, NULL, &attr, NULL);
         if (!s) {
-            if (!said) lw_log("web: no sound output to listen to");
+            if (!said) lw_log("no sound output to listen to");
             said = true;
             sleep(RETRY_S);
             continue;

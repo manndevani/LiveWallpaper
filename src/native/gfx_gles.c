@@ -1,0 +1,758 @@
+/* gfx_gles.c - drawing for the C scene player with OpenGL ES 3.0 (gfx.h), on whatever context is current.
+ * Row 0 of a texture is the top of the picture here too: the shaders turn what they draw over (shader.c). */
+#include "gfx.h"
+#ifdef NAT_GLES /* Linux; Windows builds every file here, and draws with gfx_d3d11.c */
+#define GL_GLEXT_PROTOTYPES
+#include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#include <string.h>
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_HDR
+#define STBI_NO_FAILURE_STRINGS
+#define STBI_MAX_DIMENSIONS 16384
+#define STBI_ASSERT(x) ((void)0)
+#define STBI_MALLOC(n) nat_alloc(n)
+#define STBI_FREE(p) nat_free(p)
+#define STBI_REALLOC_SIZED(p, old, n) regrow(p, old, n)
+static void *regrow(void *p, size_t old, size_t n)
+{
+    void *q = nat_alloc(n);
+    if (q && p)
+        memcpy(q, p, old < n ? old : n);
+    if (q)
+        nat_free(p);
+    return q;
+}
+#pragma GCC diagnostic ignored "-Wunused-function" /* said at the end of the file, so it can't be put back */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
+
+struct GfxTex {
+    Gfx *g;
+    GLuint t, fbo;
+    uint32_t w, h;
+    uint8_t format, foreign; /* foreign: made elsewhere, not ours to delete */
+};
+
+/* What a drawing needs (its numbers, its corners) goes behind what the ones
+   before it need, so nobody waits for the card. gfx_rest starts at the front again. */
+typedef struct { GLuint b; uint32_t size, at; } Row;
+#define ROW_MOST (1u << 20) /* bytes a row grows to; past that it waits for the card instead */
+
+struct GfxProg {
+    Gfx *g;
+    GLuint p, vao;
+    uint32_t put[2], turn[2]; /* where its numbers are in g->values, and in which of its turns they were put there */
+    GLint at[16];          /* where each of the corners' numbers goes, in the order of kCorner */
+    uint8_t *last[2];      /* the numbers put there last, so the same values aren't sent again */
+    uint32_t size[2];
+    uint16_t units;        /* textures it reads */
+    uint8_t corners;       /* GFX_QUAD, GFX_SPRITES or GFX_ROPE */
+};
+
+typedef struct Made { struct Made *next; uint64_t key; uint32_t n, kind; const uint8_t *p; uint8_t *own; } Made;
+
+struct Gfx {
+    GLuint samplers[8], order;
+    GfxTex *nothing;       /* what a unit without a picture reads: 0, 0, 0, 0 as in Direct3D (here it would be 0, 0, 0, 1) */
+    Row values, corners, many; /* the shaders' numbers; a picture's 4 corners; particles' and ropes' */
+    uint32_t values_turn, values_step, many_start, quad_start;
+    uint8_t mapped, dxt;
+    float quad[8];         /* what the corners hold in the place they were put last */
+    GfxProg *prog;         /* what is set now */
+    GfxTex *to;
+    int blend;
+    GfxTex *tex[GFX_UNITS];
+    GLuint read[GFX_UNITS];
+    uint64_t driver;       /* compiled shaders are only good for the driver that made them */
+    int keeps;
+    Bytes kept;
+    Made *made;
+    int fresh;
+};
+
+/* ---- textures ---- */
+
+typedef struct { uint8_t format, drawn; GLenum inside, as, of; } Format;
+static const Format kFormats[] = {
+    { TEX_RGBA8, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE }, { TEX_RG8, 1, GL_RG8, GL_RG, GL_UNSIGNED_BYTE }, { TEX_R8, 1, GL_R8, GL_RED, GL_UNSIGNED_BYTE },
+    { TEX_DXT1, 0, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0, 8 }, { TEX_DXT3, 0, GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, 0, 16 },
+    { TEX_DXT5, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 0, 16 }, { GFX_R16F, 1, GL_R16F, GL_RED, GL_HALF_FLOAT },
+    { GFX_RG16F, 1, GL_RG16F, GL_RG, GL_HALF_FLOAT }, { GFX_RGBA16F, 1, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT } };
+
+static const Format *format_of(int f)
+{
+    uint32_t i;
+    for (i = 0; i < sizeof kFormats / sizeof *kFormats; i++)
+        if (kFormats[i].format == f)
+            return &kFormats[i];
+    return NULL;
+}
+
+/* To change a texture it has to be on some unit: the first one, which then has to be set again. */
+static void hold(Gfx *g, const GfxTex *t)
+{
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, t->t);
+    g->tex[0] = NULL;
+}
+
+static int aim(Gfx *g, GfxTex *t)
+{
+    if (t == g->to)
+        return 1;
+    if (!t->fbo) {
+        glGenFramebuffers(1, &t->fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->t, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glDeleteFramebuffers(1, &t->fbo);
+            t->fbo = 0;
+            glBindFramebuffer(GL_FRAMEBUFFER, g->to ? g->to->fbo : 0);
+            return 0;
+        }
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+    }
+    glViewport(0, 0, (GLsizei)t->w, (GLsizei)t->h);
+    g->to = t;
+    return 1;
+}
+
+GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how)
+{
+    static const float kNone[4] = { 0, 0, 0, 0 };
+    const Format *f = format_of(format);
+    GfxTex *t;
+    uint32_t i, levels = count ? count : 1, most = 1;
+    int make = how & GFX_MAKE_MIPS;
+    if (!w || !h || w > 16384 || h > 16384 || count > 15 || !f || (!f->as && (!g->dxt || how)))
+        return NULL;
+    t = nat_alloc(sizeof *t);
+    if (!t)
+        return NULL;
+    while ((w > h ? w : h) >> most)
+        most++;
+    if (make)
+        levels = most;
+    else if (levels > most)
+        levels = most;
+    t->g = g;
+    t->w = w;
+    t->h = h;
+    t->format = (uint8_t)format;
+    while (glGetError() != GL_NO_ERROR)
+        ;
+    glGenTextures(1, &t->t);
+    hold(g, t);
+    glTexStorage2D(GL_TEXTURE_2D, (GLsizei)levels, f->inside, (GLsizei)w, (GLsizei)h);
+    for (i = 0; i < (make && count ? 1 : count < levels ? count : levels); i++) {
+        GLsizei x = w >> i ? (GLsizei)(w >> i) : 1, y = h >> i ? (GLsizei)(h >> i) : 1;
+        if (f->as)
+            glTexSubImage2D(GL_TEXTURE_2D, (GLint)i, 0, 0, x, y, f->as, f->of, mips[i]);
+        else
+            glCompressedTexSubImage2D(GL_TEXTURE_2D, (GLint)i, 0, 0, x, y, f->inside, (x + 3) / 4 * ((y + 3) / 4) * (GLsizei)f->of, mips[i]);
+    }
+    if (make && count)
+        glGenerateMipmap(GL_TEXTURE_2D);
+    if (glGetError() != GL_NO_ERROR || (how && !aim(g, t))) {
+        gfx_drop(t);
+        return NULL;
+    }
+    if (!count && how)
+        glClearBufferfv(GL_COLOR, 0, kNone); /* it could hold anything */
+    return t;
+}
+
+void gfx_forget(Gfx *g)
+{
+    memset(g->tex, 0, sizeof g->tex);
+    g->to = NULL;
+}
+
+GfxTex *gfx_wrap(Gfx *g, unsigned texture, uint32_t w, uint32_t h)
+{
+    GfxTex *t = nat_alloc(sizeof *t);
+    if (!t)
+        return NULL;
+    t->g = g;
+    t->t = texture;
+    t->w = w;
+    t->h = h;
+    t->format = TEX_RGBA8;
+    t->foreign = 1;
+    if (!aim(g, t)) {
+        gfx_drop(t);
+        return NULL;
+    }
+    return t;
+}
+
+void gfx_drop(GfxTex *t)
+{
+    Gfx *g;
+    int i;
+    if (!t)
+        return;
+    g = t->g;
+    for (i = 0; i < GFX_UNITS; i++)
+        if (g->tex[i] == t)
+            g->tex[i] = NULL;
+    if (g->to == t)
+        g->to = NULL;
+    if (t->fbo)
+        glDeleteFramebuffers(1, &t->fbo);
+    if (!t->foreign)
+        glDeleteTextures(1, &t->t);
+    nat_free(t);
+}
+
+void gfx_make_mips(Gfx *g, GfxTex *t)
+{
+    hold(g, t);
+    glGenerateMipmap(GL_TEXTURE_2D);
+}
+
+void gfx_fill(Gfx *g, GfxTex *t, const float *rgba)
+{
+    if (aim(g, t))
+        glClearBufferfv(GL_COLOR, 0, rgba);
+}
+
+void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
+{
+    if (!aim(g, from))
+        return;
+    hold(g, to);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)to->w, (GLsizei)to->h);
+}
+
+uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h)
+{
+    int x = 0, y = 0, n = 0;
+    uint8_t *px;
+    (void)g;
+    if (!file.p || file.n > 0x7FFFFFFF)
+        return NULL;
+    px = stbi_load_from_memory(file.p, (int)file.n, &x, &y, &n, 4);
+    *w = (uint32_t)x;
+    *h = (uint32_t)y;
+    return px;
+}
+
+/* ---- shaders ---- */
+
+static uint64_t hash(uint64_t h, const char *p, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++)
+        h = (h ^ (uint8_t)p[i]) * 1099511628211ull;
+    return h;
+}
+
+/* The file of compiled programs: this mark, then for each its key, its length, the driver's own kind and its bytes. */
+static const char kMark[8] = { 'l', 'w', 's', 'h', 'g', 'l', '0', '1' };
+
+void gfx_kept(Gfx *g, Bytes file)
+{
+    g->kept = file;
+    if (!file.p || file.n < 8 || memcmp(file.p, kMark, 8))
+        g->kept.n = 0;
+}
+
+static int linked(GLuint p)
+{
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    return ok;
+}
+
+static void add_made(Gfx *g, uint64_t key, uint32_t kind, const uint8_t *p, uint32_t n, uint8_t *own)
+{
+    Made *m = nat_alloc(sizeof *m);
+    if (!m) {
+        nat_free(own);
+        return;
+    }
+    m->key = key;
+    m->kind = kind;
+    m->p = p;
+    m->n = n;
+    m->own = own;
+    m->next = g->made;
+    g->made = m;
+}
+
+static GLuint compile(Gfx *g, const Shader *s, Str *why)
+{
+    uint64_t key = hash(hash(g->driver, s->vs.hlsl.p, s->vs.hlsl.n) ^ s->vs.hlsl.n, s->fs.hlsl.p, s->fs.hlsl.n);
+    GLuint p = glCreateProgram();
+    size_t at = 8;
+    const Made *m;
+    GLint n = 0;
+    int half;
+    for (m = g->made; m; m = m->next)
+        if (m->key == key) {
+            glProgramBinary(p, m->kind, m->p, (GLsizei)m->n);
+            if (linked(p))
+                return p;
+            break;
+        }
+    while (!m && g->kept.n >= 16 && at <= g->kept.n - 16) {
+        uint64_t k;
+        uint32_t len, kind;
+        memcpy(&k, g->kept.p + at, 8);
+        memcpy(&len, g->kept.p + at + 8, 4);
+        memcpy(&kind, g->kept.p + at + 12, 4);
+        at += 16;
+        if (len > g->kept.n - at)
+            break;
+        if (k == key) {
+            glProgramBinary(p, kind, g->kept.p + at, (GLsizei)len);
+            if (linked(p)) {
+                add_made(g, key, kind, g->kept.p + at, len, NULL);
+                return p;
+            }
+            break;
+        }
+        at += len;
+    }
+    glDeleteProgram(p); /* one that failed to load can't be used again on every driver */
+    p = glCreateProgram();
+    for (half = 0; half < 2; half++) {
+        const Str *text = half ? &s->fs.hlsl : &s->vs.hlsl;
+        GLuint sh = glCreateShader(half ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+        GLint len = (GLint)text->n, ok = 0;
+        glShaderSource(sh, 1, (const GLchar *const *)&text->p, &len);
+        glCompileShader(sh);
+        glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+        if (!ok && why) {
+            char said[512] = "";
+            glGetShaderInfoLog(sh, sizeof said, NULL, said);
+            str_z(why, said);
+        }
+        glAttachShader(p, sh);
+        glDeleteShader(sh); /* it goes with the program */
+        if (!ok)
+            goto no;
+    }
+    if (g->keeps)
+        glProgramParameteri(p, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    glLinkProgram(p);
+    if (!linked(p)) {
+        if (why) {
+            char said[512] = "";
+            glGetProgramInfoLog(p, sizeof said, NULL, said);
+            str_z(why, said);
+        }
+        goto no;
+    }
+    if (g->keeps)
+        glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &n);
+    if (n > 0) {
+        uint8_t *own = nat_alloc((size_t)n);
+        GLenum kind = 0;
+        GLsizei got = 0;
+        if (own) {
+            glGetProgramBinary(p, n, &got, &kind, own);
+            if (got > 0) {
+                add_made(g, key, kind, own, (uint32_t)got, own);
+                g->fresh = 1;
+            } else {
+                nat_free(own);
+            }
+        }
+    }
+    return p;
+no:
+    glDeleteProgram(p);
+    return 0;
+}
+
+int gfx_keep(Gfx *g, Str *file)
+{
+    int fresh = g->fresh;
+    str_add(file, kMark, 8);
+    while (g->made) {
+        Made *m = g->made;
+        str_add(file, (const char *)&m->key, 8);
+        str_add(file, (const char *)&m->n, 4);
+        str_add(file, (const char *)&m->kind, 4);
+        str_add(file, (const char *)m->p, m->n);
+        g->made = m->next;
+        nat_free(m->own);
+        nat_free(m);
+    }
+    g->kept.p = NULL;
+    g->kept.n = 0;
+    g->fresh = 0;
+    glReleaseShaderCompiler();
+    return fresh && !file->bad;
+}
+
+static const struct { const char *name; uint8_t corners, at, n; } kCorner[] = { { "a_Position", GFX_QUAD, 0, 3 }, { "a_TexCoord", GFX_QUAD, 3, 2 },
+    { "a_Position", GFX_SPRITES, 0, 3 }, { "a_TexCoordVec4", GFX_SPRITES, 3, 4 }, { "a_TexCoordC2", GFX_SPRITES, 7, 2 }, { "a_Color", GFX_SPRITES, 9, 4 },
+    { "a_TexCoordVec4C1", GFX_SPRITES, 13, 4 }, { "a_PositionVec4", GFX_ROPE, 0, 4 }, { "a_TexCoordVec4", GFX_ROPE, 4, 4 }, { "a_TexCoordVec4C1", GFX_ROPE, 8, 4 },
+    { "a_TexCoordVec4C2", GFX_ROPE, 12, 4 }, { "a_TexCoordVec4C3", GFX_ROPE, 16, 4 }, { "a_TexCoordC4", GFX_ROPE, 20, 2 }, { "a_Color", GFX_ROPE, 22, 4 } };
+enum { CORNERS = sizeof kCorner / sizeof *kCorner };
+
+static uint32_t floats_of(int corners) { return corners == GFX_QUAD ? 5 : corners == GFX_SPRITES ? GFX_SPRITE_FLOATS : GFX_ROPE_FLOATS; }
+
+/* Where the corners' numbers are in the buffer that is set now, for the program whose list (vao) is set now. */
+static void lay(const GfxProg *p, uint32_t start)
+{
+    uint32_t i;
+    for (i = 0; i < CORNERS; i++)
+        if (p->at[i] >= 0)
+            glVertexAttribPointer((GLuint)p->at[i], kCorner[i].n, GL_FLOAT, GL_FALSE, (GLsizei)floats_of(p->corners) * 4,
+                                  (const void *)(uintptr_t)(start + kCorner[i].at * 4u));
+}
+
+GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
+{
+    uint32_t i, k;
+    int half;
+    GfxProg *p = nat_alloc(sizeof *p);
+    if (!p)
+        return NULL;
+    p->g = g;
+    p->corners = (uint8_t)corners;
+    p->p = s->vs.input_count > 16 ? 0 : compile(g, s, why);
+    if (!p->p)
+        goto no;
+    glUseProgram(p->p);
+    glGenVertexArrays(1, &p->vao);
+    glBindVertexArray(p->vao);
+    g->prog = NULL;
+    for (k = 0; k < CORNERS; k++) {
+        p->at[k] = -1;
+        for (i = 0; i < s->vs.input_count; i++)
+            if (kCorner[k].corners == corners && s->vs.inputs[i].type == SV_FLOAT && s->vs.inputs[i].name.n == strlen(kCorner[k].name) &&
+                !memcmp(s->vs.inputs[i].name.p, kCorner[k].name, s->vs.inputs[i].name.n)) {
+                p->at[k] = (GLint)i; /* what these corners don't have reads as 0, 0, 0, 1 by itself */
+                glEnableVertexAttribArray(i);
+            }
+    }
+    if (corners == GFX_QUAD) {
+        glBindBuffer(GL_ARRAY_BUFFER, g->corners.b);
+        lay(p, 0);
+    } else {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->order);
+    }
+    for (half = 0; half < 2; half++) {
+        const ShaderHalf *h = half ? &s->fs : &s->vs;
+        for (i = 0; i < h->texture_count; i++) {
+            char name[8] = "wl_v";
+            uint32_t u = h->textures[i].unit;
+            if (u >= GFX_UNITS)
+                goto no;
+            name[3] = half ? 'f' : 'v';
+            name[4] = (char)('0' + (u > 9 ? u / 10 : u));
+            name[5] = u > 9 ? (char)('0' + u % 10) : 0;
+            glUniform1i(glGetUniformLocation(p->p, name), (GLint)u);
+            p->units |= (uint16_t)(1 << u);
+        }
+        p->size[half] = h->const_size;
+        if (h->const_size) {
+            GLuint block = glGetUniformBlockIndex(p->p, half ? "WlF" : "WlV");
+            GLint most = 0;
+            glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &most);
+            p->last[half] = nat_alloc(h->const_size);
+            if (!p->last[half] || h->const_size > (uint32_t)most)
+                goto no;
+            if (block != GL_INVALID_INDEX)
+                glUniformBlockBinding(p->p, block, (GLuint)half);
+        }
+    }
+    return p;
+no:
+    gfx_program_free(p);
+    return NULL;
+}
+
+void gfx_program_free(GfxProg *p)
+{
+    int half;
+    if (!p)
+        return;
+    if (p->g->prog == p)
+        p->g->prog = NULL;
+    for (half = 0; half < 2; half++)
+        nat_free(p->last[half]);
+    if (p->vao)
+        glDeleteVertexArrays(1, &p->vao);
+    if (p->p)
+        glDeleteProgram(p->p);
+    nat_free(p);
+}
+
+/* ---- drawing ---- */
+
+static void *room(GLenum what, Row *r, uint32_t n)
+{
+    GLbitfield how = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT; /* no "invalidate": WSL's driver (d3d12) then draws old numbers */
+    glBindBuffer(what, r->b);
+    if (n > r->size - r->at) {
+        if (r->size < ROW_MOST || r->size < n) {
+            do
+                r->size *= 2;
+            while (r->size < n * 2);
+            glBufferData(what, (GLsizeiptr)r->size, NULL, GL_STREAM_DRAW);
+        } else {
+            how &= ~(GLbitfield)GL_MAP_UNSYNCHRONIZED_BIT;
+        }
+        r->at = 0;
+    }
+    return glMapBufferRange(what, (GLintptr)r->at, (GLsizeiptr)n, how);
+}
+
+static void row(GLenum what, Row *r, uint32_t size)
+{
+    glGenBuffers(1, &r->b);
+    glBindBuffer(what, r->b);
+    glBufferData(what, (GLsizeiptr)size, NULL, GL_STREAM_DRAW);
+    r->size = size;
+}
+
+static void unmap(Gfx *g)
+{
+    if (g->mapped) {
+        glBindBuffer(GL_ARRAY_BUFFER, g->many.b);
+        glUnmapBuffer(GL_ARRAY_BUFFER);
+    }
+    g->mapped = 0;
+}
+
+void gfx_rest(Gfx *g)
+{
+    unmap(g);
+    g->values.at = g->corners.at = g->many.at = 0;
+    g->values_turn++;
+    memset(g->quad, 0, sizeof g->quad);
+}
+
+float *gfx_corners(Gfx *g, int corners, uint32_t pieces)
+{
+    uint32_t n = pieces * 4 * floats_of(corners) * 4;
+    void *at;
+    unmap(g);
+    if (!pieces || pieces > GFX_PIECES)
+        return NULL;
+    at = room(GL_ARRAY_BUFFER, &g->many, n);
+    if (!at)
+        return NULL;
+    g->mapped = 1;
+    g->many_start = g->many.at;
+    g->many.at += n;
+    return at;
+}
+
+int gfx_read(Gfx *g, GfxTex *t, uint8_t *rgba)
+{
+    if (t->format != TEX_RGBA8 || !aim(g, t))
+        return 0;
+    glReadPixels(0, 0, (GLsizei)t->w, (GLsizei)t->h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    return glGetError() == GL_NO_ERROR;
+}
+
+/* A shader's numbers are sent when they aren't in the row already. */
+static void put_values(Gfx *g, GfxProg *p, const GfxDraw *d, int moved)
+{
+    uint32_t half, tries, turn;
+    for (tries = 0; tries < 2; tries++) { /* the second half can start a new turn, and the first has to go along */
+        turn = g->values_turn;
+        for (half = 0; half < 2; half++) {
+            uint32_t n = p->size[half];
+            if (!n)
+                continue;
+            if (p->turn[half] != g->values_turn || memcmp(p->last[half], d->values[half], n)) {
+                uint32_t before = g->values.at;
+                void *at = room(GL_UNIFORM_BUFFER, &g->values, n);
+                if (!at)
+                    return;
+                memcpy(at, d->values[half], n);
+                glUnmapBuffer(GL_UNIFORM_BUFFER);
+                memcpy(p->last[half], d->values[half], n);
+                if (g->values.at < before)
+                    g->values_turn++;
+                p->put[half] = g->values.at;
+                p->turn[half] = g->values_turn;
+                g->values.at += (n + g->values_step - 1) / g->values_step * g->values_step;
+                if (g->values.at > g->values.size)
+                    g->values.at = g->values.size;
+            } else if (!moved) {
+                continue;
+            }
+            glBindBufferRange(GL_UNIFORM_BUFFER, half, g->values.b, (GLintptr)p->put[half], (GLsizeiptr)n);
+        }
+        if (turn == g->values_turn)
+            return;
+    }
+}
+
+void gfx_put(Gfx *g, const GfxDraw *d)
+{
+    GfxProg *p = d->prog;
+    uint32_t i;
+    int moved = p != g->prog;
+    if (p->corners != GFX_QUAD) {
+        unmap(g);
+        if (!d->pieces || !g->many.at)
+            return;
+    }
+    if (!aim(g, d->to))
+        return;
+    if (moved) {
+        glUseProgram(p->p);
+        glBindVertexArray(p->vao);
+        g->prog = p;
+    }
+    put_values(g, p, d, moved);
+    for (i = 0; i < GFX_UNITS; i++) {
+        GfxTex *t = d->tex[i] && d->tex[i] != d->to ? d->tex[i] : g->nothing;
+        GLuint s = g->samplers[d->how[i] & 7];
+        if (!(p->units >> i & 1))
+            continue;
+        if (t != g->tex[i]) {
+            glActiveTexture(GL_TEXTURE0 + i);
+            glBindTexture(GL_TEXTURE_2D, t->t);
+            g->tex[i] = t;
+        }
+        if (s != g->read[i]) {
+            glBindSampler(i, s);
+            g->read[i] = s;
+        }
+    }
+    if (p->corners == GFX_QUAD && memcmp(g->quad, d->quad, sizeof g->quad)) {
+        const float *q = d->quad;
+        const float v[20] = { q[0], q[1], 0, q[4], q[5], q[2], q[1], 0, q[6], q[5], q[0], q[3], 0, q[4], q[7], q[2], q[3], 0, q[6], q[7] };
+        void *at = room(GL_ARRAY_BUFFER, &g->corners, sizeof v);
+        if (at) {
+            memcpy(at, v, sizeof v);
+            glUnmapBuffer(GL_ARRAY_BUFFER);
+            memcpy(g->quad, d->quad, sizeof g->quad);
+            g->quad_start = g->corners.at / 20;
+            g->corners.at += sizeof v;
+        }
+    }
+    if (d->blend != g->blend) {
+        if (d->blend == GFX_COPY)
+            glDisable(GL_BLEND);
+        else
+            glEnable(GL_BLEND);
+        if (d->blend == GFX_OVER)
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        else if (d->blend == GFX_ADD)
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+        g->blend = d->blend;
+    }
+    if (p->corners == GFX_QUAD) {
+        glDrawArrays(GL_TRIANGLE_STRIP, (GLint)g->quad_start, 4);
+    } else {
+        glBindBuffer(GL_ARRAY_BUFFER, g->many.b);
+        lay(p, g->many_start);
+        glDrawElements(GL_TRIANGLES, (GLsizei)d->pieces * 6, GL_UNSIGNED_SHORT, NULL);
+    }
+}
+
+static int has(const char *list, const char *name)
+{
+    size_t n = strlen(name);
+    const char *p = list;
+    while (p && (p = strstr(p, name)) != NULL) {
+        if (p[n] == ' ' || !p[n])
+            return 1;
+        p += n;
+    }
+    return 0;
+}
+
+Gfx *gfx_open_gles(void)
+{
+    static const uint8_t kPiece[6] = { 0, 1, 2, 2, 1, 3 }, kNone[4] = { 0, 0, 0, 0 };
+    static const GLenum kDriver[] = { GL_VENDOR, GL_RENDERER, GL_VERSION };
+    const uint8_t *none = kNone;
+    const char *version = (const char *)glGetString(GL_VERSION), *list = (const char *)glGetString(GL_EXTENSIONS);
+    uint16_t *at;
+    GLint major = 0, n = 0, step = 0;
+    uint32_t i;
+    Gfx *g;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    if (!version || major < 3)
+        return NULL;
+    g = nat_alloc(sizeof *g);
+    if (!g)
+        return NULL;
+    g->dxt = (uint8_t)has(list, "GL_EXT_texture_compression_s3tc");
+    g->driver = 14695981039346656037ull;
+    for (i = 0; i < 3; i++) {
+        const char *z = (const char *)glGetString(kDriver[i]);
+        g->driver = hash(g->driver, z ? z : "", z ? strlen(z) : 0);
+    }
+    glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &n);
+    g->keeps = n > 0;
+    glDisable(GL_DITHER);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glGenSamplers(8, g->samplers);
+    for (i = 0; i < 8; i++) {
+        GLuint s = g->samplers[i];
+        glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, i & GFX_POINT ? GL_NEAREST : GL_LINEAR_MIPMAP_LINEAR); /* "no smoothing" reads the picture itself, never a smaller copy */
+        glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, i & GFX_POINT ? GL_NEAREST : GL_LINEAR);
+        glSamplerParameteri(s, GL_TEXTURE_WRAP_S, i & GFX_CLAMP ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        glSamplerParameteri(s, GL_TEXTURE_WRAP_T, i & GFX_CLAMP ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+        if (i & GFX_ANISO && !(i & GFX_POINT) && has(list, "GL_EXT_texture_filter_anisotropic"))
+            glSamplerParameterf(s, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    }
+    row(GL_ARRAY_BUFFER, &g->corners, 8000);
+    row(GL_ARRAY_BUFFER, &g->many, 32768);
+    row(GL_UNIFORM_BUFFER, &g->values, 32768);
+    glGenBuffers(1, &g->order);
+    glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &step);
+    g->values_step = step > 16 ? (uint32_t)step : 16;
+    g->values_turn = 1;
+    at = nat_alloc(GFX_PIECES * 6 * sizeof *at); /* two triangles for every 4 corners */
+    if (!at)
+        goto no;
+    for (i = 0; i < GFX_PIECES * 6; i++)
+        at[i] = (uint16_t)(i / 6 * 4 + kPiece[i % 6]);
+    glBindVertexArray(0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->order);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GFX_PIECES * 6 * sizeof *at, at, GL_STATIC_DRAW);
+    nat_free(at);
+    g->nothing = gfx_texture(g, 1, 1, TEX_RGBA8, &none, 1, 0);
+    if (!g->nothing)
+        goto no;
+    g->blend = -1;
+    return g;
+no:
+    gfx_close(g);
+    return NULL;
+}
+
+void gfx_close(Gfx *g)
+{
+    Str s = { 0 };
+    if (!g)
+        return;
+    gfx_keep(g, &s);
+    str_free(&s);
+    unmap(g);
+    gfx_drop(g->nothing);
+    glDeleteSamplers(8, g->samplers);
+    glDeleteBuffers(1, &g->corners.b);
+    glDeleteBuffers(1, &g->many.b);
+    glDeleteBuffers(1, &g->order);
+    glDeleteBuffers(1, &g->values.b);
+    nat_free(g);
+}
+#endif

@@ -2,7 +2,8 @@
  * Direct3D's compiler. Uses the processor only. Built and run by tools/native/shaders.ps1.
  *   natshader <list.txt> <jobs folder> <base.pkg> [write=<folder>] [only=<scene id>] [nocompile]
  *             [info=<file>]   what each shader declares, to compare with the browser player (shaderinfo.js)
- *             [break=<n>]     n damaged copies of each shader's text instead; build with the address checker */
+ *             [break=<n>]     n damaged copies of each shader's text instead; build with the address checker
+ * Built with NAT_GLES and glsl.c it writes OpenGL ES's language (nocompile: Direct3D can't read that). */
 #define _CRT_SECURE_NO_WARNINGS
 #define COBJMACROS
 #include "../../src/native/native.h"
@@ -191,14 +192,18 @@ int main(int argc, char **argv)
                     damage(&sf.vs);
                     damage(&sf.fs);
                     compiled++;
-                    if (shader_make(&s, &sf, defines.p))
-                        shader_free(&s);
-                    else
+                    if (!shader_make(&s, &sf, defines.p))
                         failed++;
+                    shader_free(&s);
                 }
                 shader_close(&sf);
             } else if (!shader_make(&s, &sf, defines.p)) {
+#ifdef NAT_GLES
+                printf("%s %s: couldn't be prepared: %s\n", id, name, s.why.p ? s.why.p : "");
+                shader_free(&s);
+#else
                 printf("%s %s: couldn't be prepared\n", id, name);
+#endif
                 shader_close(&sf);
                 unread++;
                 bad_here = 1;

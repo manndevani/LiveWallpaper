@@ -1,5 +1,5 @@
 /* gfx.h - what the C scene player asks of the graphics card. One file per system does it:
- * gfx_d3d11.c on Windows. Row 0 is the top of every picture. */
+ * gfx_d3d11.c on Windows, gfx_gles.c on Linux. Row 0 is the top of every picture. */
 #pragma once
 #include "native.h"
 
@@ -59,5 +59,11 @@ int gfx_keep(Gfx *g, Str *file); /* 1: something new is in it */
 #ifdef _WIN32
 Gfx *gfx_open_d3d11(void *device, void *context, void *wic); /* ID3D11Device and its context, IWICImagingFactory */
 GfxTex *gfx_wrap(Gfx *g, void *texture); /* an ID3D11Texture2D made elsewhere, to draw into; it keeps its own hold on it */
-void gfx_close(Gfx *g);
 #endif
+#ifdef NAT_GLES
+Gfx *gfx_open_gles(void); /* on the OpenGL ES 3.0 context that is current, which nothing else may use */
+GfxTex *gfx_wrap(Gfx *g, unsigned texture, uint32_t w, uint32_t h); /* a texture made elsewhere, to draw into; it stays its maker's */
+void gfx_rest(Gfx *g);   /* the card has done all that was asked (glFinish or a picture read back): what drawings needed can go */
+void gfx_forget(Gfx *g); /* others used the context since the last call here */
+#endif
+void gfx_close(Gfx *g);
