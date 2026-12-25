@@ -1787,3 +1787,14 @@ Both on the NVIDIA card, 1920×1080, 30 frames a second, measured after about ha
 - Not measured: heavier scenes, long runs, other computers.
 - An idea for the shaders, not tried: they are already in the language of OpenGL ES 3, which Linux drivers take directly; on Windows it needs a translation to Direct3D.
 - The trial's source is on the user's PC only, in `build/ctrial` (not in the repository: it holds one scene's numbers).
+
+### Can C run the scenes' own shaders? (2026-12-25)
+
+Yes, for the 16 simple scenes. The browser player already finishes each shader into clean GLSL ES 3.00. A small converter of our own (about 100 lines, a prototype in JavaScript) turns that into Direct3D's HLSL, and Windows' own compiler (d3dcompiler_47.dll) builds it.
+
+- **All 340 shaders of the 170 programs in those scenes compile:** 1.5 s in all on the processor, the slowest 38 ms; 421 KB compiled. The compiled ones can be kept on disk, so this is needed once per scene.
+- **All 170 programs give the same numbers** in the browser and in Direct3D, for one set of made-up inputs each (settings, matrices, four pictures, 16×16 pixels), within 1/255. Vertex and pixel parts were compared separately. In 5 the pixel result hardly varies, so for those the check says little.
+- What makes it short: Direct3D's compiler takes the old `sampler2D` style with D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY, and most effects were written to run on Direct3D too.
+- What needs care: `vec3(x)` with one value is a cast in HLSL; `matrix * vector` must become `mul` with the order turned round (our base shaders write it so); globals need `static`; matrices are packed by row; `mod` rounds down and `fmod` toward zero; comments and `#if` parts go first, or declarations that are switched off are counted.
+- Edge no longer ships its own translator as a separate file (WebView2 159), so it can't be borrowed.
+- **Not done:** the step before the converter, which finishes a scene's shader (includes, options, type fixes), is still the player's JavaScript and would have to be written in C too. Whole pictures of the other 15 scenes in C, memory with many shaders, and the other 45 scenes were not checked.
