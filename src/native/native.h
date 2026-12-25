@@ -43,6 +43,13 @@ size_t js_str(const Js *j, uint32_t v, char *out, size_t cap); /* UTF-8, ended w
 
 double nat_number(const char *s, const char *end, const char **after); /* *after == s: no number there */
 
+/* ---- maths (maths.c) ---- */
+double nat_sqrt(double x);
+double nat_floor(double x);
+void nat_sincos(double x, double *s, double *c);
+double nat_tan(double x);
+double nat_pow(double x, double y); /* x of 0 and more */
+
 /* ---- .tex (tex.c) ---- */
 enum { TEX_RGBA8 = 0, TEX_DXT5 = 4, TEX_DXT3 = 6, TEX_DXT1 = 7, TEX_RG8 = 8, TEX_R8 = 9 };
 enum { TEX_NEAREST = 1, TEX_CLAMP = 2 };

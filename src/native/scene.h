@@ -1,0 +1,262 @@
+/* scene.h - playing a Wallpaper Engine scene in C (docs/NATIVE_SCENES.md, part 3). The browser player
+ * (src/scene/player.js) is the reference: what is worked out here follows it, and its comments say where
+ * each rule was measured. The first half is for the program around it, the rest is shared by the files here. */
+#pragma once
+#include "gfx.h"
+
+typedef struct Scene Scene;
+typedef struct {
+    FindFile find;         /* project.json, the scene's files, then livewall's own (base.js) */
+    void *with;
+    Bytes random;          /* base_random.bin */
+    Gfx *gfx;
+    const char *settings;  /* {"name": value, ...}: what the user chose, or NULL */
+    int ultra;             /* HDR scenes in floating point */
+} SceneHost;
+
+Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns. */
+void scene_close(Scene *s);
+/* What the scene needs that isn't done here yet, a line each. Not empty: the browser player should show it. */
+const char *scene_cannot(const Scene *s);
+/* One frame at t seconds, dt after the one before, into `out` (a texture of w x h that can be drawn into). */
+void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_t h);
+int scene_set(Scene *s, Bytes settings);         /* the user changed some: {"name": value, ...} */
+void scene_pointer(Scene *s, float x, float y); /* the mouse as a part of the screen, 0,0 its top left */
+
+/* ---- values (values.c) ---- */
+typedef struct { const Js *j; uint32_t v; } Ref; /* a value in a JSON file; v 0: none */
+
+typedef struct Doc { struct Doc *next; char *name; Js j; int ok; } Doc;
+typedef struct { char *name; Ref self, given; int label; } Prop; /* a setting of the scene; given: what the user chose */
+
+typedef struct {        /* a keyframe animation, worked out for every whole frame (anim.c) */
+    Ref of;             /* the value it drives (while loading) */
+    double fps, duration, time, spf;
+    uint32_t length, channels, base_n;
+    float *table[4], base[4];
+    uint8_t mode, back, done, playing;
+} Anim;
+enum { ANIM_LOOP, ANIM_MIRROR, ANIM_SINGLE };
+
+enum { V_BOOL, V_NUM, V_VEC };
+typedef struct {        /* a value that can change while the scene plays: by keyframes, or by one of its settings */
+    float *to, def[4];
+    int32_t anim, prop; /* -1: not by that */
+    char *equals;       /* on when the setting is this, off when not */
+    uint8_t kind, n, *count;
+} Link;
+
+/* ---- pictures and materials (material.c) ---- */
+typedef struct {
+    GfxTex *tex, **pages;   /* pages: a sprite sheet on several pictures; tex is the one its frame is on */
+    uint32_t page_count, w, h, still, frame_count;
+    float res[4], u, v, (*sizes)[2], frame_w, frame_h;
+    double total;           /* seconds of a sprite sheet: rounded less, it would change frames a moment off */
+    TexFrame *frames;
+    int format, flags, mips;
+    uint8_t how, target, held, in_use, unused; /* unused: frames since it was last drawn into */
+    uint32_t notes, by;     /* the drawing of these notes that filled it (layers.c) */
+    char *name;
+} Pic;
+
+typedef struct { int16_t engine; int16_t unit; uint16_t count, at; uint8_t type, cols, rows; Bytes name; } Const;
+typedef struct Program {
+    struct Program *next;
+    uint64_t key;
+    GfxProg *prog;
+    Const *c[2];
+    uint32_t n[2], size[2], id;
+    uint16_t samples;       /* the texture units it reads */
+    uint8_t in_pixels;      /* its vertex half places the corners with the matrix */
+} Program;
+
+enum { FROM_FILE, FROM_BEFORE, FROM_SCREEN, FROM_LAST, FROM_LAYER, FROM_BUFFER };
+typedef struct { uint8_t kind; int16_t at; } Source;
+
+enum { BLEND_NORMAL, BLEND_TRANSLUCENT, BLEND_ADDITIVE, BLEND_COVERAGE, BLEND_OTHER };
+typedef struct { float v[4]; uint8_t n; } Fixed;
+typedef struct {
+    Program *p;
+    Fixed *fixed;           /* for each constant of both halves */
+    Pic *file[GFX_UNITS];
+    char *unit[GFX_UNITS];  /* the name of what each unit reads */
+    Source from[GFX_UNITS];
+    uint8_t blend, first;   /* first: unit 0 takes the picture so far */
+} Material;
+
+typedef struct { char name[60]; int32_t value; } Option;
+typedef struct {            /* what a material is made from */
+    const char *shader;
+    Option option[64];
+    uint32_t options, given; /* given: how many objects in `values`, the last one counts most */
+    Ref values[3], by_setting;
+    char *tex[GFX_UNITS];
+    uint8_t blend;
+} Recipe;
+
+/* ---- layers (layers.c) ---- */
+typedef struct { char *key, *name; int32_t effect; float scale, fit; int format; Pic *pic; } Buffer;
+typedef struct { uint8_t unit; Source from; char *name; } Bind;
+typedef struct {
+    Material *mat;
+    Bind *binds;
+    uint32_t bind_count;
+    uint8_t copy, swap, to_buffer;
+    int16_t source, target;  /* buffers; -1: there is none of that name */
+} Pass;
+typedef struct { float shown; int32_t id; Pass *pass; uint32_t passes; } Effect;
+
+typedef struct {             /* an effect chain that may stand still */
+    uint64_t *list;
+    uint32_t n, cap, marks, *mark;
+    int32_t cut, wait, misses;
+    uint8_t noted;
+    Pic *pic;
+} Kept;
+
+typedef struct Layer {
+    Material *base, *blend_out;
+    Effect *effect;
+    Buffer *buffer;
+    uint32_t effects, buffers;
+    float w, h, ax, ay;
+    uint8_t keep, passthrough, fullscreen, solid, shape;
+    Pic *composite;
+    Kept kept;
+} Layer;
+
+typedef struct {
+    Ref o;
+    char *name;
+    int32_t id, parent;
+    float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom;
+    int8_t edge[2];
+    uint8_t camera, perspective, wanted, may_show, shown;
+    float m[16];
+    Layer *layer;
+} Node;
+
+typedef struct {             /* scene.json's "general", as far as it is used here */
+    float shake, shake_speed, shake_rough, shake_amount, zoom, fov, clear[3], ambient[3], skylight[3];
+    float parallax, parallax_amount, parallax_mouse, parallax_delay, bloom, hdr;
+    float hdr_strength, hdr_threshold, hdr_feather, hdr_scatter, hdr_steps, tint[3];
+} General;
+
+enum { OP_DRAW, OP_CLEAR, OP_COPY };
+typedef struct { uint8_t kind; GfxDraw d; GfxTex *from; uint32_t bytes[2]; float color[4]; } Op;
+
+typedef struct Block { struct Block *next; size_t used, size; } Block;
+typedef struct { int32_t node; uint8_t group; } Turn;
+typedef struct { int32_t node; Pic *behind; } Group;
+
+struct Scene {
+    SceneHost host;
+    Gfx *g;
+    Block *blocks;
+    Doc *docs;
+    Str cannot;
+    int failed;              /* out of memory while loading */
+    Js project, chosen;
+    Ref scene;
+    Prop *prop;
+    uint32_t props;
+    Link *link;
+    uint32_t links, link_cap;
+    Anim *anim;
+    uint32_t anims, anim_cap;
+    General general;
+    float flat[2];           /* the flat scene's size */
+    float eye[3], ahead[3];
+    Node *node;
+    int32_t *parents_first, *cameras;
+    uint32_t nodes, camera_count, turns;
+    Turn *turn;
+    /* loading only */
+    struct Opened *opened;
+    /* pictures and programs */
+    Pic **pic;
+    uint32_t pics, pic_cap, stills;
+    Program *programs;
+    uint32_t program_count;
+    Material *copy, *tinted, *bloom[4], *hdr[5];
+    /* this frame */
+    double time, dt;
+    uint32_t w, h;
+    float pointer[2], para_size[2], para[2], proj[16], persp[16], margin[2];
+    int para_on, screen_hdr;
+    Pic out, *screen, *behind, *last, screen_size;
+    int copied, last_used;
+    Group group[8];
+    uint32_t groups;
+    /* drawings (layers.c) */
+    Op *op;
+    uint32_t ops, op_cap;
+    uint8_t *bytes;
+    uint32_t bytes_n, bytes_cap;
+    int taking;
+    uint32_t notes_id;
+    uint64_t *note;
+    uint32_t notes, note_cap, *mark, marks, mark_cap, reused;
+    uint64_t kept_bytes;
+};
+
+void *keep(Scene *s, size_t n);       /* zeroed memory that lasts as long as the scene; NULL sets s->failed */
+char *keep_text(Scene *s, const char *p, size_t n);
+int room(void **p, uint32_t *cap, uint32_t want, size_t size); /* a list that grows; its new part is zeroed */
+void cannot(Scene *s, const char *what, const char *which);
+int text_is(const char *a, const char *b);
+const char *text_after(const char *s, const char *start); /* what follows start, or NULL */
+void text_join(char *out, size_t cap, const char *a, const char *b, const char *c);
+
+Bytes scene_file(Scene *s, const char *name);
+Ref scene_json(Scene *s, const char *name);
+int values_open(Scene *s);
+void values_close(Scene *s);
+void values_step(Scene *s, double dt);
+int type_of(Ref r);
+Ref in(Ref o, const char *key);
+Ref item(Ref list, uint32_t i);
+uint32_t length_of(Ref r);
+Ref value(Scene *s, Ref r);           /* the value itself: a setting's, or the plain one */
+int changeable(Ref r);
+char *text_of(Scene *s, Ref r);       /* kept; NULL when it isn't text */
+double number(Ref r, double def);     /* of a plain value */
+int truth(Ref r, int def);
+uint32_t numbers(Ref r, float *out, uint32_t n);
+void tie(Scene *s, Ref r, int kind, uint32_t n, float *to, const float *def, uint8_t *count);
+int32_t anim_make(Scene *s, Ref r, Ref a);
+void anim_step(Anim *a, double dt);
+void anim_read(const Anim *a, float *out);
+
+int base_picture(const char *name, Bytes random, uint8_t *level[8], uint32_t *w, uint32_t *h, uint32_t *levels, int *format, int *flags, int *nomip);
+
+void recipe_option(Recipe *r, const char *name, int32_t v);
+void recipe_options(Scene *s, Recipe *r, Ref o);
+uint8_t blend_named(Scene *s, Ref r, uint8_t def);
+Material *material(Scene *s, const Recipe *r);
+Material *material_file(Scene *s, const char *path, Ref values); /* one of the bloom chain's */
+void materials_loaded(Scene *s);      /* lets go of what only loading needs */
+void targets_unused(Scene *s);
+Pic *target(Scene *s, double w, double h, int format, int how);
+void pic_free(Scene *s, Pic *p);
+void sheet_frame(Scene *s, Pic *p, float uv[4]);
+
+typedef struct { int16_t what; uint8_t n; float v[4]; } Over;
+typedef struct {
+    const float *mvp, *model, *vp, *fx, *fx_back; /* NULL: the identity */
+    float color[4], frame[4];
+    const Pic *tex[GFX_UNITS];
+    Over over[5];
+    uint32_t overs;
+} Ctx;
+enum { E_NONE = -1, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_TEXEL = 1 };
+int16_t engine_named(Bytes name, int16_t *unit);
+void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2]);
+
+extern const float kIdentity[16];
+void mul4(float *o, const float *a, const float *b);
+void invert4(float *o, const float *m);
+
+int layers_open(Scene *s);
+void layers_draw(Scene *s, GfxTex *out);
+void layers_close(Scene *s);

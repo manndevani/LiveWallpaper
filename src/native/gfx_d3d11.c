@@ -1,0 +1,520 @@
+/* gfx_d3d11.c - drawing for the C scene player with Direct3D 11 (gfx.h). */
+#define COBJMACROS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <wincodec.h>
+#include <string.h>
+#include "gfx.h"
+
+#define FREE(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
+
+struct GfxTex {
+    Gfx *g;
+    ID3D11Texture2D *t;
+    ID3D11ShaderResourceView *srv;
+    ID3D11RenderTargetView *rtv;
+    uint32_t w, h;
+};
+
+struct GfxProg {
+    Gfx *g;
+    ID3D11VertexShader *vs;
+    ID3D11PixelShader *ps;
+    ID3D11InputLayout *layout;
+    ID3D11Buffer *values[2];
+    uint8_t *last[2];      /* what the buffers hold, so the same values aren't sent again */
+    uint32_t size[2];
+    uint16_t units[2];     /* textures each half reads */
+};
+
+typedef struct Made { struct Made *next; uint64_t key; uint32_t n; ID3DBlob *blob; const uint8_t *p; int fresh; } Made;
+
+struct Gfx {
+    ID3D11Device *dev;
+    ID3D11DeviceContext *ctx;
+    IWICImagingFactory *wic;
+    HMODULE compiler;
+    pD3DCompile compile;
+    ID3D11SamplerState *samplers[8];
+    ID3D11BlendState *blends[3];
+    ID3D11RasterizerState *raster;
+    ID3D11Buffer *corners, *nothing;
+    float quad[8];         /* what the corners hold */
+    GfxProg *prog;         /* what is set now */
+    GfxTex *to;
+    int blend;
+    GfxTex *tex[GFX_UNITS];
+    ID3D11SamplerState *read[GFX_UNITS];
+    Bytes kept;
+    Made *made;
+};
+
+/* ---- textures ---- */
+
+static DXGI_FORMAT format_of(int f)
+{
+    switch (f) {
+    case TEX_RGBA8: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case TEX_RG8: return DXGI_FORMAT_R8G8_UNORM;
+    case TEX_R8: return DXGI_FORMAT_R8_UNORM;
+    case TEX_DXT1: return DXGI_FORMAT_BC1_UNORM;
+    case TEX_DXT3: return DXGI_FORMAT_BC2_UNORM;
+    case TEX_DXT5: return DXGI_FORMAT_BC3_UNORM;
+    case GFX_R16F: return DXGI_FORMAT_R16_FLOAT;
+    case GFX_RG16F: return DXGI_FORMAT_R16G16_FLOAT;
+    case GFX_RGBA16F: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    }
+    return DXGI_FORMAT_UNKNOWN;
+}
+
+static UINT row_of(int f, uint32_t w)
+{
+    return f == TEX_RGBA8 ? w * 4 : f == TEX_RG8 ? w * 2 : f == TEX_R8 ? w : f == TEX_DXT1 ? (w + 3) / 4 * 8 : (w + 3) / 4 * 16;
+}
+
+GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how)
+{
+    D3D11_TEXTURE2D_DESC d = { 0 };
+    D3D11_SUBRESOURCE_DATA data[16];
+    GfxTex *t;
+    uint32_t i;
+    int make = how & GFX_MAKE_MIPS;
+    if (!w || !h || w > 16384 || h > 16384 || count > 15 || format_of(format) == DXGI_FORMAT_UNKNOWN)
+        return NULL;
+    t = nat_alloc(sizeof *t);
+    if (!t)
+        return NULL;
+    t->g = g;
+    t->w = w;
+    t->h = h;
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = make ? 0 : count ? count : 1;
+    d.ArraySize = 1;
+    d.Format = format_of(format);
+    d.SampleDesc.Count = 1;
+    d.Usage = count && !make ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE | (how ? D3D11_BIND_RENDER_TARGET : 0);
+    d.MiscFlags = make ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
+    for (i = 0; i < count; i++) {
+        data[i].pSysMem = mips[i];
+        data[i].SysMemPitch = row_of(format, w >> i ? w >> i : 1);
+        data[i].SysMemSlicePitch = 0;
+    }
+    if (FAILED(ID3D11Device_CreateTexture2D(g->dev, &d, count && !make ? data : NULL, &t->t)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(g->dev, (ID3D11Resource *)t->t, NULL, &t->srv)) ||
+        ((how & GFX_TARGET) && FAILED(ID3D11Device_CreateRenderTargetView(g->dev, (ID3D11Resource *)t->t, NULL, &t->rtv)))) {
+        gfx_free(t);
+        return NULL;
+    }
+    if (make && count) {
+        ID3D11DeviceContext_UpdateSubresource(g->ctx, (ID3D11Resource *)t->t, 0, NULL, mips[0], data[0].SysMemPitch, 0);
+        ID3D11DeviceContext_GenerateMips(g->ctx, t->srv);
+    }
+    return t;
+}
+
+/* A texture can't be read and drawn into at once: what is about to be drawn into is taken off its units. */
+static void unread(Gfx *g, const GfxTex *t)
+{
+    ID3D11ShaderResourceView *none = NULL;
+    UINT i;
+    for (i = 0; i < GFX_UNITS; i++)
+        if (g->tex[i] == t) {
+            ID3D11DeviceContext_PSSetShaderResources(g->ctx, i, 1, &none);
+            ID3D11DeviceContext_VSSetShaderResources(g->ctx, i, 1, &none);
+            g->tex[i] = NULL;
+        }
+}
+
+static void aim(Gfx *g, GfxTex *t)
+{
+    D3D11_VIEWPORT v = { 0 };
+    if (t == g->to)
+        return;
+    if (t) {
+        unread(g, t);
+        v.Width = (float)t->w;
+        v.Height = (float)t->h;
+        v.MaxDepth = 1;
+        ID3D11DeviceContext_RSSetViewports(g->ctx, 1, &v);
+    }
+    ID3D11DeviceContext_OMSetRenderTargets(g->ctx, t ? 1 : 0, t ? &t->rtv : NULL, NULL);
+    g->to = t;
+}
+
+void gfx_free(GfxTex *t)
+{
+    if (!t)
+        return;
+    unread(t->g, t);
+    if (t->g->to == t)
+        aim(t->g, NULL);
+    FREE(t->rtv);
+    FREE(t->srv);
+    FREE(t->t);
+    nat_free(t);
+}
+
+void gfx_make_mips(Gfx *g, GfxTex *t)
+{
+    if (g->to == t)
+        aim(g, NULL);
+    ID3D11DeviceContext_GenerateMips(g->ctx, t->srv);
+}
+
+void gfx_clear(Gfx *g, GfxTex *t, const float *rgba) { ID3D11DeviceContext_ClearRenderTargetView(g->ctx, t->rtv, rgba); }
+
+void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
+{
+    ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)to->t, 0, 0, 0, 0, (ID3D11Resource *)from->t, 0, NULL);
+}
+
+uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h)
+{
+    IWICStream *s = NULL;
+    IWICBitmapDecoder *d = NULL;
+    IWICBitmapFrameDecode *f = NULL;
+    IWICFormatConverter *c = NULL;
+    uint8_t *px = NULL;
+    UINT x = 0, y = 0;
+    if (file.p && file.n < 0x7FFFFFFF && SUCCEEDED(IWICImagingFactory_CreateStream(g->wic, &s)) &&
+        SUCCEEDED(IWICStream_InitializeFromMemory(s, (BYTE *)file.p, (DWORD)file.n)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(g->wic, (IStream *)s, NULL, WICDecodeMetadataCacheOnDemand, &d)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &f)) && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(g->wic, &c)) &&
+        SUCCEEDED(IWICFormatConverter_Initialize(c, (IWICBitmapSource *)f, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(IWICFormatConverter_GetSize(c, &x, &y)) && x && y && x <= 16384 && y <= 16384 && (px = nat_alloc((size_t)x * y * 4)) != NULL &&
+        FAILED(IWICFormatConverter_CopyPixels(c, NULL, x * 4, x * y * 4, px))) {
+        nat_free(px);
+        px = NULL;
+    }
+    FREE(c);
+    FREE(f);
+    FREE(d);
+    FREE(s);
+    *w = x;
+    *h = y;
+    return px;
+}
+
+/* ---- shaders ---- */
+
+static uint64_t key_of(const Str *s, int half)
+{
+    uint64_t h = 14695981039346656037ull + (uint64_t)half;
+    size_t i;
+    for (i = 0; i < s->n; i++)
+        h = (h ^ (uint8_t)s->p[i]) * 1099511628211ull;
+    return h ^ (uint64_t)s->n << 40;
+}
+
+/* The file of compiled shaders: this mark, then for each its key, its length and its bytes. */
+static const char kMark[8] = { 'l', 'w', 's', 'h', 'd', 'x', '0', '1' };
+
+void gfx_kept(Gfx *g, Bytes file)
+{
+    g->kept = file;
+    if (!file.p || file.n < 8 || memcmp(file.p, kMark, 8))
+        g->kept.n = 0;
+}
+
+static int compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why)
+{
+    uint64_t key = key_of(hlsl, half);
+    size_t at = 8;
+    ID3DBlob *said = NULL;
+    Made *m;
+    for (m = g->made; m; m = m->next)
+        if (m->key == key)
+            goto have;
+    m = nat_alloc(sizeof *m);
+    if (!m)
+        return 0;
+    m->key = key;
+    while (g->kept.n >= 12 && at <= g->kept.n - 12) {
+        uint64_t k;
+        uint32_t len;
+        memcpy(&k, g->kept.p + at, 8);
+        memcpy(&len, g->kept.p + at + 8, 4);
+        at += 12;
+        if (len > g->kept.n - at)
+            break;
+        if (k == key) {
+            m->p = g->kept.p + at;
+            m->n = len;
+        }
+        at += len;
+    }
+    if (!m->p) {
+        if (!g->compile && (g->compiler = LoadLibraryExW(L"d3dcompiler_47.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)) != NULL)
+            g->compile = (pD3DCompile)(void *)GetProcAddress(g->compiler, "D3DCompile");
+        if (!g->compile || FAILED(g->compile(hlsl->p, hlsl->n, NULL, NULL, NULL, "wl_entry", half ? "ps_5_0" : "vs_5_0",
+                                             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &m->blob, &said))) {
+            if (said && why)
+                str_z(why, ID3D10Blob_GetBufferPointer(said));
+            FREE(said);
+            nat_free(m);
+            return 0;
+        }
+        FREE(said);
+        m->p = ID3D10Blob_GetBufferPointer(m->blob);
+        m->n = (uint32_t)ID3D10Blob_GetBufferSize(m->blob);
+        m->fresh = 1;
+    }
+    m->next = g->made;
+    g->made = m;
+have:
+    *p = m->p;
+    *n = m->n;
+    return 1;
+}
+
+int gfx_keep(Gfx *g, Str *file)
+{
+    int fresh = 0;
+    str_add(file, kMark, 8);
+    while (g->made) {
+        Made *m = g->made;
+        str_add(file, (const char *)&m->key, 8);
+        str_add(file, (const char *)&m->n, 4);
+        str_add(file, (const char *)m->p, m->n);
+        fresh |= m->fresh;
+        g->made = m->next;
+        FREE(m->blob);
+        nat_free(m);
+    }
+    g->kept.p = NULL;
+    g->kept.n = 0;
+    if (g->compiler)
+        FreeLibrary(g->compiler);
+    g->compiler = NULL;
+    g->compile = NULL;
+    return fresh && !file->bad;
+}
+
+static int is(Bytes a, const char *b)
+{
+    size_t n = strlen(b);
+    return a.n == n && !memcmp(a.p, b, n);
+}
+
+static ID3D11Buffer *buffer(Gfx *g, uint32_t n, UINT bind, const void *data)
+{
+    D3D11_BUFFER_DESC d = { 0 };
+    D3D11_SUBRESOURCE_DATA s = { data, 0, 0 };
+    ID3D11Buffer *b = NULL;
+    d.ByteWidth = n;
+    d.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
+    d.BindFlags = bind;
+    d.CPUAccessFlags = data ? 0 : D3D11_CPU_ACCESS_WRITE;
+    ID3D11Device_CreateBuffer(g->dev, &d, data ? &s : NULL, &b);
+    return b;
+}
+
+GfxProg *gfx_program(Gfx *g, const Shader *s, Str *why)
+{
+    static const DXGI_FORMAT kWhole[2][4] = {
+        { DXGI_FORMAT_R32_SINT, DXGI_FORMAT_R32G32_SINT, DXGI_FORMAT_R32G32B32_SINT, DXGI_FORMAT_R32G32B32A32_SINT },
+        { DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_R32G32B32_UINT, DXGI_FORMAT_R32G32B32A32_UINT } };
+    D3D11_INPUT_ELEMENT_DESC in[16] = { 0 };
+    const uint8_t *code[2];
+    uint32_t n[2], i;
+    int half;
+    GfxProg *p = nat_alloc(sizeof *p);
+    if (!p)
+        return NULL;
+    p->g = g;
+    if (s->vs.input_count > 16 || !compiled(g, &s->vs.hlsl, 0, &code[0], &n[0], why) || !compiled(g, &s->fs.hlsl, 1, &code[1], &n[1], why))
+        goto no;
+    for (i = 0; i < s->vs.input_count; i++) {
+        const ShaderInput *v = &s->vs.inputs[i];
+        in[i].SemanticName = "A";
+        in[i].SemanticIndex = i;
+        if (is(v->name, "a_Position")) {
+            in[i].Format = DXGI_FORMAT_R32G32B32_FLOAT;
+        } else if (is(v->name, "a_TexCoord")) {
+            in[i].Format = DXGI_FORMAT_R32G32_FLOAT;
+            in[i].AlignedByteOffset = 12;
+        } else { /* what a flat picture doesn't have reads as 0, 0, 0, 1 */
+            in[i].InputSlot = 1;
+            in[i].Format = v->type == SV_FLOAT ? DXGI_FORMAT_R32G32B32A32_FLOAT : kWhole[v->type != SV_INT][(v->cols - 1) & 3];
+        }
+    }
+    if (FAILED(ID3D11Device_CreateVertexShader(g->dev, code[0], n[0], NULL, &p->vs)) ||
+        FAILED(ID3D11Device_CreatePixelShader(g->dev, code[1], n[1], NULL, &p->ps)) ||
+        (i && FAILED(ID3D11Device_CreateInputLayout(g->dev, in, i, code[0], n[0], &p->layout))))
+        goto no;
+    for (half = 0; half < 2; half++) {
+        const ShaderHalf *h = half ? &s->fs : &s->vs;
+        for (i = 0; i < h->texture_count; i++)
+            if (h->textures[i].unit < GFX_UNITS && !h->textures[i].cube3d && !h->textures[i].compare)
+                p->units[half] |= (uint16_t)(1 << h->textures[i].unit);
+        p->size[half] = h->const_size;
+        if (h->const_size) {
+            p->values[half] = buffer(g, (h->const_size + 15) & ~15u, D3D11_BIND_CONSTANT_BUFFER, NULL);
+            p->last[half] = nat_alloc(h->const_size + 1);
+            if (!p->values[half] || !p->last[half])
+                goto no;
+            p->last[half][h->const_size] = 1; /* nothing sent yet */
+        }
+    }
+    return p;
+no:
+    gfx_program_free(p);
+    return NULL;
+}
+
+void gfx_program_free(GfxProg *p)
+{
+    int half;
+    if (!p)
+        return;
+    if (p->g->prog == p)
+        p->g->prog = NULL;
+    FREE(p->vs);
+    FREE(p->ps);
+    FREE(p->layout);
+    for (half = 0; half < 2; half++) {
+        FREE(p->values[half]);
+        nat_free(p->last[half]);
+    }
+    nat_free(p);
+}
+
+/* ---- drawing ---- */
+
+static void send(Gfx *g, ID3D11Buffer *b, const void *data, size_t n)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(ID3D11DeviceContext_Map(g->ctx, (ID3D11Resource *)b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        memcpy(m.pData, data, n);
+        ID3D11DeviceContext_Unmap(g->ctx, (ID3D11Resource *)b, 0);
+    }
+}
+
+void gfx_draw(Gfx *g, const GfxDraw *d)
+{
+    GfxProg *p = d->prog;
+    UINT i;
+    int half;
+    aim(g, d->to);
+    if (p != g->prog) {
+        ID3D11DeviceContext_VSSetShader(g->ctx, p->vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(g->ctx, p->ps, NULL, 0);
+        ID3D11DeviceContext_IASetInputLayout(g->ctx, p->layout);
+        ID3D11DeviceContext_VSSetConstantBuffers(g->ctx, 0, 1, &p->values[0]);
+        ID3D11DeviceContext_PSSetConstantBuffers(g->ctx, 0, 1, &p->values[1]);
+        g->prog = p;
+    }
+    for (half = 0; half < 2; half++) {
+        uint32_t n = p->size[half];
+        if (n && (p->last[half][n] || memcmp(p->last[half], d->values[half], n))) {
+            send(g, p->values[half], d->values[half], n);
+            memcpy(p->last[half], d->values[half], n);
+            p->last[half][n] = 0;
+        }
+    }
+    for (i = 0; i < GFX_UNITS; i++) {
+        ID3D11SamplerState *s = g->samplers[d->how[i] & 7];
+        ID3D11ShaderResourceView *srv;
+        GfxTex *t = d->tex[i] == d->to ? NULL : d->tex[i];
+        if (!((p->units[0] | p->units[1]) >> i & 1))
+            continue;
+        if (t != g->tex[i]) {
+            srv = t ? t->srv : NULL;
+            ID3D11DeviceContext_PSSetShaderResources(g->ctx, i, 1, &srv);
+            ID3D11DeviceContext_VSSetShaderResources(g->ctx, i, 1, &srv);
+            g->tex[i] = t;
+        }
+        if (s != g->read[i]) {
+            ID3D11DeviceContext_PSSetSamplers(g->ctx, i, 1, &s);
+            ID3D11DeviceContext_VSSetSamplers(g->ctx, i, 1, &s);
+            g->read[i] = s;
+        }
+    }
+    if (memcmp(g->quad, d->quad, sizeof g->quad)) {
+        const float *q = d->quad;
+        const float v[20] = { q[0], q[1], 0, q[4], q[5], q[2], q[1], 0, q[6], q[5], q[0], q[3], 0, q[4], q[7], q[2], q[3], 0, q[6], q[7] };
+        send(g, g->corners, v, sizeof v);
+        memcpy(g->quad, d->quad, sizeof g->quad);
+    }
+    if (d->blend != g->blend) {
+        ID3D11DeviceContext_OMSetBlendState(g->ctx, g->blends[d->blend], NULL, ~0u);
+        g->blend = d->blend;
+    }
+    ID3D11DeviceContext_Draw(g->ctx, 4, 0);
+}
+
+Gfx *gfx_open_d3d11(void *device, void *context, void *wic)
+{
+    static const float kNothing[4] = { 0, 0, 0, 1 };
+    D3D11_RASTERIZER_DESC r = { D3D11_FILL_SOLID, D3D11_CULL_NONE };
+    UINT i, sizes[2] = { 20, 0 }, at[2] = { 0, 0 };
+    ID3D11Buffer *vb[2];
+    Gfx *g = nat_alloc(sizeof *g);
+    if (!g)
+        return NULL;
+    g->dev = device;
+    g->ctx = context;
+    g->wic = wic;
+    r.DepthClipEnable = TRUE;
+    if (FAILED(ID3D11Device_CreateRasterizerState(g->dev, &r, &g->raster)))
+        goto no;
+    for (i = 0; i < 8; i++) {
+        D3D11_SAMPLER_DESC s = { 0 };
+        s.Filter = i & GFX_POINT ? D3D11_FILTER_MIN_MAG_MIP_POINT : i & GFX_ANISO ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        s.AddressU = s.AddressV = s.AddressW = i & GFX_CLAMP ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
+        s.MaxAnisotropy = i & GFX_ANISO && !(i & GFX_POINT) ? 8 : 1;
+        s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        s.MaxLOD = i & GFX_POINT ? 0 : D3D11_FLOAT32_MAX; /* "no smoothing" reads the picture itself, never a smaller copy */
+        if (FAILED(ID3D11Device_CreateSamplerState(g->dev, &s, &g->samplers[i])))
+            goto no;
+    }
+    for (i = 0; i < 3; i++) {
+        D3D11_BLEND_DESC b = { 0 };
+        D3D11_RENDER_TARGET_BLEND_DESC *t = &b.RenderTarget[0];
+        t->BlendEnable = i != GFX_COPY;
+        t->SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        t->DestBlend = i == GFX_ADD ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
+        t->SrcBlendAlpha = i == GFX_ADD ? D3D11_BLEND_ZERO : D3D11_BLEND_ONE;
+        t->DestBlendAlpha = i == GFX_ADD ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
+        t->BlendOp = t->BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        t->RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(ID3D11Device_CreateBlendState(g->dev, &b, &g->blends[i])))
+            goto no;
+    }
+    g->corners = buffer(g, 80, D3D11_BIND_VERTEX_BUFFER, NULL);
+    g->nothing = buffer(g, 16, D3D11_BIND_VERTEX_BUFFER, kNothing);
+    if (!g->corners || !g->nothing)
+        goto no;
+    vb[0] = g->corners;
+    vb[1] = g->nothing;
+    ID3D11DeviceContext_IASetVertexBuffers(g->ctx, 0, 2, vb, sizes, at);
+    ID3D11DeviceContext_IASetPrimitiveTopology(g->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11DeviceContext_RSSetState(g->ctx, g->raster);
+    g->blend = -1;
+    return g;
+no:
+    gfx_close(g);
+    return NULL;
+}
+
+void gfx_close(Gfx *g)
+{
+    Str s = { 0 };
+    UINT i;
+    if (!g)
+        return;
+    gfx_keep(g, &s);
+    str_free(&s);
+    for (i = 0; i < 8; i++)
+        FREE(g->samplers[i]);
+    for (i = 0; i < 3; i++)
+        FREE(g->blends[i]);
+    FREE(g->raster);
+    FREE(g->corners);
+    FREE(g->nothing);
+    nat_free(g);
+}

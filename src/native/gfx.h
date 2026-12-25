@@ -1,0 +1,50 @@
+/* gfx.h - what the C scene player asks of the graphics card. One file per system does it:
+ * gfx_d3d11.c on Windows. Row 0 is the top of every picture. */
+#pragma once
+#include "native.h"
+
+typedef struct Gfx Gfx;
+typedef struct GfxTex GfxTex;
+typedef struct GfxProg GfxProg;
+
+/* The numbers of TEX_RGBA8 and the others in native.h, then those only drawn into. */
+enum { GFX_R16F = 32, GFX_RG16F, GFX_RGBA16F };
+enum { GFX_TARGET = 1, GFX_MAKE_MIPS = 2 };          /* can be drawn into; has smaller copies made from it */
+enum { GFX_POINT = 1, GFX_CLAMP = 2, GFX_ANISO = 4 }; /* how a texture is read */
+enum { GFX_COPY, GFX_OVER, GFX_ADD };                 /* how a drawing goes onto what is there */
+enum { GFX_UNITS = 16 };
+
+/* mips: count levels, each half the size of the one before (none: an empty picture). NULL: it can't. */
+GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how);
+void gfx_free(GfxTex *t);
+void gfx_make_mips(Gfx *g, GfxTex *t);
+void gfx_clear(Gfx *g, GfxTex *t, const float *rgba);
+void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from); /* same size and format */
+
+/* A whole PNG or JPEG file as RGBA, 4 bytes a pixel (nat_free it). NULL: not readable. */
+uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h);
+
+/* why: what the compiler says when it returns NULL. */
+GfxProg *gfx_program(Gfx *g, const Shader *s, Str *why);
+void gfx_program_free(GfxProg *p);
+
+typedef struct {
+    GfxProg *prog;
+    GfxTex *to;
+    GfxTex *tex[GFX_UNITS];
+    uint8_t how[GFX_UNITS];   /* how each is read */
+    const uint8_t *values[2]; /* the constants of the vertex and the pixel half */
+    float quad[8];            /* x0 y0 x1 y1, then the texture's u0 v0 u1 v1 */
+    uint8_t blend;
+} GfxDraw;
+void gfx_draw(Gfx *g, const GfxDraw *d);
+
+/* Compiled shaders, kept between runs. gfx_kept takes what gfx_keep wrote the time before; it must stay
+   where it is until gfx_keep, which writes the ones used this time and forgets them. */
+void gfx_kept(Gfx *g, Bytes file);
+int gfx_keep(Gfx *g, Str *file); /* 1: something new is in it */
+
+#ifdef _WIN32
+Gfx *gfx_open_d3d11(void *device, void *context, void *wic); /* ID3D11Device and its context, IWICImagingFactory */
+void gfx_close(Gfx *g);
+#endif
