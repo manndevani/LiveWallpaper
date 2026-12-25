@@ -23,10 +23,14 @@
 const $ = (id) => document.getElementById(id);
 const canvas = $('c'), g = canvas.getContext('2d');
 const set = { covercolours: true, front: [255, 199, 133], back: [89, 107, 217], ground: [8, 9, 15], height: 100, lines: 32, song: true, place: 'center', sky: '' };
-const POINTS = 97, MID = (POINTS - 1) / 2, ROWS = 50, STEP = 0.075;     // a new line every STEP seconds
+// The lines stay where they are, and only their height moves: each shows the sound a little later than the
+// one before it. (Lines that slide away jump most of a gap a frame at 15 frames a second, which flickers.)
+const POINTS = 97, MID = (POINTS - 1) / 2, STEP = 1 / 30, LATER = 0.1;   // seconds: between two kept shapes, between two lines
+const ROWS = Math.ceil(50 * LATER / STEP) + 3;
 const rows = Array.from({ length: ROWS }, () => new Float32Array(POINTS));
 const edge = Float32Array.from({ length: POINTS }, (_, i) => Math.pow(Math.cos((i / MID - 1) * Math.PI / 2), 1.6));
 let head = 0, since = 0, last = 0, time = 0, music = 0, peak = 0.3, heardAt = -99;
+const raw = new Float32Array(POINTS), level = new Float32Array(POINTS);
 let heard = new Float32Array(128), cover = null, song = { title: '', state: 0 }, at = { position: 0, duration: 0, when: 0 };
 let front = [...set.front], back = [...set.back];
 
@@ -37,25 +41,30 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-// The newest line: bass in the middle, left channel to the left, right to the right. Without music, slow hills.
+// The newest shape: bass in the middle, left channel to the left, right to the right. Without music, slow hills.
+const RISE = 1 - Math.exp(-STEP / 0.16), FALL = 1 - Math.exp(-STEP / 0.5);   // quick up, slow down, never a jump
 function newRow() {
   let loud = 0;
   for (const v of heard) loud = Math.max(loud, v);
   if (loud > 0.004) heardAt = time;
-  peak = Math.max(loud, peak * 0.995, 0.08);
-  music += ((time - heardAt < 2 ? 1 : 0) - music) * 0.06;
-  head = (head + ROWS - 1) % ROWS;
-  const row = rows[head], before = rows[(head + 1) % ROWS];
+  peak = Math.max(loud, peak * 0.998, 0.08);
+  music += ((time - heardAt < 2 ? 1 : 0) - music) * 0.03;
   for (let i = 0; i < POINTS; i++) {
     const off = Math.abs(i - MID), band = Math.pow(off / MID, 1.25) * 60, b = Math.floor(band), f = band - b;
     const ch = i < MID ? 0 : 64;
     const one = heard[ch + b] * (1 - f) + heard[ch + b + 1] * f;
     const both = off < 3 ? (heard[b] + heard[64 + b]) / 2 : one;
-    const beat = Math.pow(Math.min(1, both / peak), 0.8) * (1 + off / MID);
+    raw[i] = Math.pow(Math.min(1, both / peak), 0.8) * (1 + off / MID);
+  }
+  head = (head + ROWS - 1) % ROWS;
+  const row = rows[head];
+  for (let i = 0; i < POINTS; i++) {
+    const at = (d) => raw[Math.max(0, Math.min(POINTS - 1, i + d))];
+    const beat = (at(-2) + 4 * at(-1) + 6 * at(0) + 4 * at(1) + at(2)) / 16;   // no single band sticks out
+    level[i] += (beat - level[i]) * (beat > level[i] ? RISE : FALL);
     const x = i / MID - 1;
     const calm = 0.16 + 0.15 * Math.sin(x * 5.1 + time * 0.31) * Math.sin(x * 2.3 - time * 0.23) + 0.09 * Math.sin(x * 13 - time * 0.5) + 0.05 * Math.sin(x * 29 + time * 0.8);
-    const want = Math.max(0, calm * (1 - music) + beat * 0.85 * music);
-    row[i] = before[i] * 0.45 + want * 0.55;
+    row[i] = Math.max(0, calm * (1 - music) + level[i] * 0.85 * music);
   }
 }
 
@@ -66,29 +75,32 @@ function draw(now) {
   requestAnimationFrame(draw);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  time += dt;
   since += dt;
-  while (since >= STEP) { since -= STEP; newRow(); }
+  time += dt;
+  time -= since;                                                     // each shape at its own moment, however uneven the frames
+  while (since >= STEP) { since -= STEP; time += STEP; newRow(); }
+  time += since;
   const wantF = set.covercolours && cover ? cover[0] : set.front, wantB = set.covercolours && cover ? cover[1] : set.back;
   front = mix(front, wantF, Math.min(1, dt * 1.5));
   back = mix(back, wantB, Math.min(1, dt * 1.5));
 
-  const w = canvas.width, h = canvas.height, n = Math.min(set.lines, ROWS - 2), slide = since / STEP;
+  const w = canvas.width, h = canvas.height, n = Math.min(set.lines, ROWS - 2);
   g.clearRect(0, 0, w, h);
   if (!set.sky) { g.fillStyle = css(set.ground); g.fillRect(0, 0, w, h); }
   g.lineJoin = 'round';
   for (let k = n; k >= 0; k--) {                                     // far to near
-    const z = Math.min(1, (k + slide) / n), near = 1 - z;
+    const z = Math.min(1, k / n), near = 1 - z;
     const y = h * (0.5 + 0.52 * Math.pow(near, 1.7));
     const half = w * (0.36 + 0.5 * Math.pow(near, 1.3));
     const tall = h * 0.3 * (0.42 + 0.58 * near) * set.height / 100;
-    const row = rows[(head + k) % ROWS];
-    const X = (i) => w / 2 + (i / MID - 1) * half, Y = (i) => y - row[i] * edge[i] * tall;
+    const age = 1 - since / STEP + k * LATER / STEP, a = Math.floor(age), t = age - a;
+    const young = rows[(head + a) % ROWS], old = rows[(head + a + 1) % ROWS];
+    const X = (i) => w / 2 + (i / MID - 1) * half, Y = (i) => y - (young[i] * (1 - t) + old[i] * t) * edge[i] * tall;
     g.beginPath();
     g.moveTo(X(0), Y(0));
     for (let i = 1; i < POINTS - 1; i++) g.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
     g.lineTo(X(POINTS - 1), Y(POINTS - 1));
-    const show = Math.min(1, near * 6) * (k === 0 ? slide : 1);
+    const show = Math.min(1, near * 6);
     g.save();                                                        // hide what is behind this line
     g.lineTo(w, y); g.lineTo(w, h); g.lineTo(0, h); g.lineTo(0, y); g.closePath();
     g.fillStyle = css(mix(set.ground, mix(back, front, near), 0.1 * near * near), show);
