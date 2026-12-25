@@ -109,6 +109,13 @@ PERM.set([
 ]);
 PERM.copyWithin(256, 0, 256);
 const GRAD3 = [1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, -1, 0, 1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1];
+const EDGE = PERM.map(v => (v % 12) * 3);              // where a corner's gradient starts in GRAD3
+function corner3(h, dx, dy, dz) {
+  const q = 0.6 - dx * dx - dy * dy - dz * dz;
+  if (q < 0) return 0;
+  const g = EDGE[h];
+  return q * q * q * q * (GRAD3[g] * dx + GRAD3[g + 1] * dy + GRAD3[g + 2] * dz);
+}
 function simplex3(x, y, z) {
   const s = (x + y + z) / 3, i = Math.floor(x + s), j = Math.floor(y + s), k = Math.floor(z + s);
   const t = (i + j + k) / 6, x0 = x - (i - t), y0 = y - (j - t), z0 = z - (k - t);
@@ -121,16 +128,10 @@ function simplex3(x, y, z) {
   else if (x0 < z0) { i1 = 0; j1 = 1; k1 = 0; i2 = 0; j2 = 1; k2 = 1; }
   else { i1 = 0; j1 = 1; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
   const ii = i & 255, jj = j & 255, kk = k & 255;
-  const corner = (dx, dy, dz, a, b, c) => {
-    const q = 0.6 - dx * dx - dy * dy - dz * dz;
-    if (q < 0) return 0;
-    const g = (PERM[ii + a + PERM[jj + b + PERM[kk + c]]] % 12) * 3;
-    return q * q * q * q * (GRAD3[g] * dx + GRAD3[g + 1] * dy + GRAD3[g + 2] * dz);
-  };
-  return 32 * (corner(x0, y0, z0, 0, 0, 0) +
-    corner(x0 - i1 + 1 / 6, y0 - j1 + 1 / 6, z0 - k1 + 1 / 6, i1, j1, k1) +
-    corner(x0 - i2 + 2 / 6, y0 - j2 + 2 / 6, z0 - k2 + 2 / 6, i2, j2, k2) +
-    corner(x0 - 0.5, y0 - 0.5, z0 - 0.5, 1, 1, 1));
+  return 32 * (corner3(ii + PERM[jj + PERM[kk]], x0, y0, z0) +
+    corner3(ii + i1 + PERM[jj + j1 + PERM[kk + k1]], x0 - i1 + 1 / 6, y0 - j1 + 1 / 6, z0 - k1 + 1 / 6) +
+    corner3(ii + i2 + PERM[jj + j2 + PERM[kk + k2]], x0 - i2 + 2 / 6, y0 - j2 + 2 / 6, z0 - k2 + 2 / 6) +
+    corner3(ii + 1 + PERM[jj + 1 + PERM[kk + 1]], x0 - 0.5, y0 - 0.5, z0 - 0.5));
 }
 function simplex1(x) {
   const i = Math.floor(x), corner = (h, d) => {
@@ -867,39 +868,53 @@ function readOpaquePixels(src) {
 }
 
 // Operators: change particles every step. An operator is either f(c, p, lifeFraction, k, x) for one
-// particle, or { all(c, list, x, k) } for the whole batch at once. k is the operator's place in the
+// particle, or { all(c, list, x, k) } for the whole batch at once: the common ones are, so that they read
+// their settings once a step and not once a particle (a scene can have 10,000). k is the operator's place in the
 // list (for its own per-particle random numbers); x is the batch context (context() above).
 const OPS = {
   // Gravity first, the move with the new speed, then drag (FINDINGS.md, "Particle movement").
-  movement: (c, p, f, k, x) => {
-    const g = vecOf(c.gravity, [0, 0, 0]), keep = 1 - Math.min(num(c.drag, 0) * x.dt2, 0.9999999);
-    for (let i = 0; i < 3; i++) {
-      const v = p.vel[i] + g[i] * x.dt;
-      p.pos[i] += v * x.dt;
-      p.vel[i] = v * keep;
+  movement: { all(c, list, x) {
+    const g = vecOf(c.gravity, [0, 0, 0]), keep = 1 - Math.min(num(c.drag, 0) * x.dt2, 0.9999999), dt = x.dt;
+    const gx = g[0] * dt, gy = g[1] * dt, gz = g[2] * dt;
+    for (const p of list) {
+      const pos = p.pos, vel = p.vel, vx = vel[0] + gx, vy = vel[1] + gy, vz = vel[2] + gz;
+      pos[0] += vx * dt; pos[1] += vy * dt; pos[2] += vz * dt;
+      vel[0] = vx * keep; vel[1] = vy * keep; vel[2] = vz * keep;
     }
-  },
-  angularmovement: (c, p, f, k, x) => {
-    const force = vecOf(c.force, [0, 0, 0]), drag = num(c.drag, 0);
-    for (let i = 0; i < 3; i++) {
-      p.av[i] += force[i] * x.dt;
-      p.av[i] -= p.av[i] * Math.min(1, drag * x.dt);
-      p.rot[i] += p.av[i] * x.dt;
+  } },
+  angularmovement: { all(c, list, x) {
+    const force = vecOf(c.force, [0, 0, 0]), slow = Math.min(1, num(c.drag, 0) * x.dt), dt = x.dt;
+    for (const p of list) for (let i = 0, av = p.av, rot = p.rot; i < 3; i++) {
+      av[i] += force[i] * dt;
+      av[i] -= av[i] * slow;
+      rot[i] += av[i] * dt;
     }
-  },
+  } },
   // Fades in until fadeintime and out after fadeouttime (fractions of the life). Where the two overlap,
   // WE joins the two values by OR-ing their bits (read from its program), kept here as it is.
-  alphafade: (c, p, f) => {
-    const fi = num(c.fadeintime, 0.5), fo = num(c.fadeouttime, 0.5), inn = f < fi, out = fo < f;
-    const a = inn ? f / fi : 1, b = out ? (1 - f) / (1 - fo) : 1;
-    p.a *= inn && out ? bitsFloat(floatBits(a) | floatBits(b)) : inn ? a : b;
-  },
-  sizechange: (c, p, f) => { p.size *= lerp(num(c.startvalue, 1), num(c.endvalue, 0), ramp(f, num(c.starttime, 0), num(c.endtime, 1))); },
-  alphachange: (c, p, f) => { p.a *= lerp(num(c.startvalue, 1), num(c.endvalue, 0), ramp(f, num(c.starttime, 0), num(c.endtime, 1))); },
-  colorchange: (c, p, f) => {
-    const s = vecOf(c.startvalue, [1, 1, 1]), e = vecOf(c.endvalue, [0, 0, 0]), t = ramp(f, num(c.starttime, 0), num(c.endtime, 1));
-    for (let i = 0; i < 3; i++) p.col[i] *= lerp(s[i], e[i], t);
-  },
+  alphafade: { all(c, list) {
+    const fi = num(c.fadeintime, 0.5), fo = num(c.fadeouttime, 0.5);
+    for (const p of list) {
+      const f = p.age / p.life, inn = f < fi, out = fo < f;
+      const a = inn ? f / fi : 1, b = out ? (1 - f) / (1 - fo) : 1;
+      p.a *= inn && out ? bitsFloat(floatBits(a) | floatBits(b)) : inn ? a : b;
+    }
+  } },
+  sizechange: { all(c, list) {
+    const s = num(c.startvalue, 1), e = num(c.endvalue, 0), t0 = num(c.starttime, 0), t1 = num(c.endtime, 1);
+    for (const p of list) p.size *= lerp(s, e, ramp(p.age / p.life, t0, t1));
+  } },
+  alphachange: { all(c, list) {
+    const s = num(c.startvalue, 1), e = num(c.endvalue, 0), t0 = num(c.starttime, 0), t1 = num(c.endtime, 1);
+    for (const p of list) p.a *= lerp(s, e, ramp(p.age / p.life, t0, t1));
+  } },
+  colorchange: { all(c, list) {
+    const s = vecOf(c.startvalue, [1, 1, 1]), e = vecOf(c.endvalue, [0, 0, 0]), t0 = num(c.starttime, 0), t1 = num(c.endtime, 1);
+    for (const p of list) {
+      const t = ramp(p.age / p.life, t0, t1);
+      for (let i = 0; i < 3; i++) p.col[i] *= lerp(s[i], e[i], t);
+    }
+  } },
   // Oscillators (read from WE's program): the particle's one random number picks the frequency, the phase and
   // the scale together, and the phase is added to the age before multiplying by the frequency.
   oscillatealpha: (c, p, f) => {
@@ -921,16 +936,19 @@ const OPS = {
   },
   // Pushes along 3D noise of the position. Each axis reads the noise with the coordinates turned
   // (x: x y z, y: z x y, z: y z x). The random number picks the phase and the speed; WE leaves phasemin out.
-  turbulence: (c, p, f, k, x) => {
-    const mask = vecOf(c.mask, [1, 1, 0]), sc = num(c.scale, 0.01), r = p.rnd;
-    const smin = num(c.speedmin, 500), level = audioLevel(c, x.sys) * (isBlended(c) ? blendWeight(c, f) : 1);
-    const speed = (smin + r * (num(c.speedmax, 1000) - smin)) * level * x.dt2;
-    const ph = r * (num(c.phasemax, 0) - num(c.phasemin, 0)) + x.sys.t * num(c.timescale, 20);
-    const X = (p.pos[0] + ph) * sc, Y = (p.pos[1] + ph) * sc, Z = (p.pos[2] + ph) * sc;
-    if (mask[0]) p.vel[0] += simplex3(X, Y, Z) * mask[0] * speed;
-    if (mask[1]) p.vel[1] += simplex3(Z, X, Y) * mask[1] * speed;
-    if (mask[2]) p.vel[2] += simplex3(Y, Z, X) * mask[2] * speed;
-  },
+  turbulence: { all(c, list, x) {
+    const mask = vecOf(c.mask, [1, 1, 0]), sc = num(c.scale, 0.01), blended = isBlended(c), loud = list.length ? audioLevel(c, x.sys) : 1;
+    const smin = num(c.speedmin, 500), srange = num(c.speedmax, 1000) - smin;
+    const prange = num(c.phasemax, 0) - num(c.phasemin, 0), drift = x.sys.t * num(c.timescale, 20);
+    for (const p of list) {
+      const r = p.rnd, pos = p.pos, vel = p.vel, level = loud * (blended ? blendWeight(c, p.age / p.life) : 1);
+      const speed = (smin + r * srange) * level * x.dt2, ph = r * prange + drift;
+      const X = (pos[0] + ph) * sc, Y = (pos[1] + ph) * sc, Z = (pos[2] + ph) * sc;
+      if (mask[0]) vel[0] += simplex3(X, Y, Z) * mask[0] * speed;
+      if (mask[1]) vel[1] += simplex3(Z, X, Y) * mask[1] * speed;
+      if (mask[2]) vel[2] += simplex3(Y, Z, X) * mask[2] * speed;
+    }
+  } },
   // Pushes particles around the axis (read from WE's program): along (direction from the centre) × axis,
   // by the speed for the distance, every frame. Centre = control point + offset; flag 1 measures the
   // distance across the axis only.
@@ -970,21 +988,28 @@ const OPS = {
   // scale × (1 - distance / threshold) per second (read from WE's program). Flag 2: never past the point.
   // Flag 1: a particle whose path this frame passes within "deletethreshold" of the point dies. WE reads
   // "offset" but uses it nowhere.
-  controlpointattract: (c, p, f, k, x) => {
+  controlpointattract: { all(c, list, x) {
     const cp = x.cp[Math.min(7, num(c.controlpoint, 0))], flags = num(c.flags, 0), th = num(c.threshold, 512);
-    const d = sub(p.pos, cp), dist = len(d);
-    if (dist > 1e-6 && dist < th) {
-      let s = (1 - dist / th) * num(c.scale, 512) * x.dt2 * (isBlended(c) ? blendWeight(c, f) : 1);
-      if (flags & 2 && dist < s) s = dist;
-      for (let i = 0; i < 3; i++) p.vel[i] -= d[i] / dist * s;
+    const scale = num(c.scale, 512), del = num(c.deletethreshold, 15), blended = isBlended(c), cx = cp[0], cy = cp[1], cz = cp[2];
+    for (const p of list) {
+      const pos = p.pos, vel = p.vel, dx = pos[0] - cx, dy = pos[1] - cy, dz = pos[2] - cz;
+      // Far outside on one axis alone: no need for the distance.
+      if (dx < th && dx > -th && dy < th && dy > -th) {
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 1e-6 && dist < th) {
+          let s = (1 - dist / th) * scale * x.dt2 * (blended ? blendWeight(c, p.age / p.life) : 1);
+          if (flags & 2 && dist < s) s = dist;
+          vel[0] -= dx / dist * s; vel[1] -= dy / dist * s; vel[2] -= dz / dist * s;
+        }
+      }
+      if (flags & 1 && p.prev) {
+        const from = p.prev, seg = sub(pos, from), sl = len(seg), u = sl > 0 ? [seg[0] / sl, seg[1] / sl, seg[2] / sl] : [0, 0, 0];
+        const t = Math.min(Math.max(dot(sub(cp, from), u), 0), sl);
+        const q = [from[0] + u[0] * t - cx, from[1] + u[1] * t - cy, from[2] + u[2] * t - cz];
+        if (dot(q, q) < del * del) p.age = p.life;
+      }
     }
-    if (flags & 1 && p.prev) {
-      const from = p.prev, seg = sub(p.pos, from), sl = len(seg), u = sl > 0 ? [seg[0] / sl, seg[1] / sl, seg[2] / sl] : [0, 0, 0];
-      const t = Math.min(Math.max(dot(sub(cp, from), u), 0), sl), del = num(c.deletethreshold, 15);
-      const q = [from[0] + u[0] * t - cp[0], from[1] + u[1] * t - cp[1], from[2] + u[2] * t - cp[2]];
-      if (dot(q, q) < del * del) p.age = p.life;
-    }
-  },
+  } },
   capvelocity: (c, p, f) => {
     const m = num(c.maxspeed, 100), v = len(p.vel);
     if (v > m) { const s = lerp(1, m / v, blendWeight(c, f)); for (let i = 0; i < 3; i++) p.vel[i] *= s; }
@@ -1350,12 +1375,13 @@ function spriteVerts(b, list, k) {
   for (const p of list) {
     const f = Math.min(0.9999, p.age / p.life);
     const life = def.animation === 'randomframe' ? p.frame : Math.min(0.9999, (f * seq) % 1);
-    for (const [u, w] of CORNERS) {
-      v[o++] = p.pos[0]; v[o++] = p.pos[1]; v[o++] = p.pos[2];
-      v[o++] = u; v[o++] = w; v[o++] = p.rot[2]; v[o++] = p.size * k;
-      v[o++] = p.rot[0]; v[o++] = p.rot[1];
-      v[o++] = p.col[0]; v[o++] = p.col[1]; v[o++] = p.col[2]; v[o++] = Math.max(0, Math.min(1, p.a));
-      v[o++] = p.vel[0]; v[o++] = p.vel[1]; v[o++] = p.vel[2]; v[o++] = life;
+    const pos = p.pos, rot = p.rot, col = p.col, vel = p.vel, size = p.size * k, alpha = Math.max(0, Math.min(1, p.a));
+    for (let q = 0; q < 4; q++) {                       // the corners in CORNERS' order
+      v[o++] = pos[0]; v[o++] = pos[1]; v[o++] = pos[2];
+      v[o++] = q & 1; v[o++] = q >> 1; v[o++] = rot[2]; v[o++] = size;
+      v[o++] = rot[0]; v[o++] = rot[1];
+      v[o++] = col[0]; v[o++] = col[1]; v[o++] = col[2]; v[o++] = alpha;
+      v[o++] = vel[0]; v[o++] = vel[1]; v[o++] = vel[2]; v[o++] = life;
     }
   }
   return list.length;

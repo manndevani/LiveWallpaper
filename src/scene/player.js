@@ -201,11 +201,22 @@ function val(x) {
   }
   return x;
 }
+// The numbers in a text like "0 0 1". The same few texts are read over and over, so they are remembered
+// (all are forgotten once in a while: a script can make new ones without end). Copy it before changing it.
+const readNumbers = new Map();
+function numbers(text) {
+  let a = readNumbers.get(text);
+  if (!a) {
+    if (readNumbers.size > 4000) readNumbers.clear();
+    readNumbers.set(text, a = text.trim().split(/\s+/).map(Number));
+  }
+  return a;
+}
 function vec(x, def) {
   x = val(x);
   if (x == null) return def;
   if (typeof x === 'number' || typeof x === 'boolean') return [+x, +x, +x];
-  const a = String(x).trim().split(/\s+/).map(Number);
+  const a = numbers(String(x)).slice();
   while (def && a.length < def.length) a.push(def[a.length]);
   return a;
 }
@@ -229,6 +240,7 @@ gl.getExtension('OES_texture_float_linear');
 
 // ---- textures ----------------------------------------------------------------
 
+let stillCount = 0;                          // numbers for pictures that never change (see "effects that stand still")
 const textures = new Map();
 function texture(name, clamp) {
   const key = name + (clamp ? '|c' : '');
@@ -250,7 +262,7 @@ async function loadTexture(name, clamp) {
   // The picture may sit in the top-left of a bigger texture: res is (texture w, h, picture w, h).
   // Each picture has its own size (3113752188: 6609×6417, then 6609×2139), so a frame on a later
   // picture is placed by that picture's size (sizes).
-  return { tex, texs: pics.length > 1 ? pics.map(u => u.tex) : null, sizes: pics.length > 1 ? pics.map(u => [u.w, u.h]) : null, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest, flags: t.flags };
+  return { tex, still: pics.length > 1 ? 0 : ++stillCount, texs: pics.length > 1 ? pics.map(u => u.tex) : null, sizes: pics.length > 1 ? pics.map(u => [u.w, u.h]) : null, fmt, res: [w, h, t.imgW, t.imgH], u: t.imgW / w, v: t.imgH / h, w: t.imgW, h: t.imgH, mips: levels, sheet: t.sheet || null, nearest, flags: t.flags };
 }
 // A texture Wallpaper Engine has not compiled: its source picture with the settings for it
 // ("<name>.tex-json": clampuvs, nomip, nointerpolation). 33 of the 312 in WE's assets come only so,
@@ -263,7 +275,7 @@ async function sourceTexture(name, clamp) {
     const t = { file: 0, format: 0, nomip: !!j.nomip, flags: (j.nointerpolation ? 1 : 0) | (j.clampuvs ? 2 : 0) };
     const u = await uploadMips(t, [{ data: b }], clamp);
     if (!u) return null;
-    return { tex: u.tex, texs: null, fmt: u.fmt, res: [u.w, u.h, u.w, u.h], u: 1, v: 1, w: u.w, h: u.h, mips: u.levels, sheet: null, nearest: u.nearest, flags: t.flags };
+    return { tex: u.tex, still: ++stillCount, texs: null, fmt: u.fmt, res: [u.w, u.h, u.w, u.h], u: 1, v: 1, w: u.w, h: u.h, mips: u.levels, sheet: null, nearest: u.nearest, flags: t.flags };
   }
   if (name in BASE_TEXTURES) return baseTexture(name, clamp);
   missing('texture not found: ' + name);
@@ -294,7 +306,7 @@ async function baseTexture(name, clamp) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, near ? gl.NEAREST : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
-  return { tex, texs: null, fmt, res: [w, h, w, h], u: 1, v: 1, w, h, mips: levels ? levels.length : nomip ? 1 : 1 + Math.floor(Math.log2(Math.max(w, h))), sheet, nearest: near, flags };
+  return { tex, still: ++stillCount, texs: null, fmt, res: [w, h, w, h], u: 1, v: 1, w, h, mips: levels ? levels.length : nomip ? 1 : 1 + Math.floor(Math.log2(Math.max(w, h))), sheet, nearest: near, flags };
 }
 async function uploadMips(t, mips, clamp) {
   const tex = gl.createTexture();
@@ -461,7 +473,7 @@ function setFilter(t, point) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
 }
-function giveTemp(t) { if (t && t.key) { if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); } }
+function giveTemp(t) { if (t && t.key && !t.kept) { if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); } }
 
 // ---- Wallpaper Engine shaders in WebGL 2 ------------------------------------------
 // The shaders are GLSL with a few portable names from the docs (texSample2D, CAST3, frac, saturate,
@@ -1201,6 +1213,7 @@ gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
 gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
 const quad = new Float32Array(20);
 function setQuad(x0, y0, x1, y1, u0, v0, u1, v1) {     // corners and texture coordinates
+  if (taking) { taking.quad = [x0, y0, x1, y1, u0, v0, u1, v1]; return; }
   quad.set([x0, y0, 0, u0, v0, x1, y0, 0, u1, v0, x0, y1, 0, u0, v1, x1, y1, 0, u1, v1]);
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);                    // models and particles bind buffers of their own
   gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STREAM_DRAW);
@@ -1336,7 +1349,116 @@ function frameLights() {
 
 const BLANK = { tex: null, res: [1, 1, 1, 1], mips: 1 };
 let blankTex = null;
+// ---- effects that stand still ----------------------------------------------------------------------
+// A layer's effects run one after the other, and many of the first ones (often all) come out the same
+// frame after frame. So a layer's effect drawings are first only noted down, with everything that decides
+// how they come out (shader, values, corners, sizes, which pictures they read). Two frames' notes show how
+// far the layer stands still; the picture it has there is kept, and later frames start from it as long as
+// their notes up to there stay the same. Anything that can't be known to be unchanged (the screen so far,
+// a video, text, a buffer kept from the frame before) ends the noting: from there on it is drawn as always.
+let taking = null;                           // the notes being taken: { list, ops, wrote, quad, marks }
+const BLENDS = { normal: 1, translucent: 2, additive: 3 }, UNSET = -7.25e33;
+const KEEP_AT_MOST = 128 * 1024 * 1024;      // graphics memory for pictures kept only for this
+let keptBytes = 0;
+function noteDraw(mat, target, ctx) {
+  const T = taking, list = T.list, wrote = T.wrote;
+  list.push(mat.prog.id || (mat.prog.id = ++stillCount), BLENDS[ctx.blend || mat.blending] || 4, target.w, target.h, ...T.quad);
+  if (ctx.drawCall) return stopTaking(() => draw(mat, target, ctx));
+  for (const u of mat.prog.uniforms) {
+    if (u.unit >= 0) {
+      const t = ctx.tex[u.unit];
+      if (!t || !t.tex) list.push(0);
+      else if (wrote.has(t)) list.push(-wrote.get(t));       // drawn earlier in these notes
+      else if (t.still) list.push(t.still);
+      else return stopTaking(() => draw(mat, target, ctx));
+      continue;
+    }
+    let v = engineValue(u.name, ctx);
+    if (v === undefined) v = mat.fixed.get(u.name);
+    if (ctx.over && ctx.over[u.name] != null) v = ctx.over[u.name];
+    if (v == null) list.push(UNSET);
+    else if (typeof v === 'object') for (let i = 0; i < v.length; i++) list.push(v[i]);
+    else list.push(+v);
+  }
+  // A drawing that blends keeps some of what was there, which these notes must have put there.
+  if ((ctx.blend || mat.blending) !== 'normal' && !wrote.has(target)) return stopTaking(() => draw(mat, target, ctx));
+  const q = T.quad;
+  T.ops.push(() => { setQuad(...q); draw(mat, target, ctx); });
+  wrote.set(target, T.ops.length);
+}
+// What was noted is drawn now, in order; then what could not be noted.
+function stopTaking(then) {
+  const T = taking;
+  taking = null;
+  T.ops.forEach(f => f());
+  if (then) { if (T.quad) setQuad(...T.quad); then(); }
+}
+function sameNotes(a, b) {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+// Nothing kept any more; the layer is looked at again after 2, 4, ... 64 frames, so one that keeps moving
+// costs next to nothing.
+function forgetStill(k) {
+  if (k.pic) { keptBytes -= k.pic.w * k.pic.h * 4; k.pic.kept = false; giveTemp(k.pic); k.pic = null; }
+  k.list = k.marks = null; k.cut = -1;
+  k.wait = Math.min(64, 2 << k.misses++);
+}
+function mayStandStill(L) {
+  if (nostill || L.passthrough || L.textLayer || L.fullscreen) return false;
+  const k = L.kept || (L.kept = { list: null, marks: null, cut: -1, pic: null, wait: 0, misses: 0 });
+  if (k.wait > 0) { k.wait--; return false; }
+  return true;
+}
+// The effects from number b on don't read a buffer that only the effects before it filled.
+function mayStartAt(L, effects, b) {
+  const wrote = new Set();
+  for (let i = b; i < effects.length; i++) for (const p of effects[i].passes) {
+    const reads = p.command ? [p.source, p.command === 'swap' ? p.target : null] : [...(p.bind || []).map(x => x.name), ...p.mat.units];
+    for (const r of reads) if (r && r !== 'previous' && r !== 'prev' && !wrote.has(r) && effects.some((f, j) => j < b && f.passes.some(x => x.target === r))) return false;
+    if (p.target) wrote.add(p.target);
+  }
+  return true;
+}
+// After the layer's first picture (b = 0) and after each effect (b = 1, 2, ...): the picture to go on with.
+function stepDone(L, b, prev) {
+  const T = taking, k = L.kept;
+  if (!T) return prev;
+  if (k.cut < 0) { T.marks.push(T.list.length); return prev; }
+  if (b < k.cut) return prev;
+  taking = null;
+  const same = sameNotes(k.list, T.list);
+  if (same && k.pic) {
+    giveTemp(prev);
+    T.reused = b;
+    report.stood = (report.stood || 0) + 1;
+    return k.pic;
+  }
+  T.ops.forEach(f => f());
+  const bytes = prev.w * prev.h * 4;
+  if (!same || keptBytes + bytes > KEEP_AT_MOST) forgetStill(k);
+  else { k.pic = prev; prev.kept = true; keptBytes += bytes; k.misses = 0; }
+  return prev;
+}
+// The layer's effects are through: what is still only noted is drawn, and two frames' notes compared.
+function endNotes(L, T, effects) {
+  const k = L.kept, open = taking;
+  if (taking) stopTaking();
+  if (k.cut >= 0) { if (open || !k.pic) forgetStill(k); return; }     // never got to where it stood still
+  if (!T.marks.length) { forgetStill(k); return; }
+  if (!k.list) { k.list = T.list; k.marks = T.marks; return; }
+  let same = 0;
+  while (same < T.list.length && k.list[same] === T.list[same]) same++;
+  let b = Math.min(T.marks.length, k.marks.length) - 1;
+  while (b >= 0 && !(T.marks[b] === k.marks[b] && T.marks[b] <= same && mayStartAt(L, effects, b))) b--;
+  if (b < 0) { forgetStill(k); return; }
+  k.cut = b; k.list = T.list.slice(0, T.marks[b]); k.marks = null;
+}
+const nostill = q.has('nostill');            // ?nostill=1: always draw everything, for comparing
+
 function draw(mat, target, ctx) {
+  if (taking) return noteDraw(mat, target, ctx);
   gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
   gl.viewport(0, 0, target.w, target.h);
   gl.useProgram(mat.prog.p);
@@ -2537,8 +2659,10 @@ function drawLayer(L, proj, cam) {
   const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]));
   let prev = takeTemp(bw, bh);
   setFilter(prev, point);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, prev.fb);
-  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  const first = prev, clearFirst = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, first.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); };
+  if (mayStandStill(L)) taking = { list: [bw, bh, visible ? 1 : 0], ops: [clearFirst], wrote: new Map([[first, 1]]), quad: [0, 0, 0, 0, 0, 0, 0, 0], marks: [], reused: -1 };
+  else clearFirst();
+  const noted = taking;
   if (L.fullscreen) {
     setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
     draw(L.base, prev, { mvp: IDENTITY, tex: texturesFor(L.base, L, null), blend: 'normal' });
@@ -2587,6 +2711,8 @@ function drawLayer(L, proj, cam) {
     // mipmaps there, which a picture of the screen size without them would not match).
     sw = Math.max(bw, Math.round(Math.abs(x1 - x0) * ux * k2)); sh = Math.max(bh, Math.round(Math.abs(y1 - y0) * uy * k2));
   }
+  prev = stepDone(L, 0, prev);
+  let done = 0;
   for (const fx of effects) {
     // A "unique" buffer belongs to its effect alone (motion blur's running average); the others are
     // shared by name across the layer's effects. A unique one is kept under the name the scene uses for
@@ -2606,6 +2732,19 @@ function drawLayer(L, proj, cam) {
       if (p.command === 'copy' || p.command === 'swap') {
         const s = L.fbos.get(key(p.source)), t = L.fbos.get(key(p.target));
         if (!s || !t) continue;
+        if (taking) {
+          // A swap carries buffers over to the next frame; a copy is noted when these notes made its source.
+          if (p.command === 'swap' || !taking.wrote.has(s)) stopTaking();
+          else {
+            taking.list.push(-taking.wrote.get(s), t.w, t.h);
+            taking.ops.push(() => {
+              gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fb);
+              gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+            });
+            taking.wrote.set(t, taking.ops.length);
+            continue;
+          }
+        }
         if (p.command === 'swap') { L.fbos.set(key(p.source), t); L.fbos.set(key(p.target), s); continue; }
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fb);
         gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
@@ -2622,12 +2761,16 @@ function drawLayer(L, proj, cam) {
       if (!p.target) { if (prev !== input) giveTemp(prev); prev = target; }
     }
     if (prev !== input) giveTemp(input);
+    prev = stepDone(L, ++done, prev);
   }
   L.alias = null;
-  if (L.keep) {
+  if (noted) endNotes(L, noted, effects);
+  const again = noted && noted.reused === effects.length;      // nothing in it changed
+  if (L.keep && !(again && L.composite && L.composite.w === bw && L.composite.h === bh)) {
     if (!L.composite || L.composite.w !== bw || L.composite.h !== bh) { freeTarget(L.composite); L.composite = makeTarget(bw, bh); }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prev.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, L.composite.fb);
     gl.blitFramebuffer(0, 0, bw, bh, 0, 0, bw, bh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    L.composite.still = ++stillCount;        // a new picture for whoever reads it
     composites.set(n.id, L.composite);
   }
   if (visible) {

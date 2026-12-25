@@ -1753,3 +1753,14 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 - **The files are not.** SteamCMD signed in anonymously was refused all four items asked for (2541606883, 2515150033, 1851524277, 3491889918). Its log says "Failed to initialize depot 431960 ... Missing decryption key": Steam hands the key only to accounts that own Wallpaper Engine.
 - **So:** livewall can show what a link or number is, but the download has to be done by Steam for someone who owns Wallpaper Engine. Working around the key is not an option. SteamCMD with an owner's account was not tried.
 - Steam lists the folders it keeps games in, one for each drive, in `steamapps\libraryfolders.vdf` (`"path"  "D:\\SteamLibrary"`); each has its own `steamapps\workshop\content\431960`. livewall reads it since 2026-12-25.
+
+## What the scene player wasted (2026-12-25)
+
+Measured with the browser's own profiler (a test copy of livewall with `--remote-debugging-port`), RTX A3000, 1920×1080. Pictures compared for 62 Workshop scenes, drawing time for 46.
+
+- **Particle settings were read again for every particle.** `vec("0 0 1")` splits text; `movement`, `turbulence` and others did it per particle and step. Scene 3078285611 spent 141 ms of script a frame and ran at 7 frames a second; now 25 ms and 30 frames. The common operators work on the whole list and read their settings once; texts already read are remembered. For 5,000 particles a step: movement 10.0 → 0.3 ms, angular movement 7.4 → 0.3, attraction 7.1 → 0.7, fades 2.9 → 0.2, turbulence 22 → 13 (in Node, slower than in the browser). Same numbers to the last bit: 800 random cases, and the noise at 300,000 places.
+- **Falling behind makes it worse:** particles catch up in steps of at most 1/30 s, so a scene at 7 frames a second also does four steps a frame.
+- **Many effects come out the same every frame.** In 48 of 62 scenes at least one layer's first effects (often only the coloured copy of its picture) never change. The player now keeps the picture up to there ("effects that stand still" in `player.js`, at most 128 MB of graphics memory). Drawing time, on and off in turns in the same page, 46 scenes: 11% less in the middle, 48% at best, and within 1% where it doesn't help.
+- **Reuse that never happens looks perfect too.** The first version gave identical pictures in nine scenes because it reused nothing in most of them. Count how often a shortcut is taken (`report.stood`) before trusting equal pictures.
+- **Tried, no gain, taken out:** `texStorage2D` instead of `texImage2D` (890 → 1,016 and 792 → 935 MB committed: more, not less); sending only changed shader values (8.74 and 8.68 ms).
+- **What is left in heavy scenes is the author's work:** long chains of effects on pictures of 4096 pixels (Angel: nine of them, 4 of its 6.5 ms). C would draw the same chains on the same card. Script is mostly 0.5 to 2 ms a frame.
