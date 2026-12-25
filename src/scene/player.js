@@ -473,7 +473,19 @@ function setFilter(t, point) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
 }
-function giveTemp(t) { if (t && t.key && !t.kept) { if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); } }
+function giveTemp(t) { if (t && t.key && !t.kept) { t.unused = 0; if (!pool.has(t.key)) pool.set(t.key, []); pool.get(t.key).push(t); } }
+// Once a frame: targets no frame has used for a while are freed. A layer that grows is drawn at a new size in
+// every frame, and left one behind for each size it ever had: 1.9 GB on the graphics card in 4 seconds of one
+// scene (FINDINGS.md 2026-12-25). The last one given back is taken first, so the unused ones are in front.
+const UNUSED_FRAMES = 2;
+function freeUnused() {
+  for (const [key, list] of pool) {
+    let old = 0;
+    for (const t of list) if (++t.unused > UNUSED_FRAMES) old++;
+    if (old) for (const t of list.splice(0, old)) freeTarget(t);
+    if (!list.length) pool.delete(key);
+  }
+}
 
 // ---- Wallpaper Engine shaders in WebGL 2 ------------------------------------------
 // The shaders are GLSL with a few portable names from the docs (texSample2D, CAST3, frac, saturate,
@@ -2995,6 +3007,7 @@ function step(t, dt) {
   guarded('sounds', updateSounds);
   frameNo++;                                 // scripts may have moved layers
   guarded('drawing', render);
+  freeUnused();
   guarded('camera', advanceCamera, dt);
 }
 function frame() {
