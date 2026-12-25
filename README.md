@@ -121,7 +121,7 @@ Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, 
 |---|---|---|
 | Built-in animated | about 3 MB | about 60 MB |
 | Video (1080p to 4K) | 12–25 MB | 150–300 MB |
-| Web page | about 95 MB | about 85 MB |
+| Web page | 45–95 MB once settled, depending on the page | about 85 MB |
 | Wallpaper Engine scene | 60–140 MB, after up to 390 MB in its first minute | 250–560 MB |
 
 Paused, it gives its memory back to Windows. The bottom of the Settings window shows what the wallpaper uses right now.

@@ -43,7 +43,6 @@ static const IID kCtlDone = {0x6c4819f3, 0xc9b7, 0x4260, {0x81, 0x27, 0xc9, 0xf5
 static const IID kCtl2 = {0xc979903e, 0xd4ca, 0x4228, {0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab}};
 static const IID kWv3 = {0xa0d6df20, 0x3b92, 0x416d, {0xaa, 0x0c, 0x43, 0x7a, 0x9c, 0x72, 0x78, 0x57}};
 static const IID kWv8 = {0xe9632730, 0x6e1e, 0x43ab, {0xb7, 0xb8, 0x7b, 0x2c, 0x9e, 0x62, 0xe0, 0x94}};
-static const IID kWv19 = {0x6921f954, 0x79b0, 0x437f, {0xa9, 0x97, 0xc8, 0x58, 0x11, 0x89, 0x7c, 0x68}};
 static const IID kSuspendDone = {0x00f206a7, 0x9d17, 0x4605, {0x91, 0xf6, 0x4e, 0x8e, 0x4d, 0xe1, 0x92, 0xe3}};
 static const IID kNavDone = {0xd33a35bf, 0x1c49, 0x4f98, {0x93, 0xab, 0x00, 0x6e, 0x05, 0x33, 0xfe, 0x1c}};
 static const IID kNewWindow = {0xd4c185fe, 0xc81c, 0x4989, {0x97, 0xaf, 0x2d, 0x3f, 0xa7, 0xab, 0x56, 0x51}};
@@ -1045,19 +1044,18 @@ static void configure(void)
         return;
     }
     RELEASE(wv3);
-    /* A scene asks the browser to keep its memory low: Windows takes back what
-       the page isn't using, and the browser drops what it can rebuild. On three
-       heavy scenes this halved the memory after two minutes (Angel 217 -> 134 MB,
-       Momo Ayase 153 -> 61, Pixels 219 -> 132) for 0.5-2% more of one core, the
-       same graphics work, no reads from disk and the same picture (FINDINGS.md,
-       2026-12-16). Web pages weren't measured, so they are left as they are.
-       An older runtime without the setting simply keeps its memory. */
-    if (w.scene) {
+    /* The browser is asked to keep its memory low: Windows takes back what the
+       page isn't using, and the browser drops what it can rebuild, for the same
+       picture (numbers in FINDINGS.md, 2026-12-16 and 2026-12-25). It stays so
+       after a pause. An older runtime without the setting keeps its memory. */
+    {
         ICoreWebView2_19 *v19 = NULL;
         if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &IID_ICoreWebView2_19, (void **)&v19))) {
             ICoreWebView2_19_put_MemoryUsageTargetLevel(v19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
             RELEASE(v19);
         }
+    }
+    if (w.scene) {
         wsprintfW(url,
                   L"https://" HOST_PLAYER L"/player.html?scene=https://" HOST L"/&fonts=https://" HOST_FONTS
                   L"/&ultra=%u",
@@ -1082,18 +1080,12 @@ static void configure(void)
 static void set_paused(BOOL paused)
 {
     ICoreWebView2_3 *wv3 = NULL;
-    ICoreWebView2_19 *wv19 = NULL;
     if (paused == w.paused || !w.ctl || !w.wv)
         return;
     w.paused = paused;
     sound_update();
     media_update();
     mouse_update();
-    if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv19, (void **)&wv19))) {
-        ICoreWebView2_19_put_MemoryUsageTargetLevel(wv19, paused ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-                                                                 : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-        RELEASE(wv19);
-    }
     ICoreWebView2_QueryInterface(w.wv, &kWv3, (void **)&wv3);
     if (paused) {
         ICoreWebView2Controller_put_IsVisible(w.ctl, FALSE);
