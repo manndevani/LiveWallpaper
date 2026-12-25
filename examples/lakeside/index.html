@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Lakeside</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1020; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #text { position: fixed; top: 13vh; left: 0; right: 0; text-align: center; color: #fff; pointer-events: none;
+          font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+  #clock { font-size: 13em; font-weight: 300; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  #date { font-size: 2.5em; margin-top: .4em; opacity: .85; }
+  #words { font-size: 2.5em; margin-top: .5em; opacity: .85; }
+</style>
+<canvas id="c"></canvas>
+<div id="text"><div id="clock"></div><div id="date"></div><div id="words"></div></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d', { alpha: false });
+const set = { time: 'clock', weather: 'fireflies', amount: 100, depth: 100, cat: true, lanterns: true, clock: true, words: '', textsize: 100, textcolour: [255, 255, 255] };
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+function dice(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
+
+// The day: hour, top of the sky, the sky at the hills, farthest hill, nearest hill, light on the horizon, how dark it is.
+const DAY = [
+  [0, [9, 14, 34], [30, 44, 82], [28, 40, 74], [5, 8, 18], [70, 90, 150], 1],
+  [4.6, [14, 20, 48], [58, 62, 108], [40, 48, 88], [7, 10, 22], [120, 110, 160], 0.9],
+  [6.2, [62, 80, 134], [246, 176, 142], [122, 108, 146], [22, 24, 42], [255, 206, 160], 0.25],
+  [8.5, [72, 122, 176], [196, 212, 216], [112, 140, 164], [24, 46, 54], [255, 236, 206], 0],
+  [12, [58, 116, 178], [170, 204, 220], [96, 136, 162], [20, 50, 54], [236, 244, 244], 0],
+  [16.5, [70, 114, 168], [222, 206, 184], [116, 128, 150], [26, 42, 50], [255, 228, 180], 0],
+  [18.6, [52, 48, 100], [244, 134, 92], [112, 74, 112], [18, 16, 34], [255, 172, 104], 0.35],
+  [20.2, [20, 24, 60], [104, 74, 122], [52, 48, 90], [9, 10, 24], [170, 110, 140], 0.85],
+  [22, [9, 14, 34], [30, 44, 82], [28, 40, 74], [5, 8, 18], [70, 90, 150], 1],
+  [24, [9, 14, 34], [30, 44, 82], [28, 40, 74], [5, 8, 18], [70, 90, 150], 1],
+];
+function hourNow() {
+  if (set.time !== 'clock') return Number(set.time);
+  const d = new Date();
+  return d.getHours() + d.getMinutes() / 60;
+}
+function palette(h) {
+  let i = 1;
+  while (DAY[i][0] < h) i++;
+  const a = DAY[i - 1], b = DAY[i], t = (h - a[0]) / (b[0] - a[0]);
+  return { top: mix(a[1], b[1], t), low: mix(a[2], b[2], t), far: mix(a[3], b[3], t), near: mix(a[4], b[4], t), glow: mix(a[5], b[5], t), dark: a[6] + (b[6] - a[6]) * t };
+}
+
+// ---- the still parts, drawn again only when the size or the light changes ----
+let W, H, U, shore, layers = [], sky, above, onto, pal, hour, madeAt = 0;   // U: a thousandth of the height; shore: where the water starts
+const layer = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
+const PAD = 0.04;                                              // spare width at both sides, for the depth
+
+function ridge(rand, rough) {                                  // a hill line, -1..1, made of finer and finer waves
+  const waves = Array.from({ length: 7 }, (_, i) => [1.3 * Math.pow(1.95, i) * (0.8 + 0.4 * rand()), rand() * 7, Math.pow(rough, i)]);
+  return (x) => waves.reduce((s, [f, p, a]) => s + Math.sin(x * f * 3 + p) * a, 0);
+}
+function fir(c, x, y, h, rand) {
+  c.beginPath();
+  c.moveTo(x, y - h);
+  const steps = 7;
+  for (const side of [1, -1]) {
+    if (side < 0) c.moveTo(x, y - h);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps, r = h * 0.2 * t * (0.8 + 0.35 * rand());
+      c.lineTo(x + side * r, y - h * (1 - t * 0.93));
+      c.lineTo(x + side * r * 0.45, y - h * (1 - t * 0.93) - h * 0.012);
+    }
+    c.lineTo(x, y);
+  }
+  c.fill();
+  c.fillRect(x - h * 0.012, y - h * 0.1, h * 0.024, h * 0.11);
+}
+function build() {
+  W = canvas.width; H = canvas.height; U = H / 1000; shore = Math.round(H * 0.68);
+  hour = hourNow(); pal = palette(hour); madeAt = performance.now();
+  const rand = dice(11);
+  let c;
+  [above, onto] = layer(W, shore);                             // a copy of what the water mirrors
+  [sky, c] = layer(W, shore);
+  const up = c.createLinearGradient(0, 0, 0, shore);
+  up.addColorStop(0, css(pal.top)); up.addColorStop(0.92, css(pal.low)); up.addColorStop(1, css(pal.low));
+  c.fillStyle = up; c.fillRect(0, 0, W, shore);
+  if (pal.dark > 0.3) for (let i = 0; i < 420; i++) {
+    const x = rand() * W, y = Math.pow(rand(), 1.4) * shore * 0.85, r = U * (0.5 + 1.1 * Math.pow(rand(), 5));
+    c.fillStyle = css([255, 250, 240], (pal.dark - 0.3) * (0.25 + 0.9 * rand()) * (1 - y / shore));
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  // The sun by day, the moon by night, each crossing to the right, clear of the clock.
+  const day = hour > 5.6 && hour < 19.4, t = day ? (hour - 5.6) / 13.8 : ((hour + 24 - 19.4) % 24) / 10.2;
+  const x = W * (0.42 + 0.52 * t), y = shore * (0.93 - 0.72 * Math.sin(Math.PI * t)), r = U * (day ? 30 : 25);
+  const halo = c.createRadialGradient(x, y, 0, x, y, H * 0.55);
+  halo.addColorStop(0, css(pal.glow, 0.55)); halo.addColorStop(0.25, css(pal.glow, 0.2)); halo.addColorStop(1, css(pal.glow, 0));
+  c.fillStyle = halo; c.fillRect(0, 0, W, shore);
+  c.fillStyle = day ? css(mix(pal.glow, [255, 252, 240], 0.7)) : '#f2efe2';
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+
+  layers = [];
+  const wide = Math.round(W * (1 + 2 * PAD)), hills = 4;
+  for (let i = 0; i < hills; i++) {
+    const t = i / (hills - 1), [k, d] = layer(wide, shore), line = ridge(rand, 0.5 - 0.04 * i);
+    const col = mix(mix(pal.far, pal.low, 0.35 * (1 - t)), pal.near, t * t * 0.9), base = shore * (0.72 + 0.2 * t), tall = shore * (0.13 - 0.07 * t);
+    const Y = (x) => base - line(x / H * (0.55 + 0.35 * t) + i * 9) * tall * 0.6;
+    const mist = d.createLinearGradient(0, base - tall, 0, shore);
+    mist.addColorStop(0, css(col)); mist.addColorStop(1, css(mix(col, pal.low, 0.4 * (1 - t))));
+    d.fillStyle = mist;
+    d.beginPath(); d.moveTo(0, shore);
+    for (let x = 0; x <= wide; x += 2) d.lineTo(x, Y(x));
+    d.lineTo(wide, shore); d.fill();
+    if (i >= 2) {                                              // woods on the two nearest hills
+      d.fillStyle = css(mix(col, pal.near, i === 3 ? 0.55 : 0.25));
+      for (let x = 0; x < wide; x += U * (i === 3 ? 11 : 6) * (0.5 + rand())) {
+        const h = U * (i === 3 ? 52 : 22) * (0.55 + 0.75 * rand());
+        fir(d, x, Y(x) + h * 0.12, h, rand);
+      }
+      if (i === 3) { d.fillRect(0, shore - 6 * U, wide, 6 * U); }
+    }
+    layers.push({ c: k, move: 0.12 + 0.55 * t });
+  }
+}
+
+// ---- things that move ----
+function glow(inside, outside) {                               // a soft round light, drawn once
+  const [c, d] = layer(256, 256), r = d.createRadialGradient(128, 128, 0, 128, 128, 128);
+  r.addColorStop(0, inside); r.addColorStop(1, outside);
+  d.fillStyle = r; d.fillRect(0, 0, 256, 256);
+  return c;
+}
+const FLY = glow('rgba(214,240,120,.55)', 'rgba(190,230,90,0)'), FLAME = glow('rgba(255,160,80,.4)', 'rgba(255,140,60,0)');
+const seed = dice(5), drops = Array.from({ length: 500 }, () => ({ x: seed(), y: seed(), z: 0.35 + 0.65 * seed(), p: seed() * 7, q: 0.6 + seed() * 0.8 }));
+const lanterns = [];
+let time = 0, last = 0, look = [0, 0], want = [0, 0], mouse = [0.3, 0.3], nextLantern = 6, blinkAt = 3, twitchAt = 5;
+function letGo(x, y, z) {
+  if (lanterns.length > 40) lanterns.shift();
+  lanterns.push({ x, y, z, age: 0, p: Math.random() * 7 });
+}
+
+function lantern(l, water) {
+  const s = U * 25 * l.z, x = l.x * W + Math.sin(time * 0.5 + l.p) * s * 0.5 + look[0] * U * 34 * l.z, y = l.y * H;
+  const a = clamp(l.age * 1.5) * clamp(l.y * 9 + 0.9) * (0.88 + 0.12 * Math.sin(time * 7 + l.p * 3));
+  if (water) {
+    const wy = shore + (shore - y) * 0.42;
+    if (wy > H || wy < shore) return;
+    g.fillStyle = css([255, 170, 90], 0.22 * a);
+    for (let i = -2; i <= 2; i++) g.fillRect(x - s * (0.5 - Math.abs(i) * 0.12) + Math.sin(time * 2 + i * 1.7 + l.p) * s * 0.25, wy + i * s * 0.42, s * (1 - Math.abs(i) * 0.24), Math.max(1, s * 0.1));
+    return;
+  }
+  g.globalAlpha = a; g.drawImage(FLAME, x - s * 4, y - s * 4, s * 8, s * 8); g.globalAlpha = 1;
+  const paper = g.createLinearGradient(0, y - s * 0.75, 0, y + s * 0.7);
+  paper.addColorStop(0, css([226, 98, 52], a)); paper.addColorStop(1, css([255, 226, 150], a));
+  g.fillStyle = paper;
+  g.beginPath();
+  g.moveTo(x - s * 0.36, y + s * 0.7);
+  g.bezierCurveTo(x - s * 0.6, y - s * 0.1, x - s * 0.55, y - s * 0.75, x, y - s * 0.75);
+  g.bezierCurveTo(x + s * 0.55, y - s * 0.75, x + s * 0.6, y - s * 0.1, x + s * 0.36, y + s * 0.7);
+  g.closePath(); g.fill();
+}
+
+// The cat: a tail of joints that bend one after another, a chest that breathes, ears that twitch, and a head that follows the mouse.
+function cat(x, y, s, ink) {
+  const breath = Math.sin(time * 1.7) * 0.012, eyeLine = y - s * 1.12;
+  const dx = mouse[0] * W - x, dy = mouse[1] * H - eyeLine, turn = clamp(dx / (W * 0.45), -1, 1), nod = clamp(dy / (H * 0.6), -1, 0.5);
+  cat.turn = (cat.turn || 0) + (turn - (cat.turn || 0)) * 0.08;
+  cat.nod = (cat.nod || 0) + (nod - (cat.nod || 0)) * 0.08;
+  g.fillStyle = g.strokeStyle = ink;
+  g.lineCap = 'round';
+  let tx = x + s * 0.3, ty = y - s * 0.06, a = 0.1;
+  const flick = Math.sin(time * 0.9) * 0.6 + Math.sin(time * 2.3) * 0.25;
+  for (let i = 0; i < 14; i++) {                               // the tail hangs over the edge and curls
+    a += (i < 4 ? 0.3 : -0.13) + flick * 0.032 * i * (0.4 + 0.6 * Math.sin(time * 1.4 - i * 0.35));
+    const nx = tx + Math.cos(a) * s * 0.085, ny = ty + Math.sin(a) * s * 0.085;
+    g.lineWidth = s * (0.105 - i * 0.004);
+    g.beginPath(); g.moveTo(tx, ty); g.lineTo(nx, ny); g.stroke();
+    tx = nx; ty = ny;
+  }
+  const w = 1 + breath;
+  g.beginPath();                                               // sitting, seen from behind
+  g.moveTo(x - s * 0.36 * w, y);
+  g.bezierCurveTo(x - s * 0.5 * w, y - s * 0.35, x - s * 0.25, y - s * 0.62, x - s * 0.17, y - s * 0.95);
+  g.lineTo(x + s * 0.17, y - s * 0.95);
+  g.bezierCurveTo(x + s * 0.25, y - s * 0.62, x + s * 0.5 * w, y - s * 0.35, x + s * 0.36 * w, y);
+  g.closePath(); g.fill();
+  g.save();
+  g.translate(x + cat.turn * s * 0.07, y - s * (1.06 + breath) + cat.nod * s * 0.05);
+  g.rotate(cat.turn * 0.2);
+  g.beginPath(); g.ellipse(0, 0, s * 0.265, s * 0.225, 0, 0, 7); g.fill();
+  const tw = time > twitchAt ? Math.sin((time - twitchAt) * 40) * 0.16 : 0;
+  if (time > twitchAt + 0.3) twitchAt = time + 3 + Math.random() * 7;
+  for (const e of [-1, 1]) {
+    g.save();
+    g.translate(e * s * 0.155, -s * 0.13);
+    g.rotate(e * 0.16 + (e > 0 ? tw : 0));
+    g.beginPath(); g.moveTo(-s * 0.1, s * 0.05); g.quadraticCurveTo(-s * 0.03, -s * 0.12, e * s * 0.02, -s * 0.2); g.quadraticCurveTo(s * 0.06, -s * 0.1, s * 0.1, s * 0.05); g.fill();
+    g.restore();
+  }
+  // It looks back at you when the mouse is low, near it: two eyes, now and then a blink.
+  const seen = clamp((cat.nod + 0.02) * 6);
+  if (time > blinkAt + 0.16) blinkAt = time + 2 + Math.random() * 5;
+  const open = time > blinkAt ? 0.1 : 1;
+  if (seen > 0.02) for (const e of [-1, 1]) {
+    g.fillStyle = css([246, 196, 84], seen);
+    g.beginPath(); g.ellipse(e * s * 0.1 + cat.turn * s * 0.05, s * 0.0, s * 0.042, s * 0.042 * open, 0, 0, 7); g.fill();
+    g.fillStyle = css([10, 10, 16], seen * open);
+    g.beginPath(); g.ellipse(e * s * 0.1 + cat.turn * s * 0.062, s * 0.0, s * 0.014, s * 0.036, 0, 0, 7); g.fill();
+  }
+  g.restore();
+}
+
+function jetty(x, ink, edge) {
+  const y = H * 0.9, w = H * 0.5, t = U * 13;
+  g.fillStyle = ink;
+  for (const p of [0.1, 0.5, 0.9]) g.fillRect(x - w / 2 + w * p, y, U * 11, H - y);
+  g.fillRect(x - w / 2, y, W, t);
+  g.fillStyle = edge;
+  g.fillRect(x - w / 2, y, W, Math.max(1, U * 1.6));
+  return y;
+}
+
+function draw(now) {
+  requestAnimationFrame(draw);
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  time += dt;
+  if (now - madeAt > 60000 && Math.abs(hourNow() - hour) > 0.05) build();   // the light moves on
+  look = look.map((v, i) => v + (want[i] * set.depth / 100 - v) * Math.min(1, dt * 3));
+  g.drawImage(sky, 0, 0);
+  if (set.lanterns) {
+    if (pal.dark > 0.5 && time > nextLantern) { nextLantern = time + 9 + Math.random() * 12; letGo(0.1 + 0.8 * Math.random(), 0.64, 0.35 + 0.3 * Math.random()); }
+    for (const l of lanterns) { l.age += dt; l.y -= dt * 0.016 * (0.6 + l.z); l.x += dt * 0.0035 * l.z; }
+    while (lanterns.length && lanterns[0].y < -0.1) lanterns.shift();
+    for (const l of lanterns) if (l.z < 0.7) lantern(l);
+  }
+  const shift = (l) => clamp(-PAD * W - look[0] * U * 46 * l.move, -2 * PAD * W, 0), rise = (l) => Math.max(0, look[1] * U * 8 * l.move + U * 8 * l.move);
+  for (const l of layers) g.drawImage(l.c, Math.round(shift(l) * 4) / 4, rise(l) - 0);
+
+  // The water: the picture above it upside down, in thin strips that sway more the nearer they are.
+  onto.drawImage(canvas, 0, 0, W, shore, 0, 0, W, shore);
+  const deep = H - shore, strip = Math.max(2, Math.round(U * 3));
+  for (let y = 0; y < deep; y += strip) {
+    const t = y / deep, sway = Math.sin(y / U * (0.2 - 0.09 * t) - time * 1.5) * U * (0.6 + 9 * t) + Math.sin(y / U * 0.047 + time * 0.8) * U * 5 * t;
+    const from = clamp(shore - (y + strip) * 1.9 - Math.sin(y / U * 0.13 - time * 1.9) * U * 3 * t, 0, shore - strip);
+    g.drawImage(above, 0, from, W, strip, sway - U * 16, shore + y, W + U * 32, strip);
+  }
+  const tint = g.createLinearGradient(0, shore, 0, H);
+  tint.addColorStop(0, css(mix(pal.low, pal.near, 0.35), 0.18)); tint.addColorStop(1, css(mix(pal.top, pal.near, 0.65), 0.8));
+  g.fillStyle = tint; g.fillRect(0, shore, W, deep);
+  g.fillStyle = css(mix(pal.low, [255, 255, 255], 0.25), 0.3); g.fillRect(0, shore, W, Math.max(1, U * 1.2));
+  for (const l of lanterns) lantern(l, true);
+  for (const l of lanterns) if (l.z >= 0.7) lantern(l);
+
+  const ink = css(mix(pal.near, [0, 0, 0], 0.5)), px = W * 0.8 - look[0] * U * 60;
+  const deck = jetty(px, ink, css(mix(pal.near, pal.glow, 0.35)));
+  if (set.cat) cat(px - H * 0.12, deck + 1, H * 0.105, ink);
+
+  const many = Math.round(set.amount / 100 * { rain: 230, snow: 230, fireflies: 45 * clamp(pal.dark * 1.4 - 0.2) }[set.weather] || 0);
+  if (set.weather === 'rain') {
+    g.lineCap = 'butt';
+    for (const [lo, hi, a] of [[0, 0.6, 0.2], [0.6, 0.85, 0.3], [0.85, 1.1, 0.42]]) {   // three depths, one path each
+      g.beginPath();
+      for (let i = 0; i < many; i++) {
+        const d = drops[i];
+        if (d.z < lo || d.z >= hi) continue;
+        const y = ((d.y + time * (0.9 + d.z)) % 1.1) * H * 1.05 - H * 0.05, x = ((d.x - y / H * 0.08 + 1) % 1) * W, l = U * 44 * d.z;
+        g.moveTo(x, y); g.lineTo(x + l * 0.08, y - l);
+      }
+      g.lineWidth = Math.max(1, U * 1.7 * hi); g.strokeStyle = css([214, 228, 244], a); g.stroke();
+    }
+    g.lineWidth = Math.max(1, U); g.strokeStyle = css([214, 228, 244], 0.3);
+    for (let i = 0; i < many / 4; i++) {                                                 // rings on the water
+      const d = drops[499 - i], p = (time * d.q + d.p) % 1, n = Math.floor(time * d.q + d.p), t = (d.y + n * 0.37) % 1;
+      g.globalAlpha = 1 - p;
+      g.beginPath(); g.ellipse(((d.x + n * 0.618) % 1) * W, shore + t * deep, U * (5 + 30 * t) * p, U * (1 + 8 * t) * p, 0, 0, 7); g.stroke();
+    }
+    g.globalAlpha = 1;
+  } else if (set.weather === 'snow') {
+    g.fillStyle = css([250, 252, 255], 0.88);
+    g.beginPath();
+    for (let i = 0; i < many; i++) {
+      const d = drops[i], y = ((d.y + time * 0.055 * (0.4 + d.z)) % 1.05) * H, x = ((d.x + Math.sin(time * 0.6 * d.q + d.p) * 0.012 + time * 0.004 - look[0] * 0.02 * d.z + 2) % 1) * W, r = U * 4.2 * d.z * d.z;
+      g.moveTo(x + r, y); g.arc(x, y, r, 0, 7);
+    }
+    g.fill();
+  } else if (set.weather === 'fireflies') {
+    for (let i = 0; i < Math.min(many, 120); i++) {
+      const d = drops[i], a = Math.pow(0.5 + 0.5 * Math.sin(time * 0.9 * d.q + d.p * 3), 3), s = U * (2 + 2.6 * d.z);
+      const x = (d.x + Math.sin(time * 0.17 * d.q + d.p) * 0.03) * W - look[0] * U * 50 * d.z, y = (0.62 + 0.32 * d.y + Math.sin(time * 0.29 * d.q + d.p * 2) * 0.03) * H;
+      if (a < 0.02) continue;
+      g.globalAlpha = a; g.drawImage(FLY, x - s * 6, y - s * 6, s * 12, s * 12); g.globalAlpha = 1;
+      g.fillStyle = css([246, 255, 196], a); g.beginPath(); g.arc(x, y, s * 0.75, 0, 7); g.fill();
+    }
+  }
+}
+
+// ---- the clock and your words ----
+let shown = '';
+function tellTime() {
+  const d = new Date(), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (set.clock && t !== shown) { $('clock').textContent = t; $('date').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }); shown = t; }
+}
+function text() {
+  $('clock').hidden = $('date').hidden = !set.clock;
+  $('words').textContent = set.words;
+  $('text').style.fontSize = set.textsize / 100 + 'vh';
+  $('text').style.color = css(set.textcolour);
+  tellTime();
+}
+setInterval(tellTime, 1000);
+
+function resize() {
+  canvas.width = Math.round(innerWidth * devicePixelRatio);
+  canvas.height = Math.round(innerHeight * devicePixelRatio);
+  build();
+}
+addEventListener('resize', resize);
+addEventListener('pointermove', (e) => { mouse = [e.clientX / innerWidth, e.clientY / innerHeight]; want = [mouse[0] * 2 - 1, mouse[1] * 2 - 1]; });
+addEventListener('pointerdown', (e) => { if (set.lanterns) letGo(e.clientX / innerWidth, Math.min(0.84, e.clientY / innerHeight), 0.7 + 0.5 * Math.random()); });
+
+// ---- what livewall and Wallpaper Engine tell a page ----
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    for (const k of Object.keys(set)) if (p[k]) set[k] = k === 'textcolour' ? p[k].value.split(' ').map((v) => v * 255) : p[k].value;
+    if (p.time) build();
+    text();
+  },
+};
+text();
+resize();
+requestAnimationFrame((t) => { last = t; draw(t); });
+</script>

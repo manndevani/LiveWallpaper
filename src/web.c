@@ -253,8 +253,9 @@ static void sound_update(void)
     }
 }
 
-/* What another app is playing (nowplaying.c), for a scene with media callbacks, while the user
-   allows it and the scene shows. Without the switch, the scene hears once that it is off. */
+/* What another app is playing (nowplaying.c), for a scene or web page with media callbacks, while the
+   user allows it and it shows. Never for a page that may go online: the song would leave the PC.
+   Without the switch, a scene hears once that it is off (a page: PAGE_JS_SONG). */
 #define WM_MEDIA (WM_APP + 21)
 static void run_script(const WCHAR *js)
 {
@@ -263,7 +264,7 @@ static void run_script(const WCHAR *js)
 }
 static void media_update(void)
 {
-    BOOL want = w.scene && w.media && w.asks && !w.paused && w.wv && !w.cap_out;
+    BOOL want = !w.online && w.media && w.asks && !w.paused && w.wv && !w.cap_out;
     if (want == w.watching)
         return;
     if (want && !np_start(w.wnd, WM_MEDIA, run_script))
@@ -370,15 +371,21 @@ static HRESULT STDMETHODCALLTYPE on_report_invoke(ICoreWebView2ExecuteScriptComp
     return S_OK;
 }
 
-/* A web page's answer to "did you ask for the PC's sound?" (page_sound). */
+/* A web page's answer to "what have you asked for?" (PAGE_JS_ASKED). */
 static HRESULT STDMETHODCALLTYPE on_hears_invoke(ICoreWebView2ExecuteScriptCompletedHandler *self, HRESULT hr,
                                                  LPCWSTR json)
 {
     (void)self;
-    if (SUCCEEDED(hr) && json && !lstrcmpW(json, L"true") && !w.hears) {
+    int asked = SUCCEEDED(hr) && json && json[0] >= L'0' && json[0] <= L'3' ? json[0] - L'0' : 0;
+    if ((asked & 1) && !w.hears) {
         w.hears = TRUE;
         log_line(L"web: the page listens to sound");
         sound_update();
+    }
+    if ((asked & 2) && !w.asks) {
+        w.asks = TRUE;
+        log_line(L"web: the page shows what is playing");
+        media_update();
     }
     return S_OK;
 }
@@ -767,10 +774,11 @@ static void frame_cap(void)
 /* Wallpaper Engine's sound call for every web page: the page hands in its
    callbacks, and sound_tick calls them with 128 values (64 left, 64 right,
    bass to treble), as Wallpaper Engine does. Capture starts only once a page
-   has asked (check asks it, on_hears answers) and [scene] sound allows it. */
+   has asked (check asks it, on_hears answers) and [scene] sound allows it.
+   The calls for the playing song go in here too (media_update). */
 static void page_sound(void)
 {
-    static const WCHAR js[] = L"" PAGE_JS_SOUND;
+    static const WCHAR js[] = L"" PAGE_JS_SOUND PAGE_JS_SONG;
     if (!w.scene)
         ICoreWebView2_AddScriptToExecuteOnDocumentCreated(w.wv, js, NULL);
 }
@@ -1106,18 +1114,15 @@ static void scene_settings(BOOL tell)
     static Config c;
     BOOL ultra;
     config_load(&c);
-    w.sound = c.scene_sound != 0; /* web pages hear sound under the same switch */
-    if (!w.scene) {
-        if (tell)
-            sound_update();
-        return;
-    }
-    ultra = c.scene_ultra != 0;
+    w.sound = c.scene_sound != 0; /* web pages have the same two switches */
     w.media = c.scene_media != 0;
     if (tell) {
         sound_update();
         media_update();
     }
+    if (!w.scene)
+        return;
+    ultra = c.scene_ultra != 0;
     if (tell && ultra != w.ultra && w.wv)
         ICoreWebView2_ExecuteScript(w.wv, ultra ? L"window.livewallUltra&&livewallUltra(true)"
                                                 : L"window.livewallUltra&&livewallUltra(false)",
@@ -1157,9 +1162,9 @@ static void check(void)
     if (!EqualRect(&rc, &mine))
         SetWindowPos(w.wnd, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
     desktop_keep_order(w.wnd, w.icons, w.one);
-    /* page_sound: has the page asked for the sound yet? (pages may ask late) */
-    if (!w.scene && w.sound && !w.hears && w.loaded && !w.paused && w.wv && !w.cap_out)
-        ICoreWebView2_ExecuteScript(w.wv, L"window.__livewall_hears===true", &on_hears);
+    /* page_sound: has the page asked for the sound or the song yet? (pages may ask late) */
+    if (!w.scene && ((w.sound && !w.hears) || (w.media && !w.online && !w.asks)) && w.loaded && !w.paused && w.wv && !w.cap_out)
+        ICoreWebView2_ExecuteScript(w.wv, L"" PAGE_JS_ASKED, &on_hears);
 }
 
 static LRESULT CALLBACK web_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)

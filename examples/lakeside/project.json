@@ -1,0 +1,24 @@
+{
+  "title": "Lakeside",
+  "description": "A quiet lake that follows your clock from dawn to night, with weather, a clock, and a cat that watches your mouse. Click the sky to let a lantern go.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.jpg",
+  "tags": ["Landscape", "Relaxing"],
+  "general": {
+    "properties": {
+      "time": { "order": 0, "type": "combo", "text": "Time of day", "value": "clock",
+        "options": [ { "label": "Follow my clock", "value": "clock" }, { "label": "Dawn", "value": "6.2" }, { "label": "Day", "value": "12" }, { "label": "Dusk", "value": "18.6" }, { "label": "Night", "value": "0" } ] },
+      "weather": { "order": 1, "type": "combo", "text": "Weather", "value": "fireflies",
+        "options": [ { "label": "Clear", "value": "clear" }, { "label": "Fireflies in the dark", "value": "fireflies" }, { "label": "Rain", "value": "rain" }, { "label": "Snow", "value": "snow" } ] },
+      "amount": { "order": 2, "type": "slider", "text": "How much", "min": 10, "max": 200, "value": 100, "condition": "weather.value != 'clear'" },
+      "depth": { "order": 3, "type": "slider", "text": "Depth with the mouse", "min": 0, "max": 200, "value": 100 },
+      "cat": { "order": 4, "type": "bool", "text": "The cat", "value": true },
+      "lanterns": { "order": 5, "type": "bool", "text": "Lanterns: click to release", "value": true },
+      "clock": { "order": 6, "type": "bool", "text": "Clock and date", "value": true },
+      "words": { "order": 7, "type": "textinput", "text": "Your own words", "value": "" },
+      "textsize": { "order": 8, "type": "slider", "text": "Text size", "min": 50, "max": 200, "value": 100 },
+      "textcolour": { "order": 9, "type": "color", "text": "Text colour", "value": "1 1 1" }
+    }
+  }
+}

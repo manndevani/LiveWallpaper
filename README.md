@@ -55,6 +55,18 @@ Seven animated wallpapers come built in, and they loop with no visible jump. *Ri
   </tr>
 </table>
 
+**Three more come in the download,** in its `examples` folder. They do what the best Steam wallpapers do, and each has its own settings. Keep the folder somewhere safe, then drag one onto Settings:
+
+<table>
+  <tr>
+    <td><img src="examples/ridgeline/preview.jpg" alt="Ridgeline: music drawn as a range of lines" width="265"><br><b>Ridgeline</b><br>Your music as a mountain range, with the song, its cover and its colours</td>
+    <td><img src="examples/lakeside/preview.jpg" alt="Lakeside: a lake at dusk with a cat on a jetty" width="265"><br><b>Lakeside</b><br>Follows your clock from dawn to night. Weather, lanterns, depth, a clock, and a cat that watches your mouse</td>
+    <td><img src="examples/columns/preview.jpg" alt="Columns: a field of 3D columns" width="265"><br><b>Columns</b><br>3D columns that rise under your mouse and move with music</td>
+  </tr>
+</table>
+
+These are web pages, so they use more memory than the built-in ones. They work offline.
+
 **A clock on your desktop**, if you want one: Bold, Thin, Hands or Small. Turn it on in Settings under **Clock**, drag it where you like, on any monitor, and pick its size. It follows your computer's 12 or 24-hour clock and date style.
 
 ## Wallpaper Engine scenes
@@ -129,11 +141,11 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Does it work on my graphics card?** Yes, on AMD, Intel and NVIDIA cards from about 2008 onward. It has been tested on Intel + NVIDIA so far; reports from AMD users are welcome.
 
-**Is there sound?** No. Every wallpaper is muted. Some scenes can move with the music playing on your PC, but only if you turn on **React to sound on this PC** in *Scene options* (Settings, with the scene chosen); the sound never leaves your PC.
+**Is there sound?** No. Every wallpaper is muted. Some scenes and web pages can move with the music playing on your PC, but only if you turn on **React to sound on this PC** (in *Scene options* for a scene, in *Playback rules* for a web page); the sound never leaves your PC.
 
 **Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox (on Linux: WebKit's, where the system allows it), offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
-**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** under the gear in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes and web pages can read the sound playing on your PC, and scenes the song title, only if you turn that on, and none of it leaves your PC. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
+**What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** under the gear in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes and web pages can read the sound playing on your PC, and the song title, only if you turn that on. A web page that you let go online never gets the song title. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux also `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 

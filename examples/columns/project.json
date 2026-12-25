@@ -1,0 +1,21 @@
+{
+  "title": "Columns",
+  "description": "A field of 3D columns that rises and falls. It lifts under your mouse, a click sends a wave through it, and it can move with your music.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.jpg",
+  "tags": ["Abstract"],
+  "general": {
+    "supportsaudioprocessing": true,
+    "properties": {
+      "shape": { "order": 0, "type": "combo", "text": "Shape", "value": "6", "options": [ { "label": "Six sides", "value": "6" }, { "label": "Squares", "value": "4" } ] },
+      "low": { "order": 1, "type": "color", "text": "Low colour", "value": "0.07 0.1 0.2" },
+      "high": { "order": 2, "type": "color", "text": "High colour", "value": "0.93 0.45 0.34" },
+      "size": { "order": 3, "type": "slider", "text": "Size", "min": 50, "max": 200, "value": 100 },
+      "waves": { "order": 4, "type": "slider", "text": "Waves", "min": 0, "max": 200, "value": 100 },
+      "mouse": { "order": 5, "type": "bool", "text": "Rise under the mouse", "value": true },
+      "sound": { "order": 6, "type": "bool", "text": "Move with music", "value": true },
+      "about": { "order": 7, "type": "text", "text": "Music switch: Playback rules", "condition": "sound.value" }
+    }
+  }
+}

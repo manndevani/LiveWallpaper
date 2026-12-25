@@ -323,6 +323,7 @@ static void add_scripts(void)
     }
     if (!W.scene) {
         add_script(PAGE_JS_SOUND);
+        add_script(PAGE_JS_SONG);
         add_script(PAGE_JS_MEDIA); /* before the file script, which goes on top of it */
     }
     add_properties(hz);
@@ -393,17 +394,23 @@ static void sound_update(void)
     }
 }
 
+static void page_asks(View *v);
+
+/* A page's answer to "what have you asked for?" (PAGE_JS_ASKED). */
 static void on_hears(GObject *o, GAsyncResult *r, gpointer u)
 {
     char *s = js_result(o, r);
     View *v = view_of(o);
     (void)u;
-    if (v && s && !strcmp(s, "true")) { v->hears = true; sound_update(); }
+    int asked = v && s ? atoi(s) : 0;
+    if ((asked & 1) && !v->hears) { v->hears = true; sound_update(); }
+    if ((asked & 2) && !v->asks) page_asks(v);
     g_free(s);
 }
 
-/* What another app is playing (playing.c), for a scene that shows it, while the
-   user allows it and the scene is on screen (the Windows version's media_update). */
+/* What another app is playing (playing.c), for a scene or page that shows it, while the
+   user allows it and it is on screen, never for a page that may go online
+   (the Windows version's media_update). */
 static void tell_scenes(const char *js)
 {
     for (int i = 0; i < SCREEN_MAX; i++) if (W.views[i].monitor && W.views[i].asks) run_js(W.views[i].view, js);
@@ -413,7 +420,7 @@ static void media_update(void)
 {
     bool asks = false;
     for (int i = 0; i < SCREEN_MAX; i++) asks |= W.views[i].monitor && W.views[i].asks;
-    bool want = W.scene && W.cfg.scene_media && asks && playing();
+    bool want = !W.online && W.cfg.scene_media && asks && playing();
     if (want == W.watching) return;
     W.watching = want;
     if (want) {
@@ -423,6 +430,14 @@ static void media_update(void)
         playing_stop();
         if (!W.cfg.scene_media) tell_scenes("window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");
     }
+}
+
+/* The page has just asked for what is playing. */
+static void page_asks(View *v)
+{
+    v->asks = true;
+    if (W.watching) playing_tell(); /* another screen's page was there first */
+    media_update();
 }
 
 /* ---- pausing ------------------------------------------------------------------ */
@@ -690,8 +705,8 @@ static gboolean tick(gpointer u)
             v->pinged = now;
             webkit_web_view_evaluate_javascript(v->view, "1", -1, NULL, NULL, NULL, on_pong, NULL);
         }
-        if (!W.scene && W.cfg.scene_sound && !v->hears) /* has the page asked for the sound yet? */
-            webkit_web_view_evaluate_javascript(v->view, "window.__livewall_hears===true", -1, NULL, NULL, NULL, on_hears, NULL);
+        if (!W.scene && ((W.cfg.scene_sound && !v->hears) || (W.cfg.scene_media && !W.online && !v->asks))) /* the sound or the song: asked for yet? */
+            webkit_web_view_evaluate_javascript(v->view, PAGE_JS_ASKED, -1, NULL, NULL, NULL, on_hears, NULL);
     }
     return TRUE;
 }

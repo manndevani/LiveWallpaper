@@ -3156,9 +3156,11 @@ void draw_rules(float x, float y, float w)
         y += 24;
         /* the same switch as the scenes' (config.ini [scene] sound): web.c reads it for both */
         toggle(x, y, w, L"React to sound on this PC", cfg.scene_sound != 0, ID_WEB_SOUND);
+        y += 24;
+        toggle(x, y, w, L"Show what's playing", cfg.scene_media != 0, ID_SMEDIA);
         y += 28;
-        para(L"For pages that move with music. livewall listens only while such a page is on screen, and the "
-             L"sound never leaves this PC.",
+        para(L"For pages that move with music or show the song. A page that you let use the "
+             L"internet never gets the song.",
              R(x, y, x + w, y + 72), s.th.sub);
     }
 }

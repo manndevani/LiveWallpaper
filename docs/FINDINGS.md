@@ -1632,6 +1632,9 @@ A throwaway program (GTK 3, `webkit2gtk-4.1`, `gtk-layer-shell`), not livewall c
 
 ## What is playing, on Linux (2026-12-22)
 
+- **Wallpaper Engine's song calls for web pages** (its documentation, read 2026-12-25): five `wallpaperRegisterMedia…Listener` calls (Status, Playback, Properties, Thumbnail, Timeline), each keeping one callback; colours as `#rrggbb`; without a cover the picture is `data:image/png;base64,` with nothing after the comma and every colour `#000000`; times in whole seconds. `page_js.h` (`PAGE_JS_SONG`) works the cover's colours out as the scene player does (300 of 300 random pictures the same).
+- **A canvas that draws from itself is slow** (2026-12-25, Lakeside's water, 113 strips a frame at 1920×1080): 1.55 s of processor time in about 4 s; copied to a second canvas once a frame first (and the soft lights drawn from a ready picture), 0.64 s.
+- In this WSL a web page's process stops at once with `GALLIUM_DRIVER=d3d12` in headless Sway (2026-12-25, a plain page too: "failed to create display"); with `LIBGL_ALWAYS_SOFTWARE=1` it works.
 - MPRIS players announce every change (`PropertiesChanged`) except the position: `Position` must be asked for, and a jump arrives as the `Seeked` signal. A player's signals come from its unique bus name (`:1.42`), so keep the owner of each `org.mpris.MediaPlayer2.*` name.
 - `playerctld` is a player that repeats the others: skip it. Some players send `xesam:artist` as plain text where the standard says a list.
 - Shader compilers write errors their own way: `0:12(5): error: …` (Mesa, seen here), `0(12) : error C1008: …` (NVIDIA) and `ERROR: 0:12: …` (others), the last two from their documentation, not seen. Handing over the source as one text keeps the line numbers simple.

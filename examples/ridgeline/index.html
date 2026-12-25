@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Ridgeline</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #08090f; }
+  #sky, canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #sky { background-size: cover; background-position: center; opacity: 0; transition: opacity 1s; }
+  #song { position: fixed; top: 15vh; left: 8vw; right: 8vw; display: flex; align-items: center; justify-content: center; gap: 2.6vh;
+          color: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; opacity: 0; transition: opacity .8s; }
+  #cover { width: 13vh; height: 13vh; border-radius: 1vh; object-fit: cover; }
+  #words { min-width: 0; max-width: 60vw; }
+  #words div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #title { font-size: 4.4vh; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+  #artist { font-size: 2.3vh; line-height: 1.4; opacity: .75; }
+  #bar { height: .35vh; margin-top: 1.5vh; width: 34vh; max-width: 100%; border-radius: 1vh; background: rgba(255,255,255,.2); overflow: hidden; }
+  #done { height: 100%; width: 100%; background: #fff; transform-origin: 0 0; transform: scaleX(0); }
+</style>
+<div id="sky"></div>
+<canvas id="c"></canvas>
+<div id="song"><img id="cover" alt=""><div id="words"><div id="title"></div><div id="artist"></div><div id="bar"><div id="done"></div></div></div></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const canvas = $('c'), g = canvas.getContext('2d');
+const set = { covercolours: true, front: [255, 199, 133], back: [89, 107, 217], ground: [8, 9, 15], height: 100, lines: 32, song: true, place: 'center', sky: '' };
+const POINTS = 97, MID = (POINTS - 1) / 2, ROWS = 50, STEP = 0.075;     // a new line every STEP seconds
+const rows = Array.from({ length: ROWS }, () => new Float32Array(POINTS));
+const edge = Float32Array.from({ length: POINTS }, (_, i) => Math.pow(Math.cos((i / MID - 1) * Math.PI / 2), 1.6));
+let head = 0, since = 0, last = 0, time = 0, music = 0, peak = 0.3, heardAt = -99;
+let heard = new Float32Array(128), cover = null, song = { title: '', state: 0 }, at = { position: 0, duration: 0, when: 0 };
+let front = [...set.front], back = [...set.back];
+
+function resize() {
+  canvas.width = Math.round(innerWidth * devicePixelRatio);
+  canvas.height = Math.round(innerHeight * devicePixelRatio);
+}
+addEventListener('resize', resize);
+resize();
+
+// The newest line: bass in the middle, left channel to the left, right to the right. Without music, slow hills.
+function newRow() {
+  let loud = 0;
+  for (const v of heard) loud = Math.max(loud, v);
+  if (loud > 0.004) heardAt = time;
+  peak = Math.max(loud, peak * 0.995, 0.08);
+  music += ((time - heardAt < 2 ? 1 : 0) - music) * 0.06;
+  head = (head + ROWS - 1) % ROWS;
+  const row = rows[head], before = rows[(head + 1) % ROWS];
+  for (let i = 0; i < POINTS; i++) {
+    const off = Math.abs(i - MID), band = Math.pow(off / MID, 1.25) * 60, b = Math.floor(band), f = band - b;
+    const ch = i < MID ? 0 : 64;
+    const one = heard[ch + b] * (1 - f) + heard[ch + b + 1] * f;
+    const both = off < 3 ? (heard[b] + heard[64 + b]) / 2 : one;
+    const beat = Math.pow(Math.min(1, both / peak), 0.8) * (1 + off / MID);
+    const x = i / MID - 1;
+    const calm = 0.16 + 0.15 * Math.sin(x * 5.1 + time * 0.31) * Math.sin(x * 2.3 - time * 0.23) + 0.09 * Math.sin(x * 13 - time * 0.5) + 0.05 * Math.sin(x * 29 + time * 0.8);
+    const want = Math.max(0, calm * (1 - music) + beat * 0.85 * music);
+    row[i] = before[i] * 0.45 + want * 0.55;
+  }
+}
+
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+
+function draw(now) {
+  requestAnimationFrame(draw);
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  time += dt;
+  since += dt;
+  while (since >= STEP) { since -= STEP; newRow(); }
+  const wantF = set.covercolours && cover ? cover[0] : set.front, wantB = set.covercolours && cover ? cover[1] : set.back;
+  front = mix(front, wantF, Math.min(1, dt * 1.5));
+  back = mix(back, wantB, Math.min(1, dt * 1.5));
+
+  const w = canvas.width, h = canvas.height, n = Math.min(set.lines, ROWS - 2), slide = since / STEP;
+  g.clearRect(0, 0, w, h);
+  if (!set.sky) { g.fillStyle = css(set.ground); g.fillRect(0, 0, w, h); }
+  g.lineJoin = 'round';
+  for (let k = n; k >= 0; k--) {                                     // far to near
+    const z = Math.min(1, (k + slide) / n), near = 1 - z;
+    const y = h * (0.5 + 0.52 * Math.pow(near, 1.7));
+    const half = w * (0.36 + 0.5 * Math.pow(near, 1.3));
+    const tall = h * 0.3 * (0.42 + 0.58 * near) * set.height / 100;
+    const row = rows[(head + k) % ROWS];
+    const X = (i) => w / 2 + (i / MID - 1) * half, Y = (i) => y - row[i] * edge[i] * tall;
+    g.beginPath();
+    g.moveTo(X(0), Y(0));
+    for (let i = 1; i < POINTS - 1; i++) g.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+    g.lineTo(X(POINTS - 1), Y(POINTS - 1));
+    const show = Math.min(1, near * 6) * (k === 0 ? slide : 1);
+    g.save();                                                        // hide what is behind this line
+    g.lineTo(w, y); g.lineTo(w, h); g.lineTo(0, h); g.lineTo(0, y); g.closePath();
+    g.fillStyle = css(mix(set.ground, mix(back, front, near), 0.1 * near * near), show);
+    g.fill();
+    g.restore();
+    g.beginPath();
+    g.moveTo(X(0), Y(0));
+    for (let i = 1; i < POINTS - 1; i++) g.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+    g.lineTo(X(POINTS - 1), Y(POINTS - 1));
+    g.lineWidth = Math.max(1, h / 1080 * (0.9 + 1.5 * near));
+    const c = mix(back, front, Math.pow(near, 0.8)), line = g.createLinearGradient(w / 2 - half, 0, w / 2 + half, 0);
+    line.addColorStop(0, css(c, 0));
+    line.addColorStop(0.25, css(c, show * (0.35 + 0.5 * near)));
+    line.addColorStop(0.5, css(c, show * (0.55 + 0.45 * near)));
+    line.addColorStop(0.75, css(c, show * (0.35 + 0.5 * near)));
+    line.addColorStop(1, css(c, 0));
+    g.strokeStyle = line;
+    g.stroke();
+  }
+  if (at.duration > 0) {
+    const p = at.position + (song.state === 1 ? (now - at.when) / 1000 : 0);
+    $('done').style.transform = `scaleX(${Math.min(1, p / at.duration)})`;
+  }
+}
+
+function showSong() {
+  $('song').style.opacity = set.song && song.title && song.state ? 1 : 0;
+  $('song').style.justifyContent = { left: 'flex-start', right: 'flex-end' }[set.place] || 'center';
+  $('bar').style.visibility = at.duration > 0 ? 'visible' : 'hidden';
+}
+
+// ---- what livewall and Wallpaper Engine tell a page ----
+const colour = (v) => v.split(' ').map((x) => Math.round(parseFloat(x) * 255));
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    for (const k of ['front', 'back', 'ground']) if (p[k]) set[k] = colour(p[k].value);
+    for (const k of ['covercolours', 'song', 'place', 'height', 'lines']) if (p[k]) set[k] = p[k].value;
+    if (p.sky) {
+      set.sky = p.sky.value ? 'file:///' + p.sky.value : '';
+      $('sky').style.backgroundImage = set.sky ? `url("${set.sky}")` : '';
+      $('sky').style.opacity = set.sky ? 0.7 : 0;
+    }
+    document.body.style.background = css(set.ground);
+    showSong();
+  },
+};
+if (window.wallpaperRegisterAudioListener) window.wallpaperRegisterAudioListener((a) => { heard = a; });
+if (window.wallpaperRegisterMediaPropertiesListener) {
+  const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
+  // A dark cover still gives lines you can see.
+  const lift = (c) => { const m = Math.max(...c, 1); return m < 190 ? c.map((v) => v * 190 / m) : c; };
+  window.wallpaperRegisterMediaStatusListener((e) => { if (!e.enabled) { song.title = ''; cover = null; showSong(); } });
+  window.wallpaperRegisterMediaPropertiesListener((e) => {
+    song.title = $('title').textContent = e.title;
+    $('artist').textContent = e.artist;
+    showSong();
+  });
+  window.wallpaperRegisterMediaPlaybackListener((e) => { 
+    if (song.state === 1) { at.position += (performance.now() - at.when) / 1000; }
+    at.when = performance.now();
+    song.state = e.state;
+    showSong();
+  });
+  window.wallpaperRegisterMediaTimelineListener((e) => { at = { position: e.position, duration: e.duration, when: performance.now() }; showSong(); });
+  window.wallpaperRegisterMediaThumbnailListener((e) => {
+    const has = !e.thumbnail.endsWith(',');
+    $('cover').style.display = has ? '' : 'none';
+    if (has) $('cover').src = e.thumbnail;
+    const c = has ? [hex(e.primaryColor), hex(e.secondaryColor)] : null;
+    cover = c && Math.max(...c[0]) > 20 ? [lift(c[0]), lift(Math.max(...c[1]) > 20 ? c[1] : c[0])] : null;
+  });
+}
+for (let i = 0; i < ROWS; i++) { time += STEP; newRow(); }
+requestAnimationFrame((t) => { last = t; draw(t); });
+</script>

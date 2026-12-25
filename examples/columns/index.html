@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Columns</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; } canvas { display: block; width: 100vw; height: 100vh; }</style>
+<canvas id="c"></canvas>
+<script id="vs" type="x-shader">#version 300 es
+precision highp float;
+layout(location = 0) in vec3 corner;   // on a column of radius 1, y: 0 bottom, 1 top
+layout(location = 1) in vec4 facing;   // normal, and how far the corner is from the middle of its side
+layout(location = 2) in vec2 place;
+uniform mat4 view;
+uniform vec4 mouse;                    // place, height, -
+uniform vec4 rings[6];                 // place, age in seconds, strength
+uniform vec4 beat;                     // bass, middle, treble, all of it
+uniform float time, waves, radius, reach;
+out vec3 normal, world;
+out float level, dark, top, side;
+float field(vec2 p) {
+  float h = sin(p.x * 0.33 + time * 0.5) * cos(p.y * 0.41 - time * 0.37) + 0.6 * sin(p.x * 0.21 - p.y * 0.52 + time * 0.43);
+  h = (0.55 + 0.32 * h) * waves;
+  float d = length(p - mouse.xy);
+  h += mouse.z * 1.5 * exp(-d * d * 0.16);
+  for (int i = 0; i < 6; i++) {
+    float r = length(p - rings[i].xy) - rings[i].z * 6.0;
+    h += rings[i].w * exp(-r * r * 0.7) * 1.6;
+  }
+  float m = length(p);
+  h += beat.x * 1.5 * exp(-m * m * 0.03) + beat.y * 0.7 * (0.5 + 0.5 * sin(m * 1.3 - time * 3.0)) + beat.z * 0.6 * fract(sin(dot(p, vec2(12.99, 78.23))) * 4375.85);
+  return h;
+}
+void main() {
+  float h = field(place);
+  vec2 sun = vec2(-0.55, -0.62) * radius * 2.4;
+  dark = clamp(max(field(place + sun) - h - 0.15, field(place + sun * 2.0) - h - 0.75) * 1.1, 0.0, 0.62);
+  world = vec3(place.x + corner.x * radius, mix(-3.0, h, corner.y), place.y + corner.z * radius);
+  normal = facing.xyz; side = facing.w; level = h; top = h - world.y;
+  gl_Position = view * vec4(world, 1.0);
+}
+</script>
+<script id="fs" type="x-shader">#version 300 es
+precision highp float;
+in vec3 normal, world;
+in float level, dark, top, side;
+uniform vec3 low, high, eye;
+uniform float reach;
+out vec4 colour;
+void main() {
+  vec3 n = normalize(normal), sun = normalize(vec3(-0.55, 0.9, -0.62)), v = normalize(eye - world);
+  vec3 base = mix(low, high, smoothstep(0.15, 1.9, level));
+  float lit = max(dot(n, sun), 0.0);
+  vec3 c = base * (0.24 + 0.86 * lit * (1.0 - dark));
+  if (n.y < 0.5) c *= exp(-top * 0.85) * 0.95 + 0.05;                       // sides sink into the dark
+  else {
+    float e = 1.0 - smoothstep(0.0, max(fwidth(side), 0.001) * 1.6, 1.0 - side);  // a thin bright rim
+    c += base * e * 0.5 * (1.0 - dark);
+    c += vec3(1.0, 0.93, 0.85) * pow(max(dot(reflect(-sun, n), v), 0.0), 18.0) * 0.12;
+  }
+  float far = smoothstep(reach * 0.45, reach * 1.05, length(world.xz - vec2(0.0, 1.5)));
+  colour = vec4(pow(mix(c, low * 0.22, far), vec3(0.9)), 1.0);
+}
+</script>
+<script>
+'use strict';
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
+const set = { shape: 6, low: [.07, .1, .2], high: [.93, .45, .34], size: 100, waves: 100, mouse: true, sound: true };
+const REACH = 21, EYE = [0, 15.5, 14.5], LOOK = [0, 0, 0.6];
+
+const program = gl.createProgram();
+for (const [type, id] of [[gl.VERTEX_SHADER, 'vs'], [gl.FRAGMENT_SHADER, 'fs']]) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, document.getElementById(id).textContent);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  gl.attachShader(program, s);
+}
+gl.linkProgram(program);
+gl.useProgram(program);
+const at = new Proxy({}, { get: (t, k) => t[k] ??= gl.getUniformLocation(program, k) });
+const shapeBuf = gl.createBuffer(), placeBuf = gl.createBuffer();
+let corners = 0, columns = 0, radius = 0.5;
+
+function build() {
+  const n = set.shape, turn = n === 4 ? Math.PI / 4 : Math.PI / 6, step = 0.92 * set.size / 100, v = [];
+  const P = (i) => [Math.cos(turn + i * 2 * Math.PI / n), Math.sin(turn + i * 2 * Math.PI / n)];
+  for (let i = 0; i < n; i++) {
+    const a = P(i), b = P(i + 1), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], l = Math.hypot(...m), N = [m[0] / l, 0, m[1] / l];
+    v.push(0, 1, 0, 0, 1, 0, 0, b[0], 1, b[1], 0, 1, 0, 1, a[0], 1, a[1], 0, 1, 0, 1);
+    for (const [p, y] of [[a, 1], [b, 1], [b, 0], [a, 1], [b, 0], [a, 0]]) v.push(p[0], y, p[1], ...N, 0);
+  }
+  corners = v.length / 7;
+  gl.bindBuffer(gl.ARRAY_BUFFER, shapeBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+  const list = [], dz = n === 6 ? step * Math.sqrt(3) / 2 : step, rowsN = Math.ceil(REACH / dz);
+  for (let r = -rowsN; r <= rowsN; r++) {
+    const shift = n === 6 && r & 1 ? step / 2 : 0;
+    for (let x = -Math.ceil(REACH * 1.3 / step); x * step <= REACH * 1.3; x++) {
+      const p = [x * step + shift, r * dz];
+      if (Math.hypot(p[0] / 1.3, p[1]) < REACH && p[1] < 11) list.push(...p);
+    }
+  }
+  columns = list.length / 2;
+  radius = (n === 6 ? step / Math.sqrt(3) : step / Math.SQRT2) * 0.955;
+  gl.bindBuffer(gl.ARRAY_BUFFER, placeBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1);
+}
+
+// The camera: right, up and forward, then the usual 4x4 matrix.
+const sub = (a, b) => a.map((x, i) => x - b[i]), dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const unit = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l); };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+let eye = EYE, right, up, ahead, zoom = 1.9, aspect = 1;
+function camera(dx, dy) {
+  eye = [EYE[0] + dx, EYE[1] + dy, EYE[2]];
+  ahead = unit(sub(LOOK, eye)); right = unit(cross(ahead, [0, 1, 0])); up = cross(right, ahead);
+  zoom = Math.max(1.9, 1.05 * aspect);
+  const n = 1, f = 60, A = (f + n) / (n - f), B = 2 * f * n / (n - f), a = zoom / aspect;
+  const row = (r, k) => [r[0] * k, r[1] * k, r[2] * k, -dot(r, eye) * k];
+  const x = row(right, a), y = row(up, zoom), z = row(ahead, 1);
+  return new Float32Array([0, 1, 2, 3].flatMap((i) => [x[i], y[i], -A * z[i] + (i === 3 ? B : 0), z[i]]));
+}
+function ground(px, py) {                              // where on the field a point of the screen is
+  const X = (px / innerWidth * 2 - 1) * aspect / zoom, Y = (1 - py / innerHeight * 2) / zoom;
+  const d = ahead.map((v, i) => v + right[i] * X + up[i] * Y), t = (0.7 - eye[1]) / d[1];
+  return t > 0 ? [eye[0] + d[0] * t, eye[2] + d[2] * t] : null;
+}
+
+function resize() {
+  canvas.width = Math.round(innerWidth * devicePixelRatio);
+  canvas.height = Math.round(innerHeight * devicePixelRatio);
+  aspect = innerWidth / innerHeight;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+addEventListener('resize', resize);
+
+let last = 0, time = 40, movedAt = -99, look = [0, 0], cursor = null, spot = [0, 0], lift = 0, next = 0;
+const rings = Array.from({ length: 6 }, () => [0, 0, 99, 0]), beat = [0, 0, 0, 0], heard = [0, 0, 0];
+let peak = 0.3;
+addEventListener('pointermove', (e) => { cursor = [e.clientX, e.clientY]; movedAt = time; });
+addEventListener('pointerdown', (e) => {
+  const p = set.mouse && ground(e.clientX, e.clientY);
+  if (p) { rings[next] = [p[0], p[1], 0, 1]; next = (next + 1) % rings.length; }
+});
+
+function draw(now) {
+  requestAnimationFrame(draw);
+  const dt = Math.min(0.1, (now - last) / 1000), ease = (k) => 1 - Math.exp(-dt * k);
+  last = now;
+  time += dt;
+  const on = set.mouse && cursor && time - movedAt < 6;
+  const want = on ? [(cursor[0] / innerWidth - 0.5) * 1.6, (0.5 - cursor[1] / innerHeight) * 0.9] : [0, 0];
+  look = look.map((v, i) => v + (want[i] - v) * ease(2));
+  gl.uniformMatrix4fv(at.view, false, camera(...look));
+  if (on) { const p = ground(...cursor); if (p) spot = lift < 0.02 ? p : spot.map((v, i) => v + (p[i] - v) * ease(9)); }
+  lift += ((on ? 1 : 0) - lift) * ease(3);
+  for (const r of rings) { r[2] += dt; r[3] = r[2] < 4 ? Math.min(1, r[2] * 6) * Math.pow(1 - r[2] / 4, 2) : 0; }
+  for (let i = 0; i < 3; i++) beat[i] += ((set.sound ? heard[i] : 0) - beat[i]) * ease(heard[i] > beat[i] ? 22 : 7);
+  gl.uniform1f(at.time, time);
+  gl.uniform1f(at.waves, set.waves / 100);
+  gl.uniform1f(at.radius, radius);
+  gl.uniform1f(at.reach, REACH);
+  gl.uniform4f(at.mouse, spot[0], spot[1], lift, 0);
+  gl.uniform4fv(at.beat, beat);
+  gl.uniform4fv(at.rings, rings.flat());
+  gl.uniform3fv(at.low, set.low);
+  gl.uniform3fv(at.high, set.high);
+  gl.uniform3fv(at.eye, eye);
+  gl.clearColor(...set.low.map((v) => Math.pow(v * 0.22, 0.9)), 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, columns);
+}
+
+// ---- what livewall and Wallpaper Engine tell a page ----
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    for (const k of ['low', 'high']) if (p[k]) set[k] = p[k].value.split(' ').map(Number);
+    for (const k of ['mouse', 'sound', 'waves', 'size']) if (p[k]) set[k] = p[k].value;
+    if (p.shape) set.shape = Number(p.shape.value) === 4 ? 4 : 6;
+    if (p.shape || p.size) build();
+  },
+};
+if (window.wallpaperRegisterAudioListener) {
+  window.wallpaperRegisterAudioListener((a) => {
+    const part = (from, to) => { let s = 0; for (let i = from; i < to; i++) s = Math.max(s, a[i], a[64 + i]); return s; };
+    const v = [part(0, 6), part(8, 28), part(30, 60)];
+    peak = Math.max(...v, peak * 0.998, 0.08);
+    for (let i = 0; i < 3; i++) heard[i] = v[i] < 0.004 ? 0 : v[i] / peak;
+  });
+}
+gl.enable(gl.DEPTH_TEST);
+resize();
+build();
+requestAnimationFrame((t) => { last = t; draw(t); });
+</script>

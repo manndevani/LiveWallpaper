@@ -52,6 +52,7 @@ jobs:
           New-Item -ItemType Directory -Force "$dir\examples" | Out-Null
           Copy-Item build\livewall.exe, README.md, LICENSE $dir
           Copy-Item examples\plasma.hlsl "$dir\examples"
+          Copy-Item examples\ridgeline, examples\lakeside, examples\columns "$dir\examples" -Recurse
           $zip = "livewall-$version-windows-x64.zip"
           Compress-Archive -Path "$dir\*" -DestinationPath "build\$zip" -Force
           # The symbols, kept with the release (not in the download): with the
@@ -117,7 +118,7 @@ jobs:
           dir=build/package/livewall
           mkdir -p $dir/examples
           cp linux/build/livewall linux/build/livewall-web linux/build/livewall-settings README.md LICENSE $dir
-          cp examples/plasma.glsl $dir/examples
+          cp -r examples/plasma.glsl examples/ridgeline examples/lakeside examples/columns $dir/examples
           tar=livewall-$version-linux-x64.tar.gz
           tar -C build/package -czf build/$tar livewall
           echo "tar=$tar" >> $GITHUB_OUTPUT

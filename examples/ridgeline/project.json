@@ -1,0 +1,24 @@
+{
+  "title": "Ridgeline",
+  "description": "Your music as a mountain range. Every line is a moment of the song, moving away from you. Shows the song, its cover and its colours.",
+  "type": "web",
+  "file": "index.html",
+  "preview": "preview.jpg",
+  "tags": ["Abstract"],
+  "general": {
+    "supportsaudioprocessing": true,
+    "properties": {
+      "about": { "order": 0, "type": "text", "text": "Music switches: Playback rules" },
+      "covercolours": { "order": 1, "type": "bool", "text": "Use the cover's colours", "value": true },
+      "front": { "order": 2, "type": "color", "text": "Near colour", "value": "1 0.78 0.52" },
+      "back": { "order": 3, "type": "color", "text": "Far colour", "value": "0.35 0.42 0.85" },
+      "ground": { "order": 4, "type": "color", "text": "Background", "value": "0.03 0.035 0.06" },
+      "height": { "order": 5, "type": "slider", "text": "Height", "min": 20, "max": 200, "value": 100 },
+      "lines": { "order": 6, "type": "slider", "text": "Lines", "min": 12, "max": 48, "value": 32 },
+      "song": { "order": 7, "type": "bool", "text": "Show the song", "value": true },
+      "place": { "order": 8, "type": "combo", "text": "Song's place", "value": "center", "condition": "song.value",
+        "options": [ { "label": "Left", "value": "left" }, { "label": "Middle", "value": "center" }, { "label": "Right", "value": "right" } ] },
+      "sky": { "order": 9, "type": "file", "text": "Picture as the sky", "fileType": "image", "value": "" }
+    }
+  }
+}

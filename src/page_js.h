@@ -31,6 +31,53 @@
     "Object.defineProperty(window,'__livewall_audio',{value:function(a){for(var i=0;i<c.length;i++)" \
     "{try{c[i](a);}catch(e){setTimeout(function(){throw e;});}}}});})();"
 
+/* Wallpaper Engine's calls for what another app is playing. The helper hands
+   livewallMedia the same events a scene gets ({kind, ...}); a page that asks
+   late hears the last of each, and one that hears nothing is told it is off.
+   The cover's colours are worked out as in scene/scripts.js (coverColours). */
+#define PAGE_JS_SONG \
+    "(function(){var L={},last={},n=0,K={Status:'status',Playback:'playback',Properties:'properties',Thumbnail:'thumbnail',Timeline:'timeline'};" \
+    "function str(v){return v==null?'':String(v);}function whole(v){return Math.trunc(+v)||0;}" \
+    "function hex(c){return '#'+c.map(function(x){return (x<16?'0':'')+x.toString(16);}).join('');}" \
+    "function rgb(h,s,v){var f=Math.fround,c=f(v*s),k=f(h*6)%6,x=f(c*(1-Math.abs(k%2-1))),m=f(v-c)," \
+    "r=k<1?[c,x,0]:k<2?[x,c,0]:k<3?[0,c,x]:k<4?[0,x,c]:k<5?[x,0,c]:[c,0,x];" \
+    "return r.map(function(t){return Math.max(0,Math.min(255,Math.trunc(f(f(t+m)*255))));});}" \
+    "function lum(c){var l=c.map(function(x){x/=255;return x<=0.03928?x/12.92:Math.pow((x+0.055)/1.055,2.4);});" \
+    "return 0.2126*l[0]+0.7152*l[1]+0.0722*l[2];}" \
+    "function contrast(a,b){var p=lum(a),q=lum(b);return(Math.max(p,q)+0.05)/(Math.min(p,q)+0.05);}" \
+    "function colours(px){var S=new Float32Array(360),V=new Float32Array(360),W=new Float64Array(360),N=new Float64Array(360),i;" \
+    "for(i=0;i+3<px.length;i+=4){if(px[i+3]<16)continue;var r=px[i]/255,g=px[i+1]/255,b=px[i+2]/255,mx=Math.max(r,g,b),d=mx-Math.min(r,g,b);" \
+    "if(d<1e-5||mx<=0)continue;var s=d/mx,h=(r>=mx?(g-b)/d:g>=mx?(b-r)/d+2:(r-g)/d+4)/6;if(h<0)h+=1;" \
+    "var z=Math.max(0,Math.min(359,Math.trunc(h*360)));S[z]+=s;V[z]+=mx;W[z]+=Math.trunc(s*mx*100);N[z]++;}" \
+    "function far(a,b){var d=Math.abs(a-b);return d>180?360-d:d;}" \
+    "function pick(w){var best=0,at=-1;for(var i=0;i<360;i++){var x=w(i);if(x>best){best=Math.trunc(x);at=i;}}return at;}" \
+    "function col(i){return i<0?[0,0,0]:rgb(Math.fround(i/360),Math.fround(S[i]/N[i]),Math.fround(V[i]/N[i]));}" \
+    "var a=pick(function(i){return W[i];}),b=pick(function(i){return W[i]*far(a,i)/180;})," \
+    "c=pick(function(i){return W[i]*Math.pow(far(a,i)/180*far(b,i)/180,2);}),A=col(a),B=col(b),C=col(c)," \
+    "H=contrast(A,[0,0,0])>=2.5?[0,0,0]:[255,255,255],x=contrast(A,B),y=contrast(A,C);" \
+    "return[A,B,C,x>=2.5&&x>y?B:y>=2.5?C:H,H];}" \
+    "function cover(url,c){return{thumbnail:url,primaryColor:hex(c[0]),secondaryColor:hex(c[1]),tertiaryColor:hex(c[2]),textColor:hex(c[3]),highContrastColor:hex(c[4])};}" \
+    "var O=[0,0,0],none=cover('data:image/png;base64,',[O,O,O,O,O]);" \
+    "function call(k,e){if(L[k])try{L[k](e);}catch(x){setTimeout(function(){throw x;});}}" \
+    "function tell(k,e){if(k==='status'&&!e.enabled)last={};last[k]=e;call(k,e);}" \
+    "Object.defineProperty(window,'wallpaperMediaIntegration',{value:{PLAYBACK_STOPPED:0,PLAYBACK_PLAYING:1,PLAYBACK_PAUSED:2}});" \
+    "Object.keys(K).forEach(function(N){var k=K[N];window['wallpaperRegisterMedia'+N+'Listener']=function(f){if(typeof f!=='function')return;L[k]=f;" \
+    "if(last[k])setTimeout(function(){if(last[k])call(k,last[k]);});else if(k==='status')setTimeout(function(){if(!last.status)tell(k,{enabled:false});},2500);};});" \
+    "Object.defineProperty(window,'__livewall_asks',{get:function(){return Object.keys(L).length>0;}});" \
+    "Object.defineProperty(window,'__livewall_colours',{value:colours});" \
+    "Object.defineProperty(window,'livewallMedia',{value:function(m){var k=m.kind;" \
+    "if(k==='status')tell(k,{enabled:!!m.enabled});else if(k==='playback')tell(k,{state:whole(m.state)});" \
+    "else if(k==='timeline')tell(k,{position:whole(m.position),duration:whole(m.duration)});" \
+    "else if(k==='properties')tell(k,{title:str(m.title),artist:str(m.artist),subTitle:str(m.subTitle),albumTitle:str(m.albumTitle)," \
+    "albumArtist:str(m.albumArtist),genres:str(m.genres),contentType:str(m.contentType)});" \
+    "else if(k==='thumbnail'){var me=++n,i=new Image(),u='data:image/png;base64,'+(m.data||'');if(!m.data){tell(k,none);return;}" \
+    "i.onload=function(){if(me!==n)return;var v=document.createElement('canvas'),x=v.getContext('2d',{willReadFrequently:true});" \
+    "v.width=i.naturalWidth;v.height=i.naturalHeight;x.drawImage(i,0,0);tell(k,cover(u,colours(x.getImageData(0,0,v.width,v.height).data)));};" \
+    "i.onerror=function(){if(me===n)tell(k,none);};i.src=u;}}});})();"
+
+/* What a page has asked for: 1 the PC's sound, 2 what is playing. */
+#define PAGE_JS_ASKED "(window.__livewall_hears?1:0)|(window.__livewall_asks?2:0)"
+
 /* Drops the "file:///" pages put in front of a picked file's address (BASE;
    RE is BASE inside a regular expression). style.background and the like
    aren't setters in Chromium (it looks them up by name), so the style

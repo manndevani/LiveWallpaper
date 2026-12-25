@@ -91,7 +91,7 @@ static struct {
     bool clock_held, clock_keys; /* being dragged; moved with the keys, not saved yet */
     double clock_dx, clock_dy;  /* from the pointer to its middle */
     /* Playback rules and the panels it opens */
-    GtkWidget *covered, *battery, *apps_v, *fps, *fit_box, *fit, *quality_box, *quality, *scenes_row, *scenes_v, *web_box, *web_net, *web_sound;
+    GtkWidget *covered, *battery, *apps_v, *fps, *fit_box, *fit, *quality_box, *quality, *scenes_row, *scenes_v, *web_box, *web_net, *web_sound, *web_song;
     GtkWidget *apps_list, *apps_add, *rot_on, *rot_every, *rot_order, *rot_count, *rot_clear, *rot_hint;
     int drawn_fps, draw_w, draw_h; /* what the engine draws, while it is shown here */
     GtkWidget *song; /* the same switch as media, on the main panel for scenes with a place for the song */
@@ -2312,7 +2312,8 @@ static void build_rules(void)
     S.web_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     S.web_net = toggle(S.web_box, "Let it use the internet", G_CALLBACK(on_switch), AT(web_internet));
     S.web_sound = toggle(S.web_box, "React to sound on this PC", G_CALLBACK(on_switch), AT(scene_sound));
-    add(S.web_box, para("For pages that move with music. livewall listens only while such a page is on screen, and the sound never leaves this PC.", "faint"));
+    S.web_song = toggle(S.web_box, "Show what's playing", G_CALLBACK(on_switch), AT(scene_media));
+    add(S.web_box, para("For pages that move with music or show the song. A page that you let use the internet never gets the song.", "faint"));
     GtkWidget *some[] = {S.fit_box, S.quality_box, S.web_box}; /* one of them, by the kind of wallpaper */
     for (int i = 0; i < COUNT(some); i++) {
         gtk_widget_show_all(some[i]);
@@ -2994,6 +2995,7 @@ static void refresh(void)
     set_switch(S.sound, c->scene_sound);
     set_switch(S.media, c->scene_media);
     set_switch(S.song, c->scene_media);
+    set_switch(S.web_song, c->scene_media);
     snprintf(t, sizeof t, "%s%s%s", c->scene_ultra ? ", Ultra" : "", c->scene_sound ? ", sound" : "", c->scene_media ? ", playing" : "");
     if (t[0]) t[2] = g_ascii_toupper(t[2]); /* as on Windows: "Ultra, sound, playing" */
     link_value(S.scenes_v, t[0] ? t + 2 : "Off", true);
