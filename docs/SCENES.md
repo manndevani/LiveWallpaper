@@ -23,7 +23,7 @@ A scene is drawn with WebGL 2 in livewall's existing web page helper (WebView2, 
 1. Wallpaper Engine's shaders are written for GLSL ES 3.00 already (its docs: shaders must run on DirectX 11 *and* OpenGL ES, and its macros map to both). WebGL 2 is GLSL ES 3.00. Drawing natively with Direct3D 11 would mean translating every shader to HLSL at run time, which needs a shader translator far bigger than livewall.
 2. Half the layers in the scene we looked at (33 of 64) run scripts (SceneScript is JavaScript). The browser runs them as they are.
 
-The cost: a web page wallpaper uses about 100 MB of memory today (FINDINGS.md), against about 3 MB for livewall's own. A scene player in the helper will be at least that. This is measured at every step, and a native player is reconsidered only once real numbers show where the memory goes.
+The cost: a web page wallpaper uses about 100 MB of memory today (FINDINGS.md), against about 3 MB for livewall's own. A scene player in the helper will be at least that. This is measured at every step, and a native player is reconsidered only once real numbers show where the memory goes. (First real numbers, 2026-12-25: a trial in C for one simple scene, FINDINGS.md "A Steam scene played in C".)
 
 The player itself (JavaScript) is kept in livewall.exe as a resource and handed to the helper; the CI size limit (300 KB) will have to be raised for it, by the measured size, and the engine never loads it.
 

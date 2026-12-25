@@ -1764,3 +1764,26 @@ Measured with the browser's own profiler (a test copy of livewall with `--remote
 - **Reuse that never happens looks perfect too.** The first version gave identical pictures in nine scenes because it reused nothing in most of them. Count how often a shortcut is taken (`report.stood`) before trusting equal pictures.
 - **Tried, no gain, taken out:** `texStorage2D` instead of `texImage2D` (890 → 1,016 and 792 → 935 MB committed: more, not less); sending only changed shader values (8.74 and 8.68 ms).
 - **What is left in heavy scenes is the author's work:** long chains of effects on pictures of 4096 pixels (Angel: nine of them, 4 of its 6.5 ms). C would draw the same chains on the same card. Script is mostly 0.5 to 2 ms a frame.
+
+## A Steam scene played in C: a trial (2026-12-25)
+
+One simple scene (1948961570: a 2560×1440 picture with a water flow effect, 4 particle layers; no scripts, text or sound) was played by a small program of about 200 lines, plain C with Direct3D 11, beside today's browser player. The pictures are the same: at 1, 2 and 5 s the largest difference is 2 to 3 of 255, with the same particles in the same places.
+
+Both on the NVIDIA card, 1920×1080, 30 frames a second, measured after about half a minute, two runs each:
+
+| | Browser player | C trial |
+|---|---|---|
+| Programs | 7 | 1 |
+| Memory in use | 61 and 36 MB | 18 MB |
+| Memory set aside (commit) | 372 and 364 MB | 168 MB |
+| Card memory | 138 MB | 83 MB |
+| Processor time | 109 and 89 ms a second | 14 to 15 ms a second |
+| Graphics work (3D) | 13.2 and 12.2% | 11.0 and 10.9% |
+
+- The gain is memory and processor time. Graphics work stays about the same, since both draw the same picture. The browser's memory in use swings because its low memory setting keeps giving some back.
+- On the Intel graphics the trial uses 98 MB of memory: pictures then live in ordinary memory. The browser player picked the NVIDIA card by itself, so it wasn't measured on Intel.
+- **What the trial leaves out:** it knows only this scene (its numbers are typed in, its three shaders written by hand). A real C player needs the scene reader, a way to run the scenes' own shaders, and for many scenes a script engine and text. Those would take some of the saving back; how much was not measured.
+- **How many scenes that is:** of 61 scenes looked at, 34 have scripts, 28 text, 29 jointed or 3D models. 16 have none of these, nor lights. The 61 bring 175 differently named shaders of their own, so shaders can't be written by hand for each.
+- Not measured: heavier scenes, long runs, other computers.
+- An idea for the shaders, not tried: they are already in the language of OpenGL ES 3, which Linux drivers take directly; on Windows it needs a translation to Direct3D.
+- The trial's source is on the user's PC only, in `build/ctrial` (not in the repository: it holds one scene's numbers).
