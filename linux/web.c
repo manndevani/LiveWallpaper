@@ -53,7 +53,7 @@
 #ifndef PING_WAIT_S
 #define PING_WAIT_S 30        /* a scene can be busy for a while */
 #endif
-#define PAGE_AUDIO_HZ 30      /* Wallpaper Engine hands pages sound about 30 times a second */
+#define AUDIO_MS 15           /* how often it looks: there is new sound some 30 times a second (spectrum.c) */
 #define SNAPSHOT_WAIT_S 150
 #define SHOT_SETTLE_MS 500    /* for the last frame to reach the window */
 #define PART (4 << 20)        /* the most sent for one "Range" request, as on Windows */
@@ -380,8 +380,7 @@ static void sound_update(void)
             said = true;
             return;
         }
-        int hz = MIN(W.cfg.fps, screen_hz());
-        W.sound_timer = g_timeout_add(1000 / (guint)(W.scene ? hz : MIN(hz, PAGE_AUDIO_HZ)), sound_tick, NULL);
+        W.sound_timer = g_timeout_add(AUDIO_MS, sound_tick, NULL);
         lw_log("web: listening to the sound this PC plays");
     } else {
         sound_stop();

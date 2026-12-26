@@ -108,7 +108,7 @@ Statements in our shaders written exactly as in Wallpaper Engine's (comments and
 
 ## What still differs, and why
 
-- **Drawn particles** are alike in size, brightness and colour, not in shape.
+- **Drawn particles** are alike in size, brightness and colour, not in shape. Since 2026-12-26 those that are lines (rain, lightning, sickle, and about 45 of the 110 pictures added that day) are drawn as lines.
 - **Fonts**: Windows fonts stand in for 13 (see Fonts above).
 
 ## Open

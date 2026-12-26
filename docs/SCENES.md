@@ -406,7 +406,7 @@ livewall now plays scenes (STATUS.md has the list; FINDINGS.md "Scenes in livewa
 - **Cost:** 60–140 MB once settled on four heavy Workshop scenes at 1080p, after up to 390 MB in the first minute (2026-12-16); Ultra adds about 6 points of 3D-engine use on a scene made for it.
 
 Still open:
-- Sound bands exactly as Wallpaper Engine makes them: the method is read (FINDINGS.md "Wallpaper Engine's sound bands", 2026-12-13); the two running values (the curve's exponent and the weighting) and the FFT size can only be read while its capture runs, which needs a sound scene as Wallpaper Engine's desktop wallpaper.
+- **Done 2026-12-26** (FINDINGS.md "Scenes against Wallpaper Engine again"). Sound bands exactly as Wallpaper Engine makes them: the method is read (FINDINGS.md "Wallpaper Engine's sound bands", 2026-12-13); the two running values (the curve's exponent and the weighting) and the FFT size can only be read while its capture runs, which needs a sound scene as Wallpaper Engine's desktop wallpaper.
 - ~~Puppet morphs~~ Done (2026-12-13, 3491889918): the 16-byte position, MDMP0001 and the weight tracks; checked in WE with open, half and shut copies (FINDINGS.md "Puppet morphs"). Open: several layers with blend shapes, bone rules, morphed normals.
 - Seen by eye on the user's own engine.
 - The rest of the "Accuracy" list.

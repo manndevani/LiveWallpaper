@@ -7,6 +7,8 @@
  *     gpu=high         the stronger graphics card               live=<seconds>   then plays on at 30 a second and measures
  *     click=<seconds>  its button, pressed then
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
+ *     path=<file>      the mouse led along: lines of time, x and y; for a time alone a picture is kept (<out>-1.png, ...)
+ *     sound=<file>     what the PC plays: rows of 129 floats, a time and the 128 bands spectrum.c made then
  * As `livewall -scenetest`: the scene is played from 0 to the time asked for in steps of 1/30 second. */
 #define COBJMACROS
 #define INITGUID
@@ -172,7 +174,13 @@ int main(int argc, char **argv)
     Js project = { 0 };
     char *file = path, main_file[200] = "scene.json";
     UINT w, h, frames = 0;
-    double click = -1;
+    double click = -1, led_t = 0;
+    float led_x = 0, led_y = 0;
+    int led_n = 0, shots = 0;
+    FILE *led = NULL, *heard = NULL;
+    float row[1 + SOUND_IN];
+    int row_n = 0;
+    char line[80], name[MAX_PATH];
     double end, t = 0, start, loaded, played;
     GfxTex *out;
     struct { void *g; ID3D11Texture2D *t; } *inside; /* the start of GfxTex */
@@ -279,8 +287,30 @@ int main(int argc, char **argv)
         UnmapViewOfFile(pkg.p);
     out = gfx_texture(host.gfx, w, h, TEX_RGBA8, NULL, 0, GFX_TARGET);
     start = ms();
+    inside = (void *)out;
+    if (option(argc, argv, "path"))
+        led = fopen(option(argc, argv, "path"), "r");
+    if (option(argc, argv, "sound"))
+        heard = fopen(option(argc, argv, "sound"), "rb");
     while (t + 1 / 30.0 <= end + 1e-6) {
         t += 1 / 30.0;
+        for (; heard && (row_n || (row_n = (int)fread(row, sizeof row, 1, heard)) == 1) && row[0] <= t; row_n = 0)
+            scene_sound(s, row + 1);
+        for (; led; led_n = 0) { /* what of the path came before this frame */
+            if (!led_n && (!fgets(line, sizeof line, led) || (led_n = sscanf(line, "%lf %f %f", &led_t, &led_x, &led_y)) < 1)) {
+                fclose(led);
+                led = NULL;
+                break;
+            }
+            if (led_t > t)
+                break;
+            if (led_n == 3) {
+                scene_pointer(s, led_x, led_y);
+            } else { /* the screen still shows the frame before */
+                snprintf(name, sizeof name, "%s-%d.png", argv[4], ++shots);
+                save(inside->t, name, w, h);
+            }
+        }
         if (click >= 0) /* down for a tenth of a second */
             scene_button(s, t >= click && t < click + 0.1);
         scene_videos(s, t + 1 / 30.0 <= end + 1e-6 && !option(argc, argv, "every") ? VIDEOS_WAIT : VIDEOS_LIVE); /* every: decode each of a video's frames */
@@ -293,7 +323,6 @@ int main(int argc, char **argv)
         t += atof(o);
         scene_frame(s, t, 0.25, out, w, h);
     }
-    inside = (void *)out;
     if (argv[4][0] != '-')
         save(inside->t, argv[4], w, h);
     played = ms() - start;

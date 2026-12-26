@@ -16,6 +16,30 @@ static const uint8_t kIce[][4] = { { 0, 114, 190, 255 }, { 12, 126, 196, 255 }, 
     { 61, 131, 184, 255 }, { 63, 107, 168, 255 } };
 static const uint8_t kFire[][4] = { { 0, 130, 14, 14 }, { 6, 150, 8, 11 }, { 11, 175, 0, 7 }, { 22, 233, 0, 0 }, { 29, 255, 2, 0 }, { 33, 255, 32, 5 },
     { 39, 255, 99, 16 }, { 40, 255, 105, 17 }, { 51, 254, 160, 26 }, { 63, 250, 202, 34 } };
+static const uint8_t kFire2[][4] = { { 0, 255, 255, 255 }, { 2, 255, 255, 255 }, { 3, 0, 0, 0 }, { 21, 0, 0, 0 }, { 22, 52, 33, 16 },
+    { 23, 149, 96, 46 }, { 24, 233, 149, 71 }, { 25, 255, 161, 77 }, { 26, 248, 152, 72 }, { 27, 225, 133, 62 }, { 29, 164, 85, 38 },
+    { 30, 142, 66, 28 }, { 31, 135, 60, 25 }, { 36, 135, 60, 22 }, { 48, 166, 66, 23 }, { 56, 166, 66, 22 }, { 58, 148, 59, 19 },
+    { 61, 101, 40, 13 }, { 62, 79, 31, 10 }, { 63, 32, 12, 4 } };
+static const uint8_t kFire3[][4] = { { 0, 18, 10, 10 }, { 8, 26, 6, 6 }, { 11, 36, 5, 5 }, { 13, 54, 6, 6 }, { 16, 102, 10, 10 }, { 18, 127, 14, 14 },
+    { 19, 133, 15, 15 }, { 25, 134, 23, 23 }, { 27, 162, 13, 18 }, { 29, 203, 0, 8 }, { 32, 253, 0, 0 }, { 34, 255, 14, 1 }, { 36, 255, 39, 2 },
+    { 44, 254, 167, 19 }, { 47, 250, 202, 32 }, { 48, 248, 219, 56 }, { 49, 245, 225, 101 }, { 50, 243, 225, 145 }, { 51, 241, 225, 169 },
+    { 52, 244, 215, 108 }, { 53, 250, 204, 34 }, { 54, 251, 206, 39 }, { 56, 252, 212, 64 }, { 61, 254, 236, 167 }, { 63, 255, 243, 200 } };
+static const uint8_t kGhostFlame[][4] = { { 0, 0, 0, 0 }, { 12, 2, 0, 1 }, { 13, 44, 6, 26 }, { 15, 164, 22, 99 }, { 16, 209, 28, 126 },
+    { 17, 183, 24, 110 }, { 18, 191, 25, 115 }, { 21, 21, 3, 13 }, { 22, 0, 0, 0 }, { 39, 0, 0, 0 }, { 40, 19, 2, 20 }, { 41, 72, 3, 75 },
+    { 42, 139, 7, 144 }, { 43, 201, 26, 207 }, { 44, 231, 60, 235 }, { 45, 253, 109, 247 }, { 46, 255, 165, 252 }, { 47, 255, 216, 253 },
+    { 48, 223, 226, 252 }, { 49, 216, 255, 255 }, { 51, 77, 255, 255 }, { 52, 25, 244, 255 }, { 53, 0, 220, 247 }, { 54, 0, 183, 206 },
+    { 55, 0, 134, 152 }, { 56, 0, 103, 117 }, { 60, 0, 42, 47 }, { 63, 0, 8, 9 } };
+static const uint8_t kNeon[][4] = { { 0, 0, 186, 255 }, { 6, 0, 186, 255 }, { 10, 24, 167, 255 }, { 17, 89, 111, 255 }, { 27, 196, 27, 255 },
+    { 31, 230, 6, 255 }, { 35, 255, 0, 252 }, { 38, 255, 7, 236 }, { 42, 255, 31, 203 }, { 45, 255, 56, 174 }, { 56, 255, 170, 58 },
+    { 60, 255, 205, 24 }, { 63, 255, 224, 5 } };
+static const uint8_t kSwamp[][4] = { { 0, 60, 36, 50 }, { 14, 60, 39, 53 }, { 19, 55, 59, 76 }, { 32, 42, 135, 159 }, { 38, 40, 161, 181 },
+    { 45, 46, 176, 179 }, { 63, 76, 182, 121 } };
+static const uint8_t kSwipeDual[][4] = { { 0, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 31, 31, 31 }, { 7, 224, 224, 224 }, { 8, 255, 255, 255 },
+    { 9, 255, 255, 255 }, { 10, 0, 0, 0 }, { 11, 0, 0, 0 }, { 12, 245, 245, 245 }, { 15, 226, 226, 226 }, { 20, 183, 183, 183 }, { 34, 45, 45, 45 },
+    { 40, 4, 4, 5 }, { 41, 0, 0, 0 }, { 63, 0, 0, 0 } };
+static const uint8_t kSwipeWide[][4] = { { 0, 0, 0, 0 }, { 2, 0, 0, 0 }, { 3, 255, 255, 255 }, { 5, 251, 251, 251 }, { 11, 210, 210, 210 },
+    { 28, 45, 45, 45 }, { 34, 4, 4, 5 }, { 35, 0, 0, 0 }, { 63, 0, 0, 0 } };
+static const uint8_t kHard[][4] = { { 0, 0 }, { 39, 0 }, { 40, 255 }, { 63, 255 } };
 static const uint8_t kFerro[][4] = { { 0, 0, 0, 0 }, { 28, 0, 0, 0 }, { 36, 0, 0, 12 }, { 40, 9, 3, 23 }, { 41, 234, 233, 235 }, { 42, 243, 242, 243 },
     { 43, 208, 206, 211 }, { 44, 159, 156, 165 }, { 46, 74, 69, 85 }, { 47, 39, 33, 52 }, { 48, 14, 8, 28 }, { 49, 7, 1, 21 }, { 51, 0, 0, 12 },
     { 56, 0, 0, 0 }, { 63, 0, 0, 1 } };
@@ -24,7 +48,9 @@ static const uint8_t kToon[][4] = { { 0, 0 }, { 15, 0 }, { 23, 5 }, { 31, 15 }, 
 #define RAMP(name, list, format) { "gradient/" name, list, sizeof list / 4, format }
 static const struct { const char *name; const uint8_t (*stop)[4]; uint32_t n; int format; } kRamps[] = {
     RAMP("gradient_iridescent", kIridescent, TEX_RGBA8), RAMP("gradient_rainbow", kRainbow, TEX_RGBA8), RAMP("gradient_ice", kIce, TEX_RGBA8),
-    RAMP("gradient_fire", kFire, TEX_RGBA8), RAMP("gradient_ferro_fluid", kFerro, TEX_RGBA8), RAMP("gradient_toon_smooth", kToon, TEX_R8) };
+    RAMP("gradient_fire", kFire, TEX_RGBA8), 
+    RAMP("gradient_fire_2", kFire2, TEX_RGBA8), RAMP("gradient_fire_3", kFire3, TEX_RGBA8), RAMP("gradient_ghost_flame", kGhostFlame, TEX_RGBA8), RAMP("gradient_neon", kNeon, TEX_RGBA8), RAMP("gradient_swamp", kSwamp, TEX_RGBA8), RAMP("gradient_swipe_dual", kSwipeDual, TEX_RGBA8), RAMP("gradient_swipe_wide", kSwipeWide, TEX_RGBA8), RAMP("gradient_toon", kHard, TEX_R8),
+    RAMP("gradient_ferro_fluid", kFerro, TEX_RGBA8), RAMP("gradient_toon_smooth", kToon, TEX_R8) };
 
 /* Wallpaper Engine's random pictures, laid out in base_random.bin as BASE_RANDOM in base.js says: planes a
    picture's bytes are stored as they are (RAW), less the one to their left (LEFT), or less another channel
@@ -199,7 +225,7 @@ static int blob(uint32_t which, OwnPicture *o)
     const double *by = kShapes[which].by, rough = kShapes[which].rough, sig = nat_sqrt(nat_log(1 + rough * rough));
     int kind = kShapes[which].kind, W = kShapes[which].w, H = kShapes[which].h, cols = kShapes[which].columns ? kShapes[which].columns : 1;
     int nc = (int)channels(kShapes[which].format), shape = kind == BLOB ? nc - 1 : 0, w = (int)nat_floor(kShapes[which].fw + 0.5), h = (int)nat_floor(kShapes[which].fh + 0.5);
-    int k, x, y, c, n = w * h, seed = 101 + (int)which, frames = kShapes[which].frames;
+    int k, x, y, c, n = w * h, seed = kShapes[which].seed, frames = kShapes[which].frames, every = kShapes[which].every;
     float *lumps = nat_alloc((size_t)n * sizeof *lumps);
     double *work = nat_alloc((size_t)(w + SIDE * SIDE * 2) * sizeof *work);
     uint8_t *px;
@@ -212,10 +238,14 @@ static int blob(uint32_t which, OwnPicture *o)
     }
     px = o->level[0];
     for (k = 0; ok && k < frames; k++) {
-        const int16_t *f = kBlobFrame[kShapes[which].frame + k];
+        const int16_t *here = kBlobFrame[kShapes[which].frame + k / every], *next = k % every ? here + 6 : here;
+        double f[6], part = (double)(k % every) / every;
         double left = k % cols * kShapes[which].fw, top = k / cols * kShapes[which].fh, m = 0, q = 0, sd, si, co;
-        double cx = f[0] / 1000.0, cy = f[1] / 1000.0, s1 = f[3] / 1000.0, s2 = f[4] / 1000.0, gain = f[5] / 1000.0;
+        double cx, cy, s1, s2, gain;
         int x0 = (int)nat_floor(left + 0.5), y0 = (int)nat_floor(top + 0.5);
+        for (c = 0; c < 6; c++)
+            f[c] = here[c] / 1000.0 + (next[c] / 1000.0 - here[c] / 1000.0) * part;
+        cx = f[0], cy = f[1], s1 = f[3], s2 = f[4], gain = f[5];
         if (o->frames) {
             TexFrame *t = &o->frames[k];
             t->time = (float)kShapes[which].time;
@@ -232,7 +262,7 @@ static int blob(uint32_t which, OwnPicture *o)
         m /= n;
         sd = q / n - m * m;
         sd = nat_sqrt(sd > 1e-6 ? sd : 1e-6);
-        nat_sincos(f[2] / 1000.0, &si, &co);
+        nat_sincos(f[2], &si, &co);
         for (y = 0; y < h && y0 + y < H; y++)
             for (x = 0; x < w && x0 + x < W; x++) {
                 double u = (x + 0.5) / w - cx, v = ((y + 0.5) / h - cy) * h / w, e1 = (u * co + v * si) / s1, e2 = (-u * si + v * co) / s2;
@@ -266,11 +296,375 @@ static int blob(uint32_t which, OwnPicture *o)
     return ok;
 }
 
+/* ---- shapes, strokes and cells (baseField, baseDraw and baseCells in base.js: the same sums in the same order) ---- */
+
+static double stops(Stops c, double d)
+{
+    const int16_t *p = kStop + c.at;
+    double t;
+    uint32_t n = c.n;
+    if (n < 2)
+        return p[1];
+    for (; n > 2 && p[2] < d; n--)
+        p += 2;
+    t = (d - p[0]) / (p[2] - p[0]);
+    return p[1] + (p[3] - p[1]) * (t < 0 ? 0 : t > 1 ? 1 : t);
+}
+
+static double size_of(double v) { return v < 0 ? -v : v; }
+
+static int blank(OwnPicture *o, uint32_t w, uint32_t h, int format, int flags)
+{
+    o->w = w;
+    o->h = h;
+    o->format = format;
+    o->flags = flags;
+    o->nomip = 0;
+    return (o->level[0] = nat_alloc((size_t)w * h * channels(format))) != NULL;
+}
+
+static int field(uint32_t which, OwnPicture *o)
+{
+    const double *f = kFields[which].field, *m = kFields[which].by, pi = 3.14159265358979323846, part = f[0] < 0 ? 2 * pi / -f[0] : 1;
+    const uint8_t *round = kFields[which].around >= 0 ? kAround[kFields[which].around] : NULL;
+    uint32_t x, y, c, nc = kFields[which].channels;
+    double co, si, v[4];
+    uint8_t *px;
+    if (!blank(o, kFields[which].w, kFields[which].h, kFields[which].format, kFields[which].flags))
+        return 0;
+    nat_sincos(f[1], &si, &co);
+    px = o->level[0];
+    for (y = 0; y < o->h; y++)
+        for (x = 0; x < o->w; x++, px += nc) {
+            double X = (x + 0.5) / o->w * 2 - 1 - f[3], Y = (y + 0.5) / o->h * 2 - 1 - f[4], u = X * co + Y * si, w = (Y * co - X * si) / f[2];
+            double r = nat_sqrt(u * u + w * w), a = round || f[0] < 0 ? nat_atan2(w, u) : 0, d, by = 1;
+            if (f[0] == 0)
+                d = size_of(u);
+            else if (f[0] == 2)
+                d = r;
+            else if (f[0] > 0)
+                d = nat_pow(nat_pow(size_of(u), f[0]) + nat_pow(size_of(w), f[0]), 1 / f[0]);
+            else {
+                double s, t = a - nat_floor(a / part + 0.5) * part;
+                nat_sincos(t, &s, &t);
+                d = r * t;
+            }
+            d *= 1000;
+            if (round) {
+                double p = (a / (2 * pi) + 1) * 64, k = nat_floor(p);
+                uint32_t i = (uint32_t)k;
+                by = (round[i & 63] + ((double)round[(i + 1) & 63] - round[i & 63]) * (p - k)) / 100;
+            }
+            for (c = 0; c < nc; c++)
+                v[c] = stops(kFields[which].curve[c], d) * (kFields[which].curve[c].n > 1 ? by : 1);
+            if (kFields[which].lean.n) {
+                double q = stops(kFields[which].lean, d), e = r > 1e-6 ? r : 1e-6;
+                double dx = f[0] == 0 ? u > 0 ? 1 : u < 0 ? -1 : 0 : u / e, dy = f[0] == 0 ? 0 : w / e;
+                v[1] = 128 + q * (m[0] * dx + m[1] * dy);
+                v[3] = 128 + q * (m[2] * dx + m[3] * dy);
+            }
+            for (c = 0; c < nc; c++)
+                px[c] = byte_of(v[c]);
+        }
+    return 1;
+}
+
+typedef struct { /* what a frame is drawn on */
+    double *light, big;
+    int w, h, turn, frame, seed;
+} Paper;
+
+static double chance(Paper *p) { return hash3(p->turn++, 0, p->frame, p->seed) * 0.5 + 0.5; }
+
+static double least(double a, double b) { return a < b ? a : b; }
+static double most(double a, double b) { return a > b ? a : b; }
+
+/* The pixels a mark can reach: the box around it, and how soft its edge is. */
+typedef struct { int x0, y0, x1, y1; double soft; } Box;
+
+static Box box(const Paper *p, double ax, double ay, double bx, double by, double reach, double soft)
+{
+    Box b;
+    double r;
+    b.soft = most(soft, 1.5);
+    r = reach + b.soft;
+    b.x0 = (int)most(0, nat_floor(least(ax, bx) - r));
+    b.y0 = (int)most(0, nat_floor(least(ay, by) - r));
+    b.x1 = (int)least(p->w - 1, -nat_floor(-most(ax, bx) - r));
+    b.y1 = (int)least(p->h - 1, -nat_floor(-most(ay, by) - r));
+    return b;
+}
+
+static void mark(Paper *p, int x, int y, double away, double soft, double v)
+{
+    double t = 0.5 - away / soft, *l = &p->light[y * p->w + x];
+    if (t <= 0)
+        return;
+    t = smooth(t < 1 ? t : 1);
+    if (v < 0)
+        *l *= 1 - t * -v / 255;
+    else if (t * v > *l)
+        *l = t * v;
+}
+
+static double across(const Paper *p, double x) { return p->w / 2.0 + x * p->big; }
+static double down(const Paper *p, double y) { return p->h / 2.0 + y * p->big; }
+
+static void stroke(Paper *p, double ax, double ay, double bx, double by, double wa, double wb, double soft, double v)
+{
+    double dx, dy, q;
+    Box b;
+    int x, y;
+    ax = across(p, ax), ay = down(p, ay), bx = across(p, bx), by = down(p, by);
+    wa *= p->big;
+    wb *= p->big;
+    dx = bx - ax, dy = by - ay, q = dx * dx + dy * dy;
+    b = box(p, ax, ay, bx, by, most(wa, wb), soft * p->big);
+    for (y = b.y0; y <= b.y1; y++)
+        for (x = b.x0; x <= b.x1; x++) {
+            double X = x + 0.5, Y = y + 0.5, t = q > 0 ? most(0, least(1, ((X - ax) * dx + (Y - ay) * dy) / q)) : 0, ex = X - ax - dx * t, ey = Y - ay - dy * t;
+            mark(p, x, y, nat_sqrt(ex * ex + ey * ey) - (wa + (wb - wa) * t), b.soft, v);
+        }
+}
+
+static void ring(Paper *p, const double *a)
+{
+    double cx = across(p, a[0]), cy = down(p, a[1]), r = a[2] * p->big, half = a[3] * p->big;
+    Box b = box(p, cx, cy, cx, cy, r + half, a[4] * p->big);
+    int x, y;
+    for (y = b.y0; y <= b.y1; y++)
+        for (x = b.x0; x <= b.x1; x++) {
+            double X = x + 0.5 - cx, Y = y + 0.5 - cy, at;
+            if (a[7] - a[6] < 360) {
+                at = nat_atan2(Y, X) / (3.14159265358979323846 / 180);
+                while (at < a[6])
+                    at += 360;
+                if (at > a[7])
+                    continue;
+            }
+            mark(p, x, y, size_of(nat_sqrt(X * X + Y * Y) - r) - half, b.soft, a[5]);
+        }
+}
+
+static void bolt(Paper *p, const double *a)
+{
+    enum { PARTS = 24 };
+    double px = a[0], py = a[1], from = 0, to = chance(p) * 2 - 1, lx = a[2] - a[0], ly = a[3] - a[1], len = nat_sqrt(lx * lx + ly * ly);
+    int j;
+    for (j = 1; j <= PARTS; j++) {
+        double t = (double)j / PARTS, f = (j & 3) / 4.0, off = 0, qx, qy;
+        if (!(j & 3)) {
+            from = to;
+            to = chance(p) * 2 - 1;
+        }
+        if (j < PARTS)
+            off = a[4] * (from + (to - from) * f + (chance(p) - 0.5) * 0.7);
+        qx = a[0] + lx * t - ly / len * off;
+        qy = a[1] + ly * t + lx / len * off;
+        stroke(p, px, py, qx, qy, a[5], a[5], a[6], a[7]);
+        px = qx;
+        py = qy;
+    }
+}
+
+static void polygon(Paper *p, const double *a)
+{
+    double px[24], py[24], x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    int m = (int)a[1], j, k, x, y;
+    Box b;
+    if (m > 24)
+        m = 24;
+    for (j = 0; j < m; j++) {
+        px[j] = across(p, a[2 + j * 2]);
+        py[j] = down(p, a[3 + j * 2]);
+        x0 = least(x0, px[j]), x1 = most(x1, px[j]), y0 = least(y0, py[j]), y1 = most(y1, py[j]);
+    }
+    b = box(p, x0, y0, x1, y1, 0, 0);
+    for (y = b.y0; y <= b.y1; y++)
+        for (x = b.x0; x <= b.x1; x++) {
+            double X = x + 0.5, Y = y + 0.5, d = 1e9;
+            int inside = 0;
+            for (j = 0, k = m - 1; j < m; k = j++) {
+                double dx = px[k] - px[j], dy = py[k] - py[j], t = most(0, least(1, ((X - px[j]) * dx + (Y - py[j]) * dy) / (dx * dx + dy * dy)));
+                double ex = X - px[j] - dx * t, ey = Y - py[j] - dy * t;
+                d = least(d, ex * ex + ey * ey);
+                if ((py[j] > Y) != (py[k] > Y) && X < dx * (Y - py[j]) / dy + px[j])
+                    inside = !inside;
+            }
+            mark(p, x, y, inside ? -nat_sqrt(d) : nat_sqrt(d), b.soft, a[0]);
+        }
+}
+
+/* The strokes that are many of a kind. */
+static void many(Paper *p, int op, const double *a)
+{
+    const double pi = 3.14159265358979323846, rad = pi / 180;
+    int j, q, n = (int)a[0];
+    double co, si, c2, s2;
+    for (j = 0; j < n; j++) {
+        if (op == DRAW_SPARKS) {
+            double at = chance(p) * 2 * pi, r = a[3] * nat_sqrt(chance(p)), z = chance(p), size = a[4] * (0.3 + 0.7 * z * z), x, y;
+            nat_sincos(at, &si, &co);
+            x = a[1] + r * co, y = a[2] + r * si;
+            stroke(p, x, y, x, y, size, size, a[5], a[6]);
+        } else if (op == DRAW_STREAKS) {
+            double at = chance(p) * 2 * pi, r = a[1] * nat_sqrt(chance(p)), z = chance(p), half = a[2] * (0.4 + 0.6 * chance(p)), x, y;
+            nat_sincos(at, &si, &co);
+            x = r * co, y = r * si;
+            stroke(p, x, y - half, x, y + half, a[3] * 0.4, a[3], a[4], a[5] * (0.2 + 0.8 * z * z));
+        } else if (op == DRAW_RUNES) {
+            nat_sincos(2 * pi * j / n, &si, &co);
+            for (q = 0; q < 3; q++) {
+                double u = nat_floor(chance(p) * 3) - 1, v = nat_floor(chance(p) * 3) - 1, U = u, V = v;
+                if (chance(p) < 0.5)
+                    V = v > 0 ? -1 : 1;
+                else
+                    U = u > 0 ? -1 : 1;
+#define SPOT(u, v) co * (a[1] + (v) * a[2]) - si * (u) * a[2] * 0.6, si * (a[1] + (v) * a[2]) + co * (u) * a[2] * 0.6
+                stroke(p, SPOT(u, v), SPOT(U, V), a[3], a[3], 0, a[4]);
+#undef SPOT
+            }
+        } else if (op == DRAW_RAYS) {
+            double at = (a[3] + a[4] * (j + (a[9] != 0 ? chance(p) - 0.5 : 0)) / a[0]) * rad, far = a[6] + (a[5] - a[6]) * a[9] / 100 * chance(p);
+            nat_sincos(at, &si, &co);
+            stroke(p, a[1] + co * a[5], a[2] + si * a[5], a[1] + co * far, a[2] + si * far, a[7], 0, a[8], a[10]);
+        } else {
+            nat_sincos((a[2] + 360.0 * j / n) * rad, &si, &co);
+            nat_sincos((a[2] + 360 * (j + a[3]) / n) * rad, &s2, &c2);
+            stroke(p, a[1] * co, a[1] * si, a[1] * c2, a[1] * s2, a[4], a[4], a[5], a[6]);
+        }
+    }
+}
+
+static int drawn(uint32_t which, OwnPicture *o)
+{
+    int k, x, y, i, n = kDrawn[which].frames, cols = kDrawn[which].columns ? kDrawn[which].columns : 1, nc = (int)channels(kDrawn[which].format);
+    const double *a = kDraw + kDrawn[which].at;
+    Paper p;
+    int ok = blank(o, kDrawn[which].w, kDrawn[which].h, kDrawn[which].format, kDrawn[which].flags);
+    p.w = (int)kDrawn[which].fw;
+    p.h = (int)kDrawn[which].fh;
+    p.seed = kDrawn[which].seed;
+    p.light = nat_alloc((size_t)p.w * p.h * sizeof *p.light);
+    ok = ok && p.light;
+    if (ok && kDrawn[which].columns) {
+        ok = (o->frames = nat_alloc((size_t)n * sizeof *o->frames)) != NULL;
+        o->frame_count = (uint32_t)n;
+        o->frame_w = (float)kDrawn[which].fw;
+        o->frame_h = (float)kDrawn[which].fh;
+    }
+    for (k = 0; ok && k < n; k++) {
+        double left = k % cols * kDrawn[which].fw, top = k / cols * kDrawn[which].fh;
+        int x0 = (int)nat_floor(left + 0.5), y0 = (int)nat_floor(top + 0.5);
+        if (o->frames) {
+            TexFrame *t = &o->frames[k];
+            t->time = (float)kDrawn[which].time;
+            t->x = (float)left;
+            t->y = (float)top;
+            t->w = o->frame_w;
+            t->h = o->frame_h;
+        }
+        p.big = (p.w < p.h ? p.w : p.h) / 2.0 / 1000 * (kDrawn[which].grow ? (k + 1.0) / n : 1);
+        p.frame = k;
+        p.turn = 0;
+        memset(p.light, 0, (size_t)p.w * p.h * sizeof *p.light);
+        for (i = 0; i < kDrawn[which].n;) {
+            const double *b = a + i + 1;
+            int op = (int)a[i];
+            i += 1 + (op == DRAW_POLY ? 2 + (int)b[1] * 2 : kDrawArgs[op]);
+            if (op == DRAW_DOT)
+                stroke(&p, b[0], b[1], b[0], b[1], b[2], b[2], b[3], b[4]);
+            else if (op == DRAW_LINE)
+                stroke(&p, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+            else if (op == DRAW_RING)
+                ring(&p, b);
+            else if (op == DRAW_BOLT)
+                bolt(&p, b);
+            else if (op == DRAW_POLY)
+                polygon(&p, b);
+            else
+                many(&p, op, b);
+        }
+        for (y = 0; y < p.h && y0 + y < (int)o->h; y++)
+            for (x = 0; x < p.w && x0 + x < (int)o->w; x++) {
+                uint8_t *q = o->level[0] + ((size_t)(y0 + y) * o->w + x0 + x) * nc;
+                if (nc == 4)
+                    memcpy(q, kDrawn[which].rgb, 3);
+                else if (nc == 2)
+                    q[0] = 255;
+                q[nc - 1] = byte_of(p.light[y * p.w + x]);
+            }
+    }
+    nat_free(p.light);
+    return ok;
+}
+
+/* Plain, noise and cell pictures. */
+enum { PLAIN, SPREAD, FUR, FUR_CELLS, NEAR, LINES };
+static const struct { const char *name; uint16_t size; uint8_t kind, cells, nomip, rgba[4]; int16_t seed; } kCells[] = {
+    { "util/noflow", 32, PLAIN, 0, 1, { 127, 127, 0, 255 }, 0 }, { "util/flatnormal", 16, PLAIN, 0, 1, { 255, 126, 0, 127 }, 0 },
+    { "util/uniform_256", 256, SPREAD, 0, 0, { 0, 0, 0, 0 }, 301 }, { "util/fur", 128, FUR, 0, 1, { 0, 0, 0, 0 }, 302 },
+    { "util/fur_voronoi", 256, FUR_CELLS, 32, 1, { 0, 0, 0, 255 }, 303 }, { "pattern/voronoi", 256, NEAR, 6, 0, { 0, 0, 0, 255 }, 304 },
+    { "pattern/voronoi_local", 256, LINES, 6, 0, { 0, 0, 0, 255 }, 304 } };
+
+static double share(int32_t x, int32_t y, int32_t z, int32_t seed) { return hash3(x, y, z, seed) * 0.5 + 0.5; }
+
+static int cells(uint32_t which, OwnPicture *o)
+{
+    static const int16_t kFur[][2] = { { 0, 0 }, { 100, 17 }, { 250, 26 }, { 500, 94 }, { 750, 218 }, { 900, 240 }, { 1000, 255 } };
+    int kind = kCells[which].kind, size = kCells[which].size, n = kCells[which].cells, seed = kCells[which].seed, x, y, c, i, j;
+    double side = n ? (double)size / n : 1;
+    uint8_t *p;
+    if (!blank(o, (uint32_t)size, (uint32_t)size, kind == FUR ? TEX_R8 : TEX_RGBA8, 0))
+        return 0;
+    o->nomip = kCells[which].nomip;
+    p = o->level[0];
+    for (y = 0; y < size; y++)
+        for (x = 0; x < size; x++, p += kind == FUR ? 1 : 4) {
+            double best = 1e9, next = 1e9, g;
+            int gx = 0, gy = 0, cx = (int)((x + 0.5) / side), cy = (int)((y + 0.5) / side);
+            if (kind == FUR) {
+                double u = share(x, y, 0, seed) * 1000;
+                for (i = 0; i < 5 && kFur[i + 1][0] < u; i++)
+                    ;
+                *p = byte_of(kFur[i][1] + (kFur[i + 1][1] - kFur[i][1]) * (u - kFur[i][0]) / (kFur[i + 1][0] - kFur[i][0]));
+                continue;
+            }
+            memcpy(p, kCells[which].rgba, 4);
+            for (c = 0; kind == SPREAD && c < 4; c++)
+                p[c] = byte_of(share(x, y, c, seed) * 510 - 255);
+            if (!n)
+                continue;
+            for (j = cy - 2; j <= cy + 2; j++)
+                for (i = cx - 2; i <= cx + 2; i++) {
+                    int wx = (i + n) % n, wy = (j + n) % n;
+                    double dx = (i + share(wx, wy, 0, seed)) * side - x - 0.5, dy = (j + share(wx, wy, 1, seed)) * side - y - 0.5, d = nat_sqrt(dx * dx + dy * dy);
+                    if (d < best) {
+                        next = best;
+                        best = d;
+                        gx = wx;
+                        gy = wy;
+                    } else if (d < next)
+                        next = d;
+                }
+            if (kind == FUR_CELLS) {
+                double edge = least(1, (next - best) / 5);
+                p[0] = byte_of(220 * edge * (1 - best / 14));
+                p[1] = byte_of(85 + 85 * share(gx, gy, 2, seed) * (0.5 + 0.5 * edge));
+                p[2] = byte_of(235 * share(gx, gy, 3, seed));
+            } else {
+                g = kind == NEAR ? best * 3.2 : 230 * nat_pow(most(0, 1 - (next - best) / 16), 2.2);
+                p[0] = p[1] = p[2] = byte_of(g);
+            }
+        }
+    return 1;
+}
+
 int base_picture(const char *name, Bytes random, OwnPicture *o)
 {
     uint32_t i, k, x, c, j;
     size_t at = 0;
-    int white = text_is(name, "util/white");
+    int away, white = text_is(name, "util/white");
     memset(o, 0, sizeof *o);
     o->levels = 1;
     o->flags = TEX_CLAMP;
@@ -307,15 +701,17 @@ int base_picture(const char *name, Bytes random, OwnPicture *o)
         }
         return 1;
     }
-    if (text_is(name, "gradient/blend_gradient_reverse")) { /* a round glow in one channel */
-        static const uint8_t kGlow[][2] = { { 0, 255 }, { 20, 237 }, { 38, 214 }, { 56, 187 }, { 110, 93 }, { 136, 51 }, { 161, 18 }, { 181, 0 } };
+    if ((away = text_is(name, "gradient/blend_gradient_reverse")) != 0 || text_is(name, "gradient/blend_gradient")) { /* a round glow in one channel, or its opposite */
+        static const uint8_t kGlows[2][9][2] = { { { 0, 0 }, { 20, 18 }, { 38, 40 }, { 56, 67 }, { 80, 108 }, { 110, 160 }, { 136, 203 }, { 161, 235 }, { 181, 254 } },
+            { { 0, 255 }, { 20, 237 }, { 38, 214 }, { 56, 187 }, { 110, 93 }, { 136, 51 }, { 161, 18 }, { 181, 0 }, { 255, 0 } } };
+        const uint8_t (*kGlow)[2] = kGlows[away];
         o->w = o->h = 256;
         o->format = TEX_R8;
         if (!(o->level[0] = nat_alloc(256 * 256)))
             return 0;
         for (i = 0; i < 256 * 256; i++) {
             double dx = (i & 255) - 128.0, dy = (i >> 8) - 128.0, d = nat_sqrt(dx * dx + dy * dy), t;
-            for (j = 0; j + 2 < 8 && kGlow[j + 1][0] < d; j++)
+            for (j = 0; j + 2 < 9 && kGlow[j + 1][0] < d; j++)
                 ;
             t = (d - kGlow[j][0]) / (kGlow[j + 1][0] - kGlow[j][0]);
             o->level[0][i] = (uint8_t)nat_floor(kGlow[j][1] + (kGlow[j + 1][1] - kGlow[j][1]) * (t < 0 ? 0 : t > 1 ? 1 : t) + 0.5);
@@ -325,9 +721,18 @@ int base_picture(const char *name, Bytes random, OwnPicture *o)
     for (i = 0; text_after(name, "particle/") && i < sizeof kDots / sizeof *kDots; i++)
         if (text_is(name + 9, kDots[i].name))
             return dot(i, o);
-    for (i = 0; text_after(name, "particle/") && i < sizeof kShapes / sizeof *kShapes; i++)
-        if (text_is(name + 9, kShapes[i].name))
+    for (i = 0; i < sizeof kShapes / sizeof *kShapes; i++)
+        if (text_is(name, kShapes[i].name))
             return kShapes[i].kind == STRIP ? strip(i, o) : blob(i, o);
+    for (i = 0; i < sizeof kFields / sizeof *kFields; i++)
+        if (text_is(name, kFields[i].name))
+            return field(i, o);
+    for (i = 0; i < sizeof kDrawn / sizeof *kDrawn; i++)
+        if (text_is(name, kDrawn[i].name))
+            return drawn(i, o);
+    for (i = 0; i < sizeof kCells / sizeof *kCells; i++)
+        if (text_is(name, kCells[i].name))
+            return cells(i, o);
     for (i = 0; i < 3; i++) {
         int mine = text_is(name, kRandom[i].name);
         for (k = 0, x = kRandom[i].size; k < kRandom[i].levels; k++, x >>= 1) {

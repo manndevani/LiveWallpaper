@@ -389,7 +389,7 @@ const FORMATS = {
   rg1616f: () => floatTargets ? [gl.RG16F, gl.RG, gl.HALF_FLOAT] : null,
   rgba16161616f: () => floatTargets ? [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT] : null,
 };
-function makeTarget(w, h, format) {
+function makeTarget(w, h, format, repeat) {
   const f = (FORMATS[format] || FORMATS.rgba8888)() || FORMATS.rgba8888();
   w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
   const tex = gl.createTexture();
@@ -397,8 +397,9 @@ function makeTarget(w, h, format) {
   gl.texImage2D(gl.TEXTURE_2D, 0, f[0], w, h, 0, f[1], f[2], null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const edge = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, edge);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, edge);
   const fb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -1264,7 +1265,9 @@ function engineValue(name, ctx) {
     case 'g_ModelMatrix': case 'g_LayerModelMatrix': case 'g_ModelViewMatrix': return ctx.model || IDENTITY;
     case 'g_NormalModelMatrix': return normalMatrix(ctx.model || IDENTITY);
     case 'g_ViewProjectionMatrix': return ctx.vp || IDENTITY;
-    case 'g_EffectModelViewProjectionMatrix': case 'g_EffectModelMatrix': return IDENTITY;
+    // where a point an effect draws ends up on the screen: how shine, god rays and refraction find what is behind the layer
+    case 'g_EffectModelViewProjectionMatrix': return ctx.fxTex ? mat4mul(ctx.fxTex, ctx.mvp || IDENTITY) : ctx.mvp || IDENTITY;
+    case 'g_EffectModelMatrix': return IDENTITY;
     case 'g_Screen': return [screen.w, screen.h, screen.w / screen.h];
     case 'g_PointerPosition': case 'g_PointerPositionLast': return pointer;
     // The cursor, y up, held inside the window: WE pins it at the edge when the cursor is outside (FINDINGS.md: depth parallax).
@@ -1273,7 +1276,8 @@ function engineValue(name, ctx) {
     // The camera's axes: the flat camera looks down -z with y up; a 3D camera passes its own (ctx.view).
     case 'g_ViewUp': case 'g_OrientationUp': return ctx.view ? ctx.view.up : [0, 1, 0];
     case 'g_ViewRight': case 'g_OrientationRight': return ctx.view ? ctx.view.right : [1, 0, 0];
-    case 'g_OrientationForward': return ctx.view ? ctx.view.ahead : [0, 0, -1];
+    // Particles bring their own three (particleFaces); this one points towards the viewer.
+    case 'g_OrientationForward': return ctx.view ? ctx.view.ahead.map(v => -v) : [0, 0, 1];
     // A sprite sheet's current frame (SPRITESHEET materials map their 0..1 coordinates onto it). Plain
     // layers get the frame in their quad instead, so they keep the whole picture here.
     case 'g_Texture0Rotation': { const f = ctx.frame; return f ? [f[2] - f[0], 0, 0, f[3] - f[1]] : [1, 0, 0, 1]; }
@@ -1406,12 +1410,13 @@ function endNotes(L, T, effects) {
   const k = L.kept, open = taking;
   if (taking) stopTaking();
   if (k.cut >= 0) { if (open || !k.pic) forgetStill(k); return; }     // never got to where it stood still
-  if (!T.marks.length) { forgetStill(k); return; }
+  if (!T.marks.length) { k.moves = true; forgetStill(k); return; }
   if (!k.list) { k.list = T.list; k.marks = T.marks; return; }
   let same = 0;
   while (same < T.list.length && k.list[same] === T.list[same]) same++;
   let b = Math.min(T.marks.length, k.marks.length) - 1;
   while (b >= 0 && !(T.marks[b] === k.marks[b] && T.marks[b] <= same && mayStartAt(L, effects, b))) b--;
+  if (b < effects.length) k.moves = true;
   if (b < 0) { forgetStill(k); return; }
   k.cut = b; k.list = T.list.slice(0, T.marks[b]); k.marks = null;
 }
@@ -1823,9 +1828,9 @@ async function loadNode(n) {
   if (blendMode) combos.BLENDMODE = blendMode;
   if (puppet && puppet.bones.length) { combos.SKINNING = 1; combos.BONECOUNT = puppet.bones.length; }
   if (puppet && puppet.morph) combos.MORPHING = 1;           // its blend shapes (models.js puppetMorphData)
+  const constants = { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) };
   const base = await material(pass.shader, {
-    combos, constants: { ...(pass.constantshadervalues || {}), ...userShaderValues(pass), ...(inst.constantshadervalues || {}) },
-    textures, system, blending: pass.blending || 'translucent',
+    combos, constants, textures, system, blending: pass.blending || 'translucent',
   });
   if (!base) { report.skipped.push(o.name + ': shader ' + pass.shader); return; }
   base.depthTest = pass.depthtest !== 'disabled';                 // used in 3D scenes, as for models
@@ -1847,9 +1852,14 @@ async function loadNode(n) {
   // A passthrough layer's effect result goes onto the scene through Wallpaper Engine's
   // materials/util/effectpassthrough (shader genericimage3, blending "normal"), which takes the layer's
   // blend mode against the screen; without a blend mode it is a plain copy.
-  const blendOut = passthrough && effects.length && blendMode ?
+  const paint = effects.length && !passthrough && !puppet && !model.solidlayer && paintsFirst(pass.shader, combos) ?
+    !blendMode ? base : await material(pass.shader, { combos: { ...combos, BLENDMODE: 0 }, constants, textures, system, blending: 'normal' }) : null;
+  // Its last effect pass may be drawn straight onto the scene (drawLayer).
+  const lit = Object.entries(combos).some(([k, v]) => v && /^(LIGHTING|REFLECTION)$/i.test(k));
+  const direct = !puppet && !fullscreen && !blendMode && (paint || !lit);
+  const blendOut = (passthrough || paint) && effects.length && blendMode ?
     await material('genericimage3', { combos: { BLENDMODE: blendMode }, constants: {}, textures: [], blending: 'normal' }) : null;
-  n.L = { node: n, keep, base, effects, passthrough, fullscreen, blendOut, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null, puppet };
+  n.L = { node: n, keep, base, effects, passthrough, fullscreen, blendOut, paint, direct, solid: !!model.solidlayer, size, ...anchor(n.alignment), fbos: new Map(), composite: null, puppet };
 }
 // The mesh is in the layer's units around its centre; an anchor other than the centre moves it as it
 // moves an image's quad (checked in WE with a top-left anchor: difference 0).
@@ -2032,7 +2042,8 @@ async function fontFile(path) {
     const stand = q.get('basefont') || BASE_FONTS[path];
     const s = stand && await fetchBytes(fontsUrl + stand);
     if (s) missing('font stood in for: ' + path);
-    return s;
+    else missing('font not found: ' + path);
+    return s || fetchBytes(fontsUrl + 'arial.ttf');   // as Wallpaper Engine does
   }
   return fontsUrl ? (await fetchBytes(fontsUrl + sys)) || fetchBytes(fontsUrl + 'arial.ttf') : null;
 }
@@ -2525,9 +2536,20 @@ function frameUV(t, L) {
   return [f.x / w, f.y / h, (f.x + f.w) / w, (f.y + f.h) / h];
 }
 
-function layerValues(n) {
+// Wallpaper Engine draws a layer with its own material first, then runs the effects on that picture, and copies the
+// result onto the scene (test copies with an inverting effect, FINDINGS.md 2026-12-26). For its newer picture shaders
+// the colour alone does the same; one of the scene's own and the older picture shaders, which take a brightness and
+// an opacity of their own and none of the layer's, must really be drawn first. Lit and reflecting ones aren't yet.
+function paintsFirst(shader, combos) {
+  const set = Object.fromEntries(Object.entries(combos).map(([k, v]) => [k.toUpperCase(), v]));
+  if (!/^genericimage[2-4]?$/.test(shader)) return true;
+  return /^genericimage2?$/.test(shader) && set.VERSION === undefined && !set.LIGHTING && !set.REFLECTION;
+}
+function shapeValues(n) {
   return { g_Brightness: n.brightness !== 1 ? [n.brightness] : null, g_UserAlpha: n.alpha !== 1 ? [n.alpha] : null };
 }
+
+const usesMatrix = p => !!p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
 
 // A shape layer: its effect's pass draws straight onto the scene and adds its colour times its alpha
 // (measured in WE with a test effect at alpha 1 and 0.5: scene + colour × alpha).
@@ -2535,7 +2557,7 @@ function drawShape(L, model, mvp, proj) {
   const [w, h] = L.size;
   setQuad(-w / 2 + L.ax * w, h / 2 + L.ay * h, w / 2 + L.ax * w, -h / 2 + L.ay * h, 0, 0, 1, 1);
   for (const fx of L.effects) if (fx.visible) for (const p of fx.passes) if (!p.command && !p.target)
-    draw(p.mat, screen.rt, { mvp, model, vp: proj, tex: texturesFor(p.mat, L, null, p.bind, null), blend: 'additive', over: layerValues(L.node) });
+    draw(p.mat, screen.rt, { mvp, model, vp: proj, tex: texturesFor(p.mat, L, null, p.bind, null), blend: 'additive', over: shapeValues(L.node) });
   screen.copied = false;
 }
 function drawLayer(L, proj, cam) {
@@ -2575,13 +2597,13 @@ function drawLayer(L, proj, cam) {
     if (L.puppet) {
       // A puppet's mesh has coordinates for one frame (2936703786's face, a 50-frame sheet on a mesh).
       const frame = L.base.loaded[0] && L.base.loaded[0].sheet ? frameUV(L.base.loaded[0], L) : null;
-      drawPuppet(L, screen.rt, puppetPlace(L, { mvp, model, vp: proj, tex, color4, frame, over: layerValues(n) }));
+      drawPuppet(L, screen.rt, puppetPlace(L, { mvp, model, vp: proj, tex, color4, frame }));
       screen.copied = false;
       return;
     }
     const uv = frameUV(L.base.loaded[0], L);
     if (L.fullscreen) setQuad(-1, 1, 1, -1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
-    draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: L.textLayer ? { ...layerValues(n), ...L.vars } : layerValues(n) });
+    draw(L.base, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4, over: L.textLayer ? L.vars : undefined });
     screen.copied = false;
     return;
   }
@@ -2602,7 +2624,8 @@ function drawLayer(L, proj, cam) {
   // A layer whose texture is marked "no smoothing" keeps that through its effect pictures: Wallpaper Engine
   // draws it sharp when stretched (checked on Dino Run with the scroll effect; FINDINGS.md).
   const point = !!(t0 && t0.nearest);
-  const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]));
+  const box = new Float32Array([(x1 - x0) / 2, 0, 0, 0, 0, (y0 - y1) / 2, 0, 0, 0, 0, 1, 0, (x0 + x1) / 2, (y0 + y1) / 2, 0, 1]);
+  const fxTex = L.fullscreen ? IDENTITY : mat4mul(mvp, box);
   let prev = takeTemp(bw, bh);
   setFilter(prev, point);
   const first = prev, clearFirst = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, first.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); };
@@ -2630,6 +2653,10 @@ function drawLayer(L, proj, cam) {
     if (bg) { gl.clearColor(...bg); gl.clear(gl.COLOR_BUFFER_BIT); }   // WE clears the layer to its background
     else draw(behindMat, prev, { mvp: IDENTITY, fxTex, tex: [frameCopy()], blend: 'normal' });
     draw(L.base, prev, { mvp: IDENTITY, tex: [t0], color4, blend: 'translucent', over: L.vars });
+  } else if (L.paint) {                                   // its own material first (paintsFirst): the result is copied
+    const uv = frameUV(t0, L);
+    setQuad(x0, y0, x1, y1, uv[0], uv[1], uv[2], uv[3]);
+    draw(L.paint, prev, { mvp: invert4(box), model, vp: proj, tex: texturesFor(L.paint, L, null), color4: [n.color[0], n.color[1], n.color[2], n.alpha], blend: 'normal' });
   } else if (t0) {
     // Wallpaper Engine puts the layer colour and opacity on the picture before the effects run, not on
     // their result (checked with edited light shafts copies: colour 0.569 and a shader adding 0.3 gave
@@ -2643,13 +2670,19 @@ function drawLayer(L, proj, cam) {
   }
   const fxMvp = new Float32Array([2 / bw, 0, 0, 0, 0, 2 / bh, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const fxTexInv = invert4(fxTex);
-  // Wallpaper Engine draws the last effect pass straight onto the screen, so it reads its input at the
-  // layer's size on screen, not at the picture's (checked on Dino Run's grass: one scroll effect keeps
-  // every texel of a 32-pixel tile repeated 14 times; a second effect after it makes the first one
-  // blocky; FINDINGS.md). The last pass here goes into a picture of the layer's size on screen. Layers
-  // that others read keep the picture size, as that path was not checked.
-  let lastPass = null, sw = bw, sh = bh;
-  if (visible && !L.keep && !L.fullscreen && !mvp[3] && !mvp[7]) {
+  // Wallpaper Engine draws the last effect pass straight onto the screen, with the layer's place and
+  // blending, unless others read the layer (read from its program; FINDINGS.md 2026-12-26). So does this,
+  // except for a layer that stands still, whose finished picture is kept (stepDone): that one is made at
+  // the layer's size on screen.
+  let lastPass = null, sw = bw, sh = bh, straight = null;
+  if (visible && !L.keep && !L.fullscreen && (L.direct || L.textLayer) && !screen.hdr) {
+    const p = effects[effects.length - 1].passes.at(-1);
+    if (p && !p.command && !p.target && usesMatrix(p) && (!noted || L.kept.moves) && !(noted && L.kept.cut === effects.length)) {
+      lastPass = p;
+      straight = L.solid || L.textLayer ? 'translucent' : L.base.blending;
+    }
+  }
+  if (!straight && visible && !L.keep && !L.fullscreen && !mvp[3] && !mvp[7]) {
     for (const fx of effects) for (const p of fx.passes) if (!p.command && !p.target) lastPass = p;
     const ux = Math.hypot(mvp[0] * screen.w / 2, mvp[1] * screen.h / 2), uy = Math.hypot(mvp[4] * screen.w / 2, mvp[5] * screen.h / 2);
     const k2 = Math.min(1, 4096 / Math.max(Math.abs(x1 - x0) * ux, Math.abs(y1 - y0) * uy, 1));
@@ -2671,7 +2704,8 @@ function drawLayer(L, proj, cam) {
       if (L.fbos.has(key(f.name))) continue;
       let fw = bw / (f.scale || 1), fh = bh / (f.scale || 1);
       if (f.fit) { const s = f.fit / Math.max(bw, bh); fw = bw * s; fh = bh * s; }
-      L.fbos.set(key(f.name), makeTarget(fw, fh, f.format));
+      if (f.width > 0 && f.height > 0) { fw = f.width; fh = f.height; }
+      L.fbos.set(key(f.name), makeTarget(fw, fh, f.format, f.uvs === 'repeat'));
     }
     const input = prev;
     for (const p of fx.passes) {
@@ -2696,18 +2730,19 @@ function drawLayer(L, proj, cam) {
         gl.blitFramebuffer(0, 0, s.w, s.h, 0, 0, t.w, t.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
         continue;
       }
-      const target = p.target ? L.fbos.get(key(p.target)) : p === lastPass ? takeTemp(sw, sh) : takeTemp(bw, bh);
+      const onScreen = straight && p === lastPass;
+      const target = onScreen ? screen.rt : p.target ? L.fbos.get(key(p.target)) : p === lastPass ? takeTemp(sw, sh) : takeTemp(bw, bh);
       if (!target) continue;
-      if (!p.target) setFilter(target, point);
+      if (!p.target && !onScreen) setFilter(target, point);
       // A shader that uses the matrix gets a quad in pixels (skew and perspective move its corners by
       // the picture size); one that writes a_Position straight out needs the quad in -1..1.
-      const px = p.mat.prog && p.mat.prog.uniforms.some(u => u.name === 'g_ModelViewProjectionMatrix');
+      const px = usesMatrix(p);
       if (px) setQuad(-bw / 2, bh / 2, bw / 2, -bh / 2, 0, 0, 1, 1); else setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
-      draw(p.mat, target, { mvp: px ? fxMvp : IDENTITY, model, vp: proj, fxTex, fxTexInv, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: 'normal' });
-      if (!p.target) { if (prev !== input) giveTemp(prev); prev = target; }
+      draw(p.mat, target, { mvp: onScreen ? mat4mul(fxTex, fxMvp) : px ? fxMvp : IDENTITY, model, vp: proj, fxTex, fxTexInv, tex: texturesFor(p.mat, L, prev, p.bind, input), blend: onScreen ? straight : 'normal' });
+      if (!p.target && !onScreen) { if (prev !== input) giveTemp(prev); prev = target; }
     }
     if (prev !== input) giveTemp(input);
-    prev = stepDone(L, ++done, prev);
+    if (++done < effects.length || !straight) prev = stepDone(L, done, prev);
   }
   L.alias = null;
   if (noted) endNotes(L, noted, effects);
@@ -2719,15 +2754,16 @@ function drawLayer(L, proj, cam) {
     L.composite.still = ++stillCount;        // a new picture for whoever reads it
     composites.set(n.id, L.composite);
   }
-  if (visible) {
-    if (L.passthrough && L.blendOut) {
+  if (straight) screen.copied = false;
+  else if (visible) {
+    if (L.blendOut) {
       if (L.fullscreen) setQuad(-1, 1, 1, -1, 0, 0, 1, 1); else setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
       const tex = texturesFor(L.blendOut, L, prev); tex[0] = prev;
       draw(L.blendOut, screen.rt, { mvp: L.fullscreen ? IDENTITY : mvp, model, vp: proj, tex, color4: [1, 1, 1, 1] });
     } else if (L.fullscreen) {
       setQuad(-1, 1, 1, -1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp: IDENTITY, tex: [prev], blend: L.base.blending });
-    } else if (L.passthrough) {
+    } else if (L.passthrough || L.paint) {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: L.base.blending });
     } else if (L.textLayer || L.solid) {                  // their material only paints a colour: the result is copied
@@ -2735,7 +2771,7 @@ function drawLayer(L, proj, cam) {
       draw(copyMat, screen.rt, { mvp, tex: [prev], blend: 'translucent' });
     } else {
       setQuad(x0, y0, x1, y1, 0, 0, 1, 1);
-      const ctx = { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [over, over, over, 1], over: { ...layerValues(n), g_UserAlpha: null } };
+      const ctx = { mvp, model, vp: proj, tex: texturesFor(L.base, L, prev), color4: [over, over, over, 1] };
       // A puppet's effects work on its texture; the posed mesh then shows their result (checked in WE
       // with a tint and a skew effect: parts bent outside the layer's rectangle stay, and overlapping
       // parts blend as without effects; FINDINGS.md "Puppets").

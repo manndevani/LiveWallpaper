@@ -789,19 +789,19 @@ void materials_loaded(Scene *s)
 
 /* ---- what the player itself puts into a shader's constants ---- */
 
-enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
-    E_SCREEN, E_POINTER, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_AHEAD, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
+enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_FX_SCREEN, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
+    E_SCREEN, E_POINTER, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
     E_MIPS, E_RESOLUTION, E_TEXEL4, E_LIGHT };
 static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_Time", E_TIME }, { "g_Frametime", E_FRAMETIME }, { "g_PointerState", E_ZERO },
     /* From the effect picture's -1..1 space (y up) to the screen's: how effects find the mouse on the layer. */
     { "g_EffectTextureProjectionMatrix", E_FX }, { "g_EffectTextureProjectionMatrixInverse", E_FX_BACK },
-    { "g_EffectModelViewProjectionMatrixInverse", E_IDENTITY }, { "g_EffectModelViewProjectionMatrix", E_IDENTITY }, { "g_EffectModelMatrix", E_IDENTITY },
+    { "g_EffectModelViewProjectionMatrixInverse", E_IDENTITY }, { "g_EffectModelViewProjectionMatrix", E_FX_SCREEN }, { "g_EffectModelMatrix", E_IDENTITY },
     { "g_ModelViewProjectionMatrix", E_MVP }, { "g_ModelViewProjectionMatrixInverse", E_MVP_BACK },
     { "g_ModelMatrix", E_MODEL }, { "g_LayerModelMatrix", E_MODEL }, { "g_ModelViewMatrix", E_MODEL }, { "g_NormalModelMatrix", E_NORMAL }, { "g_ModelMatrixInverse", E_MODEL_BACK },
     { "g_ViewProjectionMatrix", E_VP }, { "g_TextureReductionScale", E_ONE }, { "g_Screen", E_SCREEN },
     { "g_PointerPosition", E_POINTER }, { "g_PointerPositionLast", E_POINTER }, { "g_ParallaxPosition", E_PARALLAX }, { "g_EyePosition", E_EYE },
-    { "g_ViewUp", E_UP }, { "g_OrientationUp", E_UP }, { "g_ViewRight", E_RIGHT }, { "g_OrientationRight", E_RIGHT }, { "g_OrientationForward", E_AHEAD },
+    { "g_ViewUp", E_UP }, { "g_OrientationUp", E_FACE_UP }, { "g_ViewRight", E_RIGHT }, { "g_OrientationRight", E_FACE_RIGHT }, { "g_OrientationForward", E_FACE_TO },
     { "g_Texture0Rotation", E_TURN }, { "g_Texture0Translation", E_MOVE }, { "g_TexelSize", E_TEXEL }, { "g_TexelSizeHalf", E_HALF_TEXEL },
     { "g_Color4", E_COLOR4 }, { "g_Color", E_COLOR }, { "g_Alpha", E_ALPHA }, { "g_LightAmbientColor", E_AMBIENT }, { "g_LightSkylightColor", E_SKYLIGHT },
     { "g_Texture3MipMapInfo", E_MIPS },
@@ -862,6 +862,13 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
     case E_ONE: return ONE(1);
     case E_FX: m = c->fx; break;
     case E_FX_BACK: m = c->fx_back; break;
+    case E_FX_SCREEN: /* where a point an effect draws ends up on the screen */
+        if (c->fx && c->mvp) {
+            mul4(v, c->fx, c->mvp);
+            return 16;
+        }
+        m = c->fx ? c->fx : c->mvp;
+        break;
     case E_IDENTITY: break;
     case E_MVP: m = c->mvp; break;
     case E_MODEL: m = c->model; break;
@@ -891,9 +898,9 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
             return 3;
         }
         return THREE(0, 0, c->eye != 0 ? c->eye : 1);
-    case E_UP: return c->shot ? THREE(c->shot->up[0], c->shot->up[1], c->shot->up[2]) : THREE(0, 1, 0);
-    case E_RIGHT: return c->shot ? THREE(c->shot->right[0], c->shot->right[1], c->shot->right[2]) : THREE(1, 0, 0);
-    case E_AHEAD: return c->shot ? THREE(c->shot->ahead[0], c->shot->ahead[1], c->shot->ahead[2]) : THREE(0, 0, -1);
+    case E_UP: case E_FACE_UP: return c->shot ? THREE(c->shot->up[0], c->shot->up[1], c->shot->up[2]) : THREE(0, 1, 0);
+    case E_RIGHT: case E_FACE_RIGHT: return c->shot ? THREE(c->shot->right[0], c->shot->right[1], c->shot->right[2]) : THREE(1, 0, 0);
+    case E_FACE_TO: return c->shot ? THREE(-c->shot->ahead[0], -c->shot->ahead[1], -c->shot->ahead[2]) : THREE(0, 0, 1);
     case E_LIGHT:
         *p = light_values(s, k->unit, &n);
         return n;

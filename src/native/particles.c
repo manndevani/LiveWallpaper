@@ -9,6 +9,7 @@
 #define MOST_PARTICLES (1u << 18) /* limits for damaged files: more than any scene has */
 #define MOST_INSTANCES 8192u
 #define MOST_SEGMENTS 1024
+#define MOST_CUTS 30
 #define MOST_GAP 600.0          /* seconds worked out in full after a layer was not shown; after a longer gap */
 #define CATCH_UP 60.0           /* only the last of them, as nearly everything older would be gone by now */
 #define MOST_AHEAD 3600.0       /* seconds of a head start, */
@@ -31,7 +32,7 @@ typedef struct { /* the space of one scaled or turned child system: its matrix, 
 } Space;
 
 typedef struct {
-    double pos[3], vel[3], rot[3], av[3], prev[3], age, life, size0, size, a0, a, col0[3], col[3], trail_t;
+    double pos[3], vel[3], rot[3], av[3], prev[3], age, life, size0, size, a0, a, col0[3], col[3];
     float rnd, frame;
     int32_t kin, parent, space, slot;
     uint16_t trail_at, trail_n;
@@ -57,7 +58,7 @@ struct Def;
 typedef struct { struct Def *def; double origin[3], probability, most; float *m; uint8_t type; } Child;
 enum { STATIC, FOLLOW, SPAWN, DEATH, OTHER };
 
-typedef struct { Material *mat; uint8_t rope, trail; double length, longest, shortest; uint32_t segments; } View;
+typedef struct { Material *mat; uint8_t rope, trail; double length, longest, shortest; uint32_t segments, pieces; Facing facing; } View; /* pieces: what a rope's segment is cut into */
 
 typedef struct Def { /* a particle system, and the particles of all its instances */
     struct Def *next;
@@ -75,7 +76,7 @@ typedef struct Def { /* a particle system, and the particles of all its instance
     double cp[8][3], cp_before[8][3], cp_moved[8][3];
     uint8_t cp_known, cp_set;
     uint32_t segments;       /* a trail's; 0: none */
-    double every;
+    double every, trail_t;   /* all particles of a system note their place at the same moments: the time since the last */
     double (*trail)[3];
     uint32_t trail_cap, slots, spares, spare_cap, *spare;
 } Def;
@@ -601,7 +602,8 @@ static void view(Scene *s, const Node *node, Def *d, Ref o, Ref file, Ref pass, 
 {
     View *v = &d->view[d->views];
     char *name = o.v ? text_of(s, in(o, "name")) : NULL, *shader = text_of(s, in(pass, "shader"));
-    double n;
+    double n, axis[3];
+    int i;
     Ref none = { 0 };
     name = name ? name : "sprite";
     if (!shader)
@@ -610,9 +612,16 @@ static void view(Scene *s, const Node *node, Def *d, Ref o, Ref file, Ref pass, 
     v->trail = (uint8_t)ends(name, "trail");
     n = rounded(one(s, in(o, "segments"), 4));
     v->segments = n > 1 ? n < MOST_SEGMENTS ? (uint32_t)n : MOST_SEGMENTS : 1;
+    n = rounded(one(s, in(o, "subdivision"), v->trail ? 1 : 4));
+    v->pieces = v->rope && n > 0 ? (n < MOST_CUTS ? (uint32_t)n : MOST_CUTS) + 1 : 1;
     v->length = one(s, in(o, "length"), v->rope ? 1 : 0.05);
     v->longest = one(s, in(o, "maxlength"), 10);
     v->shortest = one(s, in(o, "minlength"), 0);
+    v->facing.how = same_text(in(o, "orientation"), "upright") ? 1 : same_text(in(o, "orientation"), "fixed") ? 2 : 0;
+    v->facing.world = (uint8_t)((int32_t)one(s, in(o, "flags"), 0) & 1);
+    three(s, in(o, "axis"), kZero, axis);
+    for (i = 0; i < 3; i++)
+        v->facing.axis[i] = (float)axis[i];
     memset(r, 0, sizeof *r);
     r->shader = v->rope && text_is(shader, "genericparticle") ? "genericropeparticle" : shader; /* a rope keeps the sprites' name in its file */
     r->corners = v->rope ? GFX_ROPE : GFX_SPRITES;
@@ -621,6 +630,8 @@ static void view(Scene *s, const Node *node, Def *d, Ref o, Ref file, Ref pass, 
     recipe_option(r, "GS_ENABLED", 0);
     recipe_option(r, "THICKFORMAT", 1);
     recipe_option(r, "TRAILRENDERER", v->trail);
+    if (v->rope)
+        recipe_option(r, "ORIENTATION", v->facing.how);
     if (v->rope && truth(value(s, in(o, "uvscrolling")), 0)) {
         recipe_option(r, "TRAILSCROLLALPHA", 1);
         recipe_option(r, "TRAILFADEALPHA", truth(value(s, in(o, "fadealpha")), 0));
@@ -2051,7 +2062,7 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
 }
 
 /* A trail keeps a particle's last places, one every length / segments seconds. */
-static void record(Def *d, Particle *p, double dt)
+static void record(Def *d, Particle *p, int now)
 {
     uint32_t segs = d->segments;
     double (*t)[3];
@@ -2061,11 +2072,10 @@ static void record(Def *d, Particle *p, double dt)
     if (!p->trail_n) {
         copy3(t[0], p->pos);
         p->trail_n = 1;
-    }
-    p->trail_t += dt;
-    if (p->trail_t < d->every)
         return;
-    p->trail_t -= d->every;
+    }
+    if (!now)
+        return;
     p->trail_at = (uint16_t)((p->trail_at + segs - 1) % segs);
     copy3(t[p->trail_at], p->pos);
     if (p->trail_n < segs)
@@ -2094,6 +2104,7 @@ static void dies(Parts *q, Def *d, Particle *p)
 static void update(Parts *q, Def *d, double dt)
 {
     uint32_t i, k, n = 0;
+    int now; /* the moment when trails note where their particles are */
     double dt2 = dt > 0.025 ? nat_pow(0.025 / dt, 0.7) * dt : dt; /* slow frames don't slow particles down too much */
     for (i = 0; i < d->n; i++) {
         Particle *p = &d->p[i];
@@ -2114,9 +2125,12 @@ static void update(Parts *q, Def *d, double dt)
     d->n = n;
     for (k = 0; k < d->rules; k++)
         change(q, d, &d->rule[k], dt, dt2);
+    now = d->segments && (d->trail_t += dt) >= d->every;
+    if (now)
+        d->trail_t = 0; /* from the start again, so a step lasts whole frames, as in Wallpaper Engine */
     for (i = 0; i < n; i++) {
         if (d->segments)
-            record(d, &d->p[i], dt);
+            record(d, &d->p[i], now);
         kin_update(q, &d->p[i]);
     }
     d->frame++;
@@ -2161,6 +2175,7 @@ static void restart(Parts *q)
         Def *d = q->list[i];
         d->n = d->frame = d->instances = d->in_spaces = d->slots = d->spares = 0;
         d->cp_known = 0;
+        d->trail_t = 0;
         for (k = 0; k < d->births; k++)
             d->birth[k].begun = 0;
     }
@@ -2373,7 +2388,7 @@ static uint32_t quads_in(const Def *d, const View *v, int all, int32_t space, ui
             }
     }
     *particles = n;
-    return v->rope && !v->trail ? (n > 1 ? n - 1 : 0) : quads;
+    return (v->rope && !v->trail ? (n > 1 ? n - 1 : 0) : quads) * v->pieces;
 }
 
 /* The next thing to draw: a system's particles in one space, by one of its renderers. Start with *f zeroed. */
@@ -2404,7 +2419,7 @@ int parts_next(Parts *q, Flock *f)
             f->all = (uint8_t)all;
             f->space = space;
             f->now = f->view;
-            f->at = f->seg = 0;
+            f->at = f->seg = f->cut = 0;
             f->first = ~0u;
             if (++f->view == d->views) {
                 f->view = 0;
@@ -2416,6 +2431,7 @@ int parts_next(Parts *q, Flock *f)
                                      nat_sqrt((double)q->m[4] * q->m[4] + (double)q->m[5] * q->m[5] + (double)q->m[6] * q->m[6]));
                 int trail = v->trail;
                 f->mat = v->mat;
+                f->facing = &v->facing;
                 f->system = d;
                 f->corners = v->rope ? GFX_ROPE : GFX_SPRITES;
                 f->size = d->world && space < 0 && k2 > 0 ? 1 / k2 : 1; /* in world space the places scale with the layer, the sizes don't */
@@ -2428,8 +2444,8 @@ int parts_next(Parts *q, Flock *f)
                 memset(f->trail, 0, sizeof f->trail);
                 memset(f->sheet, 0, sizeof f->sheet);
                 if (v->rope) {
-                    f->trail[0] = f->trail[3] = (float)(trail ? v->segments : f->quads + 1);
-                    f->trail[2] = 1;
+                    f->trail[0] = f->trail[3] = (float)(trail ? v->segments : n);
+                    f->trail[2] = trail && d->every > 0 ? (float)least(d->trail_t / d->every, 1) : 1; /* how far the newest piece has grown */
                 } else if (trail) {
                     f->trail[0] = (float)v->length;
                     f->trail[1] = (float)v->longest;
@@ -2484,8 +2500,9 @@ static float *sprites(const Def *d, Flock *f, float *out, uint32_t quads)
 
 typedef struct { const double *pos; const Particle *p; } Knot;
 
-/* One piece of a rope: its two ends with the handles of the curve between them, sizes and colours. */
-static float *piece(float *out, const Knot *k, double size, double length, double at)
+/* The next pieces of a rope's segment (its two ends with the points before and after them, sizes and colours), closer
+   together at its ends. f->cut is back at 0 when that was the last one. */
+static float *segment(Flock *f, const View *w, float *out, uint32_t *quads, const Knot *k, double length, double at)
 {
     const Knot *a = &k[1], *b = &k[2];
     float v[26];
@@ -2493,31 +2510,36 @@ static float *piece(float *out, const Knot *k, double size, double length, doubl
     for (i = 0; i < 3; i++) {
         v[i] = (float)a->pos[i];
         v[4 + i] = (float)b->pos[i];
-        v[8 + i] = (float)(a->pos[i] - (b->pos[i] - k[0].pos[i]) / 6);
-        v[12 + i] = (float)(b->pos[i] + (k[3].pos[i] - a->pos[i]) / 6);
+        v[8 + i] = (float)k[0].pos[i];
+        v[12 + i] = (float)k[3].pos[i];
         v[16 + i] = (float)b->p->col[i];
         v[22 + i] = (float)a->p->col[i];
     }
-    v[3] = (float)(a->p->size * size);
+    v[3] = (float)(a->p->size * f->size);
     v[7] = (float)length;
     v[11] = (float)at;
-    v[15] = (float)(b->p->size * size);
+    v[15] = (float)(b->p->size * f->size);
     v[19] = (float)part(b->p->a);
     v[25] = (float)part(a->p->a);
-    for (i = 0; i < 4; i++, out += 26) {
-        v[20] = (float)(i & 1);
-        v[21] = (float)(i >> 1);
-        memcpy(out, v, sizeof v);
-    }
+    for (; *quads && f->cut < w->pieces; f->cut++, --*quads)
+        for (i = 0; i < 4; i++, out += 26) {
+            double t = (double)(f->cut + (i >> 1)) / w->pieces;
+            v[20] = (float)(i & 1);
+            v[21] = (float)(t * t * (3 - 2 * t));
+            memcpy(out, v, sizeof v);
+        }
+    if (f->cut == w->pieces)
+        f->cut = 0;
     return out;
 }
 
 static void rope(const Def *d, Flock *f, float *out, uint32_t quads) /* one line through the particles, oldest first */
 {
+    const View *w = &d->view[f->now];
     uint32_t i[4];
     Knot k[4];
     int c;
-    for (; quads; quads--, f->seg++) {
+    while (quads) {
         i[1] = f->at;
         k[1].p = next_in(d, f, &i[1]);
         i[2] = i[1] + 1;
@@ -2530,7 +2552,10 @@ static void rope(const Def *d, Flock *f, float *out, uint32_t quads) /* one line
         k[0].p = f->first == ~0u ? k[1].p : &d->p[f->first];
         for (c = 0; c < 4; c++)
             k[c].pos = k[c].p->pos;
-        out = piece(out, k, f->size, (double)f->quads + 1, (double)f->quads - f->seg);
+        out = segment(f, w, out, &quads, k, f->quads / w->pieces + 1.0, f->seg);
+        if (f->cut)
+            return; /* the rest of it comes with the next call */
+        f->seg++;
         f->first = i[1];
         f->at = i[2];
     }
@@ -2543,18 +2568,19 @@ static const double *knot(const Def *d, const Particle *p, uint32_t i) /* the pa
 
 static void trails(const Def *d, Flock *f, float *out, uint32_t quads)
 {
+    const View *w = &d->view[f->now];
     const Particle *p;
     Knot k[4];
     uint32_t i, c;
     while (quads && (p = next_in(d, f, &f->at)) != NULL) {
-        for (i = f->seg; quads && i < p->trail_n; i++, quads--) {
+        for (i = f->seg; quads && i < p->trail_n; i += !f->cut) {
             for (c = 0; c < 4; c++)
                 k[c].p = p;
             k[0].pos = knot(d, p, i ? i - 1 : 0);
             k[1].pos = knot(d, p, i);
             k[2].pos = knot(d, p, i + 1);
             k[3].pos = knot(d, p, i + 2 < p->trail_n ? i + 2 : p->trail_n);
-            out = piece(out, k, f->size, p->trail_n + 1.0, i);
+            out = segment(f, w, out, &quads, k, p->trail_n, i);
         }
         f->seg = i;
         if (i >= p->trail_n) {

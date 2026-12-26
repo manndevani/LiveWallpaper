@@ -353,6 +353,7 @@ async function rendererView(r, pass, j, def) {
         c.SPRITESHEETBLEND = bool(j.noframeblending, false) || def.animation === 'randomframe' ? 0 : 1;
         c.SPRITESHEETBLENDNPOT = t.w !== t.res[0] ? 1 : 0;
       }
+      if (rope) c.ORIENTATION = val(r.orientation) === 'upright' ? 1 : val(r.orientation) === 'fixed' ? 2 : 0;
       if (rope && bool(r.uvscrolling, false)) {
         c.TRAILSCROLLALPHA = 1;
         c.TRAILFADEALPHA = bool(r.fadealpha, false) ? 1 : 0;
@@ -415,7 +416,7 @@ class ParticleSystem {
   reset() {
     this.rand = rng(this.seed * 7919 + 17);
     this.t = 0; this.nextSeed = 1;
-    for (const b of this.batches.values()) { b.particles.length = 0; b.cp = b.cpPrev = null; b.frame = 0; }
+    for (const b of this.batches.values()) { b.particles.length = 0; b.cp = b.cpPrev = null; b.frame = 0; b.trailT = 0; }
     this.instances = [];
     this.state = new Map();                  // what initializers keep between births (map sequences)
     this.cpSet = new Map();                  // control points moved by a remap
@@ -560,7 +561,7 @@ class ParticleSystem {
     if (b.particles.length >= def.maxcount * io.count) return;
     const p = {
       alive: true, seed: this.nextSeed++, age: 0, life: 1, pos: [0, 0, 0], vel: [0, 0, 0], rot: [0, 0, 0], av: [0, 0, 0],
-      size0: 0.5, size: 0.5, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, histT: 0, born: null,
+      size0: 0.5, size: 0.5, col0: [1, 1, 1], col: [1, 1, 1], a0: 1, a: 1, frame: 0, hist: null, born: null,
       rnd: Math.fround(R()), parent: inst.parent || null, prev: null, space: inst.space,
     };
     let tint = null;
@@ -705,18 +706,22 @@ class ParticleSystem {
       else for (const p of list) op(c, p, p.age / p.life, k, x);
     });
     const trailView = def.views && def.views.find(v => v.renderer.name === 'ropetrail');
-    if (trailView) for (const p of list) this.record(p, trailView.renderer, dt);
+    if (trailView) this.record(b, trailView.renderer, dt);
     b.frame++;
   }
-  // A trail keeps the particle's last positions, one every length / segments seconds.
-  record(p, r, dt) {
+  // A trail keeps a particle's last positions, one every length / segments seconds; all of a system's at the same
+  // moments. b.grown: how far the newest piece, from the last of them to the particle, has got.
+  record(b, r, dt) {
     const segs = Math.max(1, Math.round(num(r.segments, 4))), every = num(r.length, 1) / segs;
-    if (!p.hist) { p.hist = [p.pos.slice()]; p.histT = 0; }
-    p.histT += dt;
-    if (p.histT >= every) {
-      p.histT -= every;
-      p.hist.unshift(p.pos.slice());
-      if (p.hist.length > segs) p.hist.pop();
+    const now = (b.trailT = (b.trailT || 0) + dt) >= every;
+    if (now) b.trailT = 0;                   // from the start again, so a step lasts whole frames (measured in WE, FINDINGS.md)
+    b.grown = every > 0 ? Math.min(1, b.trailT / every) : 1;
+    for (const p of b.particles) {
+      if (!p.hist) p.hist = [p.pos.slice()];
+      else if (now) {
+        p.hist.unshift(p.pos.slice());
+        if (p.hist.length > segs) p.hist.pop();
+      }
     }
   }
 }
@@ -1333,7 +1338,7 @@ function inherit(c, p, birth) {
 const ATTRIBS = ['a_Position', 'a_TexCoord', 'a_TexCoordVec4', 'a_Color', 'a_TexCoordVec4C1', 'a_TexCoordC2',
   'a_PositionVec4', 'a_TexCoordVec4C2', 'a_TexCoordVec4C3', 'a_TexCoordC4',
   'a_Normal', 'a_Tangent4', 'a_BlendIndices', 'a_BlendWeights'];   // these four: models.js
-const SPRITE_FLOATS = 17, ROPE_FLOATS = 26;
+const SPRITE_FLOATS = 17, ROPE_FLOATS = 26, MOST_CUTS = 30;
 let pgl = null;                                         // the particle vertex arrays, made on first use
 function particleGL() {
   if (pgl) return pgl;
@@ -1389,49 +1394,55 @@ function spriteVerts(b, list, k) {
   }
   return list.length;
 }
-// One rope segment: start and end points with their spline handles, size, colour and place.
-function ropeSegment(v, o, a, b, ta, tb, sa, sb, ca, cb, len, place) {
-  for (const [u, w] of CORNERS) {
+// How far along a rope's segment its pieces begin and end (the renderer's "subdivision" cuts, closer together at the ends).
+function ropeCuts(r) {
+  const n = Math.max(0, Math.min(MOST_CUTS, Math.round(num(r.subdivision, r.name === 'rope' ? 4 : 1)))) + 1, at = [];
+  for (let i = 0; i <= n; i++) at.push(i / n * (i / n) * (3 - 2 * i / n));
+  return at;
+}
+// One rope segment: start and end points, the points before and after them, sizes, colours and place.
+function ropeSegment(v, o, cuts, a, b, before, after, sa, sb, ca, cb, len, place) {
+  for (let q = 0; q < cuts.length * 4 - 4; q++) {
+    const u = q & 1, w = cuts[(q >> 2) + (q >> 1 & 1)];
     v[o++] = a[0]; v[o++] = a[1]; v[o++] = a[2]; v[o++] = sa;
     v[o++] = b[0]; v[o++] = b[1]; v[o++] = b[2]; v[o++] = len;
-    v[o++] = a[0] - ta[0]; v[o++] = a[1] - ta[1]; v[o++] = a[2] - ta[2]; v[o++] = place;
-    v[o++] = b[0] + tb[0]; v[o++] = b[1] + tb[1]; v[o++] = b[2] + tb[2]; v[o++] = sb;
+    v[o++] = before[0]; v[o++] = before[1]; v[o++] = before[2]; v[o++] = place;
+    v[o++] = after[0]; v[o++] = after[1]; v[o++] = after[2]; v[o++] = sb;
     v[o++] = cb[0]; v[o++] = cb[1]; v[o++] = cb[2]; v[o++] = cb[3];
     v[o++] = u; v[o++] = w;
     v[o++] = ca[0]; v[o++] = ca[1]; v[o++] = ca[2]; v[o++] = ca[3];
   }
   return o;
 }
-const tangent = (prev, next) => [(next[0] - prev[0]) / 6, (next[1] - prev[1]) / 6, (next[2] - prev[2]) / 6];
 function ropeVerts(b, list, k) {
-  const def = b.def;
+  const def = b.def, cuts = ropeCuts(def.renderer), pieces = cuts.length - 1;
   const colour = p => [p.col[0], p.col[1], p.col[2], Math.max(0, Math.min(1, p.a))];
   if (def.renderer.name === 'rope') {                  // one line through the particles, oldest first
     const n = list.length - 1;
     if (n < 1) return 0;
-    const v = grow(b, n * 4 * ROPE_FLOATS);
+    const v = grow(b, n * pieces * 4 * ROPE_FLOATS);
     let o = 0;
     for (let i = 0; i < n; i++) {
       const p0 = list[Math.max(0, i - 1)].pos, p1 = list[i].pos, p2 = list[i + 1].pos, p3 = list[Math.min(n, i + 2)].pos;
-      o = ropeSegment(v, o, p1, p2, tangent(p0, p2), tangent(p1, p3), list[i].size * k, list[i + 1].size * k, colour(list[i]), colour(list[i + 1]), n + 1, n - i);
+      o = ropeSegment(v, o, cuts, p1, p2, p0, p3, list[i].size * k, list[i + 1].size * k, colour(list[i]), colour(list[i + 1]), n + 1, i);
     }
-    return n;
+    return n * pieces;
   }
   // "ropetrail": a line behind each particle through the places it has been.
   let segs = 0;
   for (const p of list) segs += p.hist ? p.hist.length : 0;
-  const v = grow(b, Math.max(1, segs) * 4 * ROPE_FLOATS);
+  const v = grow(b, Math.max(1, segs * pieces) * 4 * ROPE_FLOATS);
   let o = 0, n = 0;
   for (const p of list) {
     if (!p.hist) continue;
     const pts = [p.pos].concat(p.hist), c = colour(p);
     for (let i = 0; i + 1 < pts.length; i++, n++) {
       const a = pts[i], z = pts[i + 1];
-      o = ropeSegment(v, o, a, z, tangent(pts[Math.max(0, i - 1)], z), tangent(a, pts[Math.min(pts.length - 1, i + 2)]),
-        p.size * k, p.size * k, c, c, pts.length, i);
+      o = ropeSegment(v, o, cuts, a, z, pts[Math.max(0, i - 1)], pts[Math.min(pts.length - 1, i + 2)],
+        p.size * k, p.size * k, c, c, pts.length - 1, i);
     }
   }
-  return n;
+  return n * pieces;
 }
 
 // A batch's particles by the space they live in: one draw each (almost always just the layer's).
@@ -1458,6 +1469,32 @@ function invert2d(m) {
   const a = m[0], b = m[1], c = m[4], d = m[5], tx = m[12], ty = m[13], det = a * d - b * c || 1;
   const ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
   return new Float32Array([ia, ib, 0, 0, ic, id, 0, 0, 0, 0, 1, 0, -(ia * tx + ic * ty), -(ib * tx + id * ty), 0, 1]);
+}
+
+// Right, up and towards the viewer for a renderer's particles, in the space of the layer (matrix m), as Wallpaper
+// Engine works them out (0x140202EF0; FINDINGS.md "Which way a sprite faces"). "orientation": to the screen, so a
+// tilted layer's sprites still face the viewer; "upright" turns round its axis only; "fixed" looks along its axis.
+// Flag 1: the layer doesn't turn them.
+function particleFaces(r, m, cam) {
+  const how = val(r.orientation), world = num(r.flags, 0) & 1, look = cam ? cam.ahead : [0, 0, -1];
+  const turned = v => world ? v : [0, 1, 2].map(i => v[0] * m[i] + v[1] * m[4 + i] + v[2] * m[8 + i]);
+  const given = vec(r.axis, [0, 0, 0]), axis = norm3(given.some(v => v) ? given : [0, 1, 0]);
+  let up, to;
+  if (how === 'fixed') {
+    to = turned(axis);
+    up = turned(norm3(cross3(axis, axis[0] || axis[2] ? norm3([axis[2], 0, -axis[0]]) : [1, 0, 0])));
+  } else if (how === 'upright') {
+    up = world ? [0, 1, 0] : turned(axis);
+    to = cross3(cross3(look, up), up);
+  } else {
+    to = look.map(v => -v);
+    up = world && cam ? cam.up : turned([0, 1, 0]);
+    const k = dot3(up, to);
+    up = up.map((v, i) => v - to[i] * k);
+  }
+  const back = v => [0, 1, 2].map(i => m[i * 4] * v[0] + m[i * 4 + 1] * v[1] + m[i * 4 + 2] * v[2]);
+  up = back(up); to = back(to);
+  return { g_OrientationRight: norm3(cross3(up, to)), g_OrientationUp: norm3(up), g_OrientationForward: norm3(to) };
 }
 
 // cam: the 3D camera in 3D scenes (null in flat ones): particles then face it and are depth tested.
@@ -1488,9 +1525,9 @@ function drawParticles(L, proj, pointerScene, cam) {
     if (r.name === 'spritetrail') rv0 = [num(r.length, 0.05), num(r.maxlength, 10), num(r.minlength, 0), 0];
     if (r.name === 'ropetrail') {
       const segs = Math.max(1, Math.round(num(r.segments, 4)));
-      rv0 = [segs, 0, 1, segs];
+      rv0 = [segs, 0, b0.grown, segs];
     }
-    if (r.name === 'rope') rv0 = [n + 1, 0, 1, n + 1];
+    if (r.name === 'rope') rv0 = [list.length, 0, 1, list.length];
     if (sheet && !rope) rv1 = [sheet.w / t0.res[0], sheet.h / t0.res[1], sheet.frames, sheet.h / sheet.w];
     const floats = n * 4 * (rope ? ROPE_FLOATS : SPRITE_FLOATS);
     if (cam) { if (def.depthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST); gl.depthMask(def.depthWrite); }
@@ -1499,7 +1536,7 @@ function drawParticles(L, proj, pointerScene, cam) {
       // left empty it drew black drops in the Workshop scene rain.
       mvp, model, vp: proj, view: cam, tex: texturesFor(def.mat, null, null),
       over: { ...(def.mat.combos.LIGHTING ? lights || (lights = sceneLights()) : null),
-        g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(model), g_EyePosition: cam ? cam.eye : [0, 0, 1e5] },
+        ...particleFaces(r, model, cam), g_RenderVar0: rv0, g_RenderVar1: rv1, g_ModelMatrixInverse: invert4(model), g_EyePosition: cam ? cam.eye : [0, 0, 1e5] },
       drawCall: () => {
         gl.bindBuffer(gl.ARRAY_BUFFER, P.vbo);
         gl.bufferData(gl.ARRAY_BUFFER, b.verts.subarray(0, floats), gl.STREAM_DRAW);

@@ -257,7 +257,7 @@ static Ref prop_value(const Scene *s, int32_t i)
 }
 
 /* Whether a value, written as text, is this text: a condition's "2" fits the number 2. */
-static int same_text(Ref v, const char *want)
+int same_text(Ref v, const char *want)
 {
     char t[256];
     const char *p, *e, *after;

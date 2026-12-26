@@ -337,7 +337,7 @@ static Pic *step_done(Scene *s, Layer *l, int32_t b, Pic *now)
 }
 
 /* The layer's effects are through: what is still only noted is drawn, and two frames' notes compared. */
-static void end_notes(Scene *s, Layer *l)
+static void end_notes(Scene *s, Layer *l, int32_t steps)
 {
     Kept *k = &l->kept;
     int open = s->taking;
@@ -351,6 +351,7 @@ static void end_notes(Scene *s, Layer *l)
         return;
     }
     if (!s->marks) {
+        k->moves = 1;
         forget(s, k);
         return;
     }
@@ -365,6 +366,7 @@ static void end_notes(Scene *s, Layer *l)
     b = (int32_t)(s->marks < k->marks ? s->marks : k->marks) - 1;
     while (b >= 0 && !(s->mark[b] == k->mark[b] && s->mark[b] <= same && may_start_at(l, (uint32_t)b)))
         b--;
+    k->moves |= b < steps;
     if (b < 0) {
         forget(s, k);
         return;
@@ -506,14 +508,6 @@ static void over(Ctx *c, int what, uint32_t n, float a, float b, float d, float 
     o->v[3] = e;
 }
 
-static void layer_values(const Node *n, Ctx *c, int alpha)
-{
-    if (n->brightness != 1)
-        over(c, E_BRIGHTNESS, 1, n->brightness, 0, 0, 0);
-    if (alpha && n->alpha != 1)
-        over(c, E_USER_ALPHA, 1, n->alpha, 0, 0, 0);
-}
-
 static void text_values(const Text *t, Ctx *c)
 {
     const float *v = t ? text_vars(t) : NULL;
@@ -530,7 +524,10 @@ static double rounded(double x) { return x >= 1 ? nat_floor(x + 0.5) : 1; }
 static void draw_shape(Scene *s, const Node *n, const Layer *l, const float *q, Ctx *c)
 {
     uint32_t i, k;
-    layer_values(n, c, 1);
+    if (n->brightness != 1)
+        over(c, E_BRIGHTNESS, 1, n->brightness, 0, 0, 0);
+    if (n->alpha != 1)
+        over(c, E_USER_ALPHA, 1, n->alpha, 0, 0, 0);
     for (i = 0; i < l->effects; i++)
         for (k = 0; l->effect[i].shown != 0 && k < l->effect[i].passes; k++) {
             const Pass *p = &l->effect[i].pass[k];
@@ -542,10 +539,12 @@ static void draw_shape(Scene *s, const Node *n, const Layer *l, const float *q, 
     s->copied = 0;
 }
 
-static void one_pass(Scene *s, Layer *l, const Pass *p, const Pass *last, Pic **now, Pic *input, const double size[4], int point, Ctx *c)
+static void one_pass(Scene *s, Layer *l, const Pass *p, const Pass *last, Pic **now, Pic *input, const double size[4], int point, Ctx *c, int blend)
 {
     const float px[8] = { (float)(-size[0] / 2), (float)(size[1] / 2), (float)(size[0] / 2), (float)(-size[1] / 2), 0, 0, 1, 1 };
     const float in_pixels[16] = { (float)(2 / size[0]), 0, 0, 0, 0, (float)(2 / size[1]), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    float placed[16];
+    int straight = blend >= 0 && p == last;
     Pic *to;
     if (p->copy || p->swap) {
         Buffer *a = p->source >= 0 ? &l->buffer[p->source] : NULL, *b = p->target >= 0 ? &l->buffer[p->target] : NULL;
@@ -567,18 +566,24 @@ static void one_pass(Scene *s, Layer *l, const Pass *p, const Pass *last, Pic **
         return;
     if (p->to_buffer)
         to = p->target >= 0 ? l->buffer[p->target].pic : NULL;
+    else if (straight)
+        to = s->screen;
     else
         to = target(s, p == last ? size[2] : size[0], p == last ? size[3] : size[1], TEX_RGBA8, 0);
     if (!to)
         return;
-    if (!p->to_buffer)
+    if (!p->to_buffer && !straight)
         to->how = (uint8_t)(GFX_CLAMP | (point ? GFX_POINT : 0));
     /* A shader that uses the matrix gets corners in pixels (skew and perspective move them by the picture's
        size); one that writes the position straight out needs them in -1..1. */
     c->mvp = p->mat->p->in_pixels ? in_pixels : NULL;
+    if (straight) {
+        mul4(placed, c->fx, in_pixels);
+        c->mvp = placed;
+    }
     textures(s, p->mat, l, *now, p, input, c);
-    draw(s, p->mat, to, c, BLEND_NORMAL, p->mat->p->in_pixels ? px : kFull);
-    if (!p->to_buffer) {
+    draw(s, p->mat, to, c, straight ? blend : BLEND_NORMAL, p->mat->p->in_pixels ? px : kFull);
+    if (!p->to_buffer && !straight) {
         if (*now != input)
             let_go(*now);
         *now = to;
@@ -606,7 +611,7 @@ static void draw_layer(Scene *s, Node *n)
     static const float kClear[4] = { 0, 0, 0, 0 };
     Layer *l = n->layer;
     const float *proj = s->proj;
-    float model[16], mvp[16], fx[16], fx_back[16], q[8], uv[4];
+    float model[16], mvp[16], box[16], fx[16], fx_back[16], q[8], uv[4];
     float back_color[4], bright = 1, inner[2];
     const Material *back = NULL;
     const Pass *last = NULL;
@@ -614,7 +619,8 @@ static void draw_layer(Scene *s, Node *n)
     Ctx c = plain();
     double bw, bh, k, size[4], x0, x1, y0, y1;
     uint32_t i, j;
-    int32_t steps = 0;
+    int32_t steps = 0, on = 0;
+    int straight = -1; /* or the blending its last pass goes straight onto the scene with */
     int point, noted, any = shown(l, 0) != NULL;
     if (!n->shown && !l->keep)
         return;
@@ -677,7 +683,6 @@ static void draw_layer(Scene *s, Node *n)
         }
         textures(s, l->base, l, NULL, NULL, NULL, &c);
         sheet_frame(s, file, l->sheet_at, uv);
-        layer_values(n, &c, 1);
         text_values(l->text, &c);
         if (l->figure) {
             if (file && file->frame_count)
@@ -711,7 +716,12 @@ static void draw_layer(Scene *s, Node *n)
     if (l->fullscreen) {
         memcpy(fx, kIdentity, sizeof fx);
     } else {
-        const float box[16] = { (float)((x1 - x0) / 2), 0, 0, 0, 0, (float)((y0 - y1) / 2), 0, 0, 0, 0, 1, 0, (float)((x0 + x1) / 2), (float)((y0 + y1) / 2), 0, 1 };
+        memset(box, 0, sizeof box); /* from -1..1 to the layer's own units */
+        box[0] = (float)((x1 - x0) / 2);
+        box[5] = (float)((y0 - y1) / 2);
+        box[10] = box[15] = 1;
+        box[12] = (float)((x0 + x1) / 2);
+        box[13] = (float)((y0 + y1) / 2);
         mul4(fx, mvp, box);
     }
     now = target(s, bw, bh, TEX_RGBA8, 0);
@@ -763,6 +773,19 @@ static void draw_layer(Scene *s, Node *n)
         memcpy(d.color, c.color, sizeof d.color);
         text_values(l->text, &d);
         draw(s, l->base, now, &d, BLEND_TRANSLUCENT, kFull);
+    } else if (l->paint) { /* its own material first (paints_first): the result is copied */
+        Ctx d = plain();
+        float r[8], out[16];
+        invert4(out, box);
+        d.mvp = out;
+        d.model = model;
+        d.vp = proj;
+        memcpy(r, q, 4 * sizeof *r);
+        sheet_frame(s, file, l->sheet_at, r + 4);
+        memcpy(d.color, n->color, sizeof n->color);
+        d.color[3] = n->alpha;
+        textures(s, l->paint, l, NULL, NULL, NULL, &d);
+        draw(s, l->paint, now, &d, BLEND_NORMAL, r);
     } else if (file) {
         /* The layer's colour and opacity go on the picture before the effects; what puts the result on the scene
            has white and full opacity. The HDR brightness stays for the end: these pictures hold 0..1. */
@@ -776,11 +799,27 @@ static void draw_layer(Scene *s, Node *n)
         draw(s, s->tinted, now, &d, BLEND_NORMAL, r);
     }
     invert4(fx_back, fx);
-    /* The last pass is drawn at the layer's size on the screen, where that is larger: Wallpaper Engine draws it
-       straight onto the screen, so it reads its input at that size. Not for layers others read. */
+    /* Wallpaper Engine draws the last pass straight onto the screen, with the layer's place and blending, unless
+       others read the layer (read from its program; FINDINGS.md 2026-12-26). So does this, except for a layer that
+       stands still, whose finished picture is kept: that one is made at the layer's size on the screen, where that
+       is larger. */
     size[0] = size[2] = bw;
     size[1] = size[3] = bh;
-    if (n->shown && !l->keep && !l->fullscreen && mvp[3] == 0 && mvp[7] == 0) {
+    if (n->shown && !l->keep && !l->fullscreen) {
+        const Effect *e = NULL;
+        for (i = 0; i < l->effects; i++)
+            if (l->effect[i].shown != 0) {
+                e = &l->effect[i];
+                on++;
+            }
+        last = e && e->passes ? &e->pass[e->passes - 1] : NULL;
+        if (l->direct && !s->screen_hdr && last && last->mat && !last->to_buffer && last->mat->p->in_pixels &&
+            (!noted || l->kept.moves) && !(noted && l->kept.cut == on))
+            straight = l->solid || l->text ? BLEND_TRANSLUCENT : l->base->blend;
+        else
+            last = NULL;
+    }
+    if (straight < 0 && n->shown && !l->keep && !l->fullscreen && mvp[3] == 0 && mvp[7] == 0) {
         double w = abs_of(x1 - x0) * nat_sqrt((double)mvp[0] * mvp[0] * s->w * s->w / 4 + (double)mvp[1] * mvp[1] * s->h * s->h / 4);
         double h = abs_of(y1 - y0) * nat_sqrt((double)mvp[4] * mvp[4] * s->w * s->w / 4 + (double)mvp[5] * mvp[5] * s->h * s->h / 4);
         for (i = 0; i < l->effects; i++)
@@ -805,9 +844,15 @@ static void draw_layer(Scene *s, Node *n)
                 w = bw * b->fit / larger(bw, bh);
                 h = bh * b->fit / larger(bw, bh);
             }
+            if (b->w > 0 && b->h > 0) {
+                w = b->w;
+                h = b->h;
+            }
             b->pic = target(s, w, h, b->format, 0);
-            if (b->pic)
+            if (b->pic) {
+                b->pic->how = b->repeat ? 0 : GFX_CLAMP;
                 gfx_fill(s->g, b->pic->tex, kClear);
+            }
         }
         input = now;
         {
@@ -817,14 +862,16 @@ static void draw_layer(Scene *s, Node *n)
             d.fx = fx;
             d.fx_back = fx_back;
             for (j = 0; j < e->passes; j++)
-                one_pass(s, l, &e->pass[j], last, &now, input, size, point, &d);
+                one_pass(s, l, &e->pass[j], last, &now, input, size, point, &d, straight);
         }
         if (now != input)
             let_go(input);
-        now = step_done(s, l, ++steps, now);
+        steps++;
+        if (straight < 0 || steps < on)
+            now = step_done(s, l, steps, now);
     }
     if (noted)
-        end_notes(s, l);
+        end_notes(s, l, steps);
     if (l->keep) {
         Pic *p = l->composite;
         if (!p || p->w != (uint32_t)bw || p->h != (uint32_t)bh) {
@@ -840,17 +887,19 @@ static void draw_layer(Scene *s, Node *n)
             p->still = ++s->stills; /* a new picture for whoever reads it */
         }
     }
-    if (n->shown) {
+    if (straight >= 0) {
+        s->copied = 0;
+    } else if (n->shown) {
         Ctx d = plain();
         d.mvp = l->fullscreen ? NULL : mvp;
         d.tex[0] = now;
-        if (l->passthrough && l->blend_out) {
+        if (l->blend_out) {
             d.model = model;
             d.vp = proj;
             textures(s, l->blend_out, l, now, NULL, NULL, &d);
             d.tex[0] = now;
             draw(s, l->blend_out, s->screen, &d, -1, l->fullscreen ? kFull : q);
-        } else if (l->passthrough) {
+        } else if (l->passthrough || l->paint) {
             draw(s, s->copy, s->screen, &d, l->base->blend, l->fullscreen ? kFull : q);
         } else if (l->solid || l->text) { /* their material only paints a colour: the result is copied */
             draw(s, s->copy, s->screen, &d, BLEND_TRANSLUCENT, q);
@@ -858,7 +907,6 @@ static void draw_layer(Scene *s, Node *n)
             d.model = model;
             d.vp = proj;
             d.color[0] = d.color[1] = d.color[2] = s->screen_hdr ? n->brightness : 1;
-            layer_values(n, &d, 0);
             textures(s, l->base, l, now, NULL, NULL, &d);
             if (l->figure)
                 draw_figure(s, l, &d);
@@ -881,7 +929,8 @@ static void draw_parts(Scene *s, Node *n)
     parts_step(n->parts, n->m, s->mouse);
     memset(&f, 0, sizeof f);
     while (parts_next(n->parts, &f)) {
-        float mvp[16];
+        float mvp[16], face[3][3];
+        int i;
         Ctx c = plain();
         mul4(mvp, proj, f.model);
         c.mvp = mvp;
@@ -895,6 +944,9 @@ static void draw_parts(Scene *s, Node *n)
         s->state = s->deep ? f.mat->state & (GFX_NEARER | GFX_MARKS) : 0;
         over(&c, E_RENDER0, 4, f.trail[0], f.trail[1], f.trail[2], f.trail[3]);
         over(&c, E_RENDER1, 4, f.sheet[0], f.sheet[1], f.sheet[2], f.sheet[3]);
+        faces(s, f.facing, f.model, face);
+        for (i = 0; i < 3; i++)
+            over(&c, E_FACE_RIGHT + i, 3, face[i][0], face[i][1], face[i][2], 0);
         textures(s, f.mat, NULL, NULL, NULL, NULL, &c);
         while (f.quads) {
             uint32_t k = f.quads < GFX_PIECES ? f.quads : GFX_PIECES;

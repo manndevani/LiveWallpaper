@@ -210,7 +210,8 @@ HANDLER(on_hears, ICoreWebView2ExecuteScriptCompletedHandler, kScriptDone, HRESU
 #define CAPTURE_TIMER 3 /* a snapshot that takes longer than this gives up */
 #define AUDIO_TIMER 4   /* hands the newest sound spectrum to the player or page */
 #define MOUSE_TIMER 5   /* passes the mouse on to the page (mouse_tick) */
-#define PAGE_AUDIO_HZ 30 /* Wallpaper Engine hands pages sound about 30 times a second */
+#define AUDIO_MS 15     /* how often it looks: there is new sound some 30 times a second (spectrum.c), and a timer set to
+                           that itself fires every 31 or 47 ms, too late for many frames */
 #define CAPTURE_GIVE_UP_MS (150 * 1000)
 
 static BOOL find_text(const WCHAR *s, const WCHAR *what)
@@ -238,10 +239,7 @@ static void sound_update(void)
         return;
     w.listening = want;
     if (want) {
-        UINT hz = w.fps && w.fps < screen_hz() ? w.fps : screen_hz(); /* as often as the scene draws */
-        if (!w.scene && hz > PAGE_AUDIO_HZ)
-            hz = PAGE_AUDIO_HZ;
-        SetTimer(w.wnd, AUDIO_TIMER, 1000 / (hz ? hz : 60), NULL);
+        SetTimer(w.wnd, AUDIO_TIMER, AUDIO_MS, NULL);
         log_line(L"web: listening to the sound this PC plays");
     } else {
         audiocap_stop();
@@ -784,8 +782,8 @@ static void page_sound(void)
 
 /* ---- the mouse ------------------------------------------------------------
    The page sits behind the desktop icons, so Windows never sends it the
-   mouse. While it shows, the cursor and left button are polled at the page's
-   frame rate (no hook) and handed to the page with the DevTools call
+   mouse. While it shows, the cursor and left button are polled more often
+   than it draws (no hook; MOUSE_MS) and handed to the page with the DevTools call
    Input.dispatchMouseEvent: real (trusted) mouse and pointer events that
    never touch a window, so the desktop keeps its own clicks and drags.
    Posting mouse messages to WebView2's window (as Lively does) let WebView2
@@ -795,6 +793,9 @@ static void page_sound(void)
    there; its release always, wherever it is. Like Wallpaper Engine: no right
    button, wheel or keyboard. Points are in CSS pixels. */
 enum { MOUSE_MOVE, MOUSE_DOWN, MOUSE_UP };
+/* Windows rounds a timer up to its 15.6 ms clock: at 1000 / 30 it came after 31 or 47 ms, so a page drawing 30 frames
+   a second saw the mouse stand still in one frame and jump in the next. This is one tick of that clock. */
+#define MOUSE_MS 15
 
 static void mouse_send(int what, BOOL held, POINT c)
 {
@@ -838,17 +839,13 @@ static void mouse_tick(void)
 static void mouse_update(void)
 {
     BOOL want = w.wv && w.loaded && !w.paused && !w.cap_out;
-    UINT hz;
     POINT c;
     if (want == w.tracking)
         return;
     w.tracking = want;
     if (want) {
-        hz = w.fps && w.fps < screen_hz() ? w.fps : screen_hz();
-        if (hz > 60)
-            hz = 60;
         w.was_down = TRUE; /* a button already held when we start is not a press here */
-        SetTimer(w.wnd, MOUSE_TIMER, 1000 / (hz ? hz : 60), NULL);
+        SetTimer(w.wnd, MOUSE_TIMER, MOUSE_MS, NULL);
     } else {
         KillTimer(w.wnd, MOUSE_TIMER);
         if (w.sent_down) {

@@ -140,7 +140,7 @@ typedef struct {            /* what a material is made from */
 } Recipe;
 
 /* ---- layers (layers.c) ---- */
-typedef struct { char *key, *name; int32_t effect; float scale, fit; int format; Pic *pic; } Buffer;
+typedef struct { char *key, *name; int32_t effect; float scale, fit, w, h; int format, repeat; Pic *pic; } Buffer; /* w, h: when its size is given */
 typedef struct { uint8_t unit; Source from; char *name; } Bind;
 typedef struct {
     Material *mat;
@@ -155,7 +155,7 @@ typedef struct {             /* an effect chain that may stand still */
     uint64_t *list;
     uint32_t n, cap, marks, *mark;
     int32_t cut, wait, misses;
-    uint8_t noted;
+    uint8_t noted, moves;    /* moves: its last picture was seen to change, so it is drawn straight onto the scene */
     Pic *pic;
 } Kept;
 
@@ -172,12 +172,13 @@ typedef struct Layer {
     Figure *figure;
     Text *text;
     double sheet_at;         /* a sprite sheet's own time, set by a script; -1: the scene's */
-    Material *base, *blend_out;
+    Material *base, *blend_out, *paint; /* paint: draws the layer's picture for the effects, where its own look goes on first */
     Effect *effect;
     Buffer *buffer;
     uint32_t effects, buffers;
     float w, h, ax, ay;
     uint8_t keep, passthrough, fullscreen, solid, shape;
+    uint8_t direct;          /* its last effect pass may be drawn straight onto the scene */
     Pic *composite;
     Kept kept;
 } Layer;
@@ -338,6 +339,7 @@ char *keep_text(Scene *s, const char *p, size_t n);
 int room(void **p, uint32_t *cap, uint32_t want, size_t size); /* a list that grows; its new part is zeroed */
 void cannot(Scene *s, const char *what, const char *which);
 int text_is(const char *a, const char *b);
+int same_text(Ref v, const char *want);          /* whether a value, written as text, is this text */
 const char *text_after(const char *s, const char *start); /* what follows start, or NULL */
 void number_text(char *out, int32_t v); /* at most 12 with the 0 */
 void text_join(char *out, size_t cap, const char *a, const char *b, const char *c);
@@ -399,7 +401,7 @@ typedef struct {
     Over over[8];
     uint32_t overs;
 } Ctx;
-enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_RENDER2, E_RENDER3, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER,
+enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_RENDER2, E_RENDER3, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER, E_FACE_RIGHT, E_FACE_UP, E_FACE_TO,
     E_BONES, E_SHAPE_COUNT, E_SHAPE_SCALE, E_SHAPE_OFFSETS, E_SHAPE_WEIGHTS, E_TEXEL = 1 };
 int16_t engine_named(Bytes name, int16_t *unit);
 void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2]);
@@ -424,6 +426,8 @@ void path_open(Scene *s, Ref camera);
 void path_at(Scene *s, double t);     /* where it is after t seconds */
 void path_step(Scene *s, double dt);
 void camera_frame(Scene *s);
+typedef struct { uint8_t how, world; float axis[3]; } Facing; /* how: 0 to the screen, 1 upright, 2 fixed; world: the layer doesn't turn it */
+void faces(const Scene *s, const Facing *f, const float *m, float (*o)[3]); /* right, up and towards the viewer for a particle, in its layer's space */
 int model_open(Scene *s, Node *n, Recipe *r); /* 0: there is nothing of it to draw */
 void model_close(Model *m);
 const float *model_box(const Model *m); /* its lowest and its highest corner, or NULL */
@@ -465,12 +469,13 @@ void figure_close(Figure *f);
 typedef struct Parts Parts;
 typedef struct {             /* one drawing: a system's particles in one space, by one of its renderers */
     const Material *mat;
+    const Facing *facing;
     float model[16], trail[4], sheet[4];
     uint32_t quads;
     uint8_t corners, started, all;
     /* where parts_next and parts_corners are */
     const void *system;
-    uint32_t def, group, view, now, at, seg, first;
+    uint32_t def, group, view, now, at, seg, cut, first;
     int32_t space;
     double size;
 } Flock;

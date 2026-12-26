@@ -5,12 +5,6 @@
 
 #define PI 3.14159265358979323846
 
-/* ---- the camera ---- */
-
-typedef struct { double at; float eye[3], center[3], up[3]; } Key;
-typedef struct { double length; Key *key; uint32_t keys; } PathShot;
-struct Path { PathShot *shot; uint32_t shots, now, k; double t, end; }; /* the shot, the key in it, the time in it, and when this step ends */
-
 static double dot3(const float *a, const float *b) { return (double)a[0] * b[0] + (double)a[1] * b[1] + (double)a[2] * b[2]; }
 
 static void of_length_1(float *v)
@@ -27,6 +21,66 @@ static void cross(const float *a, const float *b, float *o)
     o[1] = (float)((double)a[2] * b[0] - (double)a[0] * b[2]);
     o[2] = (float)((double)a[0] * b[1] - (double)a[1] * b[0]);
 }
+
+/* ---- which way particles face ---- */
+
+/* As Wallpaper Engine works it out (0x140202EF0; FINDINGS.md "Which way a sprite faces"). */
+void faces(const Scene *s, const Facing *f, const float *m, float (*o)[3])
+{
+    static const float kUp[3] = { 0, 1, 0 }, kRight[3] = { 1, 0, 0 }, kAhead[3] = { 0, 0, -1 };
+    const float *look = s->deep ? s->shot.ahead : kAhead;
+    float a[3], up[3], to[3], side[3];
+    int i, j;
+    memcpy(a, f->axis, sizeof a);
+    if (dot3(a, a) == 0)
+        memcpy(a, kUp, sizeof a);
+    of_length_1(a);
+    if (f->how == 2) {
+        side[0] = a[2];
+        side[1] = 0;
+        side[2] = -a[0];
+        if (dot3(side, side) == 0)
+            memcpy(side, kRight, sizeof side);
+        of_length_1(side);
+        cross(a, side, up);
+        of_length_1(up);
+        memcpy(to, a, sizeof to);
+    } else {
+        memcpy(up, f->how == 1 && !f->world ? a : f->how == 0 && f->world && s->deep ? s->shot.up : kUp, sizeof up);
+        for (i = 0; i < 3; i++)
+            to[i] = -look[i];
+    }
+    if (!f->world) { /* the layer turns it */
+        float *const v[2] = { up, to };
+        for (j = 0; j < (f->how == 2 ? 2 : 1); j++) {
+            float w[3];
+            for (i = 0; i < 3; i++)
+                w[i] = v[j][0] * m[i] + v[j][1] * m[4 + i] + v[j][2] * m[8 + i];
+            memcpy(v[j], w, sizeof w);
+        }
+    }
+    if (f->how == 1) {
+        cross(look, up, side);
+        cross(side, up, to);
+    } else if (f->how == 0) {
+        double k = dot3(up, to);
+        for (i = 0; i < 3; i++)
+            up[i] -= (float)(to[i] * k);
+    }
+    for (i = 0; i < 3; i++) { /* back into the layer's space, where the particles are */
+        o[1][i] = (float)dot3(m + i * 4, up);
+        o[2][i] = (float)dot3(m + i * 4, to);
+    }
+    cross(o[1], o[2], o[0]);
+    for (i = 0; i < 3; i++)
+        of_length_1(o[i]);
+}
+
+/* ---- the camera ---- */
+
+typedef struct { double at; float eye[3], center[3], up[3]; } Key;
+typedef struct { double length; Key *key; uint32_t keys; } PathShot;
+struct Path { PathShot *shot; uint32_t shots, now, k; double t, end; }; /* the shot, the key in it, the time in it, and when this step ends */
 
 /* The camera's path: shots, each with places it goes through. Those marked "disabled" are left out. */
 void path_open(Scene *s, Ref camera)

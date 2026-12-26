@@ -463,6 +463,9 @@ void effects(Scene *s, Node *n, Layer *l, Recipe *r)
             q->scale = (float)number(in(x, "scale"), 1);
             q->scale = q->scale > 0 ? q->scale : 1;
             q->fit = (float)number(in(x, "fit"), 0);
+            q->w = (float)number(in(x, "width"), 0);
+            q->h = (float)number(in(x, "height"), 0);
+            q->repeat = same_text(in(x, "uvs"), "repeat");
             q->format = format_named(s, in(x, "format"));
             l->buffers++;
         }
@@ -491,6 +494,52 @@ static void anchored(Scene *s, Node *n, Layer *l) /* where the origin sits on th
     l->ay = has(a, "top") ? -0.5f : has(a, "bottom") ? 0.5f : 0;
 }
 
+/* Wallpaper Engine draws a layer with its own material first, then runs the effects on that picture, and copies the
+   result onto the scene. For its newer picture shaders the colour alone does the same; one of the scene's own and the
+   older picture shaders must really be drawn first (paintsFirst in scene/player.js). */
+static int lit(const Recipe *r)
+{
+    uint32_t i;
+    for (i = 0; i < r->options; i++)
+        if (r->option[i].value && (text_is(r->option[i].name, "LIGHTING") || text_is(r->option[i].name, "REFLECTION")))
+            return 1;
+    return 0;
+}
+
+static int paints_first(const Recipe *r)
+{
+    static const char kind[] = "genericimage";
+    uint32_t i;
+    int older = 1;
+    char c;
+    for (i = 0; i < sizeof kind - 1; i++)
+        if (r->shader[i] != kind[i])
+            return 1;
+    c = r->shader[sizeof kind - 1];
+    if (c && (c < '2' || c > '4' || r->shader[sizeof kind]))
+        return 1;
+    for (i = 0; i < r->options; i++)
+        older &= !text_is(r->option[i].name, "VERSION");
+    return (!c || c == '2') && older && !lit(r);
+}
+
+static void layer_recipe(Scene *s, const Layer *l, Recipe *r, Ref pass, Ref inst)
+{
+    memset(r, 0, sizeof *r);
+    r->shader = text_of(s, in(pass, "shader"));
+    recipe_options(s, r, in(pass, "combos"));
+    recipe_options(s, r, in(inst, "combos"));
+    pictures(s, r, in(inst, "textures").v ? in(inst, "textures") : in(pass, "textures"), in(inst, "none"),
+             in(inst, "usertextures").v ? in(inst, "usertextures") : in(pass, "usertextures"));
+    if (!r->tex[0] && !l->passthrough)
+        r->tex[0] = keep_text(s, "util/white", 10);
+    r->values[0] = in(pass, "constantshadervalues");
+    r->values[1] = in(inst, "constantshadervalues");
+    r->given = 2;
+    r->by_setting = in(pass, "usershadervalues");
+    r->blend = blend_named(s, in(pass, "blending"), BLEND_TRANSLUCENT);
+}
+
 static void image(Scene *s, Node *n, Recipe *r)
 {
     Ref o = n->o, inst = in(o, "instance"), model, pass;
@@ -499,6 +548,7 @@ static void image(Scene *s, Node *n, Recipe *r)
     float size[2] = { 0, 0 };
     Layer *l = keep(s, sizeof *l);
     Pic *p;
+    int first; /* its own look goes on before its effects */
     model = scene_json(s, file ? file : "");
     mat = text_of(s, in(model, "material"));
     pass = item(in(scene_json(s, mat ? mat : ""), "passes"), 0);
@@ -518,12 +568,11 @@ static void image(Scene *s, Node *n, Recipe *r)
             return;
         }
     }
-    memset(r, 0, sizeof *r);
-    r->shader = text_of(s, in(pass, "shader"));
+    layer_recipe(s, l, r, pass, inst);
     if (!r->shader)
         return;
-    recipe_options(s, r, in(pass, "combos"));
-    recipe_options(s, r, in(inst, "combos"));
+    first = !l->figure && !l->passthrough && !l->solid && paints_first(r);
+    l->direct = !l->figure && !l->fullscreen && !(blend > 0 && blend < 100) && (first || !lit(r));
     if (blend > 0 && blend < 100)
         recipe_option(r, "BLENDMODE", (int32_t)blend);
     if (l->figure) {
@@ -535,15 +584,6 @@ static void image(Scene *s, Node *n, Recipe *r)
         if (figure_shapes(l->figure))
             recipe_option(r, "MORPHING", 1);
     }
-    pictures(s, r, in(inst, "textures").v ? in(inst, "textures") : in(pass, "textures"), in(inst, "none"),
-             in(inst, "usertextures").v ? in(inst, "usertextures") : in(pass, "usertextures"));
-    if (!r->tex[0] && !l->passthrough)
-        r->tex[0] = keep_text(s, "util/white", 10);
-    r->values[0] = in(pass, "constantshadervalues");
-    r->values[1] = in(inst, "constantshadervalues");
-    r->given = 2;
-    r->by_setting = in(pass, "usershadervalues");
-    r->blend = blend_named(s, in(pass, "blending"), BLEND_TRANSLUCENT);
     l->base = material(s, r);
     if (!l->base)
         return; /* it is left out, as in the browser player */
@@ -569,7 +609,16 @@ static void image(Scene *s, Node *n, Recipe *r)
         l->w = !p ? 1 : p->frame_count ? p->frame_w : (float)p->w;
         l->h = !p ? 1 : p->frame_count ? p->frame_h : (float)p->h;
     }
-    if (l->passthrough && l->effects && blend > 0 && blend < 100) { /* its result goes on by its blend mode */
+    if (first && l->effects) {
+        l->paint = l->base;
+        if (blend > 0 && blend < 100) { /* the blend mode is for its result */
+            layer_recipe(s, l, r, pass, inst);
+            l->paint = material(s, r);
+            if (l->paint)
+                sources(s, l->paint, n, l, -1);
+        }
+    }
+    if ((l->passthrough || l->paint) && l->effects && blend > 0 && blend < 100) { /* its result goes on by its blend mode */
         memset(r, 0, sizeof *r);
         r->shader = "genericimage3";
         recipe_option(r, "BLENDMODE", (int32_t)blend);
@@ -630,6 +679,7 @@ static void node(Scene *s, Node *n, Recipe *r)
         if (may && (l = keep(s, sizeof *l)) != NULL) {
             l->sheet_at = -1;
             l->keep = n->wanted;
+            l->direct = 1;
             if (text_open(s, n, l, r))
                 n->layer = l;
         }

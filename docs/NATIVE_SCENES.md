@@ -51,7 +51,7 @@ Each part ends with something that can be checked, and each can be the last one:
 ## Risks, said plainly
 
 - **Scripts may take back much of the saving.** They didn't (part 8): 0.6 to 4.6 MB a scene.
-- **livewall.exe grows** while both players are in it (limit in the build: 2300 KB since part 8). Measured with each part; the limit is raised only by what is needed.
+- **livewall.exe grows** while both players are in it (limit in the build: 2400 KB since part 10). Measured with each part; the limit is raised only by what is needed.
 - **Heavy scenes gain less in graphics work.** The same picture costs the card about the same. The gain is in memory and processor time.
 - **Two players to keep in step** until part 10. That is the price of never breaking a scene.
 - Scenes of other people may use things none of the 61 do. The C player must notice that and hand the scene over.
@@ -69,7 +69,7 @@ Each part ends with something that can be checked, and each can be the last one:
 | 7 Jointed figures | done 2026-12-25, not released, on Windows and Linux: 24 of the 61 scenes play in C (`figure.c`; meshes in `gfx_d3d11.c` and `gfx_gles.c`). Bones, layered animations, limbs that reach for a point, blend shapes, settings that change an animation while it plays. All 62 figures of the 61 scenes compared by their numbers with `tools\native\figcheck.js`. Live: 3 to 4 MB in memory instead of 105 to 122, a fifth to two fifths of the processor time. Numbers in FINDINGS.md. Still open: see below |
 | 8 Scripts and text | done 2026-12-26, not released, on Windows and Linux: **51 of the 62 scenes play in C** (with 24 before; the plan counted 61, one more turned up in the last check). `script.c` runs the browser player's own rules (`src/scene/scripts.js`, `values.js`) in QuickJS with `host.js` around them; `text.c` draws text with FreeType. Both are built in from `third_party/`. 28 flat scenes compared with the browser player at 4 s: 27 at most 2 of 255 apart (19 exactly the same), the last differs at the edges of shadowed letters. Numbers in FINDINGS.md. Still open: see below |
 | 9 3D scenes, lights and videos | done 2026-12-26, not released, on Windows and Linux: **all 62 scenes on this PC open in C on Windows**; the 11 this part adds were drawn on Linux too. `light.c` (four kinds of light, their shadows, fog), `model.c` (3D models, reflections, the 3D camera), `video.c` with `clip_mf.c` (Windows' decoder) and `clip_mpv.c` (mpv), and layers a script makes while the scene plays. Compared with the browser player at 1280x720: at most 0.01% of the picture more than 3 of 255 apart, where both show the same video frame. Numbers in FINDINGS.md. Still open: see below |
-| 10 | not started. All of this PC's scenes no longer need the browser player, but others may: many more Steam scenes should be tried first, or it stays as the backup |
+| 10 Against Wallpaper Engine | done 2026-12-26, not released, on Windows and Linux: drawing order, sound bands, ropes, facing, glitter, rain. See below. The browser player stays as the backup until the user decides |
 
 **Part 9, not checked or not there:** a real Linux PC, and Linux live on a desktop (memory and speed there); scenes with videos for more than a few minutes; four of the 11 scenes were measured live, the others only drawn; a video with sound (videos in scenes are silent, as before); a video Windows' decoder refuses and mpv plays goes to the browser player on Windows only; more than 200 layers made by a script (then the scene goes to the browser player); 3662790108 needs 41 ms a frame on the Intel chip, so about 25 frames a second at most, there; two error messages of its scripts were not compared with the browser player's; Wallpaper Engine itself again.
 
@@ -84,3 +84,37 @@ Each part ends with something that can be checked, and each can be the last one:
 **Part 4, not checked or not there:** pictures of the other 30 scenes with particles; particles hitting a 3D model or figure (`collisionmodel`: the C player says it can't; no scene here uses it); particles that follow music (3 scenes) with sound playing, compared only in silence; Wallpaper Engine itself; long running.
 
 **Part 3, not checked or not there:** the other 24 flat scenes; the picture of the playing song (7 of the 32 use it) and video textures; more than about 10 seconds of play. The C player says by itself what it can't show (`scene_cannot`), and the browser player is to show those scenes.
+
+### Part 10 (2026-12-26): done on Windows and Linux, not released
+
+Compared with Wallpaper Engine 2.9.0.74 itself; the rules are in FINDINGS.md ("Scenes against Wallpaper Engine again").
+
+**In both players now:**
+- The drawing order: a layer is drawn with its own material first, then its effects run on that picture. The layer's colour, opacity and brightness reach a shader only as `g_Color4`; the older picture shaders don't read it, so there those three do nothing.
+- The last effect is drawn straight onto the scene.
+- The two faults reported in 3554354268: the line of light behind the mouse, and the text in the top right corner that came in and went out much too fast (its script shows the sound bands, and ours were wrong).
+- Which way sprites and ropes face (`orientation`, `axis`, flag 1), effects' work pictures with a size of their own, Arial for a missing font, rain, lightning and sickle as lines instead of soft spots.
+- About 110 more of the shared pictures scenes expect, drawn by livewall itself, and the missing shaders and small materials.
+
+**Measured:**
+- Four test copies of the beach sample against Wallpaper Engine: 0.08, 0.15, 0.16 and 0.16 of 255 apart on average.
+- Whole scenes against Wallpaper Engine, with its own difference between two runs behind: Dino Run 1.8 (2.6), 3521337568 0.9 (0.8), 3402234131 9.0 (12.3), 1444077782 before the rain was fixed 8.2 (7.4), 3491889918 5.2 (2.6: its font is a stand-in).
+- Facing: ten kinds of layer, flat and in 3D, and two ropes: the same as in Wallpaper Engine, by eye.
+- All installed scenes open in the C player: 62, one of them of the old `gifscene.pkg` kind.
+- The two players against each other at 4 s, 24 scenes that the last changes touch: at most 2 of 255 apart, except the edges of Chinese letters in 2734266359 (known since part 8), a few points of 2854680269 (17) and Dino Run's coin (a quirk of the browser player's test mode).
+- Linux against Windows on the same card: 13 of those scenes at most 2 of 255 apart.
+- Old against new C pictures of 68 scenes: only what these changes explain.
+- Live, 30 frames a second on the RTX A3000, about 10 s, once each (Wallpaper Engine in a window of about the same size, with an earlier scene perhaps still in its memory):
+
+| Scene | Player | In memory | Card memory | Processor, a second | Card busy |
+|---|---|---|---|---|---|
+| 3554354268 | livewall, C | 14.7 MB | 719 MB | 51 ms | 36% |
+| | Wallpaper Engine | 182.1 MB | 1,222 MB | 30 ms | 31% |
+| 1444077782 | livewall, C | 7.5 MB | 348 MB | 35 ms | 35% |
+| | Wallpaper Engine | 637.9 MB | 1,219 MB | 53 ms | 30% |
+
+**Not checked:** the line of light with the real mouse on the desktop; real music with the new sound bands on Linux; lit and reflecting layers and jointed figures with colour, opacity or brightness (they keep the old order: not measured); a real Linux PC; 4K; hours of play; `collisionmodel` and `colormode`, which no installed Workshop scene uses.
+
+**Then:** what Wallpaper Engine 2.9 (10 December 2026) added and neither player has: paths that layers, text and particles follow; state machines, blended animations and root motion for figures; ambient occlusion, soft shadows and light beams in 3D; new blend modes; soft particles; more script commands. The update of 20 December (2.9.74) replaced programs only.
+
+**The browser player is not removed without the user's yes.** It is still needed: several things the C player refuses are played there.

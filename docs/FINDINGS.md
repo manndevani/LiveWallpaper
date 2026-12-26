@@ -1219,7 +1219,7 @@ Read in WE 2.9.0.3 (`wallpaper64.exe`): the capture thread at 0x14010EEE0; the c
   - value = `sqrt(power · (a − (1 − a) · cos(π · t)))`, a weighting across the spectrum (a is field 0xE8);
   - a band keeps the largest value.
 - **Scale:** all 128 values are multiplied by `gain · 0.001 · N / (M · 0.5)`, where gain is the object's field 0x0C and M is field 0xF4.
-- **Not settled:** the values of p (0xE4) and a (0xE8) while capturing. In the idle program they read 0 and an integer 2, which can't be the running values (an exponent of 0 puts every bin in band 0), and the two sizes still held their starting values (30.0 and 10.0) because no device was open. Showing a sound scene in Wallpaper Engine's own preview window did not open the device. It seems to need a sound scene as Wallpaper Engine's desktop wallpaper.
+- **Settled 2026-12-26: the fields here are read 8 bytes off; the right values are under "Scenes against Wallpaper Engine again" below.** At the time not settled: the values of p (0xE4) and a (0xE8) while capturing. In the idle program they read 0 and an integer 2, which can't be the running values (an exponent of 0 puts every bin in band 0), and the two sizes still held their starting values (30.0 and 10.0) because no device was open. Showing a sound scene in Wallpaper Engine's own preview window did not open the device. It seems to need a sound scene as Wallpaper Engine's desktop wallpaper.
 - The per-scene keys `audioprocessingmode`, `audioprocessingexponent` (default 2.0), `audioprocessingbounds` (default "0.8 1.0") and `audioprocessingfrequencystart` / `audioprocessingfrequencyend` (each at most 15) are read at 0x1401D5E00. They belong to the scene side (the player's per-group processing), not to this capture.
 - What livewall does differently (`audiocap.c`): a Hann window, FFT size 1024 (2048 at 48 kHz), bins up to about 11 kHz, p = 0.5, no weighting, and plain samples. The band rule (power-curve placement, never skipping a band, keeping the largest) is the same. The scene player scales each group of bands by its own peak, so only the spectrum's shape matters.
 
@@ -1961,3 +1961,32 @@ Part 8 of NATIVE_SCENES.md. `src/native/script.c`, `host.js` and `text.c`, on Wi
 - **Old object files look like a broken heap.** The Linux scene player crashed in most starts, at another place each time, in the driver or in `free`. Address checker, sandbox switches and memory limits all said nothing. The cause: FreeType's objects in the test folder were built before the order of the include folders was put right in the Makefile, so the halves disagreed about the size of a structure. Only the test folder had this; a clean build doesn't. The Makefile's scene parts now depend on the Makefile itself. Lesson: when a crash moves about, build cleanly first; and when most starts fail, one start that works proves nothing.
 - **Damaged files:** about 1,400 damaged copies of 12 scenes (models, lights, videos) under the address checker: none went outside its memory. A video that can't be read sends the scene to the browser player, on both.
 - **Size:** livewall.exe 2,312,704 to 2,348,544 bytes (limit 2,355,200); Linux `livewall` unchanged (254,624), `livewall-scene` 2,640,016.
+
+## Scenes against Wallpaper Engine again (2026-12-26, 2.9.0.74)
+
+Rules read in its program (`wallpaper64.exe`) and checked against its pictures with small test scenes. All are in both players.
+
+**Sound bands, settled.** The constructor fields listed under "Wallpaper Engine's sound bands" were read 8 bytes off. The right values: exponent p = 0.25, weighting a = 0.501, 640 bins, FFT length `int(64 · 30 · max(rate / 44100, 1))` (2,089 at 48 kHz).
+- Each look takes the newest two thirds of the length from the sound; the rest is silence. No window. It looks about 33 times a second (three packets of 10 ms).
+- Band = `int(64 · t^0.25)`, never skipping one; value weighted by `a - (1 - a) · cos(πt)`; scale `gain · 0.001 · 640 / (N · 0.5)`, the samples times 127, gain = volume · 0.02.
+- **Web pages get these bands as they are.** A test page in Wallpaper Engine itself, with the same sound: bands 1, 3, 8, 24, 48 and 63 at most 0.033, 0.059, 0.0092, 0.0028, 0.0045 and 0.0067; ours now 0.033, 0.064, 0.0052, 0.0022, 0.0039 and 0.0069. Before, ours were 2 to 70 times off.
+- That was the flickering text in the corner of 3554354268: its script writes the bands as marks, and ours jumped where theirs stay still.
+
+**The last effect is drawn straight onto the scene** with the layer's place (0x140245B60 to 0x140246B36), not into a picture that is then copied. One resampling fewer: sharper, and soft edges mix with what is behind them once instead of twice. Not when another layer reads the result, for blend modes other than 0 and 31, or for figures and models.
+
+**Ropes** (the mouse's line of light in 3554354268) follow the cursor's points as a curve through the points before and after; the mouse is read every 15 ms instead of 33, so a quick movement gives more points.
+
+**Which way a sprite faces** (0x140202EF0, the settings read at 0x1401D7390). A renderer has `orientation` ("screen", "upright", "fixed"), `axis` (0 1 0) and `flags` (1: the layer doesn't turn it).
+- *screen*: always towards the viewer; its up is the layer's y direction laid flat on the screen. So a tilted layer's sprites are **not** squashed, only turned.
+- *upright*: its up is the axis, turned towards the viewer round it. *fixed*: looks along the axis.
+- `g_OrientationForward` points **towards** the viewer (0, 0, 1 in a flat scene), not away.
+- Ropes get the setting as the shader option `ORIENTATION`: 0 uses the direction from the eye to the rope, the others `g_OrientationForward`. With the wrong one a rope's picture lies upside down across its width.
+- Checked with ten kinds of layer, flat and in 3D, and two ropes. Before this, both players squashed sprites on tilted layers.
+
+**Work pictures of an effect** (`fbos`) may have a size of their own (`width`, `height`) and repeat (`"uvs": "repeat"`): glitter uses a 256 x 256 one. Both players made them as big as the layer, so its grain was stretched.
+
+**A font that isn't there** is drawn in Arial, as in Wallpaper Engine. The browser player used another one.
+
+**A made layer can be missing in `-scenetest` pictures of the browser player:** its files load in the background while the test steps through time at once (the coin of Dino Run). Live, it appears.
+
+**Averages hide a wrong shape.** The downpour of 1444077782 passed as "same" for eleven days, but livewall's own picture for it (`particle/nature/rain1`) was a soft cloud with the right average brightness: no rain to be seen. It is made of fine streaks now (average level 182.8, Wallpaper Engine 182.6 and 182.4 in two runs). `lightning3` and `sickle` had the same fault. So look at the picture, not only at the number.
