@@ -90,7 +90,7 @@ static struct {
     UINT frames, fps;  /* presented frames, and the rate over the last second */
     UINT ease;         /* speed guard level, 0..3 (see speed_guard) */
     WCHAR ease_for[MAX_PATH]; /* the wallpaper that level is for */
-    UINT heavy;        /* seconds in a row the shader was too heavy */
+    UINT heavy;        /* seconds in a row the shader or scene was too heavy */
     BOOL gpu_logged;   /* GPU cost of this wallpaper logged once */
     LONGLONG fps_since;
 
@@ -730,6 +730,7 @@ static void load_source(BOOL fallback)
     const WCHAR *id = cfg.current;
     const Source *s = NULL;
     Kind k = kind_of(id);
+    Card card;
     LONGLONG at;
 
     /* The old wallpaper's last frame, for the fade. Only while it plays: a
@@ -783,7 +784,12 @@ static void load_source(BOOL fallback)
         return;
     }
     e.still = FALSE;
-    if (!gfx.dev && !gfx_init(cfg.low_power)) {
+    card = !fallback && k == KIND_SCENE && scene_on_fast(id) ? CARD_FAST : cfg.low_power ? CARD_SAVING : CARD_SCREEN;
+    if (gfx.dev && gfx.card != card) { /* the other card: the next poll attaches the window again */
+        wall_detach();
+        gfx_free();
+    }
+    if (!gfx.dev && !gfx_init(card)) {
         update_state(); /* the poll tries again */
         return;
     }
@@ -920,6 +926,23 @@ static void start_quiet(BOOL attached)
 #define GUARD_BUSY_PCT 50
 #define GUARD_SECS 5
 
+/* A Steam scene may keep the card busy, but not lag: when fewer than four in five of its frames come in time for
+   GUARD_SECS seconds in a row, the PC's fastest card draws it, now and the next time. Where it is drawn there already
+   nothing is done: drawing it smaller was tried and didn't help, as its effects keep their own size (FINDINGS). */
+static void scene_guard(void)
+{
+    UINT want = (UINT)(e.qpf / e.interval);
+    if (!e.running || !gfx.sc || !e.fps || e.fps * 5 >= want * 4) { /* 0: it is still loading */
+        e.heavy = 0;
+        return;
+    }
+    if (++e.heavy != GUARD_SECS || !gfx_has_faster()) /* asked once, not every few seconds */
+        return;
+    log_line(L"%s shows only %u of %u frames a second here; the faster graphics card draws it now", cfg.current, e.fps, want);
+    scene_to_fast(cfg.current);
+    load_source(FALSE);
+}
+
 static void speed_guard(void)
 {
     static const WCHAR *const steps[] = {L"", L"half resolution", L"half resolution and 15 fps",
@@ -930,6 +953,10 @@ static void speed_guard(void)
     gfx.gpu_n = 0;
     per = n ? gfx.gpu_sum / n : 0;
     gfx.gpu_sum = 0;
+    if (e.src == &src_scene) {
+        scene_guard();
+        return;
+    }
     if (e.src != &src_shader || !e.running || n < 5 || !e.fps)
         return;
     us = (UINT)(per * 1e6);

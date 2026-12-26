@@ -370,7 +370,7 @@ static int run(HWND parent)
     gfx_screens(v.wnd);
     /* A screen saver can't do much about a missing GPU: the black window
        still covers the screen and Windows still locks afterwards. */
-    if (gfx_init(cfg.low_power) && open_source() &&
+    if (gfx_init(cfg.low_power ? CARD_SAVING : CARD_SCREEN) && open_source() &&
         gfx_attach(v.wnd, (UINT)r.right, (UINT)r.bottom, v.info.full_res ? 1 : cfg.scale)) {
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);

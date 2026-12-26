@@ -2002,3 +2002,10 @@ Rules read in its program (`wallpaper64.exe`) and checked against its pictures w
 
 - With `GALLIUM_DRIVER=d3d12` every web page ends at once: "Could not create surfaceless EGL display: EGL_NOT_INITIALIZED. Aborting" (signal 6). **WebKit's sandbox is the cause, not livewall:** a 20-line program with only WebKit does the same; without the sandbox it draws, with the card. The sandbox lets in the graphics devices of ordinary PCs (its library names `/dev/dri`, `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/mali0` and a few more), not `/dev/dxg`, which only WSL has. Letting that in with `webkit_web_context_add_path_to_sandbox` doesn't help.
 - Without that variable WSL draws pages with the processor, sandbox or not, and they show. So only our tests met this. Test web pages in WSL with `GALLIUM_DRIVER=llvmpipe`; scenes in C can use the card.
+
+## Steam scenes in C on the power-saving card (2026-12-26, Intel UHD and RTX A3000)
+
+- *Use power-saving graphics* never reached scenes in the browser player; the C player obeys it. After the move to C the user's 3554354268 fell to **9 to 10 of 30 frames a second** on the Intel UHD (72% busy). On the RTX A3000: 30, card 36% busy. Every live measurement before had been made with the switch off.
+- **Drawing at half resolution doesn't help:** 3554354268 6 frames a second before and after, 1444077782 13 and 13 (test copy, while the user's own wallpaper used the same chip too). A scene's effects are drawn at the size of its own pictures, only the last step at the screen's. So there is no resolution step for scenes.
+- **What livewall does now (Windows):** when fewer than four in five frames come in time for 5 seconds in a row and the PC has a faster card, that card draws the scene; `scenes.ini`, part `[fast]`, remembers it for these files, settings and this livewall.exe. The next start goes there at once; another wallpaper goes back to the power-saving card.
+- **Open:** on a PC with only a slow card such a scene still lags.

@@ -52,7 +52,7 @@ BOOL preview_begin(void)
 {
     if (gfx.dev)
         return TRUE;
-    own_device = gfx_init(FALSE);
+    own_device = gfx_init(CARD_SCREEN);
     return own_device;
 }
 

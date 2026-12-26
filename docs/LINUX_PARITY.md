@@ -46,6 +46,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 | Drawing behind the desktop icons, sign-in picture, putting the user's own background back | Windows-only ways of showing a wallpaper | Wayland's background layer; X11 root window |
 | Installing itself to `%LOCALAPPDATA%` | Windows-only; Linux users unpack it or use a package | `make install` to `~/.local/bin` |
 | Graphics card switch in Settings | Linux has no per-program choice livewall could set | The desktop's or driver's own setting (`DRI_PRIME`, `prime-run`) |
+| A Steam scene that is too slow moves to the faster graphics card (2026-12-26) | The same reason. Not tried: starting only `livewall-scene` on the other card, which needs a real Linux PC with two | The same settings, for all of livewall |
 | Lock screen tab: waiting time and the screen saver switch | The screen locker or idle tool decides when to lock | Choosing the wallpaper, **Lock now**, and a still picture |
 | The clock over web pages and scenes on X11 without a compositor | See-through windows don't exist there, and the page draws its own window | The clock works over every other wallpaper there, and over all of them with a compositor (most desktops have one) or on Wayland |
 | GNOME | GNOME doesn't let apps draw behind the windows | None yet |

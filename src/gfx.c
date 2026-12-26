@@ -50,9 +50,20 @@ float breath_at(double t, UINT rhythm)
     return x * x * (3.0f - 2.0f * x); /* no sudden start or stop */
 }
 
+static IDXGIAdapter1 *card_by_preference(IDXGIFactory1 *f, DXGI_GPU_PREFERENCE want)
+{
+    IDXGIFactory6 *f6 = NULL;
+    IDXGIAdapter1 *ad = NULL;
+    if (SUCCEEDED(IDXGIFactory1_QueryInterface(f, &IID_IDXGIFactory6, (void **)&f6))) {
+        IDXGIFactory6_EnumAdapterByGpuPreference(f6, 0, want, &IID_IDXGIAdapter1, (void **)&ad);
+        RELEASE(f6);
+    }
+    return ad;
+}
+
 /* Pick the GPU that drives the primary monitor, so frames never cross
-   between GPUs. -lowpower / "Use integrated GPU" picks the integrated one. */
-static IDXGIAdapter1 *pick_adapter(BOOL low_power)
+   between GPUs. CARD_SAVING picks the integrated one, CARD_FAST the fastest. */
+static IDXGIAdapter1 *pick_adapter(Card card)
 {
     IDXGIFactory1 *f = NULL;
     IDXGIAdapter1 *ad = NULL, *best = NULL;
@@ -64,14 +75,9 @@ static IDXGIAdapter1 *pick_adapter(BOOL low_power)
 
     if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f)))
         return NULL;
-    if (low_power) {
-        IDXGIFactory6 *f6 = NULL;
-        if (SUCCEEDED(IDXGIFactory1_QueryInterface(f, &IID_IDXGIFactory6, (void **)&f6))) {
-            IDXGIFactory6_EnumAdapterByGpuPreference(f6, 0, DXGI_GPU_PREFERENCE_MINIMUM_POWER, &IID_IDXGIAdapter1,
-                                                     (void **)&best);
-            RELEASE(f6);
-        }
-    }
+    if (card != CARD_SCREEN)
+        best = card_by_preference(f, card == CARD_FAST ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
+                                                       : DXGI_GPU_PREFERENCE_MINIMUM_POWER);
     for (i = 0; !best && IDXGIFactory1_EnumAdapters1(f, i, &ad) == S_OK; i++) {
         for (j = 0; !best && IDXGIAdapter1_EnumOutputs(ad, j, &out) == S_OK; j++) {
             if (SUCCEEDED(IDXGIOutput_GetDesc(out, &od)) && od.Monitor == primary) {
@@ -84,6 +90,22 @@ static IDXGIAdapter1 *pick_adapter(BOOL low_power)
     }
     RELEASE(f);
     return best;
+}
+
+BOOL gfx_has_faster(void)
+{
+    IDXGIFactory1 *f = NULL;
+    IDXGIAdapter1 *ad;
+    DXGI_ADAPTER_DESC1 d;
+    BOOL other = FALSE;
+    if (!gfx.dev || gfx.card == CARD_FAST || FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f)))
+        return FALSE;
+    ad = card_by_preference(f, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE);
+    if (ad && SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)))
+        other = !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && memcmp(&d.AdapterLuid, &gfx.luid, sizeof gfx.luid) != 0;
+    RELEASE(ad);
+    RELEASE(f);
+    return other;
 }
 
 /* Testing aid: build with -DLW_FORCE_WARP=1 to skip the GPU entirely. */
@@ -102,7 +124,7 @@ static HRESULT create_device(IDXGIAdapter *ad, D3D_DRIVER_TYPE type)
     return hr;
 }
 
-BOOL gfx_init(BOOL low_power)
+BOOL gfx_init(Card card)
 {
     IDXGIAdapter1 *pick = NULL;
     D3D11_BUFFER_DESC bd;
@@ -115,7 +137,7 @@ BOOL gfx_init(BOOL low_power)
     HRESULT hr = E_FAIL;
 
     if (!LW_FORCE_WARP) {
-        pick = pick_adapter(low_power);
+        pick = pick_adapter(card);
         hr = create_device((IDXGIAdapter *)pick, pick ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE);
         RELEASE(pick);
     }
@@ -130,13 +152,17 @@ BOOL gfx_init(BOOL low_power)
        note whether we ended up on a CPU renderer (WARP, or the
        "Microsoft Basic Render Driver" that Windows uses without a driver). */
     gfx.software = FALSE;
+    gfx.card = card;
+    memset(&gfx.luid, 0, sizeof gfx.luid);
     if (SUCCEEDED(ID3D11Device_QueryInterface(gfx.dev, &IID_IDXGIDevice1, (void **)&dd))) {
         IDXGIDevice1_SetMaximumFrameLatency(dd, 1);
         if (SUCCEEDED(IDXGIDevice1_GetAdapter(dd, &ad))) {
             IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory2, (void **)&gfx.fac);
             if (SUCCEEDED(IDXGIAdapter_QueryInterface(ad, &IID_IDXGIAdapter1, (void **)&ad1)) &&
-                SUCCEEDED(IDXGIAdapter1_GetDesc1(ad1, &desc)))
+                SUCCEEDED(IDXGIAdapter1_GetDesc1(ad1, &desc))) {
                 gfx.software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                gfx.luid = desc.AdapterLuid;
+            }
             RELEASE(ad1);
         }
         RELEASE(ad);

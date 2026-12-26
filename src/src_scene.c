@@ -60,6 +60,7 @@ static struct {
     WCHAR path[MAX_PATH];
 } sc;
 
+static WCHAR fast_for[MAX_PATH]; /* drawn on the fastest card, also when a setting of it changes, until another is chosen */
 static WCHAR page_for[MAX_PATH]; /* shown by the browser player until another scene is chosen */
 
 /* ---- what is kept: %LOCALAPPDATA%\livewall\scenes ----------------------- */
@@ -228,7 +229,7 @@ static void user_settings(const WCHAR *path, char *out) /* SCENE_SETTINGS bytes 
     mem_free(w);
 }
 
-/* What the answer "the C player can't show it" depends on. */
+/* What is remembered about a scene in scenes.ini depends on this: can the C player show it, is it slow. */
 static void page_stamp(const WCHAR *path, WCHAR out[9])
 {
     static WCHAR file[MAX_PATH];
@@ -265,32 +266,57 @@ static BOOL page_ini(const WCHAR *path, WCHAR *ini, WCHAR key[10])
     return TRUE;
 }
 
-BOOL scene_in_page(const WCHAR *path)
+static BOOL noted(const WCHAR *what, const WCHAR *path)
 {
     static WCHAR ini[MAX_PATH];
     WCHAR key[10], had[9], now[9];
+    if (!page_ini(path, ini, key) || !GetPrivateProfileStringW(what, key, L"", had, 9, ini))
+        return FALSE;
+    page_stamp(path, now);
+    return str_ieq(had, now);
+}
+
+static void note(const WCHAR *what, const WCHAR *path)
+{
+    static WCHAR ini[MAX_PATH];
+    WCHAR key[10], now[9];
+    if (page_ini(path, ini, key)) {
+        page_stamp(path, now);
+        WritePrivateProfileStringW(what, key, now, ini);
+    }
+}
+
+BOOL scene_on_fast(const WCHAR *path)
+{
+    if (!str_ieq(fast_for, path))
+        str_copy(fast_for, noted(L"fast", path) ? path : L"", MAX_PATH);
+    return fast_for[0] != 0;
+}
+
+void scene_to_fast(const WCHAR *path)
+{
+    str_copy(fast_for, path, MAX_PATH);
+    note(L"fast", path);
+}
+
+BOOL scene_in_page(const WCHAR *path)
+{
 #ifdef LW_TEST_SCENE
+    WCHAR had[9];
     if (GetEnvironmentVariableW(L"LW_SCENE_PAGE", had, 9)) /* to measure the browser player beside it */
         return TRUE;
 #endif
     if (str_ieq(page_for, path))
         return TRUE;
     page_for[0] = 0; /* another one was shown since: try it in C again */
-    if (!page_ini(path, ini, key) || !GetPrivateProfileStringW(L"page", key, L"", had, 9, ini))
-        return FALSE;
-    page_stamp(path, now);
-    return str_ieq(had, now);
+    return noted(L"page", path);
 }
 
 static void use_page(BOOL remember)
 {
-    static WCHAR ini[MAX_PATH];
-    WCHAR key[10], now[9];
     str_copy(page_for, sc.path, MAX_PATH);
-    if (remember && page_ini(sc.path, ini, key)) {
-        page_stamp(sc.path, now);
-        WritePrivateProfileStringW(L"page", key, now, ini);
-    }
+    if (remember)
+        note(L"page", sc.path);
 }
 
 /* ---- the helper --------------------------------------------------------- */

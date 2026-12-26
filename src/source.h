@@ -40,6 +40,9 @@ void video_preview_seek(double at);
 /* A Steam scene (src_scene.c) that the browser player has to show (web.c), because the C player can't, or
    couldn't just now. */
 BOOL scene_in_page(const WCHAR *path);
+/* A scene that was too slow on the card it was drawn on: remembered, for these files, settings and this livewall. */
+BOOL scene_on_fast(const WCHAR *path);
+void scene_to_fast(const WCHAR *path);
 /* Previews only: the open scene played up to `at` seconds; its picture is ready when this returns TRUE. */
 BOOL scene_preview(double at);
 

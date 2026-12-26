@@ -51,6 +51,8 @@ typedef struct {
     UINT ease;       /* extra resolution divider from the speed guard (0 or 1 = none) */
     double gpu_sum;  /* GPU seconds of the frames timed since the engine last reset it */
     UINT gpu_n;      /* how many frames that is */
+    int card;        /* the Card asked for */
+    LUID luid;       /* the one that draws */
     BOOL software;   /* no usable GPU driver: Direct3D's CPU renderer (WARP) */
 } Gfx;
 
@@ -69,7 +71,14 @@ extern UINT source_w, source_h; /* the area it is opened for; 0: the picture the
 float phase_at(double t);
 float breath_at(double t, UINT rhythm); /* 0..1, breathed out .. in, t seconds into it */
 
-BOOL gfx_init(BOOL low_power);
+/* Which graphics card draws. */
+typedef enum {
+    CARD_SCREEN, /* the one the main screen hangs on */
+    CARD_SAVING, /* the one that needs the least power ("Use power-saving graphics") */
+    CARD_FAST    /* the fastest: for a scene that is too slow on the others */
+} Card;
+BOOL gfx_init(Card card);
+BOOL gfx_has_faster(void); /* another card than the one that draws is the PC's fastest */
 void gfx_free(void);
 BOOL gfx_attach(HWND wnd, UINT w, UINT h, UINT scale);
 void gfx_detach(void);
