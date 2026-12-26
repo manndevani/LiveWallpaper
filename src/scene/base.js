@@ -9,10 +9,11 @@
 // levels } or a promise of it (flags as in a .tex file: 1 point sampling, 2 clamp; levels: its own mips).
 const BASE_FILES = Object.create(null);
 const BASE_TEXTURES = Object.create(null);
-// BASE_FONTS: a font a scene takes from Wallpaper Engine's folder -> what stands in for it where that isn't installed: a
-// free one from scene/fonts, or the Windows font (in every Windows 10 and 11) that comes closest (docs/BASE_FILES.md).
-// 8bitOperatorPlus8, Monofur and Segment7 are in scene/fonts themselves.
+// BASE_FONTS: a font that comes with Wallpaper Engine, whose folder is never read -> what stands in for it: a free one from
+// scene/fonts (the first three are the same fonts), or the Windows font (in every Windows 10 and 11) that comes closest
+// (docs/BASE_FILES.md).
 const BASE_FONTS = Object.assign(Object.create(null), {
+  'fonts/8bitOperatorPlus8-Regular.ttf': '8bitOperatorPlus8-Regular.ttf', 'fonts/Monofur-PK7og.ttf': 'Monofur-PK7og.ttf', 'fonts/Segment7Standard.otf': 'Segment7Standard.otf',
   'fonts/Atami-Regular.otf': 'livewall-round.ttf', 'fonts/Alcubierre.otf': 'PoiretOne-Regular.ttf', 'fonts/CursedTimerUlil-Aznm.ttf': 'livewall-segment.ttf',
   'fonts/summer85.ttf': 'PermanentMarker-Regular.ttf', 'fonts/Lazer84.ttf': 'PermanentMarker-Regular.ttf', 'fonts/kust.ttf': 'PermanentMarker-Regular.ttf',
   'fonts/RobotoMono-Regular.ttf': 'consola.ttf', 'fonts/NotoSans-Regular.ttf': 'segoeui.ttf',

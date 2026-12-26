@@ -13,7 +13,6 @@
 #include "config.h"
 #include "source.h"
 #include "sandbox.h"
-#include "import.h"
 #include "scenehelp.h"
 #include "scenefold.h"
 #include "audiocap.h"
@@ -508,22 +507,17 @@ static HANDLE open_file(const WCHAR *path)
     return h == INVALID_HANDLE_VALUE ? NULL : h;
 }
 
-/* The fonts scenes use, opened here because the helper may be kept from them. */
+/* Windows' fonts that scenes use, opened here because the helper may be kept from them. */
 static void open_fonts(HANDLE out[SCENE_FONTS])
 {
-    static WCHAR dir[MAX_PATH], file[MAX_PATH];
-    UINT i, n = GetWindowsDirectoryW(dir, MAX_PATH);
-    BOOL there = n && n < MAX_PATH;
-    if (there)
-        str_cat(dir, L"\\Fonts", MAX_PATH);
+    static WCHAR file[MAX_PATH];
+    UINT i, n = GetWindowsDirectoryW(file, MAX_PATH);
     for (i = 0; i < SCENE_FONTS; i++) {
-        if (i == SCENE_WINDOWS_FONTS)
-            there = import_engine_fonts(dir);
         out[i] = NULL;
-        if (!there || lstrlenW(dir) + 1 + lstrlenW(kSceneFonts[i]) >= MAX_PATH)
+        if (i >= SCENE_WINDOWS_FONTS || !n || n >= MAX_PATH - 24)
             continue;
-        str_copy(file, dir, MAX_PATH);
-        str_cat(file, L"\\", MAX_PATH);
+        file[n] = 0;
+        str_cat(file, L"\\Fonts\\", MAX_PATH);
         str_cat(file, kSceneFonts[i], MAX_PATH);
         out[i] = open_file(file);
     }

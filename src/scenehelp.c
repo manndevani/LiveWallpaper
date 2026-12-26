@@ -176,9 +176,7 @@ static Bytes font(void *with, const char *name, size_t len)
             continue;
         if (!font_asked[i]) {
             font_asked[i] = TRUE;
-            fonts[i] = map_file(sh->font[i]);
-            if (!fonts[i].p && i >= SCENE_WINDOWS_FONTS)
-                fonts[i] = own_font(is);
+            fonts[i] = i < SCENE_WINDOWS_FONTS ? map_file(sh->font[i]) : own_font(is);
         }
         return fonts[i];
     }
@@ -190,11 +188,8 @@ static Bytes font(void *with, const char *name, size_t len)
 static void fonts_done(void)
 {
     UINT i;
-    for (i = SCENE_WINDOWS_FONTS; i < SCENE_FONTS; i++) {
-        if (!font_asked[i] && sh->font[i])
-            CloseHandle((HANDLE)(ULONG_PTR)sh->font[i]);
+    for (i = SCENE_WINDOWS_FONTS; i < SCENE_FONTS; i++)
         font_asked[i] = TRUE;
-    }
 }
 
 /* What the scripts keep for the next time, until the engine can take it. */

@@ -775,20 +775,20 @@ BOOL import_title(const WCHAR *file, WCHAR *out, int cap)
     return FALSE;
 }
 
-/* Adds this folder of a Steam library if it is there and new. */
-static int in_library(const WCHAR *library, const WCHAR *folder, WCHAR (*out)[MAX_PATH], int n, int cap)
+/* Adds <library>\steamapps\workshop\content\431960 if it is there and new. */
+static int workshop_in(const WCHAR *library, WCHAR (*out)[MAX_PATH], int n, int cap)
 {
     int i;
     if (n >= cap || !library[0])
         return n;
-    join(out[n], library, folder);
+    join(out[n], library, L"steamapps\\workshop\\content\\431960");
     for (i = 0; i < n; i++)
         if (str_ieq(out[i], out[n]))
             return n;
     return is_dir(out[n]) ? n + 1 : n;
 }
 
-static int in_libraries(const WCHAR *folder, WCHAR (*out)[MAX_PATH], int cap)
+int import_workshop_dirs(WCHAR (*out)[MAX_PATH], int cap)
 {
     static WCHAR steam[MAX_PATH], list[MAX_PATH], word[MAX_PATH];
     DWORD type, size = MAX_PATH * sizeof(WCHAR);
@@ -804,7 +804,7 @@ static int in_libraries(const WCHAR *folder, WCHAR (*out)[MAX_PATH], int cap)
     for (p = steam; *p; p++)
         if (*p == '/')
             *p = '\\';
-    n = in_library(steam, folder, out, 0, cap);
+    n = workshop_in(steam, out, 0, cap);
     /* Steam's own list of the folders it keeps games in: lines of
        "path"  "D:\\SteamLibrary", with strings written as JSON writes them. */
     join(list, steam, L"steamapps\\libraryfolders.vdf");
@@ -819,19 +819,12 @@ static int in_libraries(const WCHAR *folder, WCHAR (*out)[MAX_PATH], int cap)
             if (!j_string(&j, word, MAX_PATH))
                 break;
             if (path)
-                n = in_library(word, folder, out, n, cap);
+                n = workshop_in(word, out, n, cap);
             path = !path && str_ieq(word, L"path");
         }
         mem_free(text);
     }
     return n;
-}
-
-int import_workshop_dirs(WCHAR (*out)[MAX_PATH], int cap) { return in_libraries(L"steamapps\\workshop\\content\\431960", out, cap); }
-
-BOOL import_engine_fonts(WCHAR *out)
-{
-    return in_libraries(L"steamapps\\common\\wallpaper_engine\\assets\\fonts", (WCHAR(*)[MAX_PATH])out, 1) > 0;
 }
 
 BOOL import_workshop_dir(WCHAR *out) { return import_workshop_dirs((WCHAR(*)[MAX_PATH])out, 1) > 0; }

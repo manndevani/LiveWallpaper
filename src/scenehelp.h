@@ -26,18 +26,12 @@
 
 /* The fonts a scene can ask for. First Windows' own: those font_named (src\native\text.c) knows and the stand-ins in
    BASE_FONTS (src\scene\base.js); one missing here is shown as Arial. The last five of them are for letters a text's
-   font hasn't: emoji, signs, Chinese, Korean. Then those that come with Wallpaper Engine: they
-   have licences of their own, so livewall doesn't bring them, but takes them from its folder if it is installed. Three of these are free and come
-   with livewall too, as do the last four, which stand in for others (src\scene\fonts). */
+   font hasn't: emoji, signs, Chinese, Korean. Then those that come with livewall (src\scene\fonts). */
 #define SCENE_WINDOWS_FONTS 15
 static const WCHAR kSceneFonts[][32] = {L"arial.ttf",   L"calibri.ttf", L"cambria.ttc", L"comic.ttf",   L"consola.ttf",
                                         L"micross.ttf", L"segoeui.ttf", L"verdana.ttf", L"framd.ttf",   L"cour.ttf",
                                         L"seguiemj.ttf", L"arialuni.ttf", L"seguisym.ttf", L"msyh.ttc", L"malgun.ttf",
-                                        L"8bitOperatorPlus8-Regular.ttf", L"Alcubierre.otf", L"Atami-Regular.otf",
-                                        L"Blackout 2 AM.ttf", L"CursedTimerUlil-Aznm.ttf", L"Lazer84.ttf",
-                                        L"Monofur-PK7og.ttf", L"NotoSans-Regular.ttf", L"RobotoMono-Regular.ttf",
-                                        L"Segment7Standard.otf", L"kust.ttf", L"opensticks.ttf",
-                                        L"spincycle_3d_ot.otf", L"summer85.ttf",
+                                        L"8bitOperatorPlus8-Regular.ttf", L"Monofur-PK7og.ttf", L"Segment7Standard.otf",
                                         L"PermanentMarker-Regular.ttf", L"PoiretOne-Regular.ttf", L"livewall-round.ttf", L"livewall-segment.ttf"};
 #define SCENE_FONTS (sizeof kSceneFonts / sizeof kSceneFonts[0])
 

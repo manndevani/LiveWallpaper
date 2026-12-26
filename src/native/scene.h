@@ -18,7 +18,7 @@ typedef struct {
     int aloud;             /* its sound layers are heard (noise.c), once scene_hush says so */
     const char *stored;    /* what the scene's scripts kept the last time ("store"), or NULL */
     void (*store)(void *with, const char *text, size_t n); /* they have something to keep, or NULL */
-    FindFile font;         /* one of Windows' or Wallpaper Engine's fonts by its file ("arial.ttf"), or the nearest there is; asked while the scene opens; the bytes
+    FindFile font;         /* one of Windows' or livewall's fonts by its file ("arial.ttf"), or the nearest there is; asked while the scene opens; the bytes
                              stay until it is closed */
 } SceneHost;
 

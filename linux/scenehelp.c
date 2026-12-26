@@ -163,7 +163,7 @@ static Bytes own_font(const char *name)
     return b;
 }
 
-/* One of Windows' fonts by its file, or one of Wallpaper Engine's. The engine finds the one installed here that is closest to it, as this
+/* One of Windows' fonts by its file. The engine finds the one installed here that is closest to it, as this
    program may not look for it. Each is asked for once and stays mapped: a text may need it again, and its pages
    are the system's to take back. */
 static struct { char name[32]; Bytes file; } font_had[FONTS_MOST];

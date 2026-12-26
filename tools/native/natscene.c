@@ -58,7 +58,7 @@ static Bytes map_file(const char *path) /* mapped, not read: its pages aren't th
 static Pkg g_scene, g_base;
 static Bytes g_project;
 static Bytes g_before;
-static const char *g_fonts = "C:/Windows/Fonts", *g_engine_fonts, *g_own;
+static const char *g_fonts = "C:/Windows/Fonts", *g_own;
 static Bytes find(void *with, const char *name, size_t len)
 {
     Bytes b;
@@ -80,17 +80,13 @@ static Bytes find(void *with, const char *name, size_t len)
     return b.p ? b : pkg_get(&g_base, name, len);
 }
 
-static Bytes font(void *with, const char *name, size_t len) /* Windows' own, from fonts=<folder>, or Wallpaper Engine's, from enginefonts=<folder> */
+static Bytes font(void *with, const char *name, size_t len) /* Windows' own, from fonts=<folder> */
 {
     char path[600];
     Bytes b;
     (void)with;
     snprintf(path, sizeof path, "%s/%.*s", g_fonts, (int)len, name);
     b = map_file(path);
-    if (!b.p && g_engine_fonts) {
-        snprintf(path, sizeof path, "%s/%.*s", g_engine_fonts, (int)len, name);
-        b = map_file(path);
-    }
     if (!b.p) { /* those that come with livewall */
         snprintf(path, sizeof path, "%s/../fonts/%.*s", g_own, (int)len, name);
         b = map_file(path);
@@ -245,7 +241,6 @@ int main(int argc, char **argv)
         g_before = map_file(option(argc, argv, "before"));
     if (option(argc, argv, "fonts"))
         g_fonts = option(argc, argv, "fonts");
-    g_engine_fonts = option(argc, argv, "enginefonts");
     g_own = argv[3];
     host.random = map_file(argv[3]);
     host.gfx = gfx_open_d3d11(dev, ctx, wic);
