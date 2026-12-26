@@ -15,6 +15,7 @@
  * keeps what the scene's scripts want to find again the next time. */
 #include "lw.h"
 #include "frames.h"
+#include "playing.h"
 #include "sound.h"
 #include <dirent.h>
 #include <dlfcn.h>
@@ -35,6 +36,7 @@
 #include <unistd.h>
 
 #define PROGRAM "livewall-scene"
+#define SONG_PROGRAM "livewall-playing"
 #define KEPT_MOST (32 << 20) /* compiled shaders kept for one scene: the most taken from a helper */
 #define KEPT_FILES 80        /* shaders and answers together; the oldest go */
 #define UNUSED_S 5.0         /* a size no screen has any more: a screen that wakes up finds its scene still there */
@@ -50,7 +52,7 @@ typedef struct {
     Frames f;
     int w, h;                /* 0: not in use */
     int asked, got;          /* the last frame asked for */
-    bool ready, kept, hears, redraw; /* redraw: something but the time changed, so a paused scene is drawn again too */
+    bool ready, kept, hears, asks, redraw; /* redraw: something but the time changed, so a paused scene is drawn again too */
     float x, y;              /* the mouse, as a part of the screen */
     double clicked, up;      /* when its button was last pressed on the desktop there, and until when it counts as down */
     bool press, held;        /* the helper hasn't heard of that yet; it is still down */
@@ -73,10 +75,12 @@ static struct {
     bool failed;
     double asked;            /* when a frame was last asked for */
     float heard[SPECTRUM_VALUES];
+    Frames song;             /* the program that tells what another app plays */
+    int news[NOW_KINDS];     /* the last it said of each kind, for a copy that starts later; 0: nothing */
+    bool watching, blind;    /* blind: it can't be told */
 } S;
 
 static char page_for[PATH_LEN]; /* shown by the browser player until another scene is chosen */
-static bool page_media;         /* "Show what's playing" was on then */
 
 static double now_s(void)
 {
@@ -215,7 +219,6 @@ static void page_stamp(const Config *c, const char *path, char out[20])
         h = hash(h, (char *)&st.st_size, sizeof st.st_size);
     }
     if (said) h = hash(h, said, strlen(said));
-    h = hash(h, (const char *)&c->scene_media, sizeof c->scene_media); /* the playing song is the browser player's */
     free(said);
     snprintf(out, 20, "%016llx", (unsigned long long)h);
 }
@@ -223,7 +226,7 @@ static void page_stamp(const Config *c, const char *path, char out[20])
 bool scene_in_page(const Config *c, const char *path)
 {
     char file[PATH_LEN + 64], had[20] = "", now[20];
-    if (!strcmp(page_for, path) && !(page_media && !c->scene_media)) return true; /* its reason may have been the playing song */
+    if (!strcmp(page_for, path)) return true;
     page_for[0] = 0; /* another one was shown since: try it in C again */
     if (!kept_file(path, "page", file, sizeof file)) return false;
     int fd = open(file, O_RDONLY | O_CLOEXEC);
@@ -238,7 +241,6 @@ static void use_page(const Config *c, const char *path, bool remember)
 {
     char now[20];
     snprintf(page_for, sizeof page_for, "%s", path);
-    page_media = c->scene_media;
     if (!remember) return;
     page_stamp(c, path, now);
     keep(path, "page", now, strlen(now));
@@ -411,9 +413,48 @@ static void listen(bool on)
     else lw_log("scene: listening to the sound this PC plays");
 }
 
+/* ---- the playing song: livewall-playing reads it, and this passes it on ---- */
+
+static void tell(Copy *c, int kind)
+{
+    DecMsg m = {.type = SCN_SONG, .value = kind};
+    if (c->w && c->ready && c->asks && S.news[kind]) frames_send(&c->f, &m, NULL, 0, &S.news[kind], S.news[kind] > 0);
+}
+
+static bool on_song(void *with, const DecMsg *m, const int *fds, int nfds)
+{
+    int k = m->value;
+    (void)with;
+    if (m->type != SCN_SONG || k < 0 || k >= NOW_KINDS) return true;
+    if (S.news[k] > 0) close(S.news[k]);
+    S.news[k] = nfds ? fcntl(fds[0], F_DUPFD_CLOEXEC, 3) : -1; /* -1: this song has none */
+    for (int i = 0; i < SCREEN_MAX; i++) tell(&S.copy[i], k);
+    return true;
+}
+
+static void watch(bool on)
+{
+    if (on == S.watching || (on && S.blind)) return;
+    S.watching = on;
+    if (on) {
+        char prog[PATH_LEN + 32];
+        int none = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        snprintf(prog, sizeof prog, "%s", sibling(SONG_PROGRAM));
+        char *argv[] = {prog, LW_VERSION, NULL};
+        S.song = (Frames)FRAMES_NONE;
+        if (none < 0 || !frames_start(&S.song, "program that reads the playing song", argv, none)) { S.watching = false; S.blind = true; }
+        else lw_log("scene: showing what is playing on this PC");
+        if (none >= 0) close(none);
+    } else {
+        frames_stop(&S.song);
+        for (int i = 0; i < NOW_KINDS; i++) { if (S.news[i] > 0) close(S.news[i]); S.news[i] = 0; }
+    }
+}
+
 void scene_close(void)
 {
     listen(false);
+    watch(false);
     for (int i = 0; i < SCREEN_MAX; i++) copy_close(&S.copy[i]);
     stored_write(true);
     free(S.stored);
@@ -476,13 +517,14 @@ void scene_draw(int w, int h, float mx, float my, double clicked, bool held, int
 
 void scene_ask(const Config *cfg, double t, bool tick)
 {
-    bool hears = false, any = false;
+    bool hears = false, asks = false, any = false;
     double now = now_s();
-    for (int i = 0; i < SCREEN_MAX; i++) hears |= S.copy[i].w && S.copy[i].hears;
+    if (tick && S.watching && !frames_service(&S.song, on_song, NULL)) { watch(false); S.blind = true; }
+    for (int i = 0; i < SCREEN_MAX; i++) if (S.copy[i].w) { hears |= S.copy[i].hears; asks |= S.copy[i].asks; }
     for (int i = 0; i < SCREEN_MAX; i++) {
         Copy *c = &S.copy[i];
         if (!c->w || !c->ready || c->asked != c->got || !(tick || c->redraw)) continue;
-        if (!any && tick) { S.asked = now_s(); listen(hears && cfg->scene_sound); if (S.listening) sound_read(S.heard); }
+        if (!any && tick) { S.asked = now_s(); listen(hears && cfg->scene_sound); if (S.listening) sound_read(S.heard); watch(asks && S.media); }
         any = true;
         /* A press reaches the scene for one frame at least, but not one from before a pause. */
         bool down = c->held || now < c->up || (c->press && now < c->up + 1);
@@ -504,7 +546,7 @@ static bool stuck(Copy *c, double now)
 void scene_poll(void)
 {
     double now = now_s();
-    if (S.listening && now - S.asked > LISTEN_S) listen(false);
+    if (now - S.asked > LISTEN_S) { listen(false); watch(false); }
     stored_write(false);
     for (int i = 0; i < SCREEN_MAX; i++)
         if (S.copy[i].w && now - S.copy[i].used > UNUSED_S) copy_close(&S.copy[i]);
@@ -533,7 +575,13 @@ static void keep_shaders(int fd)
 static bool on_message(void *with, const DecMsg *m, const int *fds, int nfds)
 {
     Copy *c = with;
-    if (m->type == SCN_READY) { c->ready = true; c->hears = m->value != 0; }
+    if (m->type == SCN_READY) {
+        bool first = !c->asks && m->index;
+        c->ready = true;
+        c->hears = m->value != 0;
+        c->asks = m->index != 0;
+        for (int k = 0; first && k < NOW_KINDS; k++) tell(c, k); /* another screen's copy was there before */
+    }
     else if (m->type == SCN_SHADERS && nfds > 0 && !c->kept) { c->kept = true; keep_shaders(fds[0]); }
     else if (m->type == SCN_STORE && nfds > 0) stored_take(fds[0]);
     else if (m->type == SCN_FONT) font_find(c, m->text);

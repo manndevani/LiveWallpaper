@@ -9,6 +9,7 @@
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
  *     path=<file>      the mouse led along: lines of time, x and y; for a time alone a picture is kept (<out>-1.png, ...)
  *     sound=<file>     what the PC plays: rows of 129 floats, a time and the 128 bands spectrum.c made then
+ *     song=<file>      what another app plays: lines of time, kind (scene.h's SONG_*) and the change; for the cover its file, or -
  * As `livewall -scenetest`: the scene is played from 0 to the time asked for in steps of 1/30 second. */
 #define COBJMACROS
 #define INITGUID
@@ -182,6 +183,10 @@ int main(int argc, char **argv)
     int row_n = 0;
     char line[80], name[MAX_PATH];
     double end, t = 0, start, loaded, played;
+    FILE *song = NULL;
+    static char told[9000];
+    double told_t = 0;
+    int told_kind = 0, told_at = 0, told_n = 0;
     GfxTex *out;
     struct { void *g; ID3D11Texture2D *t; } *inside; /* the start of GfxTex */
     if (argc < 8)
@@ -235,6 +240,10 @@ int main(int argc, char **argv)
         if (b.p)
             memcpy(z, b.p, b.n);
         host.settings = z;
+    }
+    if (option(argc, argv, "song")) {
+        song = fopen(option(argc, argv, "song"), "rb");
+        host.media = song != NULL;
     }
     o = option(argc, argv, "ultra");
     host.ultra = o && *o == '1';
@@ -296,6 +305,19 @@ int main(int argc, char **argv)
         t += 1 / 30.0;
         for (; heard && (row_n || (row_n = (int)fread(row, sizeof row, 1, heard)) == 1) && row[0] <= t; row_n = 0)
             scene_sound(s, row + 1);
+        for (; song && scene_asks(s) && (told_n || (told_n = fgets(told, sizeof told, song) && sscanf(told, "%lf %d %n", &told_t, &told_kind, &told_at) == 2)) && told_t <= t; told_n = 0) {
+            Bytes b;
+            told[strcspn(told, "\r\n")] = 0;
+            b.p = (const uint8_t *)told + told_at;
+            b.n = strlen(told + told_at);
+            if (told_kind == SONG_COVER) {
+                double from = ms();
+                scene_cover(s, told[told_at] == '-' ? (Bytes){ 0 } : map_file(told + told_at));
+                printf("  a cover in %.1f ms\n", ms() - from);
+            } else {
+                scene_song(s, told_kind, b);
+            }
+        }
         for (; led; led_n = 0) { /* what of the path came before this frame */
             if (!led_n && (!fgets(line, sizeof line, led) || (led_n = sscanf(line, "%lf %f %f", &led_t, &led_x, &led_y)) < 1)) {
                 fclose(led);

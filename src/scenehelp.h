@@ -22,6 +22,7 @@
 #define SCENE_SETTINGS (3 * 65536) /* bytes: as many letters as props.h gives, in UTF-8 */
 #define SCENE_SOUND 128            /* AUDIOCAP_VALUES */
 #define SCENE_STORED (32 << 10)    /* bytes: the most a scene's scripts can keep; more is not kept */
+#define SCENE_SONG (28 << 10)      /* bytes: what changed about the playing song, in words */
 #define SCENE_SAID 1024            /* bytes: what the helper says in words */
 
 /* The fonts of Windows a scene can ask for: those font_named (src\native\text.c) knows and the stand-ins in
@@ -50,6 +51,9 @@ typedef struct {
     volatile LONG settings_gen; /* goes up when settings change; only once settings_seen has caught up */
     UINT64 fresh;          /* memory for fresh_size bytes (a handle in the helper) */
     volatile LONG stored_seen; /* = stored_gen once the engine has taken `stored` */
+    volatile LONG song_gen; /* goes up when song and cover change; only once song_seen has caught up */
+    LONG cover_n;          /* the cover's bytes; 0: the song has none; -1: no news of it */
+    UINT64 cover;          /* its file, in memory (a handle in the helper) */
     volatile LONG quit;
 
     /* written by the helper */
@@ -59,6 +63,8 @@ typedef struct {
     volatile LONG drawn;   /* = want once that frame is in the texture */
     volatile LONG settings_seen;
     LONG hears;            /* the scene moves with sound */
+    LONG asks;             /* the scene shows the playing song */
+    volatile LONG song_seen;
     volatile LONG fresh_size; /* shaders were compiled: so many bytes to keep for the next time */
     volatile LONG fresh_done; /* they are in `fresh` */
     volatile LONG stored_gen;  /* goes up when `stored` changes; only once stored_seen has caught up */
@@ -70,6 +76,7 @@ typedef struct {
     LONG slowest_us, total_us, load_ms; /* test builds: a frame from asked to finished, without the first */
 #endif
 
+    char song[SCENE_SONG]; /* a text for each kind of news in nowplaying.h, one after another, each with its 0; empty: no news */
     char settings[SCENE_SETTINGS]; /* the user's, {"name": value}, UTF-8 (the engine writes) */
     char stored[SCENE_STORED + 1]; /* what the scene's scripts keep: the engine writes it before the start, then only the helper */
 } SceneShare;

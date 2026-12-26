@@ -16,6 +16,7 @@
 #include "sandbox.h"
 #include "scenehelp.h"
 #include "audiocap.h"
+#include "nowplaying.h"
 #include "props.h"
 
 #define FRESH_MAX (32 << 20)  /* compiled shaders kept for one scene: the most taken from a helper */
@@ -54,12 +55,12 @@ static struct {
     BOOL reopen;     /* a setting takes opening it again */
     BOOL told;       /* the scripts' mistakes are in the log */
     BOOL hears;      /* the scene uses the sound this PC plays */
+    BOOL asks, watching, deaf; /* it shows the playing song; that is read now; it can't be */
     DWORD sent;      /* a sum of the settings it was given last */
     WCHAR path[MAX_PATH];
 } sc;
 
 static WCHAR page_for[MAX_PATH]; /* shown by the browser player until another scene is chosen */
-static BOOL page_media;          /* "Show what's playing" was on then */
 
 /* ---- what is kept: %LOCALAPPDATA%\livewall\scenes ----------------------- */
 
@@ -255,13 +256,12 @@ static void page_stamp(const WCHAR *path, WCHAR out[9])
     wsprintfW(out, L"%08x", h);
 }
 
-/* The answers with and without the playing song are kept apart: the engine has the user's choice, previews show none. */
 static BOOL page_ini(const WCHAR *path, WCHAR *ini, WCHAR key[10])
 {
     if (!scenes_dir(ini))
         return FALSE;
     str_cat(ini, L"\\scenes.ini", MAX_PATH);
-    wsprintfW(key, L"%08x%s", hash_path(path), source_media ? L"m" : L"");
+    wsprintfW(key, L"%08x", hash_path(path));
     return TRUE;
 }
 
@@ -273,7 +273,7 @@ BOOL scene_in_page(const WCHAR *path)
     if (GetEnvironmentVariableW(L"LW_SCENE_PAGE", had, 9)) /* to measure the browser player beside it */
         return TRUE;
 #endif
-    if (str_ieq(page_for, path) && !(page_media && !source_media)) /* its reason may have been the playing song */
+    if (str_ieq(page_for, path))
         return TRUE;
     page_for[0] = 0; /* another one was shown since: try it in C again */
     if (!page_ini(path, ini, key) || !GetPrivateProfileStringW(L"page", key, L"", had, 9, ini))
@@ -287,7 +287,6 @@ static void use_page(BOOL remember)
     static WCHAR ini[MAX_PATH];
     WCHAR key[10], now[9];
     str_copy(page_for, sc.path, MAX_PATH);
-    page_media = source_media;
     if (remember && page_ini(sc.path, ini, key)) {
         page_stamp(sc.path, now);
         WritePrivateProfileStringW(L"page", key, now, ini);
@@ -325,10 +324,120 @@ static void listen_update(void)
     }
 }
 
+/* ---- the playing song (nowplaying.c), while the user allows it and the scene shows it ---- */
+
+static struct {
+    HWND wnd;
+    char *text[NOW_KINDS]; /* news the helper hasn't been given yet: only the newest of each kind counts */
+    HANDLE cover;          /* the same for the cover: its file, in memory */
+    LONG cover_n;          /* its size; -1: no news */
+} song;
+
+static void song_text(int kind, const WCHAR *json)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, json, -1, NULL, 0, NULL, NULL);
+    char *t = n > 1 ? (char *)mem_alloc((SIZE_T)n) : NULL;
+    if (!t)
+        return;
+    WideCharToMultiByte(CP_UTF8, 0, json, -1, t, n, NULL, NULL);
+    mem_free(song.text[kind]);
+    song.text[kind] = t;
+}
+
+static void song_cover(const BYTE *file, DWORD n)
+{
+    void *to = NULL;
+    if (song.cover)
+        CloseHandle(song.cover);
+    song.cover = n ? CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, n, NULL) : NULL;
+    if (song.cover)
+        to = MapViewOfFile(song.cover, FILE_MAP_WRITE, 0, 0, n);
+    if (to) {
+        memcpy(to, file, n);
+        UnmapViewOfFile(to);
+    }
+    song.cover_n = to ? (LONG)n : 0;
+}
+
+static void song_forget(void)
+{
+    int i;
+    for (i = 0; i < NOW_KINDS; i++) {
+        mem_free(song.text[i]);
+        song.text[i] = NULL;
+    }
+    if (song.cover)
+        CloseHandle(song.cover);
+    song.cover = NULL;
+    song.cover_n = -1;
+}
+
+static LRESULT CALLBACK song_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m != WM_APP)
+        return DefWindowProcW(h, m, wp, lp);
+    np_handle(wp, lp);
+    return 0;
+}
+
+static void song_update(void)
+{
+    BOOL want;
+    if (sc.sh && sc.sh->asks) /* never less again, as with hears */
+        sc.asks = TRUE;
+    want = sc.playing && sc.sh && sc.asks && source_media && !sc.deaf;
+    if (want == sc.watching)
+        return;
+    sc.watching = FALSE;
+    song_forget();
+    if (want) {
+        song.wnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+        if (song.wnd)
+            SetWindowLongPtrW(song.wnd, GWLP_WNDPROC, (LONG_PTR)song_proc);
+        sc.watching = song.wnd && np_start(song.wnd, WM_APP, song_text, song_cover);
+        sc.deaf = !sc.watching; /* not tried again for this scene */
+        if (sc.watching)
+            log_line(L"scene: showing what is playing on this PC");
+    } else {
+        np_stop();
+    }
+    if (!sc.watching && song.wnd) {
+        DestroyWindow(song.wnd);
+        song.wnd = NULL;
+    }
+}
+
+/* The news, once the helper has taken the last. */
+static void song_give(void)
+{
+    int i, n, at = 0;
+    BOOL any = song.cover_n >= 0;
+    HANDLE theirs = NULL;
+    for (i = 0; i < NOW_KINDS; i++)
+        any |= song.text[i] != NULL;
+    if (!sc.watching || !any || sc.sh->song_seen != sc.sh->song_gen)
+        return;
+    for (i = 0; i < NOW_KINDS; i++) {
+        n = song.text[i] ? lstrlenA(song.text[i]) : 0;
+        if (at + n + NOW_KINDS - i > SCENE_SONG)
+            n = 0;
+        memcpy(sc.sh->song + at, song.text[i], (SIZE_T)n);
+        sc.sh->song[at + n] = 0;
+        at += n + 1;
+    }
+    if (song.cover_n > 0 && !DuplicateHandle(GetCurrentProcess(), song.cover, sc.helper.process, &theirs, FILE_MAP_READ, FALSE, 0))
+        song.cover_n = 0;
+    sc.sh->cover = (UINT64)(ULONG_PTR)theirs;
+    sc.sh->cover_n = song.cover_n;
+    song_forget();
+    InterlockedIncrement(&sc.sh->song_gen);
+}
+
 static void s_close(void)
 {
     sc.playing = FALSE;
     listen_update();
+    song_update();
 #ifdef LW_TEST_SCENE
     if (sc.sh && sc.sh->drawn)
         log_line(L"scene: loaded in %d ms; %d frames, %d us each, slowest %d us; asked for %d", sc.sh->load_ms, sc.sh->drawn,
@@ -455,6 +564,7 @@ static void s_play(BOOL on)
 {
     sc.playing = on;
     listen_update();
+    song_update();
     if (!on && sc.sh) { /* a pause can last, and end with the PC being turned off */
         stored_take();
         stored_write(TRUE);
@@ -591,6 +701,8 @@ static BOOL s_draw(const FrameInfo *f, BOOL force)
         return FALSE;
     keep_shaders();
     listen_update();
+    song_update();
+    song_give();
     stored_take();
     stored_write(FALSE);
     tell_notes();
@@ -637,7 +749,7 @@ static void s_again(void)
     if (!sc.sh)
         return;
     listen_update();
-    if ((sc.sh->media != 0) != (source_media != 0)) { /* which player shows it can depend on it */
+    if ((sc.sh->media != 0) != (source_media != 0)) { /* a scene asks for it while it opens */
         sc.reopen = TRUE;
         return;
     }

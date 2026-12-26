@@ -136,7 +136,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=dev-${GITHUB_SHA::7}; fi
           dir=build/package/livewall
           mkdir -p $dir/examples
-          cp linux/build/livewall linux/build/livewall-scene linux/build/livewall-web linux/build/livewall-settings README.md LICENSE $dir
+          cp linux/build/livewall linux/build/livewall-scene linux/build/livewall-playing linux/build/livewall-web linux/build/livewall-settings README.md LICENSE $dir
           cp -r examples/plasma.glsl examples/ridgeline examples/lakeside examples/columns $dir/examples
           tar=livewall-$version-linux-x64.tar.gz
           tar -C build/package -czf build/$tar livewall

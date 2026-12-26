@@ -45,6 +45,12 @@ void scene_clock(Scene *s, double day);          /* the time of day, 0 to 1 */
 void scene_ultra(Scene *s, int on);
 const char *scene_notes(Scene *s);              /* what its scripts did wrong, a line each */
 size_t scripts_memory(const Scene *s);
+/* What another app plays, when the user lets scenes show it (SceneHost.media). Each change is an object for the scripts
+   (livewallMedia in src/scene/scripts.js), {"kind": ...}; the cover comes as its file, n 0: the song has none. */
+enum { SONG_STATUS, SONG_PLAYBACK, SONG_PROPERTIES, SONG_TIMELINE, SONG_COVER, SONG_KINDS };
+int scene_asks(const Scene *s);                 /* it shows the song: worth calling */
+void scene_song(Scene *s, int kind, Bytes json);
+void scene_cover(Scene *s, Bytes file);
 int scene_hears(const Scene *s);                /* it moves with sound: scene_sound is worth calling */
 void scene_sound(Scene *s, const float in[128]); /* what the PC plays now: 64 bands left, 64 right */
 
@@ -126,6 +132,7 @@ typedef struct {
     uint8_t blend, first;   /* first: unit 0 takes the picture so far */
     uint8_t state;          /* in 3D: GFX_NEARER, GFX_MARKS and GFX_FRONT (depth_of) */
     uint16_t copies;        /* a mesh is drawn so many times (fur) */
+    uint8_t song[GFX_UNITS]; /* 1: the playing song's cover, 2: the one before; while there is none, file */
 } Material;
 
 typedef struct { char name[60]; int32_t value; } Option;
@@ -135,6 +142,7 @@ typedef struct {            /* what a material is made from */
     uint32_t options, given; /* given: how many objects in `values`, the last one counts most */
     Ref values[3], by_setting;
     char *tex[GFX_UNITS];
+    uint8_t song[GFX_UNITS]; /* as Material.song */
     uint8_t blend, corners; /* corners: GFX_QUAD, the particles' or a figure's */
     uint8_t sheet;          /* particles: when their picture is a sprite sheet, 1: its frames, 2: blended into each other */
 } Recipe;
@@ -279,6 +287,10 @@ struct Scene {
     double time, dt, day, mouse[2]; /* mouse: where it is in the scene */
     Sound sound;
     int hears;               /* something in it moves with the sound */
+    int asks;                /* something in it shows the playing song (song.c) */
+    uint8_t song_again;      /* kinds told again after a pause, as bits */
+    uint64_t song_had[SONG_KINDS]; /* a sum of the last of each */
+    Pic *cover[2];           /* this song's, and the one before */
     uint32_t w, h;
     float pointer[2], para_size[2], para[2], proj[16], persp[16], margin[2];
     int para_on, screen_hdr;
@@ -315,7 +327,11 @@ void shake(const Scene *s, int flat, double o[3]); /* how far the camera is shak
 int scripts_open(Scene *s, Ref project); /* 0: they couldn't be started */
 void scripts_frame(Scene *s);
 void scripts_set(Scene *s, const Js *now); /* the settings changed */
+void scripts_song(Scene *s, Bytes json);
 void scripts_close(Scene *s);
+
+/* ---- the playing song (song.c) ---- */
+Pic *cover(Scene *s, int which); /* 1: this song's, 2: the one before; NULL: there is none */
 
 /* ---- text (text.c) ---- */
 Text *text_open(Scene *s, Node *n, Layer *l, Recipe *r); /* NULL: it couldn't be; said why */
@@ -388,6 +404,7 @@ void materials_loaded(Scene *s);      /* lets go of what only loading needs */
 void targets_unused(Scene *s);
 Pic *target(Scene *s, double w, double h, int format, int how);
 Pic *new_pic(Scene *s);
+void sized(Pic *p, uint32_t w, uint32_t h);
 void pic_free(Scene *s, Pic *p);
 void sheet_frame(Scene *s, Pic *p, double at, float uv[4]); /* at: seconds, or -1 for the scene's time */
 

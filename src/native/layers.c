@@ -443,8 +443,9 @@ static void textures(Scene *s, const Material *m, const Layer *l, Pic *before, c
     uint32_t i;
     for (i = 0; i < GFX_UNITS; i++) {
         int used = m->p->samples >> i & 1;
-        c->tex[i] = m->file[i];
-        if (m->from[i].kind == FROM_FILE)
+        Pic *song = used && m->song[i] ? cover(s, m->song[i]) : NULL;
+        c->tex[i] = song ? song : m->file[i];
+        if (song || m->from[i].kind == FROM_FILE)
             continue;
         if (used)
             c->tex[i] = from(s, m->from[i], l, before, input);

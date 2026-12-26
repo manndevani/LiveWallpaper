@@ -227,7 +227,7 @@ void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
     ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)to->t, 0, 0, 0, 0, (ID3D11Resource *)from->t, 0, NULL);
 }
 
-uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h)
+uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t most, uint32_t *w, uint32_t *h)
 {
     IWICStream *s = NULL;
     IWICBitmapDecoder *d = NULL;
@@ -240,7 +240,7 @@ uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h)
         SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(g->wic, (IStream *)s, NULL, WICDecodeMetadataCacheOnDemand, &d)) &&
         SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &f)) && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(g->wic, &c)) &&
         SUCCEEDED(IWICFormatConverter_Initialize(c, (IWICBitmapSource *)f, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom)) &&
-        SUCCEEDED(IWICFormatConverter_GetSize(c, &x, &y)) && x && y && x <= 16384 && y <= 16384 && (px = nat_alloc((size_t)x * y * 4)) != NULL &&
+        SUCCEEDED(IWICFormatConverter_GetSize(c, &x, &y)) && x && y && x <= most && y <= most && (px = nat_alloc((size_t)x * y * 4)) != NULL &&
         FAILED(IWICFormatConverter_CopyPixels(c, NULL, x * 4, x * y * 4, px))) {
         nat_free(px);
         px = NULL;

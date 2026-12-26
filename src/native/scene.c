@@ -321,8 +321,11 @@ void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user)
                 ; /* the icon of a program the user picked; livewall has no such setting, and with none picked the file stays */
             else if (!text_is(type, "system"))
                 cannot(s, "a picture of an unknown kind", NULL);
-            else if (s->host.media) /* no song: the slot keeps its file */
-                cannot(s, "the playing song's picture", NULL);
+            else if (s->host.media) { /* while there is none, the slot keeps its file */
+                char *name = text_of(s, in(u, "name"));
+                r->song[i] = !name ? 0 : text_is(name, "$mediaThumbnail") ? 1 : text_is(name, "$mediaPreviousThumbnail") ? 2 : 0;
+                s->asks |= r->song[i] != 0;
+            }
         }
     }
 }

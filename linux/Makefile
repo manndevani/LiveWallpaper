@@ -3,11 +3,12 @@
 # glesv2, x11, and libxrandr, libmpv and libdbus-1 (headers only: they are
 # loaded at runtime).
 # livewall-web (web pages and scenes) also needs webkit2gtk-4.1 and
-# gtk-layer-shell; livewall-settings (the Settings window) needs gtk+-3.0.
+# gtk-layer-shell; livewall-settings (the Settings window) needs gtk+-3.0;
+# livewall-playing (the playing song, for scenes) needs glib-2.0 (gio).
 # What can't be built is left out, and said.
 #
 #   make            -> build/livewall (and build/livewall.debug, for reading crash reports)
-#                      build/livewall-scene (scenes), build/livewall-web and build/livewall-settings
+#                      build/livewall-scene (scenes), build/livewall-playing, build/livewall-web and build/livewall-settings
 #   make install    -> ~/.local/bin (PREFIX=/usr/local for everyone)
 
 CC      ?= cc
@@ -25,6 +26,8 @@ SCANNER      := $(shell pkg-config --variable=wayland_scanner wayland-scanner 2>
 WEB_PKGS     := webkit2gtk-4.1 gtk-layer-shell-0 gtk+-wayland-3.0 gtk+-x11-3.0 wayland-client fontconfig
 HAVE_WEB     := $(shell pkg-config --exists $(WEB_PKGS) && echo yes)
 SET_PKGS     := gtk+-3.0 x11
+SONG_PKGS    := gio-2.0
+HAVE_SONG    := $(shell pkg-config --exists $(SONG_PKGS) && echo yes)
 HAVE_SET     := $(shell pkg-config --exists $(SET_PKGS) && echo yes)
 
 GEN := $(BUILD)/builtin_shaders.h \
@@ -50,7 +53,7 @@ SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(THIRD_OBJ) $(BUILD)/scenehelp.
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
 
-all: $(BUILD)/livewall $(BUILD)/livewall-scene $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
+all: $(BUILD)/livewall $(BUILD)/livewall-scene $(if $(HAVE_SONG),$(BUILD)/livewall-playing) $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
 ifneq ($(HAVE_WEB),yes)
 	@echo "livewall-web (web pages and scenes) was not built: it needs the development files of webkit2gtk-4.1 and gtk-layer-shell"
 endif
@@ -66,6 +69,10 @@ $(BUILD)/livewall: $(OBJ)
 $(BUILD)/livewall-scene: $(SCENE_OBJ)
 	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -ldl -lm
 	objcopy --only-keep-debug $@ $(BUILD)/livewall-scene.debug
+	strip $@
+
+$(BUILD)/livewall-playing: $(BUILD)/songhelp.o $(BUILD)/playing.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(shell pkg-config --libs $(SONG_PKGS))
 	strip $@
 
 $(BUILD)/livewall-web: $(WEB_OBJ)
@@ -118,7 +125,9 @@ $(BUILD)/scenebase.o: $(BUILD)/scenebase.S
 NOW_AND_THEN := tray kwin bus config import props json crash apps ctl page decoder helper frames scene sound
 $(NOW_AND_THEN:%=$(BUILD)/%.o): CFLAGS += -Os -Wno-format-truncation # a name that is too long is cut on purpose
 $(BUILD)/tray.o $(BUILD)/kwin.o $(BUILD)/bus.o: bus.h
-$(BUILD)/web.o $(BUILD)/playing.o: CFLAGS += $(shell pkg-config --cflags $(WEB_PKGS)) -Wno-deprecated-declarations -Wno-pedantic
+$(BUILD)/playing.o $(BUILD)/songhelp.o: CFLAGS += -Os $(shell pkg-config --cflags $(SONG_PKGS)) -Wno-pedantic
+$(BUILD)/songhelp.o $(BUILD)/scene.o: playing.h
+$(BUILD)/web.o: CFLAGS += $(shell pkg-config --cflags $(WEB_PKGS)) -Wno-deprecated-declarations -Wno-pedantic
 $(BUILD)/web.o: ../src/page_js.h sound.h playing.h
 $(BUILD)/playing.o: playing.h
 $(BUILD)/sound.o: sound.h ../src/spectrum.h
@@ -162,6 +171,7 @@ $(BUILD):
 install: all
 	install -Dm755 $(BUILD)/livewall $(DESTDIR)$(PREFIX)/bin/livewall
 	install -Dm755 $(BUILD)/livewall-scene $(DESTDIR)$(PREFIX)/bin/livewall-scene
+	$(if $(HAVE_SONG),install -Dm755 $(BUILD)/livewall-playing $(DESTDIR)$(PREFIX)/bin/livewall-playing)
 	$(if $(HAVE_WEB),install -Dm755 $(BUILD)/livewall-web $(DESTDIR)$(PREFIX)/bin/livewall-web)
 ifeq ($(HAVE_SET),yes)
 	install -Dm755 $(BUILD)/livewall-settings $(DESTDIR)$(PREFIX)/bin/livewall-settings

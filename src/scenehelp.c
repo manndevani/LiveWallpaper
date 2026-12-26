@@ -269,6 +269,7 @@ static int load(void)
     if (!scene_keeps_files(scene))
         UnmapViewOfFile(pkg.p);
     sh->hears = scene_hears(scene);
+    sh->asks = scene_asks(scene);
     return 0;
 }
 
@@ -380,6 +381,35 @@ static HRESULT draw(void)
     return FAILED(hr) ? hr : ID3D11Device_GetDeviceRemovedReason(dev);
 }
 
+/* News of the playing song. */
+static void hear_song(void)
+{
+    static char text[SCENE_SONG]; /* scripts get their own copy, so a second look can't differ */
+    Bytes b;
+    HANDLE h = (HANDLE)(ULONG_PTR)sh->cover;
+    int kind, from = 0;
+    memcpy(text, sh->song, sizeof text);
+    text[SCENE_SONG - 1] = 0;
+    for (kind = 0; kind < SONG_COVER && from < SCENE_SONG; kind++, from += (int)b.n + 1) {
+        b.p = (const uint8_t *)text + from;
+        b.n = strlen(text + from);
+        if (b.n)
+            scene_song(scene, kind, b);
+    }
+    if (sh->cover_n >= 0) {
+        b.n = (size_t)sh->cover_n;
+        b.p = b.n ? (const uint8_t *)MapViewOfFile(h, FILE_MAP_READ, 0, 0, b.n) : NULL;
+        if (!b.p)
+            b.n = 0;
+        scene_cover(scene, b);
+        if (b.p)
+            UnmapViewOfFile(b.p);
+        if (h)
+            CloseHandle(h);
+    }
+    InterlockedExchange(&sh->song_seen, sh->song_gen);
+}
+
 static void give_back(void)
 {
     HeapCompact(GetProcessHeap(), 0);
@@ -454,6 +484,8 @@ int scenehelp_run(const WCHAR *args)
                 break;
             }
         }
+        if (sh->song_gen != sh->song_seen)
+            hear_song();
         if (sh->want != sh->drawn) {
             LONG want = sh->want;
 #ifdef LW_TEST_SCENE
@@ -479,6 +511,7 @@ int scenehelp_run(const WCHAR *args)
             if (scene_cannot(scene)[0]) /* a script made a layer now, say */
                 return give_up(scene_cannot(scene));
             sh->hears = scene_hears(scene);
+            sh->asks = scene_asks(scene);
             give_stored();
             InterlockedExchange(&sh->drawn, want);
             if (!settled && GetTickCount() - ready > SETTLE_MS) {

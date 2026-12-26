@@ -44,7 +44,7 @@ void pic_free(Scene *s, Pic *p)
 
 static uint32_t side(double v) { return v >= 1 ? v > 16384 ? 16384 : (uint32_t)nat_floor(v + 0.5) : 1; }
 
-static void sized(Pic *p, uint32_t w, uint32_t h)
+void sized(Pic *p, uint32_t w, uint32_t h)
 {
     p->w = w;
     p->h = h;
@@ -114,7 +114,7 @@ static GfxTex *whole_file(Scene *s, const TexMip *mips, uint32_t n, int nomip, u
             b.p = open;
             b.n = mips[i].unpacked;
         }
-        px[i] = !mips[i].unpacked || b.p == open ? gfx_decode(s->g, b, &x, &y) : NULL;
+        px[i] = !mips[i].unpacked || b.p == open ? gfx_decode(s->g, b, 16384, &x, &y) : NULL;
         nat_free(open);
         if (!i) {
             *w = x;
@@ -675,6 +675,7 @@ Material *material(Scene *s, const Recipe *recipe)
     for (i = 0; i < recipe->options; i++)
         recipe_option(r, recipe->option[i].name, recipe->option[i].value);
     m->blend = r->blend;
+    memcpy(m->song, r->song, sizeof m->song);
     for (i = 0; i < o->f.setting_count; i++) { /* pictures the shader asks for by itself */
         int u = unit_in(o->f.settings[i].name, NULL);
         if (u >= 0 && o->f.settings[i].name.p[9] <= '9' && type_of(in(about(o, i), "default")) == JS_STRING) /* g_Texture0 to 15 */

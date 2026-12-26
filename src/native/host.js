@@ -10,7 +10,7 @@ const bare = v => v && typeof v === 'object' && 'value' in v ? v.value : v;
 for (const [k, v] of Object.entries(N.chosen)) (props[k] || (props[k] = {})).value = bare(v);
 const window = {}, sceneUrl = '', animated = [], handlers = {}, pointer = [0.5, 0.5];
 const screen = { w: 1, h: 1, get cam() { return { vp: N.view() }; } };
-const report = { scriptErrors: [], missing: [], set audio(on) { N.hears(); }, set media(on) { N.beyond(0); } };
+const report = { scriptErrors: [], missing: [], set audio(on) { N.hears(); }, set media(on) { N.asks(); } };
 const console = { log() {}, info() {}, warn() {}, error() {} };
 const audio = { sets: N.sound };
 function missing(what) { if (report.missing.length < 50 && !report.missing.includes(what)) report.missing.push(what); }
@@ -239,7 +239,7 @@ function start() {
   let zoom = 1;
   Object.defineProperty(scene, 'cameraZoom', { get: () => zoom, set: v => { zoom = v; N.cameraZoom(v); } });
   shownList = live();
-  window.livewallMedia({ kind: 'status', enabled: false });   // with the user's yes, the browser player tells them of the song
+  if (!N.media) window.livewallMedia({ kind: 'status', enabled: false });   // with the user's yes, song() tells them
   return prepareScripts().then(startScripts).catch(e => { report.scriptErrors.push('start: ' + (e && e.message || e)); });
 }
 let shownList = null, isDown = false;
@@ -288,5 +288,6 @@ function settings(now) {
   }
   settingsChanged(changed);
 }
+const song = text => window.livewallMedia(JSON.parse(text));   // a change of the playing song
 const said = () => report.scriptErrors.map(e => 'script: ' + e).concat(report.missing.map(m => 'missing: ' + m)).join('\n');
 

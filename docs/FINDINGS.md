@@ -1990,3 +1990,10 @@ Rules read in its program (`wallpaper64.exe`) and checked against its pictures w
 **A made layer can be missing in `-scenetest` pictures of the browser player:** its files load in the background while the test steps through time at once (the coin of Dino Run). Live, it appears.
 
 **Averages hide a wrong shape.** The downpour of 1444077782 passed as "same" for eleven days, but livewall's own picture for it (`particle/nature/rain1`) was a soft cloud with the right average brightness: no rain to be seen. It is made of fine streaks now (average level 182.8, Wallpaper Engine 182.6 and 182.4 in two runs). `lightning3` and `sickle` had the same fault. So look at the picture, not only at the number.
+
+## The playing song outside the browser (2026-12-26)
+
+- **Windows' media session in our own process** (`nowplaying.c` in a small test program): private memory 1.2 MB before, 2.0 to 2.1 with nothing playing, 2.8 with a song and a cover, handles 99 to 229; starting takes 2 ms. Stopping gives little of it back. So the engine reads it itself, only for a scene that shows the song.
+- **On Linux** a program with GLib that does only this: 31 KB on disk, 0.6 MB of its own memory.
+- **When a watcher starts, everything is told again**, status first, also after each pause. The player skips what is still the same, or a scene would play its "new song" animation after every pause.
+- **A page used for comparing must show the same song:** a test copy whose page had lost the pretend song made nine of eleven scenes look different (up to 47 of 255 on average). The pictures showed it at once; the numbers alone looked like faults of the C player.

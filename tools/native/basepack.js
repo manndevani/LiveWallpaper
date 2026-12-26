@@ -7,7 +7,7 @@ const [files, fonts] = vm.runInNewContext(read('scene/base.js') + '\n;[BASE_FILE
 // Lines that are only a comment are left out, as in the browser player's (tools/pack.c).
 const bare = text => text.split('\n').filter(l => l.trim() && !/^\s*\/\//.test(l)).join('\n');
 files['livewall/scripts.js'] = '(function (N) {\n' + ['scene/values.js', 'native/host.js', 'scene/scripts.js'].map(f => bare(read(f))).join('\n') +
-  '\nreturn { start, clock, frame, settings, said };\n})';
+  '\nreturn { start, clock, frame, settings, said, song };\n})';
 files['livewall/fonts.json'] = JSON.stringify(fonts);
 const names = Object.keys(files).sort(), u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }, str = s => Buffer.concat([u32(Buffer.byteLength(s)), Buffer.from(s)]);
 const data = names.map(n => typeof files[n] === 'string' ? Buffer.from(files[n]) : Buffer.from(files[n]));

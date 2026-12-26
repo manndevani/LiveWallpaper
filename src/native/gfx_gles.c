@@ -404,12 +404,12 @@ void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)to->w, (GLsizei)to->h);
 }
 
-uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h)
+uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t most, uint32_t *w, uint32_t *h)
 {
     int x = 0, y = 0, n = 0;
     uint8_t *px;
     (void)g;
-    if (!file.p || file.n > 0x7FFFFFFF)
+    if (!file.p || file.n > 0x7FFFFFFF || !stbi_info_from_memory(file.p, (int)file.n, &x, &y, &n) || x < 1 || y < 1 || (uint32_t)x > most || (uint32_t)y > most)
         return NULL;
     px = stbi_load_from_memory(file.p, (int)file.n, &x, &y, &n, 4);
     *w = (uint32_t)x;

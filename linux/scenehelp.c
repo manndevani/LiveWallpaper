@@ -239,7 +239,7 @@ static bool say_cannot(void)
 
 static void say_ready(void)
 {
-    DecMsg ok = {.type = SCN_READY, .value = scene_hears(scene)};
+    DecMsg ok = {.type = SCN_READY, .value = scene_hears(scene), .index = scene_asks(scene)};
     helper_send(&ok, NULL, 0);
 }
 
@@ -331,7 +331,7 @@ static void step(double to, double dt, GfxTex *into)
 static bool draw(const Said *s, int i)
 {
     double dt = frames ? s->m.t - last : 0;
-    int heard = scene_hears(scene);
+    int heard = scene_hears(scene), asked = scene_asks(scene);
     last = s->m.t;
     if (!(dt > 0)) dt = 0;
     scene_pointer(scene, s->m.x, s->m.y);
@@ -350,7 +350,7 @@ static bool draw(const Said *s, int i)
         step(at + dt, dt < LONGEST_STEP ? dt : LONGEST_STEP, out[i]);
     }
     if (say_cannot()) return false;
-    if (!heard && scene_hears(scene)) say_ready();
+    if ((!heard && scene_hears(scene)) || (!asked && scene_asks(scene))) say_ready();
     frames++;
     helper_done(i, s->m.value); /* finishes it */
     gfx_rest(g);
@@ -408,6 +408,15 @@ int main(int argc, char **argv)
             }
             break;
         case DEC_RELEASE: helper_release(&s.m); break;
+        case SCN_SONG:
+            if (loaded) {
+                bool cover = s.m.value == SONG_COVER;
+                Bytes b = !nfds ? (Bytes){0} : cover ? map_file(fds[0]) : read_file(fds[0]);
+                nfds = 0;
+                if (cover) { scene_cover(scene, b); unmap(b); }
+                else { scene_song(scene, s.m.value, b); free((void *)b.p); }
+            }
+            break;
         case SCN_ULTRA: if (loaded) scene_ultra(scene, s.m.value); break;
         case SCN_SETTINGS:
             if (loaded && nfds) {

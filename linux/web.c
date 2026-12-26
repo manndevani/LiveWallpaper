@@ -415,6 +415,25 @@ static void tell_scenes(const char *js)
     for (int i = 0; i < SCREEN_MAX; i++) if (W.views[i].monitor && W.views[i].asks) run_js(W.views[i].view, js);
 }
 
+static void tell_song(int kind, const char *json)
+{
+    char *js = g_strdup_printf("window.livewallMedia&&livewallMedia(%s)", json);
+    (void)kind;
+    tell_scenes(js);
+    g_free(js);
+}
+
+/* The cover goes to the page as text (base64), and the page decodes it. */
+static void tell_cover(const unsigned char *file, size_t n)
+{
+    char *t = n ? g_base64_encode(file, n) : NULL;
+    char *js = t ? g_strdup_printf("window.livewallMedia&&livewallMedia({kind:'thumbnail',hasThumbnail:true,data:'%s'})", t)
+                 : g_strdup("window.livewallMedia&&livewallMedia({kind:'thumbnail',hasThumbnail:false})");
+    tell_scenes(js);
+    g_free(js);
+    g_free(t);
+}
+
 static void media_update(void)
 {
     bool asks = false;
@@ -424,7 +443,7 @@ static void media_update(void)
     W.watching = want;
     if (want) {
         lw_log("web: showing what is playing on this PC");
-        playing_start(tell_scenes);
+        playing_start(tell_song, tell_cover);
     } else {
         playing_stop();
         if (!W.cfg.scene_media) tell_scenes("window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");

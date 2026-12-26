@@ -4,9 +4,8 @@
  * Windows tells us of every change (a new session, playing/paused, the
  * title, the position) through event handlers on threads of its own; each
  * handler only posts a message, and np_handle reads the new values on the
- * helper's window thread. Nothing is polled. The cover's image bytes go to
- * the page as they are: the player decodes them and works out its colours
- * the way Wallpaper Engine does (FINDINGS.md "Media integration").
+ * window's thread. Nothing is polled. The cover's file is handed on as it
+ * is: the player decodes it and works out its colours the way Wallpaper Engine does (FINDINGS.md "Media integration").
  *
  * The parameterized interface IDs (completion and event handlers) are not in
  * any library for C; their values were printed from the SDK's own C++ types
@@ -100,7 +99,8 @@ static struct {
     HWND wnd;
     UINT msg;
     LONG gen; /* bumped by np_stop and on each new session: older messages are ignored */
-    void (*send)(const WCHAR *js);
+    NowSend send;
+    NowCover cover;
     Statics *statics;
     OpManager *op_manager;
     Manager *manager;
@@ -126,11 +126,11 @@ static Poster *poster(const IID *iid, WPARAM kind)
     return p;
 }
 
-/* ---- writing the script ------------------------------------------------- */
+/* ---- writing the changes ------------------------------------------------- */
 
 typedef struct {
     WCHAR *s;
-    int n, cap;
+    int n, cap, kind;
 } Out;
 
 static void put(Out *o, const WCHAR *t)
@@ -139,7 +139,7 @@ static void put(Out *o, const WCHAR *t)
         o->s[o->n++] = *t++;
     o->s[o->n] = 0;
 }
-/* A JSON string: quotes, backslashes, control characters and the two line
+/* Text: quotes, backslashes, control characters and the two line
    separators JavaScript treats as line ends are escaped. */
 static void put_str(Out *o, const WCHAR *t, UINT32 len)
 {
@@ -165,26 +165,27 @@ static void put_hstr(Out *o, const WCHAR *key, HSTRING h)
 {
     UINT32 len = 0;
     const WCHAR *t = h ? WindowsGetStringRawBuffer(h, &len) : L"";
-    put(o, L",");
+    put(o, L",\"");
     put(o, key);
-    put(o, L":");
+    put(o, L"\":");
     put_str(o, t, len);
 }
 static void send(Out *o)
 {
-    put(o, L"})");
-    if (np.send)
-        np.send(o->s);
+    put(o, L"}");
+    np.send(o->kind, o->s);
 }
-static void begin(Out *o, WCHAR *buf, int cap, const WCHAR *kind)
+static void begin(Out *o, WCHAR *buf, int cap, int kind)
 {
+    static const WCHAR *const kName[NOW_KINDS] = {L"status", L"playback", L"properties", L"timeline"};
     o->s = buf;
     o->n = 0;
     o->cap = cap;
+    o->kind = kind;
     buf[0] = 0;
-    put(o, L"window.livewallMedia&&livewallMedia({kind:'");
-    put(o, kind);
-    put(o, L"'");
+    put(o, L"{\"kind\":\"");
+    put(o, kName[kind]);
+    put(o, L"\"");
 }
 
 /* ---- reading Windows' values -------------------------------------------- */
@@ -201,10 +202,10 @@ static void send_playback(void)
         p->lpVtbl->get_PlaybackStatus(p, &st);
     RELEASE(p);
     /* Wallpaper Engine's states: 0 stopped (or no session), 1 playing, 2 paused. */
-    wsprintfW(num, L",state:%d", st == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing  ? 1
+    wsprintfW(num, L",\"state\":%d", st == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Playing  ? 1
                                  : st == GlobalSystemMediaTransportControlsSessionPlaybackStatus_Paused ? 2
                                                                                                          : 0);
-    begin(&o, buf, 96, L"playback");
+    begin(&o, buf, 96, NOW_PLAYBACK);
     put(&o, num);
     send(&o);
 }
@@ -223,21 +224,14 @@ static void send_timeline(void)
         t->lpVtbl->get_EndTime(t, &end);
     }
     RELEASE(t);
-    wsprintfW(num, L",position:%d,duration:%d", (int)((pos.Duration - start.Duration) / 10000000),
+    wsprintfW(num, L",\"position\":%d,\"duration\":%d", (int)((pos.Duration - start.Duration) / 10000000),
               (int)((end.Duration - start.Duration) / 10000000));
-    begin(&o, buf, 96, L"timeline");
+    begin(&o, buf, 96, NOW_TIMELINE);
     put(&o, num);
     send(&o);
 }
 
-static void send_no_cover(void)
-{
-    static WCHAR buf[96];
-    Out o;
-    begin(&o, buf, 96, L"thumbnail");
-    put(&o, L",hasThumbnail:false");
-    send(&o);
-}
+static void send_no_cover(void) { np.cover(NULL, 0); }
 
 static void ask_props(void)
 {
@@ -256,7 +250,7 @@ static void ask_props(void)
 
 static void send_props(Props *pr)
 {
-    static WCHAR buf[8192];
+    static WCHAR buf[NOW_LETTERS];
     Out o;
     HSTRING h = NULL;
     __FIVectorView_1_HSTRING *genres = NULL;
@@ -264,7 +258,7 @@ static void send_props(Props *pr)
     __x_ABI_CWindows_CMedia_CMediaPlaybackType t = MediaPlaybackType_Unknown;
     static WCHAR joined[512];
     UINT32 n = 0, i;
-    begin(&o, buf, 8192, L"properties");
+    begin(&o, buf, NOW_LETTERS, NOW_PROPERTIES);
 #define FIELD(getter, key)                                     \
     h = NULL;                                                  \
     if (pr && SUCCEEDED(pr->lpVtbl->getter(pr, &h)))           \
@@ -294,15 +288,15 @@ static void send_props(Props *pr)
             }
         }
     RELEASE(genres);
-    put(&o, L",genres:");
+    put(&o, L",\"genres\":");
     put_str(&o, joined, (UINT32)str_len(joined));
     if (pr && SUCCEEDED(pr->lpVtbl->get_PlaybackType(pr, &type)) && type)
         type->lpVtbl->get_Value(type, &t);
     RELEASE(type);
-    put(&o, t == MediaPlaybackType_Music   ? L",contentType:'music'"
-            : t == MediaPlaybackType_Video ? L",contentType:'video'"
-            : t == MediaPlaybackType_Image ? L",contentType:'image'"
-                                           : L",contentType:''");
+    put(&o, t == MediaPlaybackType_Music   ? L",\"contentType\":\"music\""
+            : t == MediaPlaybackType_Video ? L",\"contentType\":\"video\""
+            : t == MediaPlaybackType_Image ? L",\"contentType\":\"image\""
+                                           : L",\"contentType\":\"\"");
     send(&o);
 }
 
@@ -325,61 +319,39 @@ static void ask_cover(Props *pr)
     RELEASE(ref);
 }
 
-/* The cover's bytes, as base64, for the page to decode. The stream is read
-   through an IStream (shcore, loaded only here). */
+/* The cover's file, read through an IStream (shcore, loaded only here). */
 static void send_cover(Stream *s)
 {
     typedef HRESULT(WINAPI * OverFn)(IUnknown *, REFIID, void **);
-    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     static HMODULE shcore;
     OverFn over;
     IStream *is = NULL;
     BYTE *data = NULL;
     ULONG got = 0, size = 0, cap = 1u << 16;
-    WCHAR *js = NULL;
-    Out o;
-    ULONG i;
     if (!shcore)
         shcore = LoadLibraryExW(L"shcore.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     over = shcore ? (OverFn)(void *)GetProcAddress(shcore, "CreateStreamOverRandomAccessStream") : NULL;
-    if (!over || FAILED(over((IUnknown *)s, &kStream, (void **)&is)) || !is || (data = (BYTE *)mem_alloc(cap)) == NULL)
-        goto none;
-    for (;;) {
+    if (over && SUCCEEDED(over((IUnknown *)s, &kStream, (void **)&is)) && is)
+        data = (BYTE *)mem_alloc(cap);
+    while (data) {
         if (size == cap) {
-            BYTE *more;
-            if (cap >= COVER_MAX || (more = (BYTE *)mem_alloc(cap * 2)) == NULL)
-                goto none;
-            memcpy(more, data, size);
+            BYTE *more = cap < COVER_MAX ? (BYTE *)mem_alloc(cap * 2) : NULL;
+            if (more)
+                memcpy(more, data, size);
+            else
+                size = 0; /* too large: none */
             mem_free(data);
             data = more;
             cap *= 2;
+            continue;
         }
         if (FAILED(IStream_Read(is, data + size, cap - size, &got)) || !got)
             break;
         size += got;
     }
-    if (!size || (js = (WCHAR *)mem_alloc(((size + 2) / 3 * 4 + 128) * sizeof(WCHAR))) == NULL)
-        goto none;
-    begin(&o, js, (int)((size + 2) / 3 * 4 + 128), L"thumbnail");
-    put(&o, L",hasThumbnail:true,data:'");
-    for (i = 0; i < size; i += 3) {
-        UINT v = (UINT)data[i] << 16 | (i + 1 < size ? (UINT)data[i + 1] << 8 : 0) | (i + 2 < size ? data[i + 2] : 0);
-        o.s[o.n++] = (WCHAR)b64[v >> 18 & 63];
-        o.s[o.n++] = (WCHAR)b64[v >> 12 & 63];
-        o.s[o.n++] = i + 1 < size ? (WCHAR)b64[v >> 6 & 63] : L'=';
-        o.s[o.n++] = i + 2 < size ? (WCHAR)b64[v & 63] : L'=';
-    }
-    o.s[o.n] = 0;
-    put(&o, L"'");
-    send(&o);
-    mem_free(js);
+    np.cover(size ? data : NULL, size);
     mem_free(data);
     RELEASE(is);
-    return;
-none:
-    mem_free(data);
-    RELEASE(is);
-    send_no_cover();
 }
 
 /* ---- the current session ------------------------------------------------ */
@@ -438,7 +410,7 @@ static void new_session(void)
 
 /* ---- starting and stopping ---------------------------------------------- */
 
-BOOL np_start(HWND wnd, UINT msg, void (*send_fn)(const WCHAR *js))
+BOOL np_start(HWND wnd, UINT msg, NowSend send_fn, NowCover cover)
 {
     static const WCHAR cls[] = L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
     HSTRING_HEADER hh;
@@ -449,6 +421,7 @@ BOOL np_start(HWND wnd, UINT msg, void (*send_fn)(const WCHAR *js))
     np.wnd = wnd;
     np.msg = msg;
     np.send = send_fn;
+    np.cover = cover;
     np.gen++;
     if (FAILED(WindowsCreateStringReference(cls, (UINT32)str_len(cls), &hh, &name)) ||
         FAILED(RoGetActivationFactory(name, &kStatics, (void **)&np.statics)) || !np.statics ||
@@ -456,7 +429,7 @@ BOOL np_start(HWND wnd, UINT msg, void (*send_fn)(const WCHAR *js))
         (p = poster(&kDoneManager, NP_MANAGER)) == NULL) {
         RELEASE(np.op_manager);
         RELEASE(np.statics);
-        log_line(L"web: Windows' media session could not be read");
+        log_line(L"Windows' media session could not be read");
         return FALSE;
     }
     np.op_manager->lpVtbl->put_Completed(
@@ -466,8 +439,8 @@ BOOL np_start(HWND wnd, UINT msg, void (*send_fn)(const WCHAR *js))
     {
         static WCHAR buf[96];
         Out o;
-        begin(&o, buf, 96, L"status");
-        put(&o, L",enabled:true");
+        begin(&o, buf, 96, NOW_STATUS);
+        put(&o, L",\"enabled\":true");
         send(&o);
     }
     return TRUE;

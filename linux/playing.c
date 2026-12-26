@@ -28,7 +28,8 @@ typedef struct {
 } Player;
 
 static struct {
-    void (*send)(const char *js);
+    NowSend send;
+    NowCover cover;
     GCancellable *stop;   /* cancelled when we stop: answers after that are dropped */
     GDBusConnection *bus;
     guint subs[3], timer;
@@ -42,26 +43,27 @@ static struct {
     int second;           /* the last position sent */
 } M;
 
-/* ---- writing the script --------------------------------------------------- */
+/* ---- writing the changes --------------------------------------------------- */
 
-static GString *begin(const char *kind)
+static GString *begin(int kind)
 {
-    GString *o = g_string_new("window.livewallMedia&&livewallMedia({kind:'");
-    g_string_append_printf(o, "%s'", kind);
+    static const char *const names[] = {"status", "playback", "properties", "timeline"};
+    GString *o = g_string_new(NULL);
+    g_string_printf(o, "{\"kind\":\"%s\"", names[kind]);
     return o;
 }
 
-static void end(GString *o)
+static void end(int kind, GString *o)
 {
-    g_string_append(o, "})");
-    M.send(o->str);
+    g_string_append_c(o, '}');
+    M.send(kind, o->str);
     g_string_free(o, TRUE);
 }
 
-/* As a JavaScript string; also safe with the two line separators it treats as line ends. */
+/* As JSON; also safe in a script, with the two line separators JavaScript treats as line ends. */
 static void put_text(GString *o, const char *key, const char *t)
 {
-    g_string_append_printf(o, ",%s:\"", key);
+    g_string_append_printf(o, ",\"%s\":\"", key);
     for (; *t; t = g_utf8_next_char(t)) {
         gunichar c = g_utf8_get_char(t);
         if (c == '"' || c == '\\') g_string_append_printf(o, "\\%c", (char)c);
@@ -101,9 +103,9 @@ static gint64 meta_length(void)
 
 static void send_playback(void)
 {
-    GString *o = begin("playback");
-    g_string_append_printf(o, ",state:%d", M.state);
-    end(o);
+    GString *o = begin(NOW_PLAYBACK);
+    g_string_append_printf(o, ",\"state\":%d", M.state);
+    end(NOW_PLAYBACK, o);
 }
 
 /* Whole seconds, as Wallpaper Engine gives them. */
@@ -115,9 +117,9 @@ static void send_timeline(bool always)
     int s = (int)MIN(pos / G_USEC_PER_SEC, G_MAXINT);
     if (!always && s == M.second) return;
     M.second = s;
-    GString *o = begin("timeline");
-    g_string_append_printf(o, ",position:%d,duration:%d", s, (int)MIN(len / G_USEC_PER_SEC, G_MAXINT));
-    end(o);
+    GString *o = begin(NOW_TIMELINE);
+    g_string_append_printf(o, ",\"position\":%d,\"duration\":%d", s, (int)MIN(len / G_USEC_PER_SEC, G_MAXINT));
+    end(NOW_TIMELINE, o);
 }
 
 static void send_song(void)
@@ -125,24 +127,13 @@ static void send_song(void)
     static const struct { const char *key, *mpris, *joint; } k[] = {
         {"title", "xesam:title", ""}, {"artist", "xesam:artist", ", "}, {"subTitle", "", ""}, {"albumTitle", "xesam:album", ""},
         {"albumArtist", "xesam:albumArtist", ", "}, {"genres", "xesam:genre", ","}, {"contentType", "", ""}};
-    GString *o = begin("properties");
+    GString *o = begin(NOW_PROPERTIES);
     for (size_t i = 0; i < G_N_ELEMENTS(k); i++) {
         char *t = meta_text(k[i].mpris, k[i].joint);
         put_text(o, k[i].key, t);
         g_free(t);
     }
-    end(o);
-}
-
-static void send_cover(const char *base64) /* NULL: none */
-{
-    GString *o = begin("thumbnail");
-    if (base64) {
-        g_string_append(o, ",hasThumbnail:true,data:'");
-        g_string_append(o, base64);
-        g_string_append_c(o, '\'');
-    } else g_string_append(o, ",hasThumbnail:false");
-    end(o);
+    end(NOW_PROPERTIES, o);
 }
 
 static void cover_read(GObject *f, GAsyncResult *r, gpointer d)
@@ -155,9 +146,8 @@ static void cover_read(GObject *f, GAsyncResult *r, gpointer d)
     if (!g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
         char *now = meta_text("mpris:artUrl", "");
         if (!strcmp(url, now)) { /* else a newer song has asked for its own */
-            char *t = ok && n && n <= COVER_MAX ? g_base64_encode((guchar *)bytes, n) : NULL;
-            send_cover(t);
-            g_free(t);
+            bool fits = ok && n <= COVER_MAX;
+            M.cover(fits ? (guchar *)bytes : NULL, fits ? n : 0);
         }
         g_free(now);
     }
@@ -177,9 +167,12 @@ static void ask_cover(void)
         g_file_load_contents_async(f, M.stop, cover_read, g_strdup(url));
         g_object_unref(f);
     } else if (g_str_has_prefix(url, "data:image/") && (data = strstr(url, ";base64,")) &&
-               strlen(data += 8) <= COVER_MAX && !data[strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")])
-        send_cover(data);
-    else send_cover(NULL);
+               strlen(data += 8) <= COVER_MAX && !data[strspn(data, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")]) {
+        gsize n = 0;
+        guchar *file = g_base64_decode(data, &n);
+        M.cover(file, n);
+        g_free(file);
+    } else M.cover(NULL, 0);
     g_free(path);
     g_free(url);
 }
@@ -383,7 +376,7 @@ static void got_bus(GObject *o, GAsyncResult *r, gpointer d)
     GDBusConnection *bus = g_dbus_connection_new_for_address_finish(r, &e);
     (void)o; (void)d;
     if (!bus) {
-        if (!g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) lw_log("web: can't ask what is playing: %s", e->message);
+        if (!g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED)) lw_log("can't ask what is playing: %s", e->message);
         g_clear_error(&e);
         return;
     }
@@ -411,15 +404,16 @@ void playing_keep_bus(void)
 
 static void say_on(void)
 {
-    GString *o = begin("status");
-    g_string_append(o, ",enabled:true");
-    end(o);
+    GString *o = begin(NOW_STATUS);
+    g_string_append(o, ",\"enabled\":true");
+    end(NOW_STATUS, o);
 }
 
-void playing_start(void (*send)(const char *js))
+void playing_start(NowSend send, NowCover cover)
 {
     if (M.stop) return;
     M.send = send;
+    M.cover = cover;
     M.owner = g_strdup("");
     M.rate = 1;
     M.stop = g_cancellable_new();

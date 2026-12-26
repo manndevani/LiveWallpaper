@@ -28,13 +28,16 @@ enum {
     DEC_FRAME,      /* helper: buffer index holds a new frame (of generation gen), shown after seek number value */
     DEC_ERROR,      /* helper: text says why it stopped */
     DEC_LOG,        /* helper: a line for livewall.log (the helper can't write files) */
-    SCN_READY,      /* scene helper: loaded; value 1: it moves with sound. Again, when it starts to only while it plays */
+    SCN_READY,      /* scene helper: loaded; value 1: it moves with sound, index 1: it shows the playing song. Again, when
+                       it starts to only while it plays */
     SCN_CANNOT,     /* scene helper: text says what it can't show, so the browser player should; also while it plays */
     SCN_AGAIN,      /* scene helper: a changed setting takes opening the scene again */
     SCN_SHADERS,    /* scene helper: compiled shaders to keep for the next time, as a file in memory */
     SCN_STORE,      /* scene helper: what the scene's scripts keep for the next time, as a file in memory: STORED_MOST at most */
     SCN_FONT,       /* scene helper, while it opens the scene: one of Windows' fonts, text its file ("arial.ttf").
                        The answer: the same text, with the font's file if there is one */
+    SCN_SONG,       /* livewall-playing, and from the engine on to the scene helper: news of the playing song. value: its kind
+                       (playing.h), with it as a file in memory; none with a cover: the song has none */
     DEC_PAUSE = 16, /* engine: value 1 pause, 0 play */
     DEC_SEEK,       /* engine: to t seconds; value numbers the seeks, so frames from before it can be told apart */
     DEC_RELEASE,    /* engine: done with buffer index of generation gen */

@@ -70,6 +70,7 @@ Each part ends with something that can be checked, and each can be the last one:
 | 8 Scripts and text | done 2026-12-26, not released, on Windows and Linux: **51 of the 62 scenes play in C** (with 24 before; the plan counted 61, one more turned up in the last check). `script.c` runs the browser player's own rules (`src/scene/scripts.js`, `values.js`) in QuickJS with `host.js` around them; `text.c` draws text with FreeType. Both are built in from `third_party/`. 28 flat scenes compared with the browser player at 4 s: 27 at most 2 of 255 apart (19 exactly the same), the last differs at the edges of shadowed letters. Numbers in FINDINGS.md. Still open: see below |
 | 9 3D scenes, lights and videos | done 2026-12-26, not released, on Windows and Linux: **all 62 scenes on this PC open in C on Windows**; the 11 this part adds were drawn on Linux too. `light.c` (four kinds of light, their shadows, fog), `model.c` (3D models, reflections, the 3D camera), `video.c` with `clip_mf.c` (Windows' decoder) and `clip_mpv.c` (mpv), and layers a script makes while the scene plays. Compared with the browser player at 1280x720: at most 0.01% of the picture more than 3 of 255 apart, where both show the same video frame. Numbers in FINDINGS.md. Still open: see below |
 | 10 Against Wallpaper Engine | done 2026-12-26, not released, on Windows and Linux: drawing order, sound bands, ropes, facing, glitter, rain. See below. The browser player stays as the backup until the user decides |
+| 11 The playing song | done 2026-12-26, not released, on Windows and Linux. See below |
 
 **Part 9, not checked or not there:** a real Linux PC, and Linux live on a desktop (memory and speed there); scenes with videos for more than a few minutes; four of the 11 scenes were measured live, the others only drawn; a video with sound (videos in scenes are silent, as before); a video Windows' decoder refuses and mpv plays goes to the browser player on Windows only; more than 200 layers made by a script (then the scene goes to the browser player); 3662790108 needs 41 ms a frame on the Intel chip, so about 25 frames a second at most, there; two error messages of its scripts were not compared with the browser player's; Wallpaper Engine itself again.
 
@@ -100,7 +101,7 @@ Compared with Wallpaper Engine 2.9.0.74 itself; the rules are in FINDINGS.md ("S
 - Four test copies of the beach sample against Wallpaper Engine: 0.08, 0.15, 0.16 and 0.16 of 255 apart on average.
 - Whole scenes against Wallpaper Engine, with its own difference between two runs behind: Dino Run 1.8 (2.6), 3521337568 0.9 (0.8), 3402234131 9.0 (12.3), 1444077782 before the rain was fixed 8.2 (7.4), 3491889918 5.2 (2.6: its font is a stand-in).
 - Facing: ten kinds of layer, flat and in 3D, and two ropes: the same as in Wallpaper Engine, by eye.
-- All 62 installed scenes open in the C player (one of the old `gifscene.pkg` kind) **while *Show what's playing* is off. With it on, 12 of them go to the browser player**, because the C player can't show the playing song: 2134765860, 2370927443, 2902406982, 2938612768, 3078285611, 3122339805, 3151551777, 3358993827, 3554354268, 3601699317, 3662790108, 3757825891. Every number about the C player here and in parts 5 to 9 was measured with it off. It is on in the user's livewall, so 3554354268 still plays in the browser player there, with the fixes above.
+- All 62 installed scenes open in the C player (one of the old `gifscene.pkg` kind) **while *Show what's playing* is off. With it on, 12 of them went to the browser player** until part 11: 2134765860, 2370927443, 2902406982, 2938612768, 3078285611, 3122339805, 3151551777, 3358993827, 3554354268, 3601699317, 3662790108, 3757825891. Every number about the C player here and in parts 5 to 9 was measured with it off.
 - The two players against each other at 4 s, 24 scenes that the last changes touch: at most 2 of 255 apart, except the edges of Chinese letters in 2734266359 (known since part 8), a few points of 2854680269 (17) and Dino Run's coin (a quirk of the browser player's test mode).
 - Linux against Windows on the same card: 13 of those scenes at most 2 of 255 apart.
 - Old against new C pictures of 68 scenes: only what these changes explain.
@@ -115,10 +116,24 @@ Compared with Wallpaper Engine 2.9.0.74 itself; the rules are in FINDINGS.md ("S
 
 **Not checked:** the line of light with the real mouse on the desktop; real music with the new sound bands on Linux; lit and reflecting layers and jointed figures with colour, opacity or brightness (they keep the old order: not measured); a real Linux PC; 4K; hours of play; `collisionmodel` and `colormode`, which no installed Workshop scene uses.
 
-**Next, before the browser player can go: the playing song in C (part 11, not started).** What is needed, looked up 2026-12-26:
-- Windows: the engine would read the song (`nowplaying.c`, today only in the web helper) and hand each change to the scene helper: text by kind, the newest counts, and the cover as a block of memory. What Windows' media session costs in the engine's memory has to be measured first; if too much, a small process of its own.
-- Linux: `playing.c` needs GLib, which the engine there doesn't have, and the engine is within 8 KB of its 256 KB limit. So either the engine's own small D-Bus client (`bus.h`) learns it, or a program beside it reads the song.
-- The scene helper: decode the cover (`gfx_decode` is there), `$mediaThumbnail` and `$mediaPreviousThumbnail` as pictures of a pass, its colours (`coverColours` in `scripts.js`; in C, too slow in a script), and the calls to the scripts (`livewallMedia`, already in the shared `scripts.js`).
+### Part 11 (2026-12-26): the playing song, done on Windows and Linux, not released
+
+All 62 installed scenes now play in C with *Show what's playing* on too: the twelve listed in part 10 showed the song in the browser player only.
+
+- **In the scene:** `src/native/song.c` decodes the cover (inside the sandbox), keeps the one before for scenes that fade between them, works out its colours like the browser player, and tells the scripts. Without a cover, or with a damaged one or one over 4096 points wide or high, the scene's own picture stays.
+- **Windows:** the engine reads the song (`nowplaying.c`), only for a scene that shows it, while it plays and the switch is on.
+- **Linux:** a small program beside the engine, `livewall-playing`, reads it, because that takes GLib. If it is missing, the scene plays without a song.
+
+**Measured:**
+- The two players against each other with a pretend song, all 12 scenes at 3.5 s, after a change of song: nine at most 1 of 255 apart, 3358993827 at most 6 and 2370927443 at most 11, and 3662790108 at most 33, each in a few points only (that one also without a song).
+- Live on Windows, 3554354268 with a pretend player: title, album, cover and its colours, then the next song's. 18.0 MB in memory for both programs, processor 56 ms a second.
+- Reading the song costs the engine about 0.8 MB of private memory without a player and 1.6 MB with one. A cover takes 3 to 6 ms once per song, 18 at most.
+- Live on Linux (WSL, Sway, two screens of different size), 3554354268 with a pretend player: title, album, length, cover and its colours, then the next song's; the reader ends while livewall is paused and starts again after; a cut-off cover leaves the scene's own picture; nothing is left running after quitting.
+- Damaged covers (cut off, not a picture, empty, 5000 wide, missing), one after another in one scene on Windows: it plays on.
+- The browser player still gets the song after its code was shared: a test web page showed title, state, cover and colours on Windows and, with software drawing, on Linux. With the card's driver in WSL the page's own process stopped each time, before any song; not looked into, and the earlier page tests there used software drawing too.
+- Without `livewall-playing` the scene plays on without a song, and the log says so.
+
+**Not checked:** a real music app; pausing with a song on Windows; two screens with different scenes that show the song; a real Linux PC; hours of play.
 
 **Then:** what Wallpaper Engine 2.9 (10 December 2026) added and neither player has: paths that layers, text and particles follow; state machines, blended animations and root motion for figures; ambient occlusion, soft shadows and light beams in 3D; new blend modes; soft particles; more script commands. The update of 20 December (2.9.74) replaced programs only.
 

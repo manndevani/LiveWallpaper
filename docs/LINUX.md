@@ -18,7 +18,7 @@ The same seven animated wallpapers as on Windows, plus your own videos, GIFs, pi
    - Ubuntu, Debian, Mint: `sudo apt install libmpv2`
    - Fedora: `sudo dnf install mpv-libs`
    - Arch: `sudo pacman -S mpv`
-3. For web pages and Wallpaper Engine scenes, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web` and `livewall-scene` in the same folder as `livewall`. Simpler scenes are drawn by `livewall-scene` with less memory; the others use WebKitGTK:
+3. For web pages and Wallpaper Engine scenes, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene` and `livewall-playing` in the same folder as `livewall`. Simpler scenes are drawn by `livewall-scene` with less memory; the others use WebKitGTK:
    - Ubuntu, Debian, Mint: `sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0`
    - Fedora: `sudo dnf install webkit2gtk4.1 gtk-layer-shell`
    - Arch: `sudo pacman -S webkit2gtk-4.1 gtk-layer-shell`
@@ -138,8 +138,6 @@ Add `-screen <name>` to `-page` for a screen with its own wallpaper.
 - It stops completely while you can't see it, and starts again if it stops responding.
 - It runs in WebKit's sandbox if `bubblewrap` and `xdg-dbus-proxy` are installed and your system lets ordinary programs use them. Ubuntu 24.04 and newer may not. livewall then says so when you set the page, and the page runs without that extra protection: only use pages you trust.
 
-Not on Linux yet: scenes that show the name and cover of the song that is playing leave that part empty.
-
 ## Lock screen
 
 livewall never asks for or checks your password. A real screen locker does that, and livewall only draws the picture behind it.
@@ -195,9 +193,9 @@ sudo apt install libgtk-3-dev   # for the Settings window (comes with the line a
 make -C linux
 ```
 
-The result is `linux/build/livewall` (about 245 KB), `linux/build/livewall-scene` (about 1.1 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
+The result is `linux/build/livewall` (about 245 KB), `linux/build/livewall-scene` (about 1.1 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-playing` (about 31 KB, reads the playing song for scenes; needs `libglib2.0-dev`, which comes with the lines above), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
 
 ## Uninstall
 
 1. `livewall -autostart off`, then `livewall -quit`
-2. Delete the `livewall`, `livewall-scene`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`
+2. Delete the `livewall`, `livewall-scene`, `livewall-playing`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`

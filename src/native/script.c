@@ -42,7 +42,7 @@ struct Scripts {
     Scene *s;
     JSRuntime *rt;
     JSContext *c;
-    JSValue frame, settings, said, scene, props;
+    JSValue frame, settings, said, song, scene, props;
     JSAtom anim;
     Slot *slot;
     uint32_t slots, slot_cap;
@@ -331,16 +331,10 @@ NATIVE(has)
     return JS_NewBool(c, b.p != NULL);
 }
 
-/* What only the browser player can do for scripts: 0: the song that plays, 1: how long a sound lasts. */
-NATIVE(beyond)
-{
-    UNUSED;
-    if (num(c, v[0]) != 0)
-        cannot(of(c)->s, "a script that asks whether a sound has ended", NULL);
-    else if (of(c)->s->host.media)
-        cannot(of(c)->s, "a script that follows the playing song", NULL);
-    return JS_UNDEFINED;
-}
+/* What only the browser player can do for scripts: how long a sound lasts. */
+NATIVE(beyond) { UNUSED; (void)v; cannot(of(c)->s, "a script that asks whether a sound has ended", NULL); return JS_UNDEFINED; }
+
+NATIVE(asks) { UNUSED; (void)v; of(c)->s->asks |= of(c)->s->host.media; return JS_UNDEFINED; } /* it follows the playing song */
 
 /* ---- layers ---- */
 
@@ -810,7 +804,7 @@ NATIVE(store)
 /* ---- the engine ---- */
 
 static const JSCFunctionListEntry kNative[] = { JS_CFUNC_DEF("put", 2, put), JS_CFUNC_DEF("get", 1, get), JS_CFUNC_DEF("file", 1, file),
-    JS_CFUNC_DEF("has", 1, has), JS_CFUNC_DEF("beyond", 1, beyond),
+    JS_CFUNC_DEF("has", 1, has), JS_CFUNC_DEF("beyond", 0, beyond), JS_CFUNC_DEF("asks", 0, asks),
     JS_CFUNC_DEF("hears", 0, hears), JS_CFUNC_DEF("pointer", 0, pointer), JS_CFUNC_DEF("world", 1, world), JS_CFUNC_DEF("parent", 2, parent),
     JS_CFUNC_DEF("remove", 1, leave), JS_CFUNC_DEF("make", 1, make), JS_CFUNC_DEF("order", 1, order), JS_CFUNC_DEF("size", 1, size),
     JS_CFUNC_DEF("sheet", 2, sheet), JS_CFUNC_DEF("text", 2, text), JS_CFUNC_DEF("textSize", 2, text_points), JS_CFUNC_DEF("textWidth", 2, text_most),
@@ -836,6 +830,7 @@ static void engine_close(Scripts *q)
         JS_FreeValue(q->c, q->frame);
         JS_FreeValue(q->c, q->settings);
         JS_FreeValue(q->c, q->said);
+        JS_FreeValue(q->c, q->song);
         JS_FreeAtom(q->c, q->anim);
         JS_FreeContext(q->c);
     }
@@ -980,7 +975,7 @@ int scripts_open(Scene *s, Ref root)
     if (!c)
         return 0;
     JS_SetContextOpaque(c, q);
-    q->frame = q->settings = q->said = JS_UNDEFINED;
+    q->frame = q->settings = q->said = q->song = JS_UNDEFINED;
     if (JS_AddIntrinsicBaseObjects(c) || JS_AddIntrinsicDate(c) || JS_AddIntrinsicEval(c) || JS_AddIntrinsicStringNormalize(c) || JS_AddIntrinsicRegExp(c) ||
         JS_AddIntrinsicJSON(c) || JS_AddIntrinsicProxy(c) || JS_AddIntrinsicMapSet(c) || JS_AddIntrinsicTypedArrays(c) || JS_AddIntrinsicPromise(c) || JS_AddIntrinsicWeakRef(c))
         return 0;
@@ -994,6 +989,7 @@ int scripts_open(Scene *s, Ref root)
     JS_SetPropertyStr(c, n, "chosen", s->chosen.n > 1 && s->chosen.t[1].type == JS_OBJECT ? to_js(q, &s->chosen, 1, 0) : JS_NewObject(c));
     JS_SetPropertyStr(c, n, "stored", JS_NewString(c, s->host.stored ? s->host.stored : "{}"));
     JS_SetPropertyStr(c, n, "sound", sound(q));
+    JS_SetPropertyStr(c, n, "media", JS_NewBool(c, s->host.media));
     JS_SetStripInfo(q->rt, JS_STRIP_SOURCE); /* else each of our functions keeps its text, and that of those in it */
     text = nat_alloc(code.n + 1); /* JS_Eval wants a 0 after the last letter */
     if (text)
@@ -1014,6 +1010,7 @@ int scripts_open(Scene *s, Ref root)
     q->frame = JS_GetPropertyStr(c, start, "frame");
     q->settings = JS_GetPropertyStr(c, start, "settings");
     q->said = JS_GetPropertyStr(c, start, "said");
+    q->song = JS_GetPropertyStr(c, start, "song");
     f = JS_GetPropertyStr(c, start, "start");
     n = JS_GetPropertyStr(c, start, "clock");
     JS_FreeValue(c, start);
@@ -1068,6 +1065,21 @@ void scripts_set(Scene *s, const Js *now)
     hurry(q, kFrameTime);
     v = to_js(q, now, 1, 0);
     if (!run(q, q->settings, 1, &v, NULL) && q->stopped)
+        engine_close(q);
+}
+
+/* A change of the playing song. */
+void scripts_song(Scene *s, Bytes json)
+{
+    Scripts *q = s->scripts;
+    JSValue v;
+    if (!q || !q->c || q->stopped)
+        return;
+    hurry(q, kFrameTime);
+    v = JS_NewStringLen(q->c, (const char *)json.p, json.n);
+    run(q, q->song, 1, &v, NULL);
+    jobs(q);
+    if (q->stopped)
         engine_close(q);
 }
 

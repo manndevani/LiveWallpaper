@@ -259,12 +259,45 @@ static void run_script(const WCHAR *js)
     if (w.wv)
         ICoreWebView2_ExecuteScript(w.wv, js, NULL);
 }
+static void media_send(int kind, const WCHAR *json)
+{
+    static WCHAR js[NOW_LETTERS + 64];
+    (void)kind;
+    str_copy(js, L"window.livewallMedia&&livewallMedia(", NOW_LETTERS + 64);
+    str_cat(js, json, NOW_LETTERS + 64);
+    str_cat(js, L")", NOW_LETTERS + 64);
+    run_script(js);
+}
+/* The cover goes to the page as text (base64), and the page decodes it. */
+static void media_cover(const BYTE *file, DWORD n)
+{
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static const WCHAR head[] = L"window.livewallMedia&&livewallMedia({kind:'thumbnail',hasThumbnail:true,data:'";
+    WCHAR *js = n ? (WCHAR *)mem_alloc(((SIZE_T)(n + 2) / 3 * 4 + 128) * sizeof(WCHAR)) : NULL, *o;
+    DWORD i;
+    if (!js) {
+        run_script(L"window.livewallMedia&&livewallMedia({kind:'thumbnail',hasThumbnail:false})");
+        return;
+    }
+    str_copy(js, head, 128);
+    o = js + sizeof head / sizeof *head - 1;
+    for (i = 0; i < n; i += 3) {
+        UINT v = (UINT)file[i] << 16 | (i + 1 < n ? (UINT)file[i + 1] << 8 : 0) | (i + 2 < n ? file[i + 2] : 0);
+        *o++ = (WCHAR)b64[v >> 18 & 63];
+        *o++ = (WCHAR)b64[v >> 12 & 63];
+        *o++ = i + 1 < n ? (WCHAR)b64[v >> 6 & 63] : L'=';
+        *o++ = i + 2 < n ? (WCHAR)b64[v & 63] : L'=';
+    }
+    str_copy(o, L"'})", 4);
+    run_script(js);
+    mem_free(js);
+}
 static void media_update(void)
 {
     BOOL want = !w.online && w.media && w.asks && !w.paused && w.wv && !w.cap_out;
     if (want == w.watching)
         return;
-    if (want && !np_start(w.wnd, WM_MEDIA, run_script))
+    if (want && !np_start(w.wnd, WM_MEDIA, media_send, media_cover))
         return;
     w.watching = want;
     if (want)

@@ -23,7 +23,7 @@ void gfx_fill(Gfx *g, GfxTex *t, const float *rgba); /* a depth picture: with "n
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from); /* same size and format */
 
 /* A whole PNG or JPEG file as RGBA, 4 bytes a pixel (nat_free it). NULL: not readable. */
-uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t *w, uint32_t *h);
+uint8_t *gfx_decode(Gfx *g, Bytes file, uint32_t most, uint32_t *w, uint32_t *h); /* most: its longest side; a larger one: NULL */
 
 /* why: what the compiler says when it returns NULL. */
 /* What a program is drawn with: one flat picture (GfxDraw.quad), or many small pieces of 4 corners each (gfx_corners),
