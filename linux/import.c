@@ -455,18 +455,18 @@ bool import_workshop_id(const char *file, char *out, size_t cap)
     return false;
 }
 
-/* Adds <library>/steamapps/workshop/content/431960 if it is there and new. */
-static int workshop_in(const char *library, char (*out)[PATH_LEN], int n, int cap)
+/* Adds this folder of a Steam library if it is there and new. */
+static int in_library(const char *library, const char *folder, char (*out)[PATH_LEN], int n, int cap)
 {
     struct stat a, b;
-    if (n >= cap || library[0] != '/' || strlen(library) + 48 > PATH_LEN) return n;
-    join(out[n], PATH_LEN, library, "steamapps/workshop/content/431960");
+    if (n >= cap || library[0] != '/' || strlen(library) + strlen(folder) + 2 > PATH_LEN) return n;
+    join(out[n], PATH_LEN, library, folder);
     if (stat(out[n], &a) || !S_ISDIR(a.st_mode)) return n;
     for (int i = 0; i < n; i++) if (!stat(out[i], &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino) return n; /* ~/.steam links to the same */
     return n + 1;
 }
 
-int import_workshop_dirs(char (*out)[PATH_LEN], int cap)
+static int in_libraries(const char *folder, char (*out)[PATH_LEN], int cap)
 {
     static const char *const steam[] = {".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam",
                                         "snap/steam/common/.local/share/Steam"};
@@ -476,7 +476,7 @@ int import_workshop_dirs(char (*out)[PATH_LEN], int cap)
     for (size_t i = 0; home && i < sizeof steam / sizeof *steam; i++) {
         size_t len;
         join(root, sizeof root, home, steam[i]);
-        n = workshop_in(root, out, n, cap);
+        n = in_library(root, folder, out, n, cap);
         /* Steam's own list of the folders it keeps games in: lines of
            "path"  "/mnt/games", with strings written as JSON writes them. */
         join(file, sizeof file, root, "steamapps/libraryfolders.vdf");
@@ -487,13 +487,17 @@ int import_workshop_dirs(char (*out)[PATH_LEN], int cap)
         while (j.p < j.end) {
             if (*j.p != '"') { j.p++; continue; }
             if (!j_string(&j, word, sizeof word)) break;
-            if (path) n = workshop_in(word, out, n, cap);
+            if (path) n = in_library(word, folder, out, n, cap);
             path = !path && !strcmp(word, "path");
         }
         free(text);
     }
     return n;
 }
+
+int import_workshop_dirs(char (*out)[PATH_LEN], int cap) { return in_libraries("steamapps/workshop/content/431960", out, cap); }
+
+bool import_engine_fonts(char (*out)[PATH_LEN]) { return in_libraries("steamapps/common/wallpaper_engine/assets/fonts", out, 1) > 0; }
 
 bool import_workshop_dir(char *out, size_t cap)
 {

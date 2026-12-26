@@ -316,6 +316,7 @@ int  import_scene_has(const char *project_json); /* whether the scene can show w
 bool import_workshop_id(const char *project_json, char *out, size_t cap); /* its number on Steam's Workshop */
 int import_workshop_dirs(char (*out)[PATH_LEN], int cap); /* where Steam keeps Wallpaper Engine's Workshop wallpapers: one for each drive that has any */
 bool import_workshop_dir(char *out, size_t cap); /* the first of them */
+bool import_engine_fonts(char (*out)[PATH_LEN]); /* the fonts of the Wallpaper Engine that is installed here */
 
 /* kwin.c - what covers the desktop on KDE Plasma's Wayland session; elsewhere it stays quiet. */
 void kwin_open(const char *screen);       /* screen: the one this copy draws, "" for the engine */

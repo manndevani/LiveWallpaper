@@ -109,7 +109,7 @@ $list = $list | Where-Object { (Get-Content -Raw -Encoding UTF8 (Join-Path $_ 'p
 
 $inv = [Globalization.CultureInfo]::InvariantCulture
 function Render([string]$dir, [double]$t, [string]$options, [string]$png) {
-  $cmd = '"{0}" "{1}\base.pkg" "{2}" "{3}" {4} {5} {6} {7}' -f $dir, $Player, $random, $png, $script:drawW, $script:drawH, $t.ToString('0.###', $inv), $options
+  $cmd = '"{0}" "{1}\base.pkg" "{2}" "{3}" {4} {5} {6} {7} "enginefonts={8}\assets\fonts"' -f $dir, $Player, $random, $png, $script:drawW, $script:drawH, $t.ToString('0.###', $inv), $options, (Split-Path $we)
   $p = Start-Process "$Player\natscene.exe" -ArgumentList $cmd -PassThru -WindowStyle Hidden
   if (-not $p.WaitForExit(90000)) { $p.Kill(); return $false }
   return ($p.ExitCode -eq 0) -and (Test-Path $png)

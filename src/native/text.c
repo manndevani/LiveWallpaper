@@ -85,7 +85,7 @@ static Font *font_named(Scene *s, const char *name)
     Font *f;
     Name *k;
     uint32_t i;
-    int ours;
+    int ours, theirs = 0;
     if (!s->fonts) {
         s->fonts = nat_alloc(sizeof *s->fonts);
         if (!s->fonts || FT_Init_FreeType(&s->fonts->lib)) {
@@ -105,19 +105,23 @@ static Font *font_named(Scene *s, const char *name)
             sys = kSystem[i][1];
     if (!sys && *name)
         b = scene_file(s, name);
-    if (!sys && !b.p && *name) { /* not in the scene: Windows' font that looks most like it */
+    if (!sys && !b.p && !strncmp(name, "fonts/", 6) && s->host.font) { /* not in the scene: Wallpaper Engine's own, if it is installed */
+        b = s->host.font(s->host.with, name + 6, strlen(name + 6));
+        theirs = b.p != NULL;
+    }
+    if (!sys && !b.p && *name) { /* neither: Windows' font that looks most like it */
         Ref r = in(scene_json(s, "livewall/fonts.json"), name);
         if (type_of(r) == JS_STRING && js_str(r.j, r.v, stand, sizeof stand) < sizeof stand)
             sys = stand;
     }
-    ours = b.p != NULL;
+    ours = b.p && !theirs;
     if (!b.p && sys && s->host.font)
         b = s->host.font(s->host.with, sys, strlen(sys));
     if (!b.p && s->host.font) {
         sys = "arial.ttf";
         b = s->host.font(s->host.with, sys, 9);
     }
-    f = b.p && b.n <= 0x7FFFFFFF ? font_from(s, ours ? name : sys, b, ours) : NULL;
+    f = b.p && b.n <= 0x7FFFFFFF ? font_from(s, ours || theirs ? name : sys, b, ours) : NULL;
     k = f ? keep(s, sizeof *k) : NULL;
     if (!k || !(k->name = keep_text(s, name, strlen(name))))
         return NULL;

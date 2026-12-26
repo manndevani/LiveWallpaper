@@ -234,11 +234,18 @@ static int own_file(const char *path)
 
 /* ---- fonts ---- */
 
-/* The fonts scenes name by Windows' files, and what to look for. As serve_font in web.c. */
+/* The fonts scenes name by Windows' files, and what to look for (as serve_font in web.c). Then those that come with
+   Wallpaper Engine: they have licences of their own, so livewall doesn't bring them, but takes them from its folder
+   if it is installed. */
 static const char *const kFonts[][2] = {
     {"arial.ttf", "Arial"}, {"calibri.ttf", "Calibri"}, {"cambria.ttc", "Cambria"}, {"comic.ttf", "Comic Sans MS"},
     {"consola.ttf", "Consolas"}, {"cour.ttf", "Courier New"}, {"framd.ttf", "Franklin Gothic Medium"},
     {"micross.ttf", "Microsoft Sans Serif"}, {"segoeui.ttf", "Segoe UI"}, {"verdana.ttf", "Verdana"},
+    {"8bitOperatorPlus8-Regular.ttf", NULL}, {"Alcubierre.otf", NULL}, {"Atami-Regular.otf", NULL},
+    {"Blackout 2 AM.ttf", NULL}, {"CursedTimerUlil-Aznm.ttf", NULL}, {"Lazer84.ttf", NULL},
+    {"Monofur-PK7og.ttf", NULL}, {"NotoSans-Regular.ttf", NULL}, {"RobotoMono-Regular.ttf", NULL},
+    {"Segment7Standard.otf", NULL}, {"kust.ttf", NULL}, {"opensticks.ttf", NULL},
+    {"spincycle_3d_ot.otf", NULL}, {"summer85.ttf", NULL},
 };
 enum { FONTS = sizeof kFonts / sizeof *kFonts };
 
@@ -281,13 +288,24 @@ static int font_open(const char *family)
     return fd;
 }
 
+static int engine_font_open(const char *name)
+{
+    char dir[1][PATH_LEN], file[PATH_LEN + 40];
+    struct stat st;
+    if (!import_engine_fonts(dir)) return -1;
+    snprintf(file, sizeof file, "%s/%s", dir[0], name);
+    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode))) { close(fd); fd = -1; }
+    return fd;
+}
+
 /* livewall -scene-font <file>: finds it and hands it to the scene helper at the other end of HELPER_SOCK. */
 int scene_font_run(int argc, char **argv)
 {
     int i = argc > 2 ? font_at(argv[2]) : -1;
     if (i < 0) return 2;
     alarm(FIND_S); /* the helper doesn't wait longer either */
-    int fd = font_open(kFonts[i][1]);
+    int fd = kFonts[i][1] ? font_open(kFonts[i][1]) : engine_font_open(kFonts[i][0]);
     Frames to = {.sock = HELPER_SOCK};
     DecMsg m = {.type = SCN_FONT};
     snprintf(m.text, sizeof m.text, "%s", kFonts[i][0]);

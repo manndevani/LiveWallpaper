@@ -42,6 +42,8 @@ int import_scene_has(const WCHAR *project_json);
 int import_workshop_dirs(WCHAR (*out)[MAX_PATH], int cap);
 /* The first of them, if there is one. */
 BOOL import_workshop_dir(WCHAR *out);
+/* The fonts of the Wallpaper Engine that is installed here (MAX_PATH). FALSE: it isn't. */
+BOOL import_engine_fonts(WCHAR *out);
 
 #ifdef __cplusplus
 }

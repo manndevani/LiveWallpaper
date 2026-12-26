@@ -85,6 +85,8 @@ Thirteen fonts come from Wallpaper Engine's `assets/fonts` (Atami, Alcubierre, M
 
 Text is a small part of most frames, so the gain is small. The report names each as "font stood in for".
 
+**Since 2026-12-27 the real font is used when Wallpaper Engine is installed.** livewall looks for `steamapps/common/wallpaper_engine/assets/fonts` in Steam's folders (`import_engine_fonts`), opens the fourteen fonts there for the scene helper, and the stand-ins above are only for PCs without it. Nothing is copied. Found by the comparison with Wallpaper Engine: the clock of 3094637759 had plain figures instead of brush ones. What the font files say about their licences: 8bitOperatorPlus8, Segment7Standard and Noto Sans are under the SIL Open Font License, Roboto Mono under Apache 2.0, Monofur may be passed on with its text file, opensticks is "free for commercial use"; the others name no licence.
+
 ## Result (2026-12-15)
 
 All 62 scenes drawn with no Wallpaper Engine folder at all (`base=1`): nothing missing in any of them (beyond what is missing with Wallpaper Engine's folder too: 3601699317's OpenSans, 3662790108's HUBBLE materials). Against the same frame drawn with Wallpaper Engine's files, 60 are within the "same" limit (mean difference 2.5 or less) and 17 pixel-identical. The sum over all scenes went from 100.8 (before the particle pictures) to 55.9 (with them and the fonts) to 23.5 (with Wallpaper Engine's random pictures). Most different:
