@@ -43,6 +43,8 @@ BOOL scene_in_page(const WCHAR *path);
 /* A scene that was too slow on the card it was drawn on: remembered, for these files, settings and this livewall. */
 BOOL scene_on_fast(const WCHAR *path);
 void scene_to_fast(const WCHAR *path);
+BOOL scene_was_fine(const WCHAR *path); /* timed before, and it kept up */
+void scene_is_fine(const WCHAR *path);
 /* Previews only: the open scene played up to `at` seconds; its picture is ready when this returns TRUE. */
 BOOL scene_preview(double at);
 

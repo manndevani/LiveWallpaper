@@ -566,6 +566,60 @@ void gfx_fade_draw(float opacity)
 
 void gfx_fade_free(void) { RELEASE(gfx.fade); }
 
+BYTE *gfx_fade_lift(UINT *w, UINT *h)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11Resource *from = NULL;
+    ID3D11Texture2D *t = NULL;
+    BYTE *px = NULL;
+    UINT y;
+    if (!gfx.fade)
+        return NULL;
+    ID3D11ShaderResourceView_GetResource(gfx.fade, &from);
+    ID3D11Texture2D_GetDesc((ID3D11Texture2D *)from, &d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t))) {
+        ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)t, from);
+        if (SUCCEEDED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)t, 0, D3D11_MAP_READ, 0, &m))) {
+            px = (BYTE *)mem_alloc((SIZE_T)d.Width * d.Height * 4);
+            for (y = 0; px && y < d.Height; y++)
+                memcpy(px + (SIZE_T)y * d.Width * 4, (BYTE *)m.pData + (SIZE_T)y * m.RowPitch, d.Width * 4);
+            ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)t, 0);
+        }
+    }
+    RELEASE(t);
+    RELEASE(from);
+    *w = d.Width;
+    *h = d.Height;
+    return px;
+}
+
+void gfx_fade_put(const BYTE *px, UINT w, UINT h)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_SUBRESOURCE_DATA s;
+    ID3D11Texture2D *t = NULL;
+    gfx_fade_free();
+    memset(&d, 0, sizeof d);
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; /* the back buffer's */
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_IMMUTABLE;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    s.pSysMem = px;
+    s.SysMemPitch = w * 4;
+    s.SysMemSlicePitch = 0;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, &s, &t)) &&
+        FAILED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &gfx.fade)))
+        gfx.fade = NULL;
+    RELEASE(t);
+}
+
 #ifdef LW_TEST_FADE
 /* Test builds only: the back buffer as it is now into dst (cap bytes), BGRA. */
 BOOL gfx_test_grab(BYTE *dst, SIZE_T cap, UINT *w, UINT *h)

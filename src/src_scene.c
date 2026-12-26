@@ -299,6 +299,10 @@ void scene_to_fast(const WCHAR *path)
     note(L"fast", path);
 }
 
+/* It kept up on the card in use: no need to time it again (engine.c, trial_frame). */
+BOOL scene_was_fine(const WCHAR *path) { return noted(L"fine", path); }
+void scene_is_fine(const WCHAR *path) { note(L"fine", path); }
+
 BOOL scene_in_page(const WCHAR *path)
 {
 #ifdef LW_TEST_SCENE

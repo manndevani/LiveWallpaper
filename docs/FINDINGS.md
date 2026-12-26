@@ -2018,3 +2018,10 @@ Rules read in its program (`wallpaper64.exe`) and checked against its pictures w
 - **On Linux libmpv holds its lock while it waits for room in the pipe** (`ao=pcm`), so asking it to pause took up to 1.5 s. A thread of ours between two pipes pauses at once; mpv only decodes.
 - **30 of the 62 Steam scenes here have sounds in their scene file.** Two of them (3195212886, 3662790108) are silent because their authors set the volume to 0. 3491532281 is silent too, not explained (its volumes come from scripts, its files are ogg).
 - **Linux: a helper could open every device its user can**, `/dev/snd` (microphone) and `/dev/input` among them, because Landlock let in all of `/dev` for the graphics drivers. Now `/dev/snd`, `/dev/input`, `hidraw*` and, on PCs, `video*` and `media*` stay closed. WSL has none of these devices, so only that the rest still works is proven.
+
+## Switching between graphics cards without a gap (2026-12-26)
+
+- **What was wrong:** with *Use power-saving graphics* on, every scene livewall hadn't timed yet began on the power-saving card. Coming from a scene on the fast card, the window was destroyed and made again at the next poll, so Windows' own background showed for up to 0.5 s plus the loading time. Five seconds of stutter later the same happened again on the way to the fast card. The user's log has three such double changes in half a minute.
+- **A swap chain can't move to another device,** and its window loses the picture with it. Now the old window and its swap chain stay until the new card's window, behind it, shows the same picture (read back once, about 8 MB at 1080p, freed at once). After that the usual fade works across cards.
+- **A new scene is timed unseen** for 0.7 s behind the old picture. Under 75% of its frames: it goes to the fast card before it is shown. Closer calls are still found by the five-second rule. What kept up is noted in `scenes.ini`, part `[fine]`, and not timed again.
+- **PrintWindow of a window behind the icons shows what is on the screen there,** also other windows on top of it: two engines side by side appear in turns.

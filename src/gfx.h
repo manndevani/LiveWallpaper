@@ -101,6 +101,9 @@ BOOL gfx_adapter(LUID *out); /* which graphics card this is: a helper must use t
 BOOL gfx_fade_save(void);
 void gfx_fade_draw(float opacity);
 void gfx_fade_free(void);
+/* The saved frame as plain pixels, and back: it moves to another graphics card that way. The caller frees them. */
+BYTE *gfx_fade_lift(UINT *w, UINT *h);
+void gfx_fade_put(const BYTE *px, UINT w, UINT h);
 void gfx_unbind(void);
 /* After a lot of drawing memory was released and nothing more will be drawn:
    the driver gives it back now, not after frames that never come. Waits for
