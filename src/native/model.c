@@ -252,6 +252,8 @@ void camera_frame(Scene *s)
     memset(proj, 0, sizeof proj);
     proj[0] = (float)(f * s->h / s->w);
     proj[5] = (float)f;
+    c->lens[0] = 1 / proj[0];
+    c->lens[1] = 1 / proj[5];
     proj[10] = (float)(far_ * k);
     proj[11] = -1;
     proj[14] = (float)(near_ * far_ * k);

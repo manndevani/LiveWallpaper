@@ -409,7 +409,11 @@ void values_step(Scene *s, double dt)
 {
     uint32_t i;
     for (i = 0; i < s->anims; i++)
-        anim_step(&s->anim[i], dt);
+        if (s->anim[i].lead < 0)
+            anim_step(&s->anim[i], dt);
+    for (i = 0; i < s->anims; i++)
+        if (s->anim[i].lead >= 0)
+            anim_follow(&s->anim[i], &s->anim[s->anim[i].lead]);
     if (s->anims)
         for (i = 0; i < s->links; i++)
             if (s->link[i].anim >= 0)

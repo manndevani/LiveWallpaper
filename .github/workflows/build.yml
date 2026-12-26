@@ -34,7 +34,7 @@ jobs:
           $size = (Get-Item build\livewall.exe).Length
           "livewall.exe: $size bytes"
           # What it is made of: docs/ARCHITECTURE.md. 2300 KB since 2026-12-26: scenes are played by the player in C
-          # only (QuickJS and FreeType built in), no longer by a browser page beside it: 2,187,264 bytes.
+          # only (QuickJS and FreeType built in), no longer by a browser page beside it: 2,188,800 bytes.
           if ($size -gt 2300KB) { throw "livewall.exe grew past 2300 KB" }
 
       - name: Check the scene player's own files are packed anew

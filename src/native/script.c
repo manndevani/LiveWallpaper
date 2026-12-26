@@ -360,13 +360,51 @@ NATIVE(asks) { UNUSED; (void)v; of(c)->s->asks |= of(c)->s->host.media; return J
 
 NATIVE(hears) { UNUSED; (void)v; of(c)->s->hears = 1; return JS_UNDEFINED; }
 
-NATIVE(pointer)
+NATIVE(pointer) /* in a 3D scene: where the line from the eye through it meets the far end of the view */
 {
-    double d[2];
+    Scene *s = of(c)->s;
+    const Shot *e = &s->shot;
+    double d[3], x, y;
+    int i;
     UNUSED;
     (void)v;
-    pointer_scene(of(c)->s, d);
-    return array(c, d, 2);
+    if (!s->deep) {
+        pointer_scene(s, d);
+        return array(c, d, 2);
+    }
+    x = (2.0 * s->pointer[0] - 1) * e->lens[0];
+    y = (1 - 2.0 * s->pointer[1]) * e->lens[1];
+    for (i = 0; i < 3; i++)
+        d[i] = e->eye[i] + s->general.far_ * (e->ahead[i] + x * e->right[i] + y * e->up[i]);
+    return array(c, d, 3);
+}
+
+NATIVE(on_layer) /* where on a flat layer the mouse is, as a camera sees it, or null: behind it or edge on */
+{
+    Scene *s = of(c)->s;
+    Node *n = node_at(c, v[0]);
+    double x = 2.0 * s->pointer[0] - 1, y = 1 - 2.0 * s->pointer[1], a[3], b[3], o[3], d[2], det, w;
+    float m[16];
+    int i;
+    UNUSED;
+    if (!n)
+        return JS_NULL;
+    place_of(s, (int32_t)(n - s->node));
+    mul4(m, s->deep ? s->shot.vp : n->perspective ? s->persp : s->proj, n->m);
+    for (i = 0; i < 3; i++) { /* m (px, py, 0, 1) = w (x, y, z, 1): two equations for px and py */
+        const float *q = m + (i < 2 ? i * 4 : 12);
+        double *to = i == 0 ? a : i == 1 ? b : o;
+        to[0] = q[0] - x * q[3];
+        to[1] = q[1] - y * q[3];
+        to[2] = q[3];
+    }
+    det = a[0] * b[1] - a[1] * b[0];
+    if (!(det > 1e-30 || det < -1e-30))
+        return JS_NULL;
+    d[0] = (b[0] * o[1] - b[1] * o[0]) / det;
+    d[1] = (a[1] * o[0] - a[0] * o[1]) / det;
+    w = a[2] * d[0] + b[2] * d[1] + o[2];
+    return w > 0 ? array(c, d, 2) : JS_NULL;
 }
 
 NATIVE(world)
@@ -826,7 +864,7 @@ NATIVE(store)
 static const JSCFunctionListEntry kNative[] = { JS_CFUNC_DEF("put", 2, put), JS_CFUNC_DEF("get", 1, get), JS_CFUNC_DEF("file", 1, file),
     JS_CFUNC_DEF("has", 1, has), JS_CFUNC_DEF("beyond", 0, beyond), JS_CFUNC_DEF("asks", 0, asks),
     JS_CFUNC_DEF("noise", 2, noise), JS_CFUNC_DEF("loud", 2, loud),
-    JS_CFUNC_DEF("hears", 0, hears), JS_CFUNC_DEF("pointer", 0, pointer), JS_CFUNC_DEF("world", 1, world), JS_CFUNC_DEF("parent", 2, parent),
+    JS_CFUNC_DEF("hears", 0, hears), JS_CFUNC_DEF("pointer", 0, pointer), JS_CFUNC_DEF("onLayer", 1, on_layer), JS_CFUNC_DEF("world", 1, world), JS_CFUNC_DEF("parent", 2, parent),
     JS_CFUNC_DEF("remove", 1, leave), JS_CFUNC_DEF("make", 1, make), JS_CFUNC_DEF("order", 1, order), JS_CFUNC_DEF("size", 1, size),
     JS_CFUNC_DEF("sheet", 2, sheet), JS_CFUNC_DEF("text", 2, text), JS_CFUNC_DEF("textSize", 2, text_points), JS_CFUNC_DEF("textWidth", 2, text_most),
     JS_CFUNC_DEF("layer", 1, layer), JS_CFUNC_DEF("clock", 6, clock_of), JS_CFUNC_DEF("material", 1, material_of), JS_CFUNC_DEF("partsSet", 3, parts_was_set),

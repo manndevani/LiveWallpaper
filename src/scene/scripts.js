@@ -313,7 +313,7 @@ const IEngineAnimationOptions = { EASING_LINEAR: 0, EASING_EASE_IN: 1, EASING_EA
 engine.IEngineAnimationOptions = IEngineAnimationOptions;
 
 const input = {
-  get cursorWorldPosition() { const p = pointerScene(); return new Vec3(p[0], p[1], 0); },
+  get cursorWorldPosition() { const p = pointerScene(); return new Vec3(p[0], p[1], p[2] || 0); },
   get cursorScreenPosition() { return new Vec2(pointer[0] * screen.w, pointer[1] * screen.h); },
   get cursorLeftDown() { return scripts.down; },
 };
@@ -876,9 +876,8 @@ function runScripts(dt) {
 // ---- the mouse ---------------------------------------------------------------------------------
 
 function cursorEvent(n) {
-  const p = pointerScene(), inv = invert3(world(n).m);
-  const lx = inv[0] * p[0] + inv[3] * p[1] + inv[6], ly = inv[1] * p[0] + inv[4] * p[1] + inv[7];
-  return { worldPosition: new Vec3(p[0], p[1], 0), localPosition: new Vec3(lx, ly, 0) };
+  const p = pointerScene(), at = (n.L && hitTest(n, n.L, p)) || [0, 0];
+  return { worldPosition: new Vec3(p[0], p[1], p[2] || 0), localPosition: new Vec3(at[0], at[1], 0) };
 }
 function invert3(m) {
   const d = m[0] * m[4] - m[1] * m[3] || 1e-9;
@@ -899,21 +898,26 @@ function nodesUnderPointer() {
   }
   return hits;
 }
+// Gives where on the layer it is, from its top left corner, or null.
 function hitTest(n, L, p) {
-  if (L.model) return hitsModel(n, L.model.box);
-  if (L.particle || !L.size) return false;
-  if (L.fullscreen) return true;
+  if (L.model) return hitsModel(n, L.model.box) ? [0, 0] : null;
+  if (L.particle || !L.size) return null;
+  const [w, h] = L.size;
+  if (L.fullscreen) return [pointer[0] * w, pointer[1] * h];
+  const at = p.length > 2 || n.persp ? N.onLayer(n.at) : onFlat(n, p);   // three numbers: a 3D scene
+  if (!at) return null;
+  const x = at[0] - L.ax * w + w / 2, y = h / 2 - at[1] + L.ay * h;
+  return x >= 0 && x <= w && y >= 0 && y <= h ? [x, y] : null;
+}
+function onFlat(n, p) {
   const inv = invert3(world(n).m);
-  const lx = inv[0] * p[0] + inv[3] * p[1] + inv[6], ly = inv[1] * p[0] + inv[4] * p[1] + inv[7];
-  const [w, h] = L.size, cx = L.ax * w, cy = L.ay * h;
-  return Math.abs(lx - cx) <= Math.abs(w) / 2 && Math.abs(ly - cy) <= Math.abs(h) / 2;
+  return [inv[0] * p[0] + inv[3] * p[1] + inv[6], inv[1] * p[0] + inv[4] * p[1] + inv[7]];
 }
 // The ray through the cursor, taken into the model's own space, against its box (slab test).
-// Row 0 of the screen is its top (player.js), so the cursor's y maps to clip y unturned.
 function hitsModel(n, box) {
   const cam = screen.cam;
   if (!box || !cam) return false;
-  const inv = invert4(mat4mul(cam.vp, world(n).m4)), x = 2 * pointer[0] - 1, y = 2 * pointer[1] - 1;
+  const inv = invert4(mat4mul(cam.vp, world(n).m4)), x = 2 * pointer[0] - 1, y = 1 - 2 * pointer[1];
   const at = z => { const r = [0, 1, 2, 3].map(i => inv[i] * x + inv[4 + i] * y + inv[8 + i] * z + inv[12 + i]); return [r[0] / r[3], r[1] / r[3], r[2] / r[3]]; };
   const a = at(-1), b = at(1);
   let t0 = 0, t1 = 1;

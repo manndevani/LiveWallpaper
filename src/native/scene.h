@@ -70,6 +70,7 @@ typedef struct {        /* a keyframe animation, worked out for every whole fram
     double fps, duration, time, spf, rate;
     double passed[4];   /* the times the last step went through, for its events: from, to, and again from, to */
     uint32_t length, channels, base_n;
+    int32_t lead;       /* the animation whose clock it follows, or -1 */
     float *table[4], base[4];
     uint8_t mode, back, done, playing, passes;
 } Anim;
@@ -232,6 +233,7 @@ typedef struct {             /* the 3D camera, this frame (camera_frame) */
     float eye[3], ahead[3], right[3], up[3]; /* where it is and its axes */
     float at[3];             /* the eye as models' shaders get it */
     float vp[16], mirror[16];
+    float lens[2];           /* how far to the side and up it sees, for each step ahead */
 } Shot;
 
 typedef struct { float vp[16]; uint32_t x, y, w, h; } Caster; /* what a light sees, and its part of the shadow picture */
@@ -397,6 +399,7 @@ uint32_t numbers_exact(Ref r, double *out, uint32_t n);
 void tie(Scene *s, Ref r, int kind, uint32_t n, void *to, const float *def, uint8_t *count);
 int32_t anim_make(Scene *s, Ref r, Ref a);
 void anim_step(Anim *a, double dt);
+void anim_follow(Anim *a, const Anim *lead);
 void anim_read(const Anim *a, float *out);
 
 typedef struct {            /* one of livewall's own; nat_free its levels and frames, also when it couldn't be made */

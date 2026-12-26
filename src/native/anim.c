@@ -102,6 +102,23 @@ static int channel(Scene *s, Anim *a, Ref list, double add, int wrap)
     return 1;
 }
 
+/* "parent": { "key" } names another value of the same layer, whose clock this one goes by. As in the
+   program, only an animation without a parent of its own can lead. */
+static int32_t leader(Scene *s, Ref r, Ref options)
+{
+    Ref p = in(options, "parent"), k = in(p, "key"), o = r;
+    char key[64];
+    if (type_of(k) != JS_STRING || js_str(k.j, k.v, key, sizeof key) >= sizeof key)
+        return -1;
+    while (--o.v && !(type_of(o) == JS_OBJECT && js_next(o.j, o.v) > r.v)) /* what holds the value */
+        ;
+    r = in(o, key);
+    p = in(r, "animation");
+    if (type_of(p) != JS_OBJECT || type_of(in(in(in(p, "options"), "parent"), "key")) == JS_STRING)
+        return -1;
+    return anim_make(s, r, p);
+}
+
 int32_t anim_make(Scene *s, Ref r, Ref a)
 {
     static const char kName[4][3] = { "c0", "c1", "c2", "c3" };
@@ -114,6 +131,7 @@ int32_t anim_make(Scene *s, Ref r, Ref a)
         if (s->anim[i].of.j == r.j && s->anim[i].of.v == r.v)
             return (int32_t)i;
     memset(&n, 0, sizeof n);
+    n.lead = leader(s, r, o);
     n.of = r;
     n.fps = number(in(o, "fps"), 0);
     if (!(n.fps > 0) || !(length >= 1)) /* the program ignores it too */
@@ -127,7 +145,7 @@ int32_t anim_make(Scene *s, Ref r, Ref a)
     n.spf = 1 / n.fps;
     js_str(o.j, in(o, "mode").v, mode, sizeof mode);
     n.mode = text_is(mode, "mirror") ? ANIM_MIRROR : text_is(mode, "single") ? ANIM_SINGLE : ANIM_LOOP;
-    n.rate = 1;
+    n.rate = number(in(o, "rate"), 1);
     n.playing = type_of(in(o, "startpaused")) != JS_TRUE;
     n.base_n = type_of(in(r, "value")) == JS_NUMBER ? (numbers(in(r, "value"), n.base, 1), 1) : numbers(in(r, "value"), n.base, 4);
     for (i = 0; i < 4 && type_of(in(a, kName[i])) == JS_ARRAY; i++)
@@ -196,6 +214,14 @@ void anim_step(Anim *a, double dt)
             passes(a, was, a->time);
         }
     }
+}
+
+void anim_follow(Anim *a, const Anim *lead) /* the same frame, and the last one once past its own end */
+{
+    double t = lead->fps == a->fps ? lead->time : lead->time * lead->fps / a->fps;
+    a->time = t < a->duration ? t : a->duration;
+    memcpy(a->passed, lead->passed, sizeof a->passed);
+    a->passes = lead->passes;
 }
 
 void anim_read(const Anim *a, float *out)

@@ -2054,3 +2054,13 @@ The user saw that Lonely Cat (3299228616) didn't react to the mouse. Three value
 - **How the ripple was compared without touching the real mouse:** a copy of the scene whose effect follows a circle by the scene's time. Difference 3.2 of 255, less than between two pictures of Wallpaper Engine itself (5.2: the scene reacts to sound).
 - **Dragging:** the clock of Lonely Cat has a script for it, but on an empty group. Wallpaper Engine gives clicks only to pictures, text and models, so by that rule it can't be dragged there either (not tried by hand). The card of 3491532281 can be dragged in ours.
 - **Still a placeholder:** `g_EffectModelViewProjectionMatrixInverse` (identity); no scene here uses it (three name it in a comment). `g_TextureReductionScale` is 1, which is right at full texture quality. About 30 more names in the program (fog, shadow and cluster values, `g_Daytime`, `g_ViewForward` and others) aren't given; no shader in the 62 scenes asks for one.
+
+## The mouse in 3D scenes, and linked animations (2026-12-26, from Wallpaper Engine 2.9)
+
+Read from wallpaper64.exe of this day; its addresses differ from those in "Cursor hit test" above, which came from an older version.
+
+- **What is under the mouse** (0x14017CD10): in a 3D scene a line goes from the eye through the cursor. A picture or text is hit where that line crosses its rectangle, from either side, in front of the eye (0x1401929B0, 0x140192330). Layers marked "perspective" in a flat scene use their own camera's line.
+- **The position scripts get** (`worldPosition`, `input.cursorWorldPosition`) in a 3D scene is where that line meets the **far end** of the view (0x140182630: depth 0 of a view whose depth runs backwards). Two scenes agree: one has the height 9326 written in it, which is 2 x 10000 x tan(25 degrees), the other divides by 8000. So dragging a layer by adding `worldPosition` throws it far away in a 3D scene; that is the scene's own doing.
+- **`localPosition`** counts from the picture's top left corner, in its own pixels: 0 to its width, 0 to its height. It is 0, 0 when the mouse isn't on the layer. For models we give 0, 0 (not looked up).
+- **Linked animations** (`options.parent.key`, 0x14019FF41 and 0x1401A5231): the animation goes by the clock of the animation on that other value of the same layer: its time and its frame rate. It waits while the other waits, and past its own end it holds its last value, also when it is a loop. An animation that has a parent itself can't lead. `children` isn't needed. Measured with five pictures in one test scene.
+- **`options.rate`** is the speed an animation starts with. **`"mode": "timeofday"`** also exists (0x14019FFE5); no scene here uses it, and we play it as a loop.
