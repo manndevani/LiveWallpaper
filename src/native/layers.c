@@ -142,7 +142,9 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
         o->d.part[3] = (uint16_t)part->h;
     }
     for (i = 0; i < GFX_UNITS; i++) {
-        const Pic *t = p->samples >> i & 1 ? c->tex[i] : NULL;
+        Pic *t = p->samples >> i & 1 ? (Pic *)c->tex[i] : NULL;
+        if (t && t->later.p)
+            picture_now(s, t);
         if (t && t->video)
             video_show(s, t);
         o->d.tex[i] = t ? t->tex : NULL;

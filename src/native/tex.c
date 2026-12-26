@@ -200,6 +200,26 @@ void tex_close(Tex *t)
     memset(t, 0, sizeof *t);
 }
 
+/* n bytes to o from `back` before it. The copy may run over itself: what is there already doubles each time. room: how
+   far may be written, past n too (what is there is written again later). */
+static void again(uint8_t *o, size_t back, size_t n, size_t room)
+{
+    const uint8_t *p = o - back;
+    size_t k;
+    if (back >= 8 && n <= 64 && room >= n + 8) {
+        for (k = 0; k < n; k += 8)
+            memcpy(o + k, p + k, 8);
+        return;
+    }
+    while (n) {
+        k = back < n ? back : n;
+        memcpy(o, p, k);
+        o += k;
+        n -= k;
+        back += k;
+    }
+}
+
 /* LZ4's block format (as the LZ4 project describes it). */
 int tex_unpack(const TexMip *m, uint8_t *out)
 {
@@ -216,7 +236,10 @@ int tex_unpack(const TexMip *m, uint8_t *out)
             } while (b == 255);
         if (n > (size_t)(e - s) || n > (size_t)(oe - o))
             return 0;
-        memcpy(o, s, n);
+        if (n <= 16 && e - s >= 16 && oe - o >= 16)
+            memcpy(o, s, 16);
+        else
+            memcpy(o, s, n);
         s += n;
         o += n;
         if (s == e) /* the last piece has no copy after it */
@@ -235,10 +258,8 @@ int tex_unpack(const TexMip *m, uint8_t *out)
         n += 4;
         if (!back || back > (size_t)(o - out) || n > (size_t)(oe - o))
             return 0;
-        while (n--) { /* one by one: the copy may run over itself */
-            *o = o[-(ptrdiff_t)back];
-            o++;
-        }
+        again(o, back, n, (size_t)(oe - o));
+        o += n;
     }
     return o == oe;
 }

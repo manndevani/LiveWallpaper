@@ -101,6 +101,7 @@ typedef struct {
     double total;           /* seconds of a sprite sheet: rounded less, it would change frames a moment off */
     TexFrame *frames;
     int format, flags, mips;
+    Bytes later;            /* its file, copied: nothing that shows needs it yet (picture_later) */
     uint8_t how, target, held, in_use, unused; /* unused: frames since it was last drawn into */
     uint32_t notes, by;     /* the drawing of these notes that filled it (layers.c) */
     char *name;
@@ -246,6 +247,7 @@ struct Scene {
     Doc *docs;
     Str cannot;
     int failed;              /* out of memory while loading */
+    int may_wait, waits;     /* waits: what is made now is hidden, so its pictures are left for when it shows */
     Js project, chosen;      /* chosen: only while loading, or while scripts may make layers */
     char *chosen_text;
     Ref scene;
@@ -320,6 +322,7 @@ struct Scene {
     uint64_t kept_bytes;
 };
 
+void picture_now(Scene *s, Pic *p); /* one that was left for later is needed */
 int32_t node_make(Scene *s, const char *json, size_t n); /* a layer a script asks for; -1: it couldn't be */
 void parents_first(Scene *s);
 void turns(Scene *s);

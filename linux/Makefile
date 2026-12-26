@@ -99,7 +99,7 @@ $(BUILD)/files.o: $(BUILD)/files.S
 $(BUILD)/native/%.o: ../src/native/%.c $(wildcard ../src/native/*.h) Makefile # flags that change a structure must reach every part
 	@mkdir -p $(BUILD)/native
 	$(CC) $(NATIVE_FIRST) $(CFLAGS) -Os $(NATIVE_FAST) $(APART) $(NATIVE_ALSO) -Wno-missing-field-initializers -DNAT_GLES -c -o $@ $<
-$(BUILD)/native/particles.o $(BUILD)/native/maths.o: NATIVE_FAST := -O2
+$(BUILD)/native/particles.o $(BUILD)/native/maths.o $(BUILD)/native/tex.o: NATIVE_FAST := -O2
 $(BUILD)/native/text.o: NATIVE_FIRST := $(FT) # before the PC's own FreeType, which mpv's flags can bring along
 $(BUILD)/native/text.o: $(wildcard ../tools/freetype/*.h)
 $(BUILD)/native/script.o: NATIVE_ALSO := -Wno-unused-parameter -Wno-sign-compare # quickjs.h

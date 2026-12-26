@@ -40,6 +40,8 @@ void pic_free(Scene *s, Pic *p)
         gfx_drop(p->tex);
     p->tex = NULL;
     p->page_count = 0;
+    nat_free((void *)p->later.p);
+    p->later.p = NULL;
 }
 
 static uint32_t side(double v) { return v >= 1 ? v > 16384 ? 16384 : (uint32_t)nat_floor(v + 0.5) : 1; }
@@ -160,10 +162,48 @@ static GfxTex *raw_pixels(Scene *s, const Tex *f, const TexMip *mips, uint32_t n
     return t;
 }
 
+/* What the file says of a picture whose first page is w x h. */
+static void about_file(Pic *p, const Tex *t, uint32_t w, uint32_t h)
+{
+    sized(p, w, h);
+    p->res[2] = (float)t->img_w;
+    p->res[3] = (float)t->img_h;
+    p->u = (float)t->img_w / w;
+    p->v = (float)t->img_h / h;
+    p->w = t->img_w;
+    p->h = t->img_h;
+    p->format = t->file != -1 ? TEX_RGBA8 : t->format;
+    p->flags = t->flags;
+    p->how = (uint8_t)((t->flags & TEX_NEAREST ? GFX_POINT : GFX_ANISO) | (t->flags & TEX_CLAMP ? GFX_CLAMP : 0));
+}
+
+/* A sprite sheet's frames, and room for the pictures they are on. */
+static int sheet_of(Scene *s, Pic *p, const Tex *t)
+{
+    uint32_t i;
+    if (!t->frame_count || p->frames)
+        return 1;
+    p->pages = keep(s, t->images * sizeof *p->pages);
+    p->sizes = keep(s, t->images * sizeof *p->sizes);
+    p->frames = keep(s, t->frame_count * sizeof *p->frames);
+    if (!p->pages || !p->sizes || !p->frames)
+        return 0;
+    for (i = 0; i < t->frame_count; i++) {
+        p->frames[i] = t->frames[i];
+        p->total += t->frames[i].time;
+        if (p->frames[i].image >= t->images)
+            p->frames[i].image = 0;
+    }
+    p->frame_count = t->frame_count;
+    p->frame_w = t->frame_w;
+    p->frame_h = t->frame_h;
+    return 1;
+}
+
 static int tex_file(Scene *s, Pic *p, Bytes file)
 {
     Tex t;
-    uint32_t i, k, w = 0, h = 0, pages;
+    uint32_t i, w = 0, h = 0, pages;
     int levels = 1, ok = 0;
     if (!tex_open(&t, file)) {
         cannot(s, "a damaged or unknown texture", p->name);
@@ -180,13 +220,8 @@ static int tex_file(Scene *s, Pic *p, Bytes file)
         goto done;
     }
     pages = t.frame_count ? t.images : 1; /* a texture made from a GIF holds several pictures of frames */
-    if (t.frame_count) {
-        p->pages = keep(s, pages * sizeof *p->pages);
-        p->sizes = keep(s, pages * sizeof *p->sizes);
-        p->frames = keep(s, t.frame_count * sizeof *p->frames);
-        if (!p->pages || !p->sizes || !p->frames)
-            goto done;
-    }
+    if (!sheet_of(s, p, &t))
+        goto done;
     for (i = 0; i < pages; i++) {
         const TexMip *m = &t.mips[t.first[i]];
         uint32_t n = t.first[i + 1] - t.first[i];
@@ -206,33 +241,54 @@ static int tex_file(Scene *s, Pic *p, Bytes file)
         }
         if (!i) {
             p->tex = g;
-            sized(p, w, h);
-            p->res[2] = (float)t.img_w;
-            p->res[3] = (float)t.img_h;
-            p->u = (float)t.img_w / w;
-            p->v = (float)t.img_h / h;
+            about_file(p, &t, w, h);
             p->mips = levels;
-            p->w = t.img_w;
-            p->h = t.img_h;
         }
     }
-    for (k = 0; k < t.frame_count; k++) {
-        p->frames[k] = t.frames[k];
-        p->total += t.frames[k].time;
-        if (p->frames[k].image >= pages)
-            p->frames[k].image = 0;
-    }
-    p->frame_count = t.frame_count;
-    p->frame_w = t.frame_w;
-    p->frame_h = t.frame_h;
-    p->format = t.file != -1 ? TEX_RGBA8 : t.format;
-    p->flags = t.flags;
-    p->how = (uint8_t)((t.flags & TEX_NEAREST ? GFX_POINT : GFX_ANISO) | (t.flags & TEX_CLAMP ? GFX_CLAMP : 0));
     p->still = p->page_count > 1 ? 0 : ++s->stills;
     ok = 1;
 done:
     tex_close(&t);
     return ok;
+}
+
+/* A picture only hidden layers use (the scene's other eyes, say, when the user chose these): what is known without
+   opening it, and a copy of its file, packed as it is. It goes to the graphics card when something shows it. */
+static int picture_later(Scene *s, Pic *p, Bytes file)
+{
+    Tex t;
+    const TexMip *m;
+    uint32_t i;
+    uint8_t *copy = NULL;
+    if (!tex_open(&t, file))
+        return 0;
+    m = t.mips;
+    for (i = 0; i < t.images && t.first[i] < t.first[i + 1]; i++)
+        ;
+    if (!t.video && !(t.flags & 0x40) && i == t.images && (t.file == -1 || (m->w && m->h)) && sheet_of(s, p, &t) && (copy = nat_alloc(file.n)) != NULL) {
+        memcpy(copy, file.p, file.n);
+        p->later.p = copy;
+        p->later.n = file.n;
+        about_file(p, &t, m->w, m->h);
+        for (i = 0; i < t.images && t.frame_count; i++) {
+            m = &t.mips[t.first[i]];
+            p->sizes[i][0] = (float)m->w;
+            p->sizes[i][1] = (float)m->h;
+        }
+        p->mips = t.file != -1 && t.first[1] == 1 ? 2 : (int)t.first[1];
+    }
+    tex_close(&t);
+    return copy != NULL;
+}
+
+void picture_now(Scene *s, Pic *p)
+{
+    Bytes file = p->later;
+    p->later.p = NULL;
+    p->later.n = 0;
+    if (file.p)
+        tex_file(s, p, file);
+    nat_free((void *)file.p);
 }
 
 /* A texture Wallpaper Engine has not compiled: its source picture, with the settings beside it. */
@@ -312,13 +368,18 @@ static Pic *picture(Scene *s, const char *name)
     Pic *p;
     uint32_t i;
     for (i = 0; i < s->pics; i++)
-        if (s->pic[i]->name && text_is(s->pic[i]->name, name))
-            return s->pic[i]->tex ? s->pic[i] : NULL;
+        if (s->pic[i]->name && text_is(s->pic[i]->name, name)) {
+            if (!s->waits)
+                picture_now(s, s->pic[i]);
+            return s->pic[i]->tex || s->pic[i]->later.p ? s->pic[i] : NULL;
+        }
     p = new_pic(s);
     if (!p || !(p->name = keep_text(s, name, strlen(name))))
         return NULL;
     text_join(path, sizeof path, "materials/", name, ".tex");
     b = scene_file(s, path);
+    if (b.p && s->waits && picture_later(s, p, b))
+        return p;
     if (b.p ? !tex_file(s, p, b) : !loose_file(s, p) && !own_picture(s, p)) {
         pic_free(s, p);
         if (!b.p)
@@ -340,6 +401,7 @@ void sheet_frame(Scene *s, Pic *p, double at, float uv[4])
     uv[3] = p ? p->v : 1;
     if (!p || !p->frame_count)
         return;
+    picture_now(s, p); /* before one of its pictures is chosen */
     k = at >= 0 ? at : p->total > 0 ? s->time - nat_floor(s->time / p->total) * p->total : 0;
     f = p->frames;
     for (i = 0; i < p->frame_count; i++) {

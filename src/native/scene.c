@@ -475,6 +475,7 @@ void effects(Scene *s, Node *n, Layer *l, Recipe *r)
         at++;
     }
     for (i = 0; i < count; i++) {
+        int waits = s->waits;
         Ref e = item(list, i);
         Effect *q = &l->effect[l->effects];
         if (!s->scripted && !truth(value(s, in(e, "visible")), 1) && !changeable(in(e, "visible")))
@@ -482,8 +483,10 @@ void effects(Scene *s, Node *n, Layer *l, Recipe *r)
         tie(s, in(e, "visible"), V_BOOL, 1, &q->shown, &kOn, NULL);
         q->id = (int32_t)l->effects;
         q->at = (int32_t)i;
+        s->waits |= s->may_wait && q->shown == 0;
         if (!effect(s, n, l, q, (int32_t)l->effects, e, r))
             q->passes = 0; /* said why; the browser player shows the scene */
+        s->waits = waits;
         l->effects++;
     }
     l->kept.mark = keep(s, (l->effects + 1) * sizeof *l->kept.mark);
@@ -978,8 +981,13 @@ Scene *scene_open(const SceneHost *h)
         goto no;
     nodes(s, in(s->scene, "objects"));
     find_wanted(s);
-    for (i = 0; i < s->nodes && !s->failed && !(h->strict && s->cannot.n); i++)
+    /* Not when a script shows and hides layers as it plays: opening a large picture then would hold up a frame. */
+    s->may_wait = !(s->scripted && mentions(s->scene, ".visible"));
+    for (i = 0; i < s->nodes && !s->failed && !(h->strict && s->cannot.n); i++) {
+        s->waits = s->may_wait && !s->node[i].shown && !s->node[i].wanted;
         node(s, &s->node[i], r);
+    }
+    s->may_wait = s->waits = 0;
     if (!(s->flat[0] > 0))
         fit_flat(s);
     if (!(s->flat[0] > 0 && s->flat[1] > 0)) {

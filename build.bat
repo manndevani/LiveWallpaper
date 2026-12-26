@@ -56,7 +56,7 @@ rem files that work out particles, made again for speed.
 if not exist build\native mkdir build\native
 set NATIVE=/nologo /c /utf-8 /GS- /Gy /Zl /W4 /wd4201 /wd4204 /wd4221 /wd4706 /Zi /Fdbuild\native\ /Fobuild\native\ %FT%
 cl %NATIVE% /O1 src\native\*.c || exit /b 1
-cl %NATIVE% /O2 src\native\particles.c src\native\maths.c || exit /b 1
+cl %NATIVE% /O2 src\native\particles.c src\native\maths.c src\native\tex.c || exit /b 1
 
 rem The two need parts of a C library: Windows' own (ucrtbase.dll), which is only loaded in the scene helper
 rem (/DELAYLOAD, src\libc.c). The engine never calls it.

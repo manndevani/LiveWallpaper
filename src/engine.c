@@ -347,10 +347,12 @@ static void fade_over(LONGLONG now)
 #define TRIAL_WARM_S 0.3
 #define TRIAL_S 0.7
 #define TRIAL_PCT 75
+#define TRIAL_SOON_S 0.25 /* one that shows fewer than TRIAL_SOON_PCT by then has no chance */
+#define TRIAL_SOON_PCT 40
 
 static void trial_frame(LONGLONG now)
 {
-    double s;
+    double s, pct;
     if (!e.trial_from) {
         e.trial_from = now;
         return;
@@ -362,11 +364,12 @@ static void trial_frame(LONGLONG now)
     }
     e.trial_n++;
     s = (double)(now - e.trial_at);
-    if (s < TRIAL_S * (double)e.qpf)
+    pct = (double)e.trial_n * (double)e.interval * 100.0 / s;
+    if (s < TRIAL_S * (double)e.qpf && (s < TRIAL_SOON_S * (double)e.qpf || pct >= TRIAL_SOON_PCT))
         return;
     e.trial = FALSE;
     e.fps = (UINT)(e.trial_n * (double)e.qpf / s + 0.5);
-    e.too_slow = (double)e.trial_n * (double)e.interval * 100.0 < s * TRIAL_PCT;
+    e.too_slow = pct < TRIAL_PCT;
     if (!e.too_slow)
         scene_is_fine(cfg.current);
 }
