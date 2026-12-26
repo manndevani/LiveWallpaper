@@ -8,12 +8,14 @@ const between = (a, b) => { const i = player.indexOf(a), j = player.indexOf(b, i
 const line = a => between(a, '\n') + '\n', whole = name => between('\nfunction ' + name + '(', '\n}\n') + '\n}\n';
 const gl = new Proxy({}, { get: (o, k) => (typeof k === 'string' && /^[A-Z_0-9]+$/.test(k) ? 1 : () => ({})) });
 const file = fs.readFileSync(path.join(folder, main.replace(/\.[^./]*$/, '') + '.pkg'));
-const box = { console, gl, TextDecoder, props: project.general && project.general.properties || {}, bytes: file.buffer.slice(file.byteOffset, file.byteOffset + file.length) };
+const box = { console, gl, TextDecoder, chosen: project.general && project.general.properties || {}, bytes: file.buffer.slice(file.byteOffset, file.byteOffset + file.length) };
 vm.createContext(box);
-vm.runInContext(`let time = 0, nodes = []; const linkedMaterials = [], NODE_VALUES = {}, NODE_KEYS = {}, report = { skipped: [] }, IDENTITY = new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]), missing = w => console.log('  the browser player: ' + w);
+vm.runInContext(`let time = 0, nodes = []; const linkedMaterials = [], report = { skipped: [] }, IDENTITY = new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]), missing = w => console.log('  the browser player: ' + w);
 ${between('class Reader {', '// ---- files: the package first')}
 const pkg = readPkg(bytes), getFile = async p => pkg.get(p), ATTRIBS = [];
-${line('function changeable(')}${between('\nfunction val(', '\n// ---- WebGL 2')}${['mat4mul', 'invert4'].map(whole).join('')}${read(root + 'models.js').replace("'use strict';", '')}
+${read(root + 'values.js').replace("'use strict';", '')}
+props = chosen;
+${['mat4mul', 'invert4'].map(whole).join('')}${read(root + 'models.js').replace("'use strict';", '')}
 ${whole('applySettings')}
 async function figure(o, model) {
   const puppet = await loadPuppet(model.puppet, o.name);

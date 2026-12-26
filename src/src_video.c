@@ -103,7 +103,7 @@ static BOOL v_open(const WCHAR *path, SourceInfo *info)
         pass[1] = kick;
         pass[2] = self;
         pass[3] = file;
-        ok = sandbox_start(args, pass, 4, &helper);
+        ok = sandbox_start(args, pass, 4, SANDBOX_MB, &helper);
     }
     /* The helper has its own copies now. */
     CloseHandle(file);

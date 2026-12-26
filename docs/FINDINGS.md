@@ -1872,7 +1872,7 @@ Part 7 of NATIVE_SCENES.md. `src/native/figure.c`, on Windows and Linux.
 - **Linux against Windows**, 4 s, 1280x720, same card: 8 scenes at most 3 of 255 apart; the ninth, 2936703786, is the next point.
 - **`pow(0, 0)` is 1 on Direct3D (NVIDIA) and NaN in Mesa.** An effect that follows music with an exponent of 0 made a whole layer vanish on Linux as long as it was quiet (the rings of 2936703786). Both players now say 1 themselves. Not a figure's fault: the scene only got into the C player with this part.
 - **2936703786's ring pieces differ between Windows and Linux, and that stays.** Its shader makes "random" lengths with `frac(x * 675.672)` of numbers in the thousands, where a 32-bit float has hardly any decimals left. Worked out by hand in 32 bits: all 13 pieces change with whether `a * b + c` is rounded once or twice, which the compiler chooses. 6% of the picture is more than 3 of 255 apart.
-- **WSL's `d3d12` driver can hang while a scene's pictures are loaded:** the main thread waits in the driver for a lock while every other thread is idle. 2936703786 (2 GB of pictures) hung in 1 of 4 starts, 3383204832 once. `glFlush` every 64 MB: also 1 of 4; `glFinish`: 3 of 4. So not ours to avoid. Real Linux PCs don't use this driver.
+- **WSL's `d3d12` driver can hang while a scene's pictures are loaded:** the main thread waits in the driver for a lock while every other thread is idle. 2936703786 (2 GB of pictures) hung in 1 of 4 starts, 3383204832 once. `glFlush` every 64 MB: also 1 of 4; `glFinish`: 3 of 4. Real Linux PCs don't use this driver. (Avoided since 2026-12-26, see "Scripts and text in C".)
 - **A helper that hangs is now noticed** on both systems: no sign of life for 60 s, and the browser player shows the scene. Tested by freezing the helper with the limit set to 4 s.
 - **A comparison must delete its old picture first.** The hanging scene "matched" with 0 difference, because the picture from an earlier try was compared.
 - **This PC's processor reached 96 C with two address-checker runs side by side**, each under half a minute. One at a time with 14 s between them stays cooler.
@@ -1900,3 +1900,36 @@ Part 5 of NATIVE_SCENES.md. Measured with a test engine on the real desktop, 192
 - **Pictures:** 17 scenes at 8 s through `-snapshot` (C) and `-scenetest` (browser), 960x540, livewall's whole path with the sandbox: 14 identical, 3 at most 1 of 255 apart.
 - **Program size:** 1,037,312 to 1,248,768 bytes. The player's code built small (`/O1`) except the particle files: `/O2` everywhere is 35 to 58 KB more. The three builds took 1,640 to 1,755 ms on the heaviest scene's particles, which is mostly within the spread; `/O2` was about 3 to 7% quicker than `/O1`.
 - **LZMS packs better in bigger blocks:** 1 MB blocks took the packed players from 622,172 to 565,726 bytes, with the C player's files already in it.
+
+## Scripts and text in C (2026-12-26)
+
+Part 8 of NATIVE_SCENES.md. `src/native/script.c`, `host.js` and `text.c`, on Windows and Linux.
+
+- **The script engine: Bellard's QuickJS 2026-06-04** (MIT). Measured against QuickJS-ng with three real scenes: Bellard's is smaller (Windows, built small: 916 against 992 KB) and faster (0.55, 1.14 and 0.80 ms a frame against 0.64, 1.34 and 0.95 on Linux with `-O2`). MicroQuickJS knows too little JavaScript for these scenes.
+- **Memory of the scripts:** 0.6 to 4.6 MB a scene, most about 1.1. The rules are the browser player's own files, so a fix is made once.
+- **Live on the desktop** (test engine, 1920x1080, 30 frames a second, RTX A3000, same card for both players):
+
+| Scene | Player | In memory | All theirs | Card memory | Processor a second | Card busy |
+|---|---|---|---|---|---|---|
+| 3444535389 (clock, light) | browser | 159.9 MB | 442 MB | 178 MB | 143 ms | 14.1% |
+| | C | 5.6 MB | 215 MB | 153 MB | 40 ms | 12.4% |
+| 2983846453 (clock, switch) | browser | 382.3 MB | 758 MB | 398 MB | 90 ms | 26.4% |
+| | C | 5.6 MB | 461 MB | 382 MB | 47 ms | 19.3% |
+| 3151551777 (many scripts) | browser | 368.0 MB | 1,153 MB | 726 MB | 247 ms | 37.6% |
+| | C | 10.5 MB | 672 MB | 591 MB | 105 ms | 34.1% |
+| 2902406982 | browser | 518.1 MB | 1,478 MB | 822 MB | 171 ms | 34.4% |
+| | C | 27.2 MB | 918 MB | 740 MB | 86 ms | 33.2% |
+| 3233141951 | browser | 289.3 MB | 1,338 MB | 1,005 MB | 150 ms | 34.1% |
+| | C | 8.7 MB | 977 MB | 891 MB | 38 ms | 34.8% |
+
+  One run of 8 s each. All kept 30 frames a second (slowest frame 5.8 to 18.3 ms). On the Intel chip 3151551777 and 3233141951 need 41 ms a frame, so about 20 frames a second.
+- **Some scripts read their own text.** The copy protection of 3078285611 searches its functions' source with a slow pattern. With the source stripped to save memory, or native functions printed over several lines, it never ended. Scenes' scripts keep their source (about 0.2 MB), and native functions print as `() { [native code] }` on one line.
+- **Distance-field text is placed to a quarter of a fine pixel** and its right edge rounded up to whole layer pixels, as the browser does. What is left in 2734266359, the only scene here with shadowed text: 0.23% of the picture more than 3 of 255 apart, at letter edges. The browser's canvas draws those slightly heavier; Wallpaper Engine uses FreeType too, so FreeType's own edges stay.
+- **WSL's `d3d12` driver hang, found and avoided:** the driver makes a buffer of its own for each picture given to `glTexSubImage2D` and, most times, then waits for a lock it holds itself. 14 of 17 starts of two scenes hung; with the picture handed over in a buffer of ours (`GL_PIXEL_UNPACK_BUFFER`) 0 of 8. Only that driver gets it. So the note in "Jointed figures in C" that it is not ours to avoid was wrong.
+- **Linux against Windows**, 4 s, 1280x720, same card: 15 scenes, at most 3 of 255 apart.
+- **A time limit must not use the time of day.** A PC that slept, or whose clock was set, would have ended a scene's scripts for good. Now `QueryUnbiasedInterruptTime` and `CLOCK_MONOTONIC`.
+- **An array lent to scripts needs a free function in QuickJS**, even one that does nothing: `buffer.transfer()` calls it without looking.
+- **The system's FreeType headers came before ours on Linux** (mpv's flags bring them along), and the build failed on Ubuntu 26.04. Ours now come first.
+- **The helper's memory limit was too small for one scene:** 2936703786 needs 2.2 GB with its pictures, the limit was 1.5 GB (Windows counts what the graphics driver keeps for a program as its own). So part 7's count of 24 was one too many inside livewall on Windows; the test tool has no limit. Scenes now have 3 GB, videos and pictures keep 1.5.
+- **Size:** livewall.exe 1,273,856 to 2,312,704 bytes; the browser player's `freetype.wasm` 403,957 to 351,843, the same pictures (parts of FreeType that livewall never used are left out).
+- **Damaged and hostile scenes:** about 470 damaged copies of 12 scenes under the address checker, with real fonts that were damaged now and then, and 14 scripts written to do harm (endless loops, also while loading; memory; nesting; patterns that never end; promises without end; 100,000 timers; changed built-in objects): none went outside its memory, all stopped at their limits (5 s in a frame, 20 s while loading).

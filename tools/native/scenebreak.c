@@ -2,7 +2,8 @@
  * here by a stand-in that draws nothing but checks what it is asked. First the scene as it is, then damaged copies of
  * it, each made from its own number so a crash can be repeated. Built with the address checker by scenes.ps1; also
  * runs on Linux:
- *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,particles,layers,scene}.c
+ *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,particles,text,script,layers,scene}.c
+ *     with FreeType and QuickJS, set up as in linux/Makefile. FONTS=<folder>: Windows' fonts, damaged now and then too.
  *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ...
  *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for partcheck.js here
  *   scenebreak <base.pkg> <base_random.bin> bones <seconds> <scene package> <out> [settings.json]   every figure's bones, for figcheck.js */
@@ -179,6 +180,15 @@ static Bytes find(void *with, const char *name, size_t len)
     return b.p ? b : pkg_get(&g_base, name, len);
 }
 
+static size_t g_stored; /* bytes the scripts have handed over to be kept */
+static void store(void *with, const char *text, size_t n)
+{
+    (void)with;
+    g_stored += strlen(text) == n ? n : 0;
+}
+
+static Bytes font(void *with, const char *name, size_t len);
+
 /* Plays a scene and writes, for each frame, where each particle layer and the mouse are; and for some frames every
    particle of it: "F" time; "L" id, 16 + 2 numbers; "P" system, count, 21 numbers each; "E" at the end. */
 static void parts(Bytes random, Bytes pkg, double seconds, const char *out, double jump) /* jump: seconds skipped after frame 30 */
@@ -194,6 +204,7 @@ static void parts(Bytes random, Bytes pkg, double seconds, const char *out, doub
     if (!f || !pkg_open(&g_scene, pkg))
         return;
     h.find = find;
+    h.font = font;
     h.random = random;
     h.gfx = &g_gfx;
     s = scene_open(&h);
@@ -262,6 +273,7 @@ static void bones(Bytes random, Bytes pkg, double seconds, const char *out, cons
     if (settings)
         set = read_file(settings);
     h.find = find;
+    h.font = font;
     h.random = random;
     h.gfx = &g_gfx;
     s = scene_open(&h);
@@ -317,8 +329,11 @@ static void bones(Bytes random, Bytes pkg, double seconds, const char *out, cons
 static uint32_t g_seed;
 static uint32_t rnd(uint32_t n)
 {
+    uint32_t high;
     g_seed = g_seed * 1664525u + 1013904223u;
-    return n ? (g_seed >> 8) % n : 0;
+    high = g_seed >> 16;
+    g_seed = g_seed * 1664525u + 1013904223u;
+    return n ? (high << 16 | g_seed >> 16) % n : 0;
 }
 
 static void damage(uint8_t *p, size_t n, size_t body)
@@ -344,6 +359,27 @@ static void damage(uint8_t *p, size_t n, size_t body)
         default: p[rnd((uint32_t)(n < 4096 ? n : 4096))] ^= (uint8_t)(1 << rnd(8)); /* the package's own table */
         }
     }
+}
+
+/* One of Windows' fonts: as it is, damaged, cut short or not there. Its own block, so that reading past it is seen. */
+static Bytes g_font[16];
+static int g_fonts, g_damaged;
+static Bytes font(void *with, const char *name, size_t len)
+{
+    char path[600];
+    Bytes b = { 0 }, none = { 0 };
+    uint32_t k;
+    (void)with;
+    if (!getenv("FONTS") || g_fonts == 16 || (g_damaged && rnd(8) == 0))
+        return none;
+    snprintf(path, sizeof path, "%s/%.*s", getenv("FONTS"), (int)len, name);
+    b = read_file(path);
+    if (b.n > 400 && g_damaged && rnd(3)) {
+        uint8_t *p = (uint8_t *)b.p;
+        for (k = 1 + rnd(20); k--;)
+            p[rnd((uint32_t)(rnd(3) ? 400 : b.n))] = (uint8_t)(rnd(3) ? rnd(256) : rnd(2) * 255);
+    }
+    return b.p ? g_font[g_fonts++] = b : none;
 }
 
 /* Damages one of the package's figures: near its start, or near the start of one of its sections, where its sizes and counts are. */
@@ -385,6 +421,7 @@ static void play(Bytes random, const char *path, Bytes pkg)
     Bytes set;
     int i;
     char kSettings[] = "{\"hdr\":true,\"language\":1}";
+    char stored[] = "{\"0\":{\"a\":1,\"b\":\"two\",\"c\":{\"x\":[1,2,3]}},\"global\":{\"k\":0.5}}";
     (void)path;
     if (!pkg_open(&g_scene, pkg))
         return;
@@ -393,6 +430,15 @@ static void play(Bytes random, const char *path, Bytes pkg)
     h.gfx = &g_gfx;
     h.settings = kSettings;
     h.ultra = rnd(2);
+    h.font = font;
+    h.w = 640;
+    h.h = 360;
+    h.day = 0.4;
+    h.media = rnd(2);
+    h.store = store;
+    if (g_damaged && rnd(2))
+        stored[rnd(sizeof stored - 1)] = (char)(' ' + rnd(95));
+    h.stored = rnd(4) ? stored : NULL;
     s = scene_open(&h);
     if (s) {
         out[0] = gfx_texture(&g_gfx, 640, 360, TEX_RGBA8, NULL, 0, GFX_TARGET);
@@ -402,16 +448,21 @@ static void play(Bytes random, const char *path, Bytes pkg)
         for (i = 0; i < 14; i++) {
             int o = i >= 11;
             scene_pointer(s, (float)i / 14, 0.3f);
+            scene_button(s, i % 5 > 2);
+            scene_clock(s, 0.4 + i / 20.0);
             if (i == 8)
                 scene_set(s, set);
             scene_frame(s, i / 30.0 + (i == 13 ? 1e6 : 0), 1 / 30.0, out[o], out[o]->w, out[o]->h);
         }
         (void)scene_cannot(s);
+        (void)scene_notes(s);
         gfx_drop(out[0]);
         gfx_drop(out[1]);
     }
     scene_close(s);
     pkg_close(&g_scene);
+    while (g_fonts)
+        free((void *)g_font[--g_fonts].p);
 }
 
 int main(int argc, char **argv)
@@ -465,6 +516,7 @@ int main(int argc, char **argv)
         blocks = g_blocks;
         g_draws = 0;
         g_seed = 1;
+        g_damaged = 0;
         play(random, argv[a], pkg);
         if (g_blocks != blocks || g_tex)
             wrong("something was not freed");
@@ -485,6 +537,7 @@ int main(int argc, char **argv)
                 fflush(stdout);
             }
             blocks = g_blocks;
+            g_damaged = 1;
             play(random, argv[a], copy);
             if (g_blocks != blocks || g_tex) {
                 printf(" number %u", k);
@@ -493,7 +546,7 @@ int main(int argc, char **argv)
             }
             free(p);
         }
-        printf(", damaged copies %u to %u survived\n", n, k - 1);
+        printf(", damaged copies %u to %u survived, scripts kept %zu bytes\n", n, k - 1, g_stored);
         free((void *)pkg.p);
     }
     pkg_close(&g_base);

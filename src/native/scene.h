@@ -13,6 +13,13 @@ typedef struct {
     const char *settings;  /* {"name": value, ...}: what the user chose, or NULL */
     int ultra;             /* HDR scenes in floating point */
     int strict;            /* stop at the first thing scene_cannot would say */
+    uint32_t w, h;         /* the size of the first frame, for scripts that ask while the scene opens */
+    double day;            /* the time of day then, 0 to 1 */
+    int media;             /* the user lets scenes show the playing song */
+    const char *stored;    /* what the scene's scripts kept the last time ("store"), or NULL */
+    void (*store)(void *with, const char *text, size_t n); /* they have something to keep, or NULL */
+    FindFile font;         /* one of Windows' fonts by its file ("arial.ttf"), or the nearest there is; asked while the scene opens; the bytes
+                             stay until it is closed */
 } SceneHost;
 
 Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns; project.json until scene_close. */
@@ -24,9 +31,12 @@ void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_
 /* The user changed some: all that differ from the scene's own, {"name": value, ...}. 0: not readable; 2: a picture was
  * chosen, which takes opening the scene again. */
 int scene_set(Scene *s, Bytes settings);
+void scene_button(Scene *s, int down);          /* the left mouse button */
 void scene_pointer(Scene *s, float x, float y); /* the mouse as a part of the screen, 0,0 its top left */
 void scene_clock(Scene *s, double day);          /* the time of day, 0 to 1 */
 void scene_ultra(Scene *s, int on);
+const char *scene_notes(Scene *s);              /* what its scripts did wrong, a line each */
+size_t scripts_memory(const Scene *s);
 int scene_hears(const Scene *s);                /* it moves with sound: scene_sound is worth calling */
 void scene_sound(Scene *s, const float in[128]); /* what the PC plays now: 64 bands left, 64 right */
 
@@ -42,10 +52,11 @@ typedef struct {        /* a setting of the scene */
 
 typedef struct {        /* a keyframe animation, worked out for every whole frame (anim.c) */
     Ref of;             /* the value it drives (while loading) */
-    double fps, duration, time, spf;
+    double fps, duration, time, spf, rate;
+    double passed[4];   /* the times the last step went through, for its events: from, to, and again from, to */
     uint32_t length, channels, base_n;
     float *table[4], base[4];
-    uint8_t mode, back, done, playing;
+    uint8_t mode, back, done, playing, passes;
 } Anim;
 enum { ANIM_LOOP, ANIM_MIRROR, ANIM_SINGLE };
 
@@ -71,7 +82,7 @@ typedef struct {
     char *name;
 } Pic;
 
-typedef struct { int16_t engine; int16_t unit; uint16_t count, at; uint8_t type, cols, rows; Bytes name; } Const;
+typedef struct { int16_t engine; int16_t unit; uint16_t count, at; uint8_t type, cols, rows; Bytes name; const char *label; } Const; /* label: the name scenes use, kept for scripts */
 typedef struct Program {
     struct Program *next;
     MeshPart mesh[MESH_PARTS]; /* a figure's: what its corners hold */
@@ -118,7 +129,7 @@ typedef struct {
     uint8_t copy, swap, to_buffer;
     int16_t source, target;  /* buffers; -1: there is none of that name */
 } Pass;
-typedef struct { float shown; int32_t id; Pass *pass; uint32_t passes; } Effect;
+typedef struct { float shown; int32_t id, at; Pass *pass; uint32_t passes; } Effect; /* at: which of the scene file's */
 
 typedef struct {             /* an effect chain that may stand still */
     uint64_t *list;
@@ -129,9 +140,14 @@ typedef struct {             /* an effect chain that may stand still */
 } Kept;
 
 typedef struct Figure Figure; /* a jointed one (figure.c) */
+typedef struct Text Text;     /* a text layer's (text.c) */
+typedef struct Fonts Fonts;
+typedef struct Scripts Scripts; /* (script.c) */
 
 typedef struct Layer {
     Figure *figure;
+    Text *text;
+    double sheet_at;         /* a sprite sheet's own time, set by a script; -1: the scene's */
     Material *base, *blend_out;
     Effect *effect;
     Buffer *buffer;
@@ -148,7 +164,9 @@ typedef struct {
     int32_t id, parent;
     float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom;
     int8_t edge[2];
-    uint8_t camera, perspective, wanted, may_show, shown;
+    uint8_t camera, perspective, wanted, may_show, shown, dead;
+    uint32_t stamp;          /* m and shown were worked out for this one (place_of) */
+    int32_t at;              /* its place in the drawing order, while that is made */
     float m[16];
     Layer *layer;
     struct Parts *parts;
@@ -166,7 +184,7 @@ typedef struct { uint8_t kind; GfxDraw d; GfxTex *from; uint32_t bytes[2]; float
 enum { SOUND_IN = 128 };
 typedef struct {             /* what the PC plays (sound.c) */
     float in[SOUND_IN], state[SOUND_IN], shown[SOUND_IN], gain[SOUND_IN / 8];
-    float band[2][64 + 32 + 16]; /* left and right: how loud each band is, in 64, 32 and 16 of them */
+    float band[3][64 + 32 + 16]; /* left, right and (for scripts) their average: how loud each band is, in 64, 32 and 16 of them */
     int heard;
 } Sound;
 
@@ -193,9 +211,16 @@ struct Scene {
     float flat[2];           /* the flat scene's size */
     float eye[3], ahead[3];
     Node *node;
-    int32_t *parents_first, *cameras;
-    uint32_t nodes, camera_count, turns;
+    int32_t *parents_first, *cameras, *order; /* order: the layers as they are drawn, when scripts may change that */
+    uint32_t nodes, node_cap, camera_count, ordered, turns, stamp, fit_stamp;
     Turn *turn;
+    Scripts *scripts;
+    Fonts *fonts;
+    int new_texts;           /* a script may give a layer another text */
+    int scripted, makes;     /* it has scripts; they make layers of their own */
+    int32_t cam;             /* the camera layer that sets the view, or -1 */
+    double fit, camera_zoom;
+    int button;
     /* loading only */
     struct Opened *opened;
     /* pictures and programs */
@@ -203,7 +228,7 @@ struct Scene {
     uint32_t pics, pic_cap, stills;
     Program *programs;
     uint32_t program_count;
-    Material *copy, *tinted, *bloom[4], *hdr[5];
+    Material *copy, *tinted, *under, *bloom[4], *hdr[5];
     /* this frame */
     double time, dt, day, mouse[2]; /* mouse: where it is in the scene */
     Sound sound;
@@ -229,6 +254,33 @@ struct Scene {
     uint64_t kept_bytes;
 };
 
+int32_t node_make(Scene *s, const char *json, size_t n); /* a layer a script asks for, while the scene opens; -1: it couldn't be */
+void parents_first(Scene *s);
+void turns(Scene *s);
+void place_of(Scene *s, int32_t node); /* where it is now (m, shown), worked out once a stamp */
+void pointer_scene(Scene *s, double at[2]);
+void general_put(Scene *s, const char *key, const double *v, uint32_t n);
+void look(Scene *s, const float eye[3], const float center[3]);
+
+/* ---- scripts (script.c) ---- */
+int scripts_open(Scene *s, Ref project); /* 0: they couldn't be started */
+void scripts_frame(Scene *s);
+int scripts_set(Scene *s, const Js *now); /* the settings changed; 1: the scene has to be opened again */
+void scripts_close(Scene *s);
+
+/* ---- text (text.c) ---- */
+Text *text_open(Scene *s, Node *n, Layer *l, Recipe *r); /* NULL: it couldn't be; said why */
+void text_set(Text *t, const char *utf8, size_t n);
+void text_size(Text *t, double points);
+void text_width(Text *t, double most);
+void text_draw(Scene *s, Layer *l);    /* makes its picture again if it changed */
+void text_settings(Scene *s, Text *t, int32_t prop, Ref v); /* this setting is v now */
+const Material *text_back(const Text *t, float color[3], float *brightness, float inner[2]); /* what draws its background, or NULL; inner: its size */
+const float *text_vars(const Text *t);  /* g_RenderVar0 to 3, or NULL */
+void text_close(Text *t);
+void fonts_rest(Scene *s);  /* the scene is open: what no text needs again is let go of */
+void fonts_close(Scene *s);
+
 void sound_step(Scene *s, double dt);
 const float *sound_bands(const Scene *s, int side, int n);
 int sound_named(Bytes rest);
@@ -239,6 +291,7 @@ int room(void **p, uint32_t *cap, uint32_t want, size_t size); /* a list that gr
 void cannot(Scene *s, const char *what, const char *which);
 int text_is(const char *a, const char *b);
 const char *text_after(const char *s, const char *start); /* what follows start, or NULL */
+void number_text(char *out, int32_t v); /* at most 12 with the 0 */
 void text_join(char *out, size_t cap, const char *a, const char *b, const char *c);
 
 Bytes scene_file(Scene *s, const char *name);
@@ -279,11 +332,13 @@ Material *material_file(Scene *s, const char *path, Ref values); /* one of the b
 void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user);
 void sources(Scene *s, Material *m, const Node *n, const Layer *l, int32_t effect);
 int32_t node_of(const Scene *s, double id);
+void effects(Scene *s, Node *n, Layer *l, Recipe *r); /* a layer's, with their buffers */
 void materials_loaded(Scene *s);      /* lets go of what only loading needs */
 void targets_unused(Scene *s);
 Pic *target(Scene *s, double w, double h, int format, int how);
+Pic *new_pic(Scene *s);
 void pic_free(Scene *s, Pic *p);
-void sheet_frame(Scene *s, Pic *p, float uv[4]);
+void sheet_frame(Scene *s, Pic *p, double at, float uv[4]); /* at: seconds, or -1 for the scene's time */
 
 typedef struct { int16_t what; uint16_t n; float v[4]; const float *list; } Over; /* list: the numbers, when they are more than 4 */
 typedef struct {
@@ -293,7 +348,7 @@ typedef struct {
     Over over[7];
     uint32_t overs;
 } Ctx;
-enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER,
+enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_RENDER2, E_RENDER3, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER,
     E_BONES, E_SHAPE_COUNT, E_SHAPE_SCALE, E_SHAPE_OFFSETS, E_SHAPE_WEIGHTS, E_TEXEL = 1 };
 int16_t engine_named(Bytes name, int16_t *unit);
 void constants(Scene *s, const Material *m, const Ctx *c, uint8_t *out[2]);
@@ -315,6 +370,9 @@ int figure_mesh(Scene *s, Figure *f, const Program *p); /* onto the graphics car
 const float *figure_pose(Scene *s, Figure *f); /* 12 numbers for each bone, where it is now */
 void figure_values(Scene *s, Figure *f, Ctx *c); /* for the next drawing, which draws it */
 void figure_settings(const Scene *s, Figure *f); /* what the settings decide may have changed */
+typedef struct { float *blend, *shown, *additive; double fps; uint32_t length; int mode; } FigureLayer;
+int figure_layer(Figure *f, uint32_t i, FigureLayer *o); /* one of its animation layers; 0: there are no more */
+void figure_clock(Figure *f, uint32_t i, double at, double since, double rate, double paused); /* paused: where it stands, or -1 */
 void figure_close(Figure *f);
 
 /* ---- particles (particles.c) ---- */
@@ -335,4 +393,13 @@ void parts_close(Parts *p);
 void parts_step(Parts *p, const float *m, const double *pointer);
 int parts_next(Parts *p, Flock *f);
 void parts_corners(Flock *f, float *out, uint32_t quads);
+/* For scripts. */
+double *parts_change(Parts *p, uint32_t i, uint32_t *n); /* the layer's i-th change: 7 numbers, the colour, 8 control points, their 8 angles */
+void parts_given(Parts *p, int what, int i); /* one is set from now on: 0 the colour (0 to 1), 1 a control point, 2 its angles */
+void parts_color(const Parts *p, double out[3]);
+void parts_point(const Parts *p, int i, double out[3]);
+void parts_pause(Parts *p, int on);
+void parts_burst(Parts *p, uint32_t n);
+void parts_again(Parts *p);  /* from its start */
+void parts_clear(Parts *p);
 int parts_look(const Parts *p, uint32_t system, uint32_t i, double out[21]);

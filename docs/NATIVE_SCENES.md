@@ -50,8 +50,8 @@ Each part ends with something that can be checked, and each can be the last one:
 
 ## Risks, said plainly
 
-- **Scripts may take back much of the saving.** Not known until part 8 measures it. If so, scenes with scripts stay in the browser and the others keep the gain.
-- **livewall.exe grows** while both players are in it (limit in the build: 1250 KB since part 7). Measured with each part; the limit is raised only by what is needed.
+- **Scripts may take back much of the saving.** They didn't (part 8): 0.6 to 4.6 MB a scene.
+- **livewall.exe grows** while both players are in it (limit in the build: 2300 KB since part 8). Measured with each part; the limit is raised only by what is needed.
 - **Heavy scenes gain less in graphics work.** The same picture costs the card about the same. The gain is in memory and processor time.
 - **Two players to keep in step** until part 10. That is the price of never breaking a scene.
 - Scenes of other people may use things none of the 61 do. The C player must notice that and hand the scene over.
@@ -67,7 +67,10 @@ Each part ends with something that can be checked, and each can be the last one:
 | 5 In livewall on Windows | done 2026-12-25, not released: 17 of the 61 scenes play in C (`src_scene.c`, `scenehelp.c`, `sound.c`), the rest in the browser player. Numbers in FINDINGS.md. Still open: see below |
 | 6 Linux | done 2026-12-25, not released: the same 17 scenes play in C with OpenGL ES 3 (`glsl.c`, `gfx_gles.c`; `linux/scene.c`, `linux/scenehelp.c`), the rest in the browser player. All 17 pictures compared with Windows' on the same card: 16 at most 4 of 255 apart, one with about 140 scattered points up to 18. Numbers in FINDINGS.md. Still open: see below |
 | 7 Jointed figures | done 2026-12-25, not released, on Windows and Linux: 24 of the 61 scenes play in C (`figure.c`; meshes in `gfx_d3d11.c` and `gfx_gles.c`). Bones, layered animations, limbs that reach for a point, blend shapes, settings that change an animation while it plays. All 62 figures of the 61 scenes compared by their numbers with `tools\native\figcheck.js`. Live: 3 to 4 MB in memory instead of 105 to 122, a fifth to two fifths of the processor time. Numbers in FINDINGS.md. Still open: see below |
-| 8 to 10 | not started |
+| 8 Scripts and text | done 2026-12-26, not released, on Windows and Linux: **51 of the 62 scenes play in C** (with 24 before; the plan counted 61, one more turned up in the last check). `script.c` runs the browser player's own rules (`src/scene/scripts.js`, `values.js`) in QuickJS with `host.js` around them; `text.c` draws text with FreeType. Both are built in from `third_party/`. 28 flat scenes compared with the browser player at 4 s: 27 at most 2 of 255 apart (19 exactly the same), the last differs at the edges of shadowed letters. Numbers in FINDINGS.md. Still open: see below |
+| 9 and 10 | not started |
+
+**Part 8, not checked or not there:** the real mouse on the desktop (clicks were checked by giving the player the button; dragging and the press held on X11 and Wayland only compile); the *Show what's playing* switch both ways, live; what scripts store, live; two screens; hours of play; Linux pictures of 14 of the scenes; Linux live on a desktop; damaged copies of one scene whose start takes longer than the test; Wallpaper Engine itself again. A scene whose script makes a new layer or reads the playing song goes to the browser player, and so do video textures, lights and 3D scenes. A font with a "use typographic height" mark was not measured in Wallpaper Engine; fonts with adjustable weight are always drawn in their plain shape.
 
 **Part 7, not checked or not there:** hours of play; pictures of the other 14 scenes on Linux; scripts that steer an animation (part 8); figures lit by lights; Wallpaper Engine itself again. The C player hands these over to the browser player, and none of the 61 scenes has one: a figure of several meshes, a limb that stretches (`ikse`), an animation with a block of its own (flag 1), more than 16 blend shapes, blend shapes led by a bone. Two blend-shape animations at once were never seen in Wallpaper Engine, so how they mix is a guess in both players.
 

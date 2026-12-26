@@ -9,20 +9,28 @@
  *
  * A scene the C player can't show (all of) yet is shown by the browser player
  * instead (page.c). Finding that out takes a moment, so it is remembered, for
- * these files, these settings, this graphics card and this livewall. */
+ * these files, these settings, this graphics card and this livewall.
+ *
+ * The helper has no files of its own: this side finds the fonts it asks for, and
+ * keeps what the scene's scripts want to find again the next time. */
 #include "lw.h"
 #include "frames.h"
 #include "sound.h"
 #include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -31,6 +39,9 @@
 #define KEPT_FILES 80        /* shaders and answers together; the oldest go */
 #define UNUSED_S 5.0         /* a size no screen has any more: a screen that wakes up finds its scene still there */
 #define LISTEN_S 1.0         /* no frame asked for this long: nobody sees it, so nothing listens */
+#define STORE_S 5.0          /* what scripts keep is written at most this often */
+#define CLICK_S 0.1          /* a press lasts at least this long for the scene, or one between two frames would be missed */
+#define FIND_S 10            /* looking for a font may take this long */
 #ifndef STUCK_S
 #define STUCK_S 60.0         /* no sign of life for so long: the browser player takes over */
 #endif
@@ -41,6 +52,10 @@ typedef struct {
     int asked, got;          /* the last frame asked for */
     bool ready, kept, hears, redraw; /* redraw: something but the time changed, so a paused scene is drawn again too */
     float x, y;              /* the mouse, as a part of the screen */
+    double clicked, up;      /* when its button was last pressed on the desktop there, and until when it counts as down */
+    bool press, held;        /* the helper hasn't heard of that yet; it is still down */
+    int by;                  /* on that screen */
+    unsigned fonts;          /* the ones it has asked for, as bits */
     double used, looked, waited; /* waited: seconds without a sign of life */
     int seen;                /* the last frame it had drawn then */
 } Copy;
@@ -48,7 +63,12 @@ typedef struct {
 static struct {
     Copy copy[SCREEN_MAX];
     char path[PATH_LEN], pkg[PATH_LEN], *settings;
-    bool open, ultra, shown, listening, deaf, again;
+    bool open, ultra, media, shown, listening, deaf, again;
+    bool shot;               /* for one picture: what its scripts keep isn't written */
+    char *stored;            /* what its scripts keep (JSON), or NULL */
+    size_t stored_n;
+    bool stored_new;         /* not written yet */
+    double stored_at;        /* when it was last written */
     char cannot[200];        /* why the browser player has to show it; "": it needn't */
     bool failed;
     double asked;            /* when a frame was last asked for */
@@ -56,6 +76,7 @@ static struct {
 } S;
 
 static char page_for[PATH_LEN]; /* shown by the browser player until another scene is chosen */
+static bool page_media;         /* "Show what's playing" was on then */
 
 static double now_s(void)
 {
@@ -84,16 +105,22 @@ static bool kept_file(const char *path, const char *kind, char *out, size_t cap)
 }
 
 /* Written whole or not at all: a screen's own copy of livewall may write the same one. */
-static void keep(const char *path, const char *kind, const void *p, size_t n)
+static bool write_whole(const char *file, const void *p, size_t n)
 {
-    char file[PATH_LEN + 64], part[PATH_LEN + 96], dir[PATH_LEN], old[PATH_LEN + 300] = "", one[PATH_LEN + 300];
-    if (!kept_file(path, kind, file, sizeof file)) return;
+    char part[PATH_LEN + 96];
     snprintf(part, sizeof part, "%s.%d", file, (int)getpid());
     int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0) return;
+    if (fd < 0) return false;
     bool ok = write(fd, p, n) == (ssize_t)n;
-    ok = !close(fd) && ok;
-    if (!ok || rename(part, file)) unlink(part);
+    ok = !close(fd) && ok && !rename(part, file);
+    if (!ok) unlink(part);
+    return ok;
+}
+
+static void keep(const char *path, const char *kind, const void *p, size_t n)
+{
+    char file[PATH_LEN + 64], dir[PATH_LEN], old[PATH_LEN + 300] = "", one[PATH_LEN + 300];
+    if (!kept_file(path, kind, file, sizeof file) || !write_whole(file, p, n)) return;
     DIR *d = kept_dir(dir, sizeof dir) ? opendir(dir) : NULL;
     struct stat st;
     time_t first = 0;
@@ -105,6 +132,55 @@ static void keep(const char *path, const char *kind, const void *p, size_t n)
     }
     if (d) closedir(d);
     if (count > KEPT_FILES) unlink(old);
+}
+
+/* A file as text to free(), with a 0 after it; NULL when it is empty, larger than that, or no plain file. */
+static char *taken(int fd, size_t most, size_t *n)
+{
+    struct stat st;
+    char *p = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && (uint64_t)st.st_size <= most ? malloc((size_t)st.st_size + 1) : NULL;
+    if (p && pread(fd, p, (size_t)st.st_size, 0) != st.st_size) { free(p); p = NULL; }
+    if (p) { *n = (size_t)st.st_size; p[*n] = 0; }
+    return p;
+}
+
+/* ---- what a scene's scripts keep: ~/.local/share/livewall/scenes ------------- */
+
+static bool stored_file(char *out, size_t cap)
+{
+    char dir[PATH_LEN];
+    return user_dir("XDG_DATA_HOME", ".local/share", "livewall/scenes", dir, sizeof dir) &&
+           (size_t)snprintf(out, cap, "%s/%016llx.json", dir, (unsigned long long)hash(HASH0, S.path, strlen(S.path))) < cap;
+}
+
+static void stored_read(void)
+{
+    char file[PATH_LEN + 64];
+    int fd = stored_file(file, sizeof file) ? open(file, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : -1;
+    if (fd < 0) return;
+    S.stored = taken(fd, STORED_MOST, &S.stored_n);
+    close(fd);
+}
+
+static void stored_write(bool now)
+{
+    char file[PATH_LEN + 64];
+    if (!S.stored_new || S.shot || (!now && now_s() - S.stored_at < STORE_S)) return;
+    if (!stored_file(file, sizeof file) || !write_whole(file, S.stored, S.stored_n)) lw_log("scene: what its scripts keep can't be written");
+    S.stored_new = false;
+    S.stored_at = now_s();
+}
+
+/* From a helper that may have been taken over: only its length is trusted, once checked, and it is only ever given back. */
+static void stored_take(int fd)
+{
+    size_t n = 0;
+    char *p = taken(fd, STORED_MOST, &n);
+    if (!p || memchr(p, 0, n) || (S.stored && n == S.stored_n && !memcmp(p, S.stored, n))) { free(p); return; }
+    free(S.stored);
+    S.stored = p;
+    S.stored_n = n;
+    S.stored_new = true;
 }
 
 /* The scene's package: the one .pkg beside its project.json. */
@@ -139,6 +215,7 @@ static void page_stamp(const Config *c, const char *path, char out[20])
         h = hash(h, (char *)&st.st_size, sizeof st.st_size);
     }
     if (said) h = hash(h, said, strlen(said));
+    h = hash(h, (const char *)&c->scene_media, sizeof c->scene_media); /* the playing song is the browser player's */
     free(said);
     snprintf(out, 20, "%016llx", (unsigned long long)h);
 }
@@ -146,7 +223,7 @@ static void page_stamp(const Config *c, const char *path, char out[20])
 bool scene_in_page(const Config *c, const char *path)
 {
     char file[PATH_LEN + 64], had[20] = "", now[20];
-    if (!strcmp(page_for, path)) return true;
+    if (!strcmp(page_for, path) && !(page_media && !c->scene_media)) return true; /* its reason may have been the playing song */
     page_for[0] = 0; /* another one was shown since: try it in C again */
     if (!kept_file(path, "page", file, sizeof file)) return false;
     int fd = open(file, O_RDONLY | O_CLOEXEC);
@@ -161,6 +238,7 @@ static void use_page(const Config *c, const char *path, bool remember)
 {
     char now[20];
     snprintf(page_for, sizeof page_for, "%s", path);
+    page_media = c->scene_media;
     if (!remember) return;
     page_stamp(c, path, now);
     keep(path, "page", now, strlen(now));
@@ -193,19 +271,110 @@ static int own_file(const char *path)
     return fd;
 }
 
+/* ---- fonts ---- */
+
+/* The fonts scenes name by Windows' files, and what to look for. As serve_font in web.c. */
+static const char *const kFonts[][2] = {
+    {"arial.ttf", "Arial"}, {"calibri.ttf", "Calibri"}, {"cambria.ttc", "Cambria"}, {"comic.ttf", "Comic Sans MS"},
+    {"consola.ttf", "Consolas"}, {"cour.ttf", "Courier New"}, {"framd.ttf", "Franklin Gothic Medium"},
+    {"micross.ttf", "Microsoft Sans Serif"}, {"segoeui.ttf", "Segoe UI"}, {"verdana.ttf", "Verdana"},
+};
+enum { FONTS = sizeof kFonts / sizeof *kFonts };
+
+static int font_at(const char *name)
+{
+    for (int i = 0; i < FONTS; i++) if (!strcmp(name, kFonts[i][0])) return i;
+    return -1;
+}
+
+/* The installed font closest to that one, opened; -1: none. Fontconfig is loaded only here, in a program that ends
+   right after (as Pango is, clocktext.c), so livewall doesn't need it. */
+static int font_open(const char *family)
+{
+    enum { MATCH_PATTERN = 0, MATCH = 0 }; /* FcMatchPattern, FcResultMatch */
+    void *(*create)(void), *(*match)(void *, void *, int *);
+    int (*add_text)(void *, const char *, const unsigned char *), (*add_yes)(void *, const char *, int);
+    int (*substitute)(void *, void *, int), (*text)(const void *, const char *, int, unsigned char **);
+    void (*defaults)(void *);
+    const struct { const char *name; void *at; } fn[] = {
+        {"FcPatternCreate", &create}, {"FcFontMatch", &match}, {"FcPatternAddString", &add_text}, {"FcPatternAddBool", &add_yes},
+        {"FcConfigSubstitute", &substitute}, {"FcPatternGetString", &text}, {"FcDefaultSubstitute", &defaults},
+    };
+    void *lib = dlopen("libfontconfig.so.1", RTLD_NOW | RTLD_LOCAL), *want, *got;
+    unsigned char *file = NULL;
+    struct stat st;
+    int said = 0, fd = -1;
+    for (size_t i = 0; i < sizeof fn / sizeof *fn; i++) {
+        void *f = lib ? dlsym(lib, fn[i].name) : NULL;
+        if (!f) { lw_log("scene: its text needs Fontconfig (libfontconfig), which isn't installed"); return -1; }
+        memcpy(fn[i].at, &f, sizeof f);
+    }
+    if (!(want = create())) return -1;
+    add_text(want, "family", (const unsigned char *)family);
+    add_yes(want, "scalable", 1);
+    substitute(NULL, want, MATCH_PATTERN);
+    defaults(want);
+    got = match(NULL, want, &said);
+    if (got && text(got, "file", 0, &file) == MATCH) fd = open((const char *)file, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode))) { close(fd); fd = -1; }
+    return fd;
+}
+
+/* livewall -scene-font <file>: finds it and hands it to the scene helper at the other end of HELPER_SOCK. */
+int scene_font_run(int argc, char **argv)
+{
+    int i = argc > 2 ? font_at(argv[2]) : -1;
+    if (i < 0) return 2;
+    alarm(FIND_S); /* the helper doesn't wait longer either */
+    int fd = font_open(kFonts[i][1]);
+    Frames to = {.sock = HELPER_SOCK};
+    DecMsg m = {.type = SCN_FONT};
+    snprintf(m.text, sizeof m.text, "%s", kFonts[i][0]);
+    return frames_send(&to, &m, NULL, 0, &fd, fd >= 0 ? 1 : 0) ? 0 : 1;
+}
+
+/* A helper asks for a font. A short-lived copy of livewall looks for it and answers, so the engine neither waits for
+   Fontconfig nor holds it. Only the fonts above, each once: a helper that was taken over gets nothing else. */
+static void font_find(Copy *c, const char *name)
+{
+    int i = font_at(name);
+    if (i < 0 || (c->fonts >> i & 1)) {
+        DecMsg none = {.type = SCN_FONT};
+        snprintf(none.text, sizeof none.text, "%s", name);
+        frames_send(&c->f, &none, NULL, 0, NULL, 0);
+        return;
+    }
+    c->fonts |= 1u << i;
+    const char *exe = self_exe();
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() != 0) _exit(0); /* so nobody has to wait for the one that looks */
+        int sock = fcntl(c->f.sock, F_DUPFD, 10);
+        dup2(sock, HELPER_SOCK);
+        close(HELPER_FILE);
+        syscall(SYS_close_range, HELPER_SOCK + 1, ~0U, 0);
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        execl(exe, "livewall", "-scene-font", kFonts[i][0], (char *)NULL);
+        _exit(127);
+    }
+    while (pid > 0 && waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+}
+
 static bool copy_start(Copy *c, int w, int h)
 {
     char file[PATH_LEN + 64], prog[PATH_LEN + 32];
-    int pkg = own_file(S.pkg), fds[3] = {own_file(S.path), text_file(S.settings), -1};
-    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s()};
-    if (kept_file(S.path, "shaders", file, sizeof file)) fds[2] = open(file, O_RDONLY | O_CLOEXEC);
+    int pkg = own_file(S.pkg), fds[HELPER_FDS] = {own_file(S.path), text_file(S.settings), text_file(S.stored ? S.stored : "{}"), -1};
+    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s(), .clicked = now_s()};
+    if (kept_file(S.path, "shaders", file, sizeof file)) fds[3] = open(file, O_RDONLY | O_CLOEXEC);
     snprintf(prog, sizeof prog, "%s", sibling(PROGRAM));
     char *argv[] = {prog, LW_VERSION, NULL};
-    DecMsg open = {.type = SCN_OPEN, .value = S.ultra}, size = {.type = DEC_SIZE, .w = w, .h = h};
-    bool ok = pkg >= 0 && fds[0] >= 0 && fds[1] >= 0 && frames_start(&c->f, "scene helper", argv, pkg) &&
-              frames_send(&c->f, &open, NULL, 0, fds, fds[2] >= 0 ? 3 : 2) && frames_send(&c->f, &size, NULL, 0, NULL, 0);
+    DecMsg open = {.type = SCN_OPEN, .value = S.ultra, .index = S.media, .w = w, .h = h}, size = {.type = DEC_SIZE, .w = w, .h = h};
+    bool ok = pkg >= 0 && fds[0] >= 0 && fds[1] >= 0 && fds[2] >= 0 && frames_start(&c->f, "scene helper", argv, pkg) &&
+              frames_send(&c->f, &open, NULL, 0, fds, fds[3] >= 0 ? 4 : 3) && frames_send(&c->f, &size, NULL, 0, NULL, 0);
     if (pkg >= 0) close(pkg);
-    for (int i = 0; i < 3; i++) if (fds[i] >= 0) close(fds[i]);
+    for (int i = 0; i < HELPER_FDS; i++) if (fds[i] >= 0) close(fds[i]);
     if (!ok) S.failed = true;
     return ok;
 }
@@ -226,6 +395,8 @@ bool scene_open(const Config *c, const char *path)
         return false;
     }
     S.ultra = c->scene_ultra;
+    S.media = c->scene_media;
+    stored_read();
     S.open = true;
     lw_log("playing %s", path);
     return true;
@@ -244,6 +415,8 @@ void scene_close(void)
 {
     listen(false);
     for (int i = 0; i < SCREEN_MAX; i++) copy_close(&S.copy[i]);
+    stored_write(true);
+    free(S.stored);
     free(S.settings);
     memset(&S, 0, sizeof S);
 }
@@ -281,11 +454,20 @@ bool scene_fresh(void)
 
 void scene_drawn(void) { for (int i = 0; i < SCREEN_MAX; i++) S.copy[i].f.fresh = false; }
 
-void scene_draw(int w, int h, float mx, float my)
+void scene_let_go(void) { for (int i = 0; i < SCREEN_MAX; i++) S.copy[i].held = false; }
+
+void scene_draw(int w, int h, float mx, float my, double clicked, bool held, int who)
 {
     Copy *c = copy_of(w, h);
     scene_want(w, h);
     if (c && mx >= 0 && mx <= 1 && my >= 0 && my <= 1) { c->x = mx; c->y = my; }
+    if (c && held) { c->held = true; c->by = who; }
+    else if (c && c->by == who) c->held = false; /* two screens of one size share it */
+    if (c && clicked > c->clicked + 1e-3) { /* a new press, not the last one again */
+        c->clicked = clicked;
+        c->up = clicked + CLICK_S;
+        c->press = true;
+    }
     for (int i = 0; i < SCREEN_MAX && (!c || !c->f.ready); i++) /* its own is still loading: another screen's, for now */
         if (S.copy[i].w && S.copy[i].f.ready) c = &S.copy[i];
     GLuint t = c ? frames_tex(&c->f) : 0;
@@ -295,14 +477,17 @@ void scene_draw(int w, int h, float mx, float my)
 void scene_ask(const Config *cfg, double t, bool tick)
 {
     bool hears = false, any = false;
+    double now = now_s();
     for (int i = 0; i < SCREEN_MAX; i++) hears |= S.copy[i].w && S.copy[i].hears;
     for (int i = 0; i < SCREEN_MAX; i++) {
         Copy *c = &S.copy[i];
         if (!c->w || !c->ready || c->asked != c->got || !(tick || c->redraw)) continue;
         if (!any && tick) { S.asked = now_s(); listen(hears && cfg->scene_sound); if (S.listening) sound_read(S.heard); }
         any = true;
-        DecMsg m = {.type = SCN_ASK, .t = t, .x = c->x, .y = c->y, .value = c->asked + 1};
-        if (frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0)) { c->asked++; c->redraw = false; }
+        /* A press reaches the scene for one frame at least, but not one from before a pause. */
+        bool down = c->held || now < c->up || (c->press && now < c->up + 1);
+        DecMsg m = {.type = SCN_ASK, .t = t, .x = c->x, .y = c->y, .value = c->asked + 1, .count = down};
+        if (frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0)) { c->asked++; c->redraw = c->press = false; }
     }
 }
 
@@ -320,6 +505,7 @@ void scene_poll(void)
 {
     double now = now_s();
     if (S.listening && now - S.asked > LISTEN_S) listen(false);
+    stored_write(false);
     for (int i = 0; i < SCREEN_MAX; i++)
         if (S.copy[i].w && now - S.copy[i].used > UNUSED_S) copy_close(&S.copy[i]);
         else if (S.copy[i].w && !S.failed && stuck(&S.copy[i], now)) {
@@ -338,9 +524,9 @@ int scene_fds(struct pollfd *pf)
 /* A helper compiled shaders: they are kept, so the next start is quick. */
 static void keep_shaders(int fd)
 {
-    struct stat st;
-    char *p = !fstat(fd, &st) && st.st_size > 0 && st.st_size <= KEPT_MOST ? malloc((size_t)st.st_size) : NULL;
-    if (p && pread(fd, p, (size_t)st.st_size, 0) == st.st_size) keep(S.path, "shaders", p, (size_t)st.st_size);
+    size_t n = 0;
+    char *p = taken(fd, KEPT_MOST, &n);
+    if (p) keep(S.path, "shaders", p, n);
     free(p);
 }
 
@@ -349,6 +535,8 @@ static bool on_message(void *with, const DecMsg *m, const int *fds, int nfds)
     Copy *c = with;
     if (m->type == SCN_READY) { c->ready = true; c->hears = m->value != 0; }
     else if (m->type == SCN_SHADERS && nfds > 0 && !c->kept) { c->kept = true; keep_shaders(fds[0]); }
+    else if (m->type == SCN_STORE && nfds > 0) stored_take(fds[0]);
+    else if (m->type == SCN_FONT) font_find(c, m->text);
     else if (m->type == SCN_CANNOT) { snprintf(S.cannot, sizeof S.cannot, "%s", m->text[0] ? m->text : "something"); return false; }
     else if (m->type == SCN_AGAIN) { S.again = true; return false; }
     return true;
@@ -380,6 +568,7 @@ void scene_again(const Config *c)
     S.deaf = false;
     if (!c->scene_sound) listen(false);
     S.ultra = c->scene_ultra;
+    if (S.media != c->scene_media) S.again = true; /* a scene asks for it while it opens; scene_service says so */
     if (other) { free(S.settings); S.settings = now; } else free(now);
     for (int i = 0; i < SCREEN_MAX; i++) {
         Copy *p = &S.copy[i];
@@ -396,6 +585,7 @@ bool scene_snapshot(const Config *cfg, const char *path, double at, int w, int h
     double load = now_s() + 60, until = load + 120;
     bool sent = false, ok = false;
     if (scene_in_page(cfg, path) || !scene_open(cfg, path)) return false;
+    S.shot = true;
     scene_want(w, h);
     Copy *c = copy_of(w, h);
     while (c && now_s() < (sent ? until : load)) {

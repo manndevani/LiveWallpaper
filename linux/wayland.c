@@ -61,6 +61,8 @@ static float ptr_x, ptr_y;      /* surface-local, logical pixels */
 static float click_x, click_y;
 static int click_out = -1;
 static double click_at = -1e9, now_s;
+static bool held; /* the left button is down since then */
+enum { LEFT_BUTTON = 0x110 }; /* BTN_LEFT, linux/input-event-codes.h */
 
 /* ---- outputs ---------------------------------------------------------- */
 
@@ -208,7 +210,7 @@ static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_su
     ptr_y = (float)wl_fixed_to_double(y);
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
-{ (void)d; (void)p; (void)serial; (void)s; ptr_out = -1; }
+{ (void)d; (void)p; (void)serial; (void)s; ptr_out = -1; held = false; } /* a release isn't sent any more */
 static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
 {
     (void)d; (void)p; (void)t;
@@ -217,8 +219,10 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state)
 {
-    (void)d; (void)p; (void)serial; (void)t; (void)button;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED && ptr_out >= 0) {
+    (void)d; (void)p; (void)serial; (void)t;
+    if (button != LEFT_BUTTON) return;
+    held = state == WL_POINTER_BUTTON_STATE_PRESSED && ptr_out >= 0;
+    if (held) {
         click_out = ptr_out;
         click_x = ptr_x;
         click_y = ptr_y;
@@ -245,6 +249,8 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps)
     } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && ptr) {
         wl_pointer_destroy(ptr);
         ptr = NULL;
+        ptr_out = -1;
+        held = false;
     }
 }
 static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
@@ -298,6 +304,7 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name)
             memset(&out[n_out], 0, sizeof out[n_out]);
             if (i < n_out) told_at(&out[i]);
             ptr_out = click_out = -1;
+            held = false;
             return;
         }
 }
@@ -403,6 +410,7 @@ static void w_pointer(int i, Frame *f, double now)
         f->click[0] = click_x * s;
         f->click[1] = click_y * s;
         f->click_age = (float)(now - click_at);
+        f->held = held;
     } else {
         f->click_age = 1e6f;
     }

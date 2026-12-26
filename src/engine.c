@@ -83,6 +83,7 @@ static struct {
     EngineStatus status;
 
     BOOL was_down, has_click;
+    BOOL held;                   /* the button was pressed on the desktop and is still down */
     float click[2];
     double click_at;
 
@@ -371,7 +372,11 @@ static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
             e.click[1] = f.mouse[1];
             e.click_at = e.anim;
             e.has_click = TRUE;
+            e.held = TRUE;
         }
+        if (!down)
+            e.held = FALSE;
+        f.held = e.held;
         e.was_down = down;
         if (e.has_click) {
             f.click[0] = e.click[0];
@@ -524,6 +529,7 @@ static void update_state(void)
             }
             QueryPerformanceCounter(&now);
             e.last = e.due = e.run_since = now.QuadPart;
+            e.was_down = TRUE; /* a button already held when we start is not a press here */
             e.settled = FALSE;
             arm_timer(e.due);
         } else {
@@ -747,7 +753,7 @@ static void load_source(BOOL fallback)
     }
     memset(&e.info, 0, sizeof e.info);
     e.error = FALSE;
-    e.has_click = FALSE;
+    e.has_click = e.held = FALSE;
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
@@ -755,6 +761,9 @@ static void load_source(BOOL fallback)
     source_breath = cfg.breath;
     source_ultra = cfg.scene_ultra;
     source_sound = cfg.scene_sound;
+    source_media = cfg.scene_media;
+    source_w = (UINT)(e.has_area ? e.area.right - e.area.left : GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    source_h = (UINT)(e.has_area ? e.area.bottom - e.area.top : GetSystemMetrics(SM_CYVIRTUALSCREEN));
 
     /* A wallpaper that made Windows reset the graphics card twice (a shader
        too heavy for this GPU) isn't loaded again: each reset freezes the
@@ -1363,7 +1372,7 @@ static void reload(void)
     BOOL low = cfg.low_power, net = cfg.web_internet;
     UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
-    BOOL moved, rot_was_on = cfg.rot_on;
+    BOOL moved, rot_was_on = cfg.rot_on, media = cfg.scene_media;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
@@ -1390,9 +1399,14 @@ static void reload(void)
     source_breath = cfg.breath;
     source_ultra = cfg.scene_ultra;
     source_sound = cfg.scene_sound;
+    source_media = cfg.scene_media;
     if (!e.screen[0])
         clock_config(&cfg);
-    if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
+    if (media && !cfg.scene_media) /* a scene that was in the browser player for the song's name can leave it */
+        media = kind_of(cfg.current) == KIND_SCENE && !scene_in_page(cfg.current);
+    else
+        media = FALSE;
+    if (e.web && str_ieq(prev, cfg.current) && !moved && !media && net == cfg.web_internet && fps == cfg.fps) {
         HWND h = web_window();
         if (bright != cfg.brightness && h)
             PostMessageW(h, e.wm_web_bright, cfg.brightness, 0);

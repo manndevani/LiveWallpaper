@@ -6,10 +6,6 @@
 
 #define CONTAINER_NAME L"livewall.decoder"
 
-/* Enough for a 4K video's frame queue with a wide margin; a file built to
-   make the decoder grab memory hits this and the helper ends. */
-#define MEMORY_LIMIT ((SIZE_T)1536 << 20)
-
 typedef HRESULT(WINAPI *DeriveFn)(PCWSTR, PSID *);
 typedef HRESULT(WINAPI *CreateProfileFn)(PCWSTR, PCWSTR, PCWSTR, PSID_AND_ATTRIBUTES, DWORD, PSID *);
 
@@ -67,7 +63,7 @@ static BOOL allow_exe(const WCHAR *exe, PSID sid)
     return err == ERROR_SUCCESS;
 }
 
-static HANDLE make_job(void)
+static HANDLE make_job(UINT mb)
 {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
     JOBOBJECT_BASIC_UI_RESTRICTIONS ui;
@@ -79,7 +75,7 @@ static HANDLE make_job(void)
                                            JOB_OBJECT_LIMIT_PROCESS_MEMORY |
                                            JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     lim.BasicLimitInformation.ActiveProcessLimit = 1;
-    lim.ProcessMemoryLimit = MEMORY_LIMIT;
+    lim.ProcessMemoryLimit = (SIZE_T)mb << 20;
     ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
                              JOB_OBJECT_UILIMIT_EXITWINDOWS | JOB_OBJECT_UILIMIT_GLOBALATOMS |
                              JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD |
@@ -124,7 +120,7 @@ static BOOL start(const WCHAR *exe, WCHAR *cmd, PSID sid, HANDLE *inherit, UINT 
     return ok;
 }
 
-BOOL sandbox_start(const WCHAR *args, HANDLE *inherit, UINT n, Sandboxed *out)
+BOOL sandbox_start(const WCHAR *args, HANDLE *inherit, UINT n, UINT mb, Sandboxed *out)
 {
     static WCHAR exe[MAX_PATH], cmd[MAX_PATH + 128];
     static PSID sid;
@@ -170,7 +166,7 @@ BOOL sandbox_start(const WCHAR *args, HANDLE *inherit, UINT n, Sandboxed *out)
         return FALSE;
     }
     out->process = pi.hProcess;
-    out->job = make_job();
+    out->job = make_job(mb);
     if (!out->job || !AssignProcessToJobObject(out->job, pi.hProcess)) {
         log_line(L"sandbox: could not limit the helper (%u)", GetLastError());
         TerminateProcess(pi.hProcess, 1);

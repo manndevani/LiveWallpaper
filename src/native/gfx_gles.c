@@ -69,6 +69,7 @@ struct Gfx {
     GLuint samplers[8], order;
     GfxTex *nothing;       /* what a unit without a picture reads: 0, 0, 0, 0 as in Direct3D (here it would be 0, 0, 0, 1) */
     Row values, corners, many; /* the shaders' numbers; a picture's 4 corners; particles' and ropes' */
+    Row pixels;            /* WSL only: pictures go through it (pixels) */
     uint32_t values_turn, values_step, many_start, quad_start;
     uint8_t mapped, dxt;
     float quad[8];         /* what the corners hold in the place they were put last */
@@ -102,6 +103,11 @@ static const Format *format_of(int f)
     return NULL;
 }
 
+static uint32_t bytes_of(const Format *f) /* a pixel's */
+{
+    return (f->as == GL_RGBA ? 4 : f->as == GL_RG ? 2 : 1) * (f->of == GL_HALF_FLOAT ? 2 : 1);
+}
+
 /* To change a texture it has to be on some unit: the first one, which then has to be set again. */
 static void hold(Gfx *g, const GfxTex *t)
 {
@@ -133,6 +139,45 @@ static int aim(Gfx *g, GfxTex *t)
 }
 
 /* 16 bits from -1 to 1 aren't in OpenGL ES itself: kept as floats. */
+/* The pixels of one size of the bound texture, or some of its rows; of blocks (4 rows) when as is 0. */
+static void part(GLint level, GLsizei top, GLsizei w, GLsizei h, GLenum as, GLenum of, GLsizei bytes, const void *px)
+{
+    if (as)
+        glTexSubImage2D(GL_TEXTURE_2D, level, 0, top, w, h, as, of, px);
+    else
+        glCompressedTexSubImage2D(GL_TEXTURE_2D, level, 0, top, w, h, of, bytes, px);
+}
+
+/* WSL's driver (d3d12) makes a buffer for every picture it is given and, most times, then waits forever for a lock it
+   holds itself. It doesn't when the picture comes in a buffer of ours. Other drivers take the picture as it is. */
+static void pixels(Gfx *g, GLint level, GLsizei w, GLsizei h, GLenum as, GLenum of, uint32_t line, const uint8_t *px)
+{
+    GLsizei unit = as ? 1 : 4, lines = (h + unit - 1) / unit, at = 0;
+    if (!g->pixels.b) {
+        part(level, 0, w, h, as, of, (GLsizei)line * lines, px);
+        return;
+    }
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, g->pixels.b);
+    while (at < lines) {
+        uint32_t left = (g->pixels.size - g->pixels.at) / line, n = (uint32_t)(lines - at) < left ? (uint32_t)(lines - at) : left;
+        void *to;
+        if (!n) { /* full: from the front again, once the card has read all of it */
+            glFinish();
+            g->pixels.at = 0;
+            continue;
+        }
+        to = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, (GLintptr)g->pixels.at, (GLsizeiptr)n * line, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+        if (!to)
+            break;
+        memcpy(to, px + (size_t)at * line, (size_t)n * line);
+        glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+        part(level, at * unit, w, at + (GLsizei)n < lines ? (GLsizei)n * unit : h - at * unit, as, of, (GLsizei)(n * line), (const void *)(uintptr_t)g->pixels.at);
+        g->pixels.at += (n * line + 255) & ~255u;
+        at += (GLsizei)n;
+    }
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+}
+
 static GfxTex *exact(Gfx *g, uint32_t w, uint32_t h, const uint8_t *px)
 {
     size_t i, n = (size_t)w * h * 4;
@@ -153,7 +198,7 @@ static GfxTex *exact(Gfx *g, uint32_t w, uint32_t h, const uint8_t *px)
         glGenTextures(1, &t->t);
         hold(g, t);
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA32F, (GLsizei)w, (GLsizei)h);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_FLOAT, f);
+        pixels(g, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_FLOAT, w * 16, (const uint8_t *)f);
         if (glGetError() != GL_NO_ERROR) {
             gfx_drop(t);
             t = NULL;
@@ -195,9 +240,9 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     for (i = 0; i < (make && count ? 1 : count < levels ? count : levels); i++) {
         GLsizei x = w >> i ? (GLsizei)(w >> i) : 1, y = h >> i ? (GLsizei)(h >> i) : 1;
         if (f->as)
-            glTexSubImage2D(GL_TEXTURE_2D, (GLint)i, 0, 0, x, y, f->as, f->of, mips[i]);
+            pixels(g, (GLint)i, x, y, f->as, f->of, (uint32_t)x * bytes_of(f), mips[i]);
         else
-            glCompressedTexSubImage2D(GL_TEXTURE_2D, (GLint)i, 0, 0, x, y, f->inside, (x + 3) / 4 * ((y + 3) / 4) * (GLsizei)f->of, mips[i]);
+            pixels(g, (GLint)i, x, y, 0, f->inside, (uint32_t)(x + 3) / 4 * f->of, mips[i]);
     }
     if (make && count)
         glGenerateMipmap(GL_TEXTURE_2D);
@@ -807,6 +852,10 @@ Gfx *gfx_open_gles(void)
     row(GL_ARRAY_BUFFER, &g->corners, 8000);
     row(GL_ARRAY_BUFFER, &g->many, 32768);
     row(GL_UNIFORM_BUFFER, &g->values, 32768);
+    if (!strncmp((const char *)glGetString(GL_RENDERER), "D3D12", 5)) {
+        row(GL_PIXEL_UNPACK_BUFFER, &g->pixels, 8 << 20);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    }
     glGenBuffers(1, &g->order);
     glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &step);
     g->values_step = step > 16 ? (uint32_t)step : 16;
@@ -844,6 +893,7 @@ void gfx_close(Gfx *g)
     glDeleteBuffers(1, &g->many.b);
     glDeleteBuffers(1, &g->order);
     glDeleteBuffers(1, &g->values.b);
+    glDeleteBuffers(1, &g->pixels.b);
     nat_free(g);
 }
 #endif

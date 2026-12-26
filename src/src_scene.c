@@ -4,7 +4,8 @@
  * This side opens the scene's two files, starts the helper with them, and
  * shares a texture with it on the graphics card. Every tick it shows the frame
  * asked for a tick ago and asks for the next one, so nobody waits and the
- * scene pauses, and keeps to the frame cap, like everything else here.
+ * scene pauses, and keeps to the frame cap, like everything else here. What the
+ * scene's scripts keep for the next time is written here too: the helper may not.
  *
  * A scene the C player can't show (all of) yet is shown by the browser player
  * instead (web.c). Finding that out takes a moment, so it is remembered, for
@@ -23,7 +24,10 @@
 #ifndef STUCK_MS
 #define STUCK_MS 60000         /* no sign of life for so long: the browser player takes over */
 #endif
+#define HELPER_MB 3072         /* the largest scene seen has 2.2 GB of pictures, which Windows counts as the helper's too */
 #define PREVIEW_DRAW_MS 120000 /* a graphics card done by the processor is slow */
+#define STORE_MS 5000          /* what scripts keep is written this often at most */
+#define SAID_MOST 600          /* letters of what the helper says that go into a line of the log */
 #define LETTERS 65536          /* as web.c gives a page */
 
 static struct {
@@ -43,10 +47,19 @@ static struct {
     DWORD opened;
     DWORD waited, looked; /* ms without a sign of life, and when that was looked at last */
     LONG seen;       /* the frames it had drawn then */
+    char *stored;    /* what the scripts keep, taken from the helper */
+    DWORD stored_n;  /* that many bytes are to be written */
+    DWORD saved, saved_at; /* the file: a sum of what is in it, and when it was written */
+    BOOL preview;    /* only a picture of it: nothing is kept */
+    BOOL reopen;     /* a setting takes opening it again */
+    BOOL told;       /* the scripts' mistakes are in the log */
+    BOOL hears;      /* the scene uses the sound this PC plays */
+    DWORD sent;      /* a sum of the settings it was given last */
     WCHAR path[MAX_PATH];
 } sc;
 
 static WCHAR page_for[MAX_PATH]; /* shown by the browser player until another scene is chosen */
+static BOOL page_media;          /* "Show what's playing" was on then */
 
 /* ---- what is kept: %LOCALAPPDATA%\livewall\scenes ----------------------- */
 
@@ -78,14 +91,28 @@ static BOOL scenes_dir(WCHAR *out)
     return TRUE;
 }
 
-static BOOL kept_file(WCHAR *out)
+static BOOL kept_file(WCHAR *out, const WCHAR *kind)
 {
     WCHAR name[24];
     if (!scenes_dir(out))
         return FALSE;
-    wsprintfW(name, L"\\%08x.shaders", hash_path(sc.path));
+    wsprintfW(name, L"\\%08x.%s", hash_path(sc.path), kind);
     str_cat(out, name, MAX_PATH);
     return TRUE;
+}
+
+static BOOL write_file(const WCHAR *path, const void *p, DWORD n)
+{
+    DWORD put;
+    BOOL ok;
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ok = WriteFile(f, p, n, &put, NULL) && put == n;
+    CloseHandle(f);
+    if (!ok)
+        DeleteFileW(path); /* half a file is no use */
+    return ok;
 }
 
 /* The oldest go when there are more than KEPT_FILES. */
@@ -114,6 +141,58 @@ static void kept_tidy(void)
     FindClose(h);
     if (n > KEPT_FILES)
         DeleteFileW(old);
+}
+
+/* What the scene's scripts kept the last time, for the helper. */
+static void stored_read(void)
+{
+    static WCHAR path[MAX_PATH];
+    char *text;
+    int n;
+    if (!kept_file(path, L"saved") || !file_read(path, SCENE_STORED, &text, &n))
+        return;
+    memcpy(sc.sh->stored, text, (SIZE_T)n); /* a 0 follows: the memory was all zeros */
+    sc.saved = hash_bytes(2166136261u, text, (SIZE_T)n);
+    mem_free(text);
+}
+
+/* The helper has something new to keep. */
+static void stored_take(void)
+{
+    LONG gen = sc.sh->stored_gen, n;
+    if (sc.preview || gen == sc.sh->stored_seen)
+        return;
+    n = sc.sh->stored_size; /* read once: the helper could change it */
+    if (n > 0 && n <= SCENE_STORED) {
+        if (!sc.stored)
+            sc.stored = (char *)mem_alloc(SCENE_STORED);
+        if (sc.stored) {
+            memcpy(sc.stored, sc.sh->stored, (SIZE_T)n);
+            sc.stored_n = (DWORD)n;
+        }
+    }
+    InterlockedExchange(&sc.sh->stored_seen, gen);
+}
+
+/* Written beside the old file and then put in its place, so there is always a whole one. */
+static void stored_write(BOOL now)
+{
+    static WCHAR path[MAX_PATH], next[MAX_PATH];
+    DWORD t = GetTickCount(), sum;
+    if (!sc.stored_n || (!now && sc.saved_at && t - sc.saved_at < STORE_MS))
+        return;
+    sum = hash_bytes(2166136261u, sc.stored, sc.stored_n);
+    if (sum != sc.saved) {
+        sc.saved_at = t ? t : 1;
+        if (!kept_file(path, L"saved") || !kept_file(next, L"saving") || !write_file(next, sc.stored, sc.stored_n))
+            return; /* tried again later */
+        if (!MoveFileExW(next, path, MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(next);
+            return;
+        }
+        sc.saved = sum;
+    }
+    sc.stored_n = 0;
 }
 
 /* The scene's package: the one .pkg beside its project.json. */
@@ -176,24 +255,25 @@ static void page_stamp(const WCHAR *path, WCHAR out[9])
     wsprintfW(out, L"%08x", h);
 }
 
-static BOOL page_ini(const WCHAR *path, WCHAR *ini, WCHAR key[9])
+/* The answers with and without the playing song are kept apart: the engine has the user's choice, previews show none. */
+static BOOL page_ini(const WCHAR *path, WCHAR *ini, WCHAR key[10])
 {
     if (!scenes_dir(ini))
         return FALSE;
     str_cat(ini, L"\\scenes.ini", MAX_PATH);
-    wsprintfW(key, L"%08x", hash_path(path));
+    wsprintfW(key, L"%08x%s", hash_path(path), source_media ? L"m" : L"");
     return TRUE;
 }
 
 BOOL scene_in_page(const WCHAR *path)
 {
     static WCHAR ini[MAX_PATH];
-    WCHAR key[9], had[9], now[9];
+    WCHAR key[10], had[9], now[9];
 #ifdef LW_TEST_SCENE
     if (GetEnvironmentVariableW(L"LW_SCENE_PAGE", had, 9)) /* to measure the browser player beside it */
         return TRUE;
 #endif
-    if (str_ieq(page_for, path))
+    if (str_ieq(page_for, path) && !(page_media && !source_media)) /* its reason may have been the playing song */
         return TRUE;
     page_for[0] = 0; /* another one was shown since: try it in C again */
     if (!page_ini(path, ini, key) || !GetPrivateProfileStringW(L"page", key, L"", had, 9, ini))
@@ -205,8 +285,9 @@ BOOL scene_in_page(const WCHAR *path)
 static void use_page(BOOL remember)
 {
     static WCHAR ini[MAX_PATH];
-    WCHAR key[9], now[9];
+    WCHAR key[10], now[9];
     str_copy(page_for, sc.path, MAX_PATH);
+    page_media = source_media;
     if (remember && page_ini(sc.path, ini, key)) {
         page_stamp(sc.path, now);
         WritePrivateProfileStringW(L"page", key, now, ini);
@@ -226,7 +307,10 @@ static void drop_texture(void)
 
 static void listen_update(void)
 {
-    BOOL want = sc.playing && sc.sh && sc.sh->hears && source_sound;
+    BOOL want;
+    if (sc.sh && sc.sh->hears) /* never less again: the helper isn't trusted to switch it to and fro */
+        sc.hears = TRUE;
+    want = sc.playing && sc.sh && sc.hears && source_sound;
     if (want == sc.listening)
         return;
     if (want) {
@@ -251,12 +335,17 @@ static void s_close(void)
                  sc.sh->total_us / sc.sh->drawn, sc.sh->slowest_us, sc.sh->want);
 #endif
     if (sc.sh) {
+        stored_take();
+        stored_write(TRUE);
         sc.sh->quit = 1;
         SetEvent(sc.kick);
     }
     sandbox_end(&sc.helper);
     drop_texture();
     RELEASE(sc.ps);
+    mem_free(sc.stored);
+    sc.stored = NULL;
+    sc.stored_n = 0;
     if (sc.sh)
         UnmapViewOfFile(sc.sh);
     if (sc.kick)
@@ -274,11 +363,27 @@ static HANDLE open_file(const WCHAR *path)
     return h == INVALID_HANDLE_VALUE ? NULL : h;
 }
 
+/* Windows' fonts that scenes use, opened here because the helper may be kept from them. */
+static void open_fonts(HANDLE out[SCENE_FONTS])
+{
+    static WCHAR file[MAX_PATH];
+    UINT i, n = GetWindowsDirectoryW(file, MAX_PATH);
+    for (i = 0; i < SCENE_FONTS; i++) {
+        out[i] = NULL;
+        if (!n || n >= MAX_PATH - 24)
+            continue;
+        file[n] = 0;
+        str_cat(file, L"\\Fonts\\", MAX_PATH);
+        str_cat(file, kSceneFonts[i], MAX_PATH);
+        out[i] = open_file(file);
+    }
+}
+
 static BOOL s_open(const WCHAR *path, SourceInfo *info)
 {
     static WCHAR file[MAX_PATH];
     SECURITY_ATTRIBUTES inh = {sizeof inh, NULL, TRUE};
-    HANDLE map, self = NULL, pass[6], files[3];
+    HANDLE map, self = NULL, pass[6 + SCENE_FONTS], files[3], fonts[SCENE_FONTS];
     WCHAR args[96];
     BOOL ok;
     UINT i, n = 0;
@@ -288,7 +393,8 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
     sc.opened = sc.looked = GetTickCount();
     files[0] = open_file(path);
     files[1] = package_of(path, file) ? open_file(file) : NULL;
-    files[2] = kept_file(file) ? open_file(file) : NULL;
+    files[2] = kept_file(file, L"shaders") ? open_file(file) : NULL;
+    open_fonts(fonts);
     map = CreateFileMappingW(INVALID_HANDLE_VALUE, &inh, PAGE_READWRITE, 0, sizeof(SceneShare), NULL);
     sc.kick = CreateEventW(&inh, FALSE, FALSE, NULL);
     DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0);
@@ -300,8 +406,14 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
         sc.sh->package = (UINT64)(ULONG_PTR)files[1];
         sc.sh->kept = (UINT64)(ULONG_PTR)files[2];
         sc.sh->ultra = source_ultra;
+        sc.sh->media = source_media;
+        /* At sign-in there is no window yet, and after a change of screens it still has the old size. */
+        sc.sh->w = source_w ? source_w : gfx.ww ? gfx.ww : (UINT)GetSystemMetrics(SM_CXSCREEN);
+        sc.sh->h = source_h ? source_h : gfx.wh ? gfx.wh : (UINT)GetSystemMetrics(SM_CYSCREEN);
+        stored_read();
         sc.sh->mouse[0] = sc.sh->mouse[1] = 0.5f;
         user_settings(path, sc.sh->settings);
+        sc.sent = hash_bytes(2166136261u, sc.sh->settings, (SIZE_T)lstrlenA(sc.sh->settings));
         wsprintfW(args, L"%s %u %u %u", SCENE_FLAG, (UINT)(ULONG_PTR)map, (UINT)(ULONG_PTR)sc.kick, (UINT)(ULONG_PTR)self);
         pass[n++] = map;
         pass[n++] = sc.kick;
@@ -309,12 +421,20 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
         for (i = 0; i < 3; i++)
             if (files[i])
                 pass[n++] = files[i];
-        ok = sandbox_start(args, pass, n, &sc.helper);
+        for (i = 0; i < SCENE_FONTS; i++)
+            if (fonts[i]) {
+                sc.sh->font[i] = (UINT64)(ULONG_PTR)fonts[i];
+                pass[n++] = fonts[i];
+            }
+        ok = sandbox_start(args, pass, n, HELPER_MB, &sc.helper);
     }
     /* The helper has its own copies now. */
     for (i = 0; i < 3; i++)
         if (files[i])
             CloseHandle(files[i]);
+    for (i = 0; i < SCENE_FONTS; i++)
+        if (fonts[i])
+            CloseHandle(fonts[i]);
     if (map)
         CloseHandle(map);
     if (self)
@@ -335,6 +455,10 @@ static void s_play(BOOL on)
 {
     sc.playing = on;
     listen_update();
+    if (!on && sc.sh) { /* a pause can last, and end with the PC being turned off */
+        stored_take();
+        stored_write(TRUE);
+    }
 }
 
 /* A texture the size of our back buffer, shared with the helper. */
@@ -386,10 +510,8 @@ static BOOL make_texture(void)
 static void keep_shaders(void)
 {
     static WCHAR path[MAX_PATH];
-    HANDLE theirs, f;
+    HANDLE theirs;
     const void *p;
-    DWORD put;
-    BOOL ok;
     if (sc.fresh_size < 0 || !sc.sh->fresh_size)
         return;
     if (!sc.fresh) {
@@ -405,16 +527,8 @@ static void keep_shaders(void)
     if (!sc.sh->fresh_done)
         return;
     p = MapViewOfFile(sc.fresh, FILE_MAP_READ, 0, 0, (SIZE_T)sc.fresh_size);
-    if (p && kept_file(path)) {
-        f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (f != INVALID_HANDLE_VALUE) {
-            ok = WriteFile(f, p, (DWORD)sc.fresh_size, &put, NULL) && put == (DWORD)sc.fresh_size;
-            CloseHandle(f);
-            if (!ok)
-                DeleteFileW(path); /* half a file is no use */
-            kept_tidy();
-        }
-    }
+    if (p && kept_file(path, L"shaders") && write_file(path, p, (DWORD)sc.fresh_size))
+        kept_tidy();
     if (p)
         UnmapViewOfFile(p);
     CloseHandle(sc.fresh);
@@ -422,11 +536,39 @@ static void keep_shaders(void)
     sc.fresh_size = -1; /* done */
 }
 
+/* What the helper said, as one line for the log. */
+static const WCHAR *in_a_line(const char *said)
+{
+    static char copy[SCENE_SAID]; /* the helper can still write there */
+    static WCHAR out[SCENE_SAID];
+    int i;
+    memcpy(copy, said, SCENE_SAID);
+    copy[SCENE_SAID - 1] = 0;
+    out[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, copy, -1, out, SCENE_SAID);
+    out[SCENE_SAID - 1] = 0;
+    for (i = 0; out[i]; i++)
+        if (out[i] < ' ')
+            out[i] = out[i + 1] ? ';' : ' ';
+    out[SAID_MOST] = 0;
+    return out;
+}
+
+/* Once: what the scene's scripts did wrong in their first seconds. */
+static void tell_notes(void)
+{
+    if (sc.told || !sc.sh->notes_there)
+        return;
+    sc.told = TRUE;
+    log_line(L"scene: the scripts of %s: %s", sc.path, in_a_line(sc.sh->notes));
+}
+
 static void ask(const FrameInfo *f)
 {
     if (f) {
         sc.sh->time = f->time;
-        if (f->mouse_on > 0) {
+        sc.sh->button = f->held;
+        if (f->mouse_on > 0 || f->held) { /* a drag that began on the desktop is followed off it */
             sc.sh->mouse[0] = f->mouse[0] / gfx.bw;
             sc.sh->mouse[1] = f->mouse[1] / gfx.bh;
         }
@@ -449,6 +591,9 @@ static BOOL s_draw(const FrameInfo *f, BOOL force)
         return FALSE;
     keep_shaders();
     listen_update();
+    stored_take();
+    stored_write(FALSE);
+    tell_notes();
     if (!sc.tex || sc.tex_w != gfx.bw || sc.tex_h != gfx.bh) {
         if (!make_texture())
             return FALSE;
@@ -487,10 +632,15 @@ static BOOL s_draw(const FrameInfo *f, BOOL force)
 static void s_again(void)
 {
     char *now;
+    DWORD sum;
     int i;
     if (!sc.sh)
         return;
     listen_update();
+    if ((sc.sh->media != 0) != (source_media != 0)) { /* which player shows it can depend on it */
+        sc.reopen = TRUE;
+        return;
+    }
     if (sc.sh->ultra != source_ultra) {
         sc.sh->ultra = source_ultra;
         sc.redraw = TRUE;
@@ -499,7 +649,9 @@ static void s_again(void)
     if (!now)
         return;
     user_settings(sc.path, now);
-    if (lstrcmpA(now, sc.sh->settings)) {
+    sum = hash_bytes(2166136261u, now, (SIZE_T)lstrlenA(now));
+    if (sum != sc.sent) { /* not against what is there: the helper can write there */
+        sc.sent = sum;
         /* Not while the helper reads the last change (it does so between two frames). */
         for (i = 0; i < 50 && sc.sh->state == SCENE_READY && sc.sh->settings_seen != sc.sh->settings_gen; i++)
             Sleep(5);
@@ -536,24 +688,15 @@ static BOOL stuck(LONG state)
    player if scene_in_page says so now, else in C (a setting needs that). */
 static BOOL s_failed(void)
 {
-    static WCHAR why[1024];
     DWORD code = 0;
     LONG state;
-    int i;
     if (!sc.sh)
         return FALSE;
     state = sc.sh->state;
-    if (state == SCENE_AGAIN || ID3D11Device_GetDeviceRemovedReason(gfx.dev) != S_OK)
+    if (state == SCENE_AGAIN || sc.reopen || ID3D11Device_GetDeviceRemovedReason(gfx.dev) != S_OK)
         return TRUE; /* not the scene's fault */
     if (state == SCENE_CANNOT) {
-        sc.sh->cannot[sizeof sc.sh->cannot - 1] = 0;
-        MultiByteToWideChar(CP_UTF8, 0, sc.sh->cannot, -1, why, 1024);
-        why[1023] = 0;
-        for (i = 0; why[i]; i++)
-            if (why[i] < ' ')
-                why[i] = why[i + 1] ? ';' : ' ';
-        why[200] = 0; /* a log line holds no more */
-        log_line(L"scene: %s needs the browser player: %s", sc.path, why);
+        log_line(L"scene: %s needs the browser player: %s", sc.path, in_a_line(sc.sh->cannot));
         use_page(TRUE);
         return TRUE;
     }
@@ -576,6 +719,7 @@ BOOL scene_preview(double at)
     DWORD t = GetTickCount();
     if (!sc.sh)
         return FALSE;
+    sc.preview = TRUE;
     while (sc.sh->state == SCENE_STARTING && GetTickCount() - t < PREVIEW_LOAD_MS && WaitForSingleObject(sc.helper.process, 10) == WAIT_TIMEOUT)
         ;
     if (sc.sh->state != SCENE_READY) {
@@ -590,8 +734,12 @@ BOOL scene_preview(double at)
     t = GetTickCount();
     while (sc.sh->drawn != want && GetTickCount() - t < PREVIEW_DRAW_MS && WaitForSingleObject(sc.helper.process, 5) == WAIT_TIMEOUT)
         ;
+    if (sc.sh->drawn != want) {
+        s_failed(); /* a script can ask for what only the browser player has, while it plays */
+        return FALSE;
+    }
     sc.redraw = FALSE; /* it is there: s_draw takes it as it is */
-    return sc.sh->drawn == want;
+    return TRUE;
 }
 
 const Source src_scene = {s_open, s_close, s_draw, s_play, s_failed, NULL, s_again};

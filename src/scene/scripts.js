@@ -216,6 +216,7 @@ function scriptError(b, what, e) {
   const msg = (b ? b.where + ' ' : '') + what + ': ' + (e && e.message || e);
   if (report.scriptErrors.length < 30 && !report.scriptErrors.includes(msg)) report.scriptErrors.push(msg);
 }
+const has = (b, fn) => !!b.mod && !b.off.has(fn) && typeof b.mod[fn] === 'function';
 function call(b, fn, ...args) {
   if (!b.mod || b.off.has(fn)) return undefined;
   try {
@@ -284,11 +285,11 @@ const engine = {
   openUserShortcut() { noteOnce('script: user shortcut (livewall never starts programs)'); return false; },
   registerAsset(file, precache) { return { file: String(file), __asset: true }; },
   registerAudioBuffers(n) { report.audio = true; return audio.sets[n] || audio.sets[16]; },   // live: audio.js fills them each frame
-  setTimeout(cb, ms) { const h = window.setTimeout(() => { try { cb(); } catch (e) { scriptError(null, 'setTimeout', e); } }, ms || 0); return () => window.clearTimeout(h); },
+  setTimeout(cb, ms) { const h = scriptTimers.setTimeout(() => { try { cb(); } catch (e) { scriptError(null, 'setTimeout', e); } }, ms || 0); return () => scriptTimers.clearTimeout(h); },
   setInterval(cb, ms) {
     if (!(ms > 0)) return null;
-    const h = window.setInterval(() => { try { cb(); } catch (e) { scriptError(null, 'setInterval', e); } }, ms);
-    return () => window.clearInterval(h);
+    const h = scriptTimers.setInterval(() => { try { cb(); } catch (e) { scriptError(null, 'setInterval', e); } }, ms);
+    return () => scriptTimers.clearInterval(h);
   },
   animate(obj, prop, ...rest) {
     const opts = rest.pop() || {}, to = rest.pop(), from = rest.length ? rest[0] : obj[prop];
@@ -492,8 +493,8 @@ function setMaterialValue(mat, key, v) {
 
 const SCENE_VECTORS = new Set(['clearcolor', 'ambientcolor', 'skylightcolor', 'bloomtint', 'fogdistancecolor', 'fogheightcolor', 'gravitydirection', 'winddirection']);
 const sceneApi = new Proxy({
-  getLayer(x) { const n = typeof x === 'number' ? live()[x] : live().find(l => l.name === x); return n ? layerApi(n) : null; },
-  getLayerByID(id) { const n = live().find(l => l.id === id); return n ? layerApi(n) : null; },
+  getLayer(x) { const n = typeof x === 'number' ? live()[x] : liveWith('name', x); return n ? layerApi(n) : null; },
+  getLayerByID(id) { const n = liveWith('id', id); return n ? layerApi(n) : null; },
   getLayerCount: () => live().length,
   enumerateLayers: () => live().map(layerApi),
   getLayerIndex(x) { const n = nodeOf(x); return n ? live().indexOf(n) : -1; },
@@ -516,6 +517,7 @@ const sceneApi = new Proxy({
     nodes.splice(i, 1);
     const target = live()[index];                 // index counts the layers a script can see
     nodes.splice(target ? nodes.indexOf(target) : nodes.length, 0, n);
+    layersChanged();
     return true;
   },
   getInitialLayerConfig(x) { const n = nodeOf(x); return n ? JSON.parse(JSON.stringify(n.o)) : null; },
@@ -549,12 +551,24 @@ const sceneApi = new Proxy({
     return true;
   },
 });
-function live() { return nodes.filter(n => !n.dead); }
+// The layers there are, in order, and by name and id (the first of each): scripts ask for them hundreds of times a
+// frame, so they are kept until a layer comes, goes or moves (3662790108's 944 scripts: 7 to 3 ms a frame in Node).
+let liveList = null, liveFor = null, liveCount = 0;
+const liveBy = { name: new Map(), id: new Map() };
+function layersChanged() { liveList = null; }
+function live() {
+  if (!liveList || liveFor !== nodes || liveCount !== nodes.length) {
+    liveList = nodes.filter(n => !n.dead); liveFor = nodes; liveCount = nodes.length;
+    for (const k of ['name', 'id']) { liveBy[k].clear(); for (const n of liveList) if (!liveBy[k].has(n[k])) liveBy[k].set(n[k], n); }
+  }
+  return liveList;
+}
+const liveWith = (k, v) => { live(); return liveBy[k].get(v); };
 function nodeOf(x) {
   if (x == null) return null;
   if (x.__node) return x.__node.dead ? null : x.__node;
   if (typeof x === 'number') return live()[x] || null;
-  return live().find(n => n.name === x) || null;
+  return liveWith('name', x) || null;
 }
 
 // ---- finding the scripts in the scene ----------------------------------------------------------
@@ -725,9 +739,13 @@ function startScripts() {
   const all = userProperties();
   for (const b of scripts.bindings) call(b, 'applyUserProperties', all);
   scripts.started = true;
+  scripts.cursor = scripts.bindings.some(b => b.mod && ['cursorEnter', 'cursorLeave', 'cursorMove', 'cursorDown', 'cursorUp', 'cursorClick'].some(k => typeof b.mod[k] === 'function'));
   // livewall asks Windows what is playing only for a scene that wants to know (web.c, nowplaying.c).
   if (scripts.bindings.some(b => b.mod && MEDIA_CALLBACKS.some(k => typeof b.mod[k] === 'function'))) report.media = true;
   if (media.last) for (const m of media.last) livewallMedia(m);
+  // Every script is made: the texts they were made from are not needed again.
+  compiled.clear(); library.modules = {};
+  for (const b of scripts.bindings) b.src = null;
 }
 
 // ---- what is playing on this PC (the media callbacks) -----------------------------------------
@@ -843,12 +861,13 @@ function runScripts(dt) {
   scripts.tasks = scripts.tasks.filter(t => !t.done);
   animationLayerEnds();
   for (const b of scripts.bindings) {
-    if (b.node && b.node.dead) continue;
+    if ((b.node && b.node.dead) || !has(b, 'update')) continue;
     const r = call(b, 'update', getValue(b));
     if (r !== undefined) setValue(b, r);
   }
   for (const n of scripts.dead) {
     n.dead = true;
+    layersChanged();
     for (const b of scripts.bindings) if (b.node === n) call(b, 'destroy');
   }
   if (scripts.dead.length) { const gone = new Set(scripts.dead); nodes = nodes.filter(n => !gone.has(n)); scripts.dead = []; }
@@ -912,7 +931,7 @@ function hitsModel(n, box) {
 // it returns is written back, as from update() (docs.wallpaperengine.io, scenescript event animationEvent).
 function animationEvent(n, e) {
   if (!scripts.started) return;
-  for (const b of scripts.bindings) if (b.node === n) {
+  for (const b of scripts.bindings) if (b.node === n && has(b, 'animationEvent')) {
     const r = call(b, 'animationEvent', { name: e.name, frame: e.frame }, getValue(b));
     if (r !== undefined) setValue(b, r);
   }
@@ -938,7 +957,7 @@ addEventListener('pointerup', e => {
   scripts.press = null;
 });
 addEventListener('pointermove', () => {
-  if (!scripts.started) return;
+  if (!scripts.cursor) return;                             // no script asks where the mouse is
   const over = nodesUnderPointer(), was = scripts.hover || [];
   for (const n of was) if (!over.includes(n)) sendCursor(n, 'cursorLeave');
   for (const n of over) if (!was.includes(n)) sendCursor(n, 'cursorEnter');

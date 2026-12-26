@@ -3,8 +3,10 @@
  *
  * A scene's files come from strangers, so they are read and drawn in a
  * separate process with almost no rights (sandbox.c), as videos are
- * (decoder.h). It gets the scene's two files as open handles, and draws into
- * one texture both processes share on the graphics card.
+ * (decoder.h). It gets the scene's two files and the few fonts of Windows that
+ * scenes use as open handles, and draws into one texture both processes share
+ * on the graphics card. What the scene's scripts keep for the next time it
+ * hands to the engine, which writes the file.
  *
  * It draws a frame only when asked (want goes up, then kick), so the engine's
  * clock, frame cap and pauses are the scene's too, and a paused scene costs
@@ -19,22 +21,35 @@
 #define SCENE_FLAG L"scene"
 #define SCENE_SETTINGS (3 * 65536) /* bytes: as many letters as props.h gives, in UTF-8 */
 #define SCENE_SOUND 128            /* AUDIOCAP_VALUES */
+#define SCENE_STORED (32 << 10)    /* bytes: the most a scene's scripts can keep; more is not kept */
+#define SCENE_SAID 1024            /* bytes: what the helper says in words */
+
+/* The fonts of Windows a scene can ask for: those font_named (src\native\text.c) knows and the stand-ins in
+   BASE_FONTS (src\scene\base.js). One missing here is shown as Arial. */
+static const WCHAR kSceneFonts[][12] = {L"arial.ttf",   L"calibri.ttf", L"cambria.ttc", L"comic.ttf",   L"consola.ttf",
+                                        L"micross.ttf", L"segoeui.ttf", L"verdana.ttf", L"framd.ttf",   L"cour.ttf"};
+#define SCENE_FONTS (sizeof kSceneFonts / sizeof kSceneFonts[0])
 
 typedef struct {
     /* written by the engine (the helper only reads these) */
     LUID adapter;          /* the graphics card to draw on: the engine's */
     UINT64 project, package; /* the scene's files, open for reading (handles in the helper) */
     UINT64 kept;           /* compiled shaders from the last time, or 0 */
+    UINT64 font[SCENE_FONTS]; /* kSceneFonts, open for reading; 0: not there */
+    UINT w, h;             /* the size the first frame will have */
+    LONG media;            /* [scene] media */
     volatile LONG tex_gen; /* goes up when tex changes */
     UINT64 tex;            /* the shared texture (NT handle in the helper) */
     LONG ultra;            /* [scene] ultra */
     double run_to;         /* previews: the first frame is the one at this many seconds */
     double time;           /* the engine's clock, seconds */
     float mouse[2];        /* where the mouse was last on the desktop, 0..1 */
+    volatile LONG button;  /* the left mouse button, pressed on the desktop */
     float sound[SCENE_SOUND];
     volatile LONG want;    /* frames asked for */
     volatile LONG settings_gen; /* goes up when settings change; only once settings_seen has caught up */
     UINT64 fresh;          /* memory for fresh_size bytes (a handle in the helper) */
+    volatile LONG stored_seen; /* = stored_gen once the engine has taken `stored` */
     volatile LONG quit;
 
     /* written by the helper */
@@ -46,12 +61,17 @@ typedef struct {
     LONG hears;            /* the scene moves with sound */
     volatile LONG fresh_size; /* shaders were compiled: so many bytes to keep for the next time */
     volatile LONG fresh_done; /* they are in `fresh` */
-    char cannot[1024];     /* what it can't show, a line each */
+    volatile LONG stored_gen;  /* goes up when `stored` changes; only once stored_seen has caught up */
+    volatile LONG stored_size;
+    volatile LONG notes_there; /* `notes` is filled */
+    char cannot[SCENE_SAID];   /* what it can't show, a line each */
+    char notes[SCENE_SAID];    /* what the scene's scripts did wrong, a line each */
 #ifdef LW_TEST_SCENE
     LONG slowest_us, total_us, load_ms; /* test builds: a frame from asked to finished, without the first */
 #endif
 
     char settings[SCENE_SETTINGS]; /* the user's, {"name": value}, UTF-8 (the engine writes) */
+    char stored[SCENE_STORED + 1]; /* what the scene's scripts keep: the engine writes it before the start, then only the helper */
 } SceneShare;
 
 enum { SCENE_STARTING, SCENE_READY, SCENE_FAILED, SCENE_CANNOT, SCENE_AGAIN /* a setting takes opening it again */ };

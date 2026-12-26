@@ -120,7 +120,7 @@ static LONG reader_start(Reader *r, const WCHAR *path, UINT side)
         pass[2] = r->done;
         pass[3] = self;
         pass[4] = file;
-        ok = sandbox_start(args, pass, 5, &r->helper);
+        ok = sandbox_start(args, pass, 5, SANDBOX_MB, &r->helper);
     }
     CloseHandle(file); /* the helper has its own copies now */
     if (share)

@@ -1,9 +1,10 @@
-// natcheck.js <list.txt>: the same lines as "natcheck read", made with the browser player's own readers (player.js).
+// natcheck.js <list.txt>: the same lines as "natcheck read", made with the browser player's own readers (player.js, values.js).
 const fs = require('fs'), path = require('path');
-const src = fs.readFileSync(path.join(__dirname, '../../src/scene/player.js'), 'utf8').replace(/\r\n/g, '\n');
-const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('player.js changed: ' + a); return src.slice(i, j); };
+const player = fs.readFileSync(path.join(__dirname, '../../src/scene/player.js'), 'utf8').replace(/\r\n/g, '\n');
+const values = fs.readFileSync(path.join(__dirname, '../../src/scene/values.js'), 'utf8').replace(/\r\n/g, '\n');
+const cut = (a, b, src = player) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('player.js changed: ' + a); return src.slice(i, j); };
 const { readPkg, readTex, parseLoose } = new Function(cut('class Reader {', '// ---- files: the package first') +
-  cut('function parseLoose(', 'async function getJson(') + 'return { readPkg, readTex, parseLoose };')();
+  cut('function parseLoose(', '// ---- values:', values) + 'return { readPkg, readTex, parseLoose };')();
 const FNV = 2166136261;
 const fnv = (h, b) => { for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619); return h >>> 0; };
 const text = s => new TextEncoder().encode(s);

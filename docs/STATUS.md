@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -32,6 +32,7 @@ Last updated: 2026-12-25
   - **Part 5 is done: livewall on Windows plays 17 of the 61 scenes in C**, the others in the browser player as before; livewall chooses by itself (2026-12-25, not released). In memory 3 to 13 MB instead of 105 to 175; processor time 40 to 85% less; the same picture (FINDINGS.md).
   - **Part 6, Linux, is done (2026-12-25, not released):** the same 17 scenes play in C on Linux, in `livewall-scene`, a locked-down program of its own; the browser player keeps the others and takes over by itself. Checked in WSL: the 17 pictures against Windows', two screens of different sizes (Sway, and X11 with one window over both), pause, a setting changed while paused, switching, the player killed, a scene it can't show, videos, leaving nothing behind. Not checked: listed in NATIVE_SCENES.md, first of all a real Linux PC.
   - **Part 7, jointed figures, is done on both (2026-12-25, not released): 24 of the 61 scenes play in C.** Checked: every bone of all 62 figures against the browser player, also after settings change; pictures of 23 scenes on Windows and 9 on Linux; about 1,900 damaged copies; two scenes live on the desktop (3 to 4 MB in memory instead of 105 to 122). A helper that hangs is noticed after a minute and the browser player takes over, on both (tested by freezing it). Not checked: listed in NATIVE_SCENES.md.
+  - **Part 8, scripts and text, is done on both (2026-12-26, not released): 51 of the 62 scenes on this PC play in C (24 before).** Checked: 28 scenes against the browser player, 27 at most 2 of 255 apart; 15 on Linux against Windows; all 62 opened through livewall with its sandbox on Windows, three on Linux; clicks in two scenes; about 470 damaged copies and 14 harmful scripts; five scenes live on Windows: 6 to 27 MB in memory instead of 160 to 518, and 26 to 52% of the processor time. A review of the code found 18 faults, all fixed (among them: scripts ended for good after the PC slept, a held mouse button lost with two equal screens on Linux, a helper that could make the engine read past shared memory). livewall.exe is 2.3 MB. Not checked: listed in NATIVE_SCENES.md.
   - **Checked in part 5:** pictures of the 17; on the desktop: brightness, pause, another resolution setting, one scene setting changed while it plays, changing wallpaper, a helper that was killed (the browser player took over), a scene the C player can't show (handed over, and straight away the second time); three and a half minutes of one scene; about 480 damaged copies.
   - **Not checked in part 5:** real music, two screens, 4K, a graphics card reset, and the rest listed in the plan.
   - **Particles, checked:** every particle's numbers in 41 scenes, 12 made-up scenes for the rules they don't use, pictures of 11 scenes, about 400 damaged copies (FINDINGS.md).

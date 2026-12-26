@@ -45,19 +45,49 @@ build\pack.exe build\player.bin %PLAYER% || exit /b 1
 rem File details (product name and version), shown in Explorer and required for code signing.
 rc /nologo /Isrc /Ibuild /fo build\livewall.res src\livewall.rc || exit /b 1
 
+rem How FreeType is set up (tools\freetype).
+set FT="/DFT_CONFIG_OPTIONS_H=<ftoption_lw.h>" "/DFT_CONFIG_MODULES_H=<ftmodule_lw.h>" "/DFT_CONFIG_STANDARD_LIBRARY_H=<ftstdlib_lw.h>" /Itools\freetype /Ithird_party\freetype\include
+rem What it is built with that others wrote: QuickJS (the scenes' scripts) and FreeType (their text). They don't change
+rem with livewall, so they are made once; delete build\third to make them again.
+if not exist build\third\freetype.lib call :third || exit /b 1
+
 rem The scene player in C (docs\NATIVE_SCENES.md), its sums done as written (no /fp:fast): small, except the two
 rem files that work out particles, made again for speed.
 if not exist build\native mkdir build\native
-set NATIVE=/nologo /c /utf-8 /GS- /Gy /Zl /W4 /wd4201 /wd4204 /wd4221 /wd4706 /Zi /Fdbuild\native\ /Fobuild\native\
+set NATIVE=/nologo /c /utf-8 /GS- /Gy /Zl /W4 /wd4201 /wd4204 /wd4221 /wd4706 /Zi /Fdbuild\native\ /Fobuild\native\ %FT%
 cl %NATIVE% /O1 src\native\*.c || exit /b 1
 cl %NATIVE% /O2 src\native\particles.c src\native\maths.c || exit /b 1
 
+rem The two need parts of a C library: Windows' own (ucrtbase.dll), which is only loaded in the scene helper
+rem (/DELAYLOAD, src\libc.c). The engine never calls it.
+set CRT=ucrt.lib chkstk.obj
+for %%f in (heap math runtime stdio string time utility) do call set "CRT=%%CRT%% /DELAYLOAD:api-ms-win-crt-%%f-l1-1-0.dll"
+
 cl /nologo /utf-8 /O1 /GS- /Gy /Zl /W4 /wd4201 /fp:fast /GR- /EHs-c- /Zc:threadSafeInit- /Zi /Fdbuild\ ^
-   /Ibuild /Isrc src\*.c src\*.cpp build\native\*.obj build\livewall.res /Fobuild\ /Fe:build\livewall.exe ^
+   /Ibuild /Isrc src\*.c src\*.cpp build\native\*.obj build\third\quickjs.lib build\third\freetype.lib build\livewall.res /Fobuild\ /Fe:build\livewall.exe ^
    /link /NODEFAULTLIB /ENTRY:entry /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DEPENDENTLOADFLAG:0x800 ^
    /DEBUG /PDBALTPATH:%%_PDB%% ^
    kernel32.lib user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib uuid.lib ^
    dwmapi.lib wtsapi32.lib d3d11.lib dxgi.lib dxguid.lib mfplat.lib mfuuid.lib windowscodecs.lib ^
-   d2d1.lib dwrite.lib runtimeobject.lib || exit /b 1
+   d2d1.lib dwrite.lib runtimeobject.lib %CRT% || exit /b 1
 
 for %%f in (build\livewall.exe) do echo Built %%f (%%~zf bytes)
+exit /b 0
+
+:third
+if not exist build\third mkdir build\third
+set T=/nologo /c /O1 /GS- /Gy /Zl /W0 /utf-8 /Fdbuild\third\
+set L=
+for %%f in (quickjs cutils dtoa libregexp libunicode) do (
+    cl %T% /FI msvc.h /DLW_NO_ATOMICS /DCONFIG_VERSION=\"lw\" /Ithird_party\quickjs third_party\quickjs\%%f.c /Fobuild\third\q_%%f.obj || exit /b 1
+    call set L=%%L%% build\third\q_%%f.obj
+)
+lib /nologo /out:build\third\quickjs.lib %L% || exit /b 1
+set L=
+for %%f in (base\ftsystem base\ftinit base\ftdebug base\ftbase base\ftmm base\ftbitmap autofit\autofit truetype\truetype cff\cff ^
+            psaux\psaux psnames\psnames pshinter\pshinter sfnt\sfnt smooth\smooth) do (
+    cl %T% /DFT2_BUILD_LIBRARY %FT% third_party\freetype\src\%%f.c /Fobuild\third\f_%%~nf.obj || exit /b 1
+    call set L=%%L%% build\third\f_%%~nf.obj
+)
+lib /nologo /out:build\third\freetype.lib %L% || exit /b 1
+exit /b 0

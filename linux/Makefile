@@ -35,9 +35,17 @@ SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c 
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/clockface.o $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-output-protocol.o
 WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/player.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
 
-# livewall-scene: the scene player in C (../src/native) with OpenGL ES.
+# livewall-scene: the scene player in C (../src/native) with OpenGL ES, and what it is built with that others wrote:
+# QuickJS (the scenes' scripts) and FreeType (their text), the same parts and the same setup as in ../build.bat.
+QUICKJS      := quickjs cutils dtoa libregexp libunicode
+FREETYPE     := base/ftsystem base/ftinit base/ftdebug base/ftbase base/ftmm base/ftbitmap autofit/autofit truetype/truetype cff/cff \
+                psaux/psaux psnames/psnames pshinter/pshinter sfnt/sfnt smooth/smooth
+FT           := '-DFT_CONFIG_OPTIONS_H=<ftoption_lw.h>' '-DFT_CONFIG_MODULES_H=<ftmodule_lw.h>' \
+                '-DFT_CONFIG_STANDARD_LIBRARY_H=<ftstdlib_lw.h>' -I../tools/freetype -I../third_party/freetype/include
+THIRD_OBJ    := $(QUICKJS:%=$(BUILD)/quickjs/%.o) $(FREETYPE:%=$(BUILD)/freetype/%.o)
+APART        := -ffunction-sections -fdata-sections # so the linker can leave out what nothing uses
 NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c,$(wildcard ../src/native/*.c)))
-SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
+SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(THIRD_OBJ) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
@@ -56,7 +64,7 @@ $(BUILD)/livewall: $(OBJ)
 	strip $@
 
 $(BUILD)/livewall-scene: $(SCENE_OBJ)
-	$(CC) $(LDFLAGS) -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -lm
+	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -lm
 	objcopy --only-keep-debug $@ $(BUILD)/livewall-scene.debug
 	strip $@
 
@@ -82,10 +90,22 @@ $(BUILD)/files.o: $(BUILD)/files.S
 # As on Windows: small, but for what is worked out every frame.
 $(BUILD)/native/%.o: ../src/native/%.c $(wildcard ../src/native/*.h)
 	@mkdir -p $(BUILD)/native
-	$(CC) $(CFLAGS) -Os $(NATIVE_FAST) -Wno-missing-field-initializers -DNAT_GLES -c -o $@ $<
+	$(CC) $(NATIVE_FIRST) $(CFLAGS) -Os $(NATIVE_FAST) $(APART) $(NATIVE_ALSO) -Wno-missing-field-initializers -DNAT_GLES -c -o $@ $<
 $(BUILD)/native/particles.o $(BUILD)/native/maths.o: NATIVE_FAST := -O2
+$(BUILD)/native/text.o: NATIVE_FIRST := $(FT) # before the PC's own FreeType, which mpv's flags can bring along
+$(BUILD)/native/text.o: $(wildcard ../tools/freetype/*.h)
+$(BUILD)/native/script.o: NATIVE_ALSO := -Wno-unused-parameter -Wno-sign-compare # quickjs.h
+$(BUILD)/native/script.o: ../third_party/quickjs/quickjs.h
+
+# Not ours to put right: no warnings. QuickJS counts on whole numbers that wrap around (-fwrapv, as its own Makefile has it).
+$(BUILD)/quickjs/%.o: ../third_party/quickjs/%.c $(wildcard ../third_party/quickjs/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -std=gnu11 -O2 -fwrapv $(APART) -w -DLW_NO_ATOMICS '-DCONFIG_VERSION="lw"' -c -o $@ $<
+$(BUILD)/freetype/%.o: ../third_party/freetype/src/%.c $(wildcard ../tools/freetype/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(FT) $(CFLAGS) -std=gnu11 -Os $(APART) -w -DFT2_BUILD_LIBRARY -c -o $@ $<
 $(BUILD)/scenehelp.o: $(wildcard ../src/native/*.h)
-$(BUILD)/scenehelp.o: CFLAGS += -DNAT_GLES -Wno-missing-field-initializers
+$(BUILD)/scenehelp.o: CFLAGS += -DNAT_GLES -Wno-missing-field-initializers $(APART)
 $(BUILD)/scenebase.S: ../src/native/base.pkg ../src/scene/base_random.bin | $(BUILD)
 	{ echo '.section .rodata'; echo '.global scene_base, scene_base_end, scene_random, scene_random_end'; echo '.balign 4096'; \
 	  echo 'scene_base: .incbin "../src/native/base.pkg"'; echo 'scene_base_end:'; \

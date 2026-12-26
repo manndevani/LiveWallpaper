@@ -27,6 +27,9 @@
 #define MEMORY_LIMIT (1536ull << 20)    /* as Windows' job: 1.5 GB */
 
 static const char *g_name = "helper";
+static uint64_t g_memory = MEMORY_LIMIT;
+
+void helper_memory(uint64_t more) { g_memory += more; }
 
 /* ---- the sandbox ---------------------------------------------------------- */
 
@@ -177,9 +180,9 @@ static void lock_in(void)
     prctl(PR_SET_PDEATHSIG, SIGKILL); /* ends with the engine */
     if (getppid() == 1) _exit(0);
     prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-    struct rlimit mem = {MEMORY_LIMIT, MEMORY_LIMIT};
+    struct rlimit mem = {g_memory, g_memory};
     setrlimit(RLIMIT_DATA, &mem);
-    snprintf(g_sandbox, sizeof g_sandbox, "memory 1.5 GB, ");
+    snprintf(g_sandbox, sizeof g_sandbox, "memory %.1f GB, ", (double)g_memory / (1 << 30));
     bool files = landlock(), calls = seccomp();
     size_t n = strlen(g_sandbox);
     if (n >= 2) g_sandbox[n - 2] = 0;
@@ -192,7 +195,7 @@ static void lock_in(void)
 void helper_send(const DecMsg *m, const int *fds, int nfds)
 {
     struct iovec io = {(void *)m, sizeof *m};
-    char ctl[CMSG_SPACE(4 * sizeof(int))] = {0};
+    char ctl[CMSG_SPACE(HELPER_FDS * sizeof(int))] = {0};
     struct msghdr h = {.msg_iov = &io, .msg_iovlen = 1};
     if (nfds > 0) {
         h.msg_control = ctl;

@@ -5,6 +5,7 @@
  *     jump=<seconds>   a last frame that much later, as after a hiccup
  *     change=<file>    settings changed after loading           list=1           every picture it holds
  *     gpu=high         the stronger graphics card               live=<seconds>   then plays on at 30 a second and measures
+ *     click=<seconds>  its button, pressed then
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
  * As `livewall -scenetest`: the scene is played from 0 to the time asked for in steps of 1/30 second. */
 #define COBJMACROS
@@ -51,14 +52,35 @@ static Bytes map_file(const char *path) /* mapped, not read: its pages aren't th
 
 static Pkg g_scene, g_base;
 static Bytes g_project;
+static Bytes g_before;
+static const char *g_fonts = "C:/Windows/Fonts";
 static Bytes find(void *with, const char *name, size_t len)
 {
     Bytes b;
     (void)with;
     if (len == 12 && !memcmp(name, "project.json", 12))
         return g_project;
+    if (len > 9 && !memcmp(name, "livewall/", 9)) { /* livewall's own; for tests with something in front (before=) */
+        b = pkg_get(&g_base, name, len);
+        if (len == 19 && !memcmp(name, "livewall/scripts.js", 19) && g_before.p && b.p) {
+            char *z = calloc(1, g_before.n + b.n + 1);
+            memcpy(z, g_before.p, g_before.n);
+            memcpy(z + g_before.n, b.p, b.n);
+            b.p = (const uint8_t *)z;
+            b.n += g_before.n;
+        }
+        return b;
+    }
     b = pkg_get(&g_scene, name, len);
     return b.p ? b : pkg_get(&g_base, name, len);
+}
+
+static Bytes font(void *with, const char *name, size_t len) /* Windows' own, from fonts=<folder> */
+{
+    char path[600];
+    (void)with;
+    snprintf(path, sizeof path, "%s/%.*s", g_fonts, (int)len, name);
+    return map_file(path);
 }
 
 static double ms(void)
@@ -150,6 +172,7 @@ int main(int argc, char **argv)
     Js project = { 0 };
     char *file = path, main_file[200] = "scene.json";
     UINT w, h, frames = 0;
+    double click = -1;
     double end, t = 0, start, loaded, played;
     GfxTex *out;
     struct { void *g; ID3D11Texture2D *t; } *inside; /* the start of GfxTex */
@@ -186,6 +209,15 @@ int main(int argc, char **argv)
     }
     start = ms();
     host.find = find;
+    host.font = font;
+    host.w = w;
+    host.h = h;
+    if (option(argc, argv, "day"))
+        host.day = atof(option(argc, argv, "day"));
+    if (option(argc, argv, "before"))
+        g_before = map_file(option(argc, argv, "before"));
+    if (option(argc, argv, "fonts"))
+        g_fonts = option(argc, argv, "fonts");
     host.random = map_file(argv[3]);
     host.gfx = gfx_open_d3d11(dev, ctx, wic);
     o = option(argc, argv, "settings");
@@ -222,6 +254,8 @@ int main(int argc, char **argv)
         str_free(&k);
     }
     loaded = ms() - start;
+    if (option(argc, argv, "day"))
+        scene_clock(s, host.day);
     said = scene_cannot(s);
     for (; *said; said = strchr(said, '\n') + 1)
         printf("  can't: %.*s\n", (int)(strchr(said, '\n') - said), said);
@@ -230,6 +264,9 @@ int main(int argc, char **argv)
         sscanf(option(argc, argv, "ptr"), "%f,%f", &x, &y);
         scene_pointer(s, x, y);
     }
+    o = option(argc, argv, "click");
+    if (o)
+        click = atof(o);
     o = option(argc, argv, "change");
     if (o) /* as if the user changed them while it plays */
         printf("  settings changed: %d\n", scene_set(s, map_file(o)));
@@ -241,6 +278,8 @@ int main(int argc, char **argv)
     start = ms();
     while (t + 1 / 30.0 <= end + 1e-6) {
         t += 1 / 30.0;
+        if (click >= 0) /* down for a tenth of a second */
+            scene_button(s, t >= click && t < click + 0.1);
         scene_frame(s, t, 1 / 30.0, out, w, h);
         if (++frames % 8 == 0)
             ID3D11DeviceContext_Flush(ctx);
@@ -254,6 +293,11 @@ int main(int argc, char **argv)
     if (argv[4][0] != '-')
         save(inside->t, argv[4], w, h);
     played = ms() - start;
+    said = scene_notes(s);
+    if (*said)
+        printf("  its scripts say: %s\n", said);
+    if (s->scripts)
+        printf("  scripts hold %.1f MB\n", scripts_memory(s) / 1048576.0);
     o = option(argc, argv, "live");
     if (o) { /* frames at their pace, each shown to nobody but finished: what playing costs */
         double until = atof(o) * 1000, from, c0;

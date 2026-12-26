@@ -120,16 +120,18 @@ static void scene_sizes(void)
         if (i < SCREEN_MAX) { now[i][2] = w; now[i][3] = h; }
     }
     if (areas) memcpy(now, area, (size_t)areas * sizeof area[0]);
-    if (memcmp(now, before, sizeof now)) { memcpy(before, now, sizeof now); owed = ~0u; } /* a screen came, went or moved */
+    if (memcmp(now, before, sizeof now)) { memcpy(before, now, sizeof now); owed = ~0u; scene_let_go(); } /* a screen came, went or moved */
 }
 
-static void scene_on(int w, int h, const Frame *f)
+static void scene_on(int i, int w, int h, const Frame *f, double now) /* on surface i */
 {
-    bool on = f->mouse_on > 0;
+    /* A drag that began on the desktop is followed off it. */
+    bool on = f->mouse_on > 0 || f->held, click = f->click_age < 2; /* seconds; an older one was seen already */
     for (int k = 0; k < (areas ? areas : 1); k++) {
         int x = areas ? area[k].x : 0, y = areas ? area[k].y : 0, aw = areas ? area[k].w : w, ah = areas ? area[k].h : h;
         glViewport(x, h - y - ah, aw, ah);
-        scene_draw(aw, ah, on ? (f->mouse[0] - x) / aw : -1, on ? (f->mouse[1] - y) / ah : -1);
+        bool here = (click || f->held) && f->click[0] >= x && f->click[0] < x + aw && f->click[1] >= y && f->click[1] < y + ah;
+        scene_draw(aw, ah, on ? (f->mouse[0] - x) / aw : -1, on ? (f->mouse[1] - y) / ah : -1, here ? now - f->click_age : 0, here && f->held, areas ? k : i);
     }
 }
 
@@ -144,7 +146,7 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     B->pointer(i, &f, now);
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
-    else if (E.kind == KIND_SCENE) scene_on(w, h, &f);
+    else if (E.kind == KIND_SCENE) scene_on(i, w, h, &f, now);
     else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current)));
     if (!i && !fbo) {
         int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current));
@@ -589,7 +591,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     Fit old_fit = E.cfg.fit;
                     bool old_rot = E.cfg.rot_on;
                     int old_every = E.cfg.rot_every, old_fps = E.cfg.fps;
-                    bool old_net = E.cfg.web_internet;
+                    bool old_net = E.cfg.web_internet, old_media = E.cfg.scene_media;
                     snprintf(old, sizeof old, "%s", E.cfg.current);
                     load_config();
                     tray_config();
@@ -600,7 +602,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     if (strcmp(old, E.cfg.current) || (!E.page && !can_draw()) || /* or try again: the file may be repaired */
                         (E.kind == KIND_MEDIA && old_fit != E.cfg.fit) ||
                         /* a page is given these when it starts, as on Windows */
-                        (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
+                        (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet)) ||
+                        (E.page && E.kind == KIND_SCENE && old_media && !E.cfg.scene_media && !scene_in_page(&E.cfg, E.cfg.current))) open_wallpaper();
                     else if (E.page) page_reload();
                     else if (E.kind == KIND_SCENE) scene_again(&E.cfg);
                     if (E.kind == KIND_MEDIA) media_pause(E.paused);
@@ -1188,6 +1191,7 @@ int main(int argc, char **argv)
         return engine_run(false, false, argv[2], argc > 3 && !strcmp(argv[3], "1"));
     if (!strcmp(cmd, "crash")) return crash_run(argc, argv); /* started by a part that has just faulted */
     if (!strcmp(cmd, "clock-draw")) return clock_draw_run(argc, argv); /* started by clock.c */
+    if (!strcmp(cmd, "scene-font")) return scene_font_run(argc, argv); /* started by scene.c */
     if (!strcmp(cmd, "decode")) return decoder_run();         /* started by media.c, sandboxed */
     if (!strcmp(cmd, "report")) return crash_report(argc > 2 && !strcmp(argv[2], "open"));
     if (!strcmp(cmd, "settings")) { /* the window: a program of its own (settings.c) */

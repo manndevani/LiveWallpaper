@@ -7,7 +7,11 @@
  * pauses are the scene's too, and a paused scene costs nothing.
  *
  * What the C player can't show yet it says itself (SCN_CANNOT); the engine then
- * uses the browser player (livewall-web) and remembers that. */
+ * uses the browser player (livewall-web) and remembers that.
+ *
+ * It can't open or write files. A font is asked of the engine when the scene
+ * needs one (SCN_FONT), and what the scene's scripts keep is handed to it
+ * (SCN_STORE). */
 #include "helper.h"
 #include "../src/native/scene.h"
 #include <errno.h>
@@ -19,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -30,6 +35,13 @@
 #define IDLE_MS 2000      /* paused: memory goes back after this */
 #define TEXT_MOST (1 << 20) /* project.json's settings part and what the user chose are far smaller */
 #define SOUND 128
+#define SCRIPTS_MEMORY (128ull << 20) /* what scripts may use (MEMORY in script.c), on top of what the scene does */
+#define STACK_LEAST (2ul << 20) /* scripts may nest 400 KB deep (STACK there), and the graphics driver needs some too */
+#define FONT_S 10.0       /* a font that isn't here by then: the scene goes on without it */
+#define FONTS_MOST 16     /* different ones for one scene */
+#define LATER_MOST 16     /* messages that may come while a font is waited for */
+#define STORE_S 1.0       /* what scripts keep goes to the engine at most this often */
+#define NOTES_MOST 10     /* lines for the log about what scripts did wrong */
 
 extern const uint8_t scene_base[], scene_base_end[], scene_random[], scene_random_end[]; /* scenebase.S */
 
@@ -61,10 +73,10 @@ static double now_s(void)
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
-/* The engine's next message; false: it is gone. fds: 3 at most. */
-static bool hear(Said *s, int fds[3], int *nfds)
+/* What the engine sends next; false: it is gone. */
+static bool receive(Said *s, int fds[HELPER_FDS], int *nfds)
 {
-    char ctl[CMSG_SPACE(3 * sizeof(int))];
+    char ctl[CMSG_SPACE(HELPER_FDS * sizeof(int))];
     struct iovec io = {s, sizeof *s};
     struct msghdr h = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = ctl, .msg_controllen = sizeof ctl};
     ssize_t r;
@@ -77,6 +89,23 @@ static bool hear(Said *s, int fds[3], int *nfds)
             *nfds = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
             memcpy(fds, CMSG_DATA(c), (size_t)*nfds * sizeof(int));
         }
+    s->m.text[sizeof s->m.text - 1] = 0;
+    return true;
+}
+
+/* Messages that came while a font was waited for: their turn is after that. */
+static struct { DecMsg m; int fds[HELPER_FDS], nfds; } later[LATER_MOST];
+static int laters;
+
+/* The engine's next message; false: it is gone. */
+static bool hear(Said *s, int fds[HELPER_FDS], int *nfds)
+{
+    if (!laters) return receive(s, fds, nfds);
+    memset(s, 0, sizeof *s);
+    s->m = later[0].m;
+    *nfds = later[0].nfds;
+    memcpy(fds, later[0].fds, sizeof later[0].fds);
+    memmove(later, later + 1, (size_t)--laters * sizeof later[0]);
     return true;
 }
 
@@ -117,31 +146,138 @@ static Bytes find(void *with, const char *name, size_t len)
 {
     Files *f = with;
     if (len == 12 && !memcmp(name, "project.json", 12)) return f->project;
+    if (len > 9 && !memcmp(name, "livewall/", 9)) return pkg_get(&f->base, name, len); /* livewall's own, never the scene's */
     Bytes b = pkg_get(&f->scene, name, len);
     return b.p ? b : pkg_get(&f->base, name, len);
 }
 
-/* The compiled shaders, for the engine to keep: this program may not write files. */
-static void give_shaders(const Str *s)
+/* One of Windows' fonts by its file. The engine finds the one installed here that is closest to it, as this
+   program may not look for it. Each is asked for once and stays mapped: a text may need it again, and its pages
+   are the system's to take back. */
+static struct { char name[32]; Bytes file; } font_had[FONTS_MOST];
+static int fonts_had;
+static bool no_answer; /* the engine didn't answer in time once: it isn't waited for again */
+
+static Bytes font(void *with, const char *name, size_t len)
 {
-    int fd = memfd_create("livewall-shaders", MFD_CLOEXEC);
+    static Said s;
+    DecMsg ask = {.type = SCN_FONT};
+    Bytes none = {0}, *to;
+    int fds[HELPER_FDS], nfds;
+    double until = now_s() + FONT_S, left;
+    (void)with;
+    if (scene || !len || len >= sizeof font_had[0].name) return none; /* scene: it is open already */
+    memcpy(ask.text, name, len);
+    for (int i = 0; i < fonts_had; i++) if (!strcmp(font_had[i].name, ask.text)) return font_had[i].file;
+    if (no_answer || fonts_had == FONTS_MOST) return none;
+    memcpy(font_had[fonts_had].name, ask.text, len + 1);
+    to = &font_had[fonts_had++].file;
+    helper_send(&ask, NULL, 0);
+    while (laters < LATER_MOST && (left = until - now_s()) > 0) {
+        struct pollfd pf = {HELPER_SOCK, POLLIN, 0};
+        if (poll(&pf, 1, (int)(left * 1000) + 1) <= 0) continue;
+        if (!receive(&s, fds, &nfds)) _exit(0); /* the engine is gone */
+        if (s.m.type != SCN_FONT) {
+            later[laters].m = s.m;
+            later[laters].nfds = nfds;
+            memcpy(later[laters++].fds, fds, sizeof fds);
+            continue;
+        }
+        bool asked = !strcmp(s.m.text, ask.text); /* or one that came too late */
+        if (asked && nfds) *to = map_file(fds[--nfds]);
+        while (nfds > 0) close(fds[--nfds]);
+        if (asked) return *to;
+    }
+    no_answer = true;
+    lw_log("no answer about the font %s", ask.text);
+    return none;
+}
+
+/* Something for the engine to keep, as a file in memory: this program may not write files. */
+static void give(int type, const void *p, size_t size)
+{
+    int fd = memfd_create("livewall-kept", MFD_CLOEXEC);
     size_t n = 0;
     ssize_t r;
-    while (fd >= 0 && n < s->n && (r = write(fd, s->p + n, s->n - n)) > 0) n += (size_t)r;
-    DecMsg m = {.type = SCN_SHADERS};
-    if (fd >= 0 && n == s->n) helper_send(&m, &fd, 1);
+    while (fd >= 0 && n < size && (r = write(fd, (const uint8_t *)p + n, size - n)) > 0) n += (size_t)r;
+    DecMsg m = {.type = type};
+    if (fd >= 0 && n == size) helper_send(&m, &fd, 1);
     if (fd >= 0) close(fd);
 }
 
-/* fds: project.json, the settings and, if there are any, the kept shaders. */
+/* What the scene's scripts keep: only the newest counts, and a script may write it every frame. */
+static struct { char *text; size_t n; bool waits; double sent; } stored;
+
+static void store(void *with, const char *text, size_t n)
+{
+    (void)with;
+    if (!n || n > STORED_MOST || (!stored.text && !(stored.text = malloc(STORED_MOST)))) return;
+    memcpy(stored.text, text, n);
+    stored.n = n;
+    stored.waits = true;
+}
+
+static void store_give(bool now)
+{
+    if (!stored.waits || (!now && now_s() - stored.sent < STORE_S)) return;
+    give(SCN_STORE, stored.text, stored.n);
+    stored.waits = false;
+    stored.sent = now_s();
+}
+
+/* What the player can't show, if there is something: the browser player has to. */
+static bool say_cannot(void)
+{
+    const char *said = scene_cannot(scene);
+    if (!said[0]) return false;
+    DecMsg no = {.type = SCN_CANNOT};
+    snprintf(no.text, sizeof no.text, "%s", said);
+    for (char *c = no.text; *c; c++) if ((unsigned char)*c < ' ') *c = c[1] ? ';' : ' ';
+    helper_send(&no, NULL, 0);
+    return true;
+}
+
+static void say_ready(void)
+{
+    DecMsg ok = {.type = SCN_READY, .value = scene_hears(scene)};
+    helper_send(&ok, NULL, 0);
+}
+
+/* What the scene's scripts did wrong, for the log. The words are the scene's: only what can be read, on lines of ours. */
+static void say_notes(void)
+{
+    const char *p = scene_notes(scene);
+    for (int left = NOTES_MOST; *p && left > 0; left--) {
+        char line[180];
+        size_t n = strcspn(p, "\n"), k = n < sizeof line ? n : sizeof line - 1;
+        for (size_t i = 0; i < k; i++) line[i] = (unsigned char)p[i] < ' ' ? ' ' : p[i];
+        line[k] = 0;
+        if (k) helper_say(DEC_LOG, "scene: %s", line);
+        p += n + (p[n] == '\n');
+    }
+}
+
+static double day_now(void) /* the time of day, 0 to 1 */
+{
+    static time_t zone;
+    struct timespec ts;
+    struct tm t;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    if (ts.tv_sec / 60 != zone) { zone = ts.tv_sec / 60; tzset(); } /* the PC's time zone can change */
+    localtime_r(&ts.tv_sec, &t);
+    return (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec + ts.tv_nsec * 1e-9) / 86400;
+}
+
+/* fds: project.json, the settings, what its scripts kept and, if there are any, the kept shaders. */
 static bool load(const DecMsg *m, const int *fds, int nfds)
 {
     static Files f; /* find() is asked for project.json while the scene plays */
-    Bytes pkg = map_file(HELPER_FILE), kept = map_file(nfds > 2 ? fds[2] : -1), settings;
+    Bytes pkg = map_file(HELPER_FILE), kept = map_file(nfds > 3 ? fds[3] : -1), settings, before;
     Bytes base = {scene_base, (size_t)(scene_base_end - scene_base)};
-    if (nfds < 2) return false;
+    if (nfds < 3) return false;
     f.project = read_file(fds[0]);
     settings = read_file(fds[1]);
+    before = read_file(fds[2]);
     if (!pkg.p || !f.project.p || !pkg_open(&f.scene, pkg) || !pkg_open(&f.base, base)) {
         helper_say(DEC_ERROR, "the scene's files can't be read");
         return false;
@@ -149,28 +285,24 @@ static bool load(const DecMsg *m, const int *fds, int nfds)
     g = gfx_open_gles();
     if (!g) { helper_say(DEC_ERROR, "no OpenGL ES 3 for the scene helper"); return false; }
     SceneHost host = {.find = find, .with = &f, .gfx = g, .settings = (const char *)settings.p, .ultra = m->value != 0, .strict = 1,
+                      .w = m->w > 0 ? (uint32_t)m->w : 0, .h = m->h > 0 ? (uint32_t)m->h : 0, .day = day_now(), .media = m->index != 0,
+                      .stored = (const char *)before.p, .store = store, .font = font,
                       .random = {scene_random, (size_t)(scene_random_end - scene_random)}};
     gfx_kept(g, kept);
     scene = scene_open(&host);
     if (!scene) { helper_say(DEC_ERROR, "the scene can't be opened"); return false; }
-    const char *said = scene_cannot(scene);
-    if (said[0]) {
-        DecMsg no = {.type = SCN_CANNOT};
-        snprintf(no.text, sizeof no.text, "%s", said);
-        for (char *c = no.text; *c; c++) if ((unsigned char)*c < ' ') *c = c[1] ? ';' : ' ';
-        helper_send(&no, NULL, 0);
-        return false;
-    }
+    if (no_answer && scene_cannot(scene)[0]) { helper_say(DEC_ERROR, "a font didn't come in time"); return false; } /* not remembered */
+    if (say_cannot()) return false;
     Str fresh = {0};
-    if (gfx_keep(g, &fresh)) give_shaders(&fresh);
+    if (gfx_keep(g, &fresh)) give(SCN_SHADERS, fresh.p, fresh.n);
     str_free(&fresh);
     unmap(kept);
+    free((void *)before.p);
     pkg_close(&f.scene);
     pkg_close(&f.base);
     unmap(pkg);
     madvise((void *)((uintptr_t)scene_base & ~(uintptr_t)4095), (size_t)(scene_random_end - scene_base), MADV_DONTNEED); /* loading only */
-    DecMsg ok = {.type = SCN_READY, .value = scene_hears(scene)};
-    helper_send(&ok, NULL, 0);
+    say_ready();
     return true;
 }
 
@@ -187,25 +319,24 @@ static bool surfaces(int w, int h)
 
 static void step(double to, double dt, GfxTex *into)
 {
-    struct timespec ts;
-    struct tm t;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    localtime_r(&ts.tv_sec, &t);
-    scene_clock(scene, (t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec + ts.tv_nsec * 1e-9) / 86400);
+    scene_clock(scene, day_now());
     at = to;
     scene_frame(scene, at, dt, into, (uint32_t)g_frames.w, (uint32_t)g_frames.h);
 }
 
-static void draw(const Said *s, int i)
+/* False: the scene now wants something this player can't show, and the engine knows. */
+static bool draw(const Said *s, int i)
 {
     double dt = frames ? s->m.t - last : 0;
+    int heard = scene_hears(scene);
     last = s->m.t;
     if (!(dt > 0)) dt = 0;
     scene_pointer(scene, s->m.x, s->m.y);
-    if (scene_hears(scene)) scene_sound(scene, s->sound);
+    scene_button(scene, s->m.count != 0);
+    if (heard) scene_sound(scene, s->sound);
     if (s->m.index) { /* a preview */
         int n = 0;
-        while (at + STEP <= s->m.t + 1e-6) {
+        while (at + STEP <= s->m.t + 1e-6 && !scene_cannot(scene)[0]) {
             step(at + STEP, STEP, out[i]);
             if (++n % 8 == 0) { glFinish(); gfx_rest(g); }
         }
@@ -213,27 +344,43 @@ static void draw(const Said *s, int i)
     } else {
         step(at + dt, dt < LONGEST_STEP ? dt : LONGEST_STEP, out[i]);
     }
+    if (say_cannot()) return false;
+    if (!heard && scene_hears(scene)) say_ready();
     frames++;
     helper_done(i, s->m.value); /* finishes it */
     gfx_rest(g);
     if (g_frames.shm) gfx_forget(g);
+    store_give(false);
+    return true;
+}
+
+/* The stack grows as it is used, up to a limit this program was started with: room enough for scripts. */
+static void stack_room(void)
+{
+    struct rlimit l;
+    if (getrlimit(RLIMIT_STACK, &l) || l.rlim_cur >= STACK_LEAST) return;
+    l.rlim_cur = l.rlim_max < STACK_LEAST ? l.rlim_max : STACK_LEAST;
+    setrlimit(RLIMIT_STACK, &l);
 }
 
 int main(int argc, char **argv)
 {
     static Said s, ask; /* ask: the frame wanted now, or the last one */
     bool want = false, settled = false, idle = false, loaded = false;
-    int fds[3], nfds, w = 0, h = 0;
+    int fds[HELPER_FDS], nfds, w = 0, h = 0;
     double ready = 0;
 
     if (argc < 2 || strcmp(argv[1], LW_VERSION)) return 2; /* not started by the livewall it came with */
+    stack_room();
+    tzset(); /* reads the time zone's file */
+    helper_memory(SCRIPTS_MEMORY);
     helper_enter("scene helper");
     if (!egl_offscreen()) { helper_say(DEC_ERROR, "no OpenGL ES for the scene helper"); return 1; }
     for (;;) {
-        if (loaded) {
+        if (loaded && !laters) {
             struct pollfd pf = {HELPER_SOCK, POLLIN, 0};
             int r = poll(&pf, 1, want || idle ? -1 : IDLE_MS);
-            if (!r) { malloc_trim(0); idle = true; continue; } /* paused */
+            if (!r) { store_give(true); malloc_trim(0); idle = true; continue; } /* paused */
         }
         if (!hear(&s, fds, &nfds)) break;
         switch (s.m.type) {
@@ -265,6 +412,7 @@ int main(int argc, char **argv)
                 free((void *)b.p);
                 if (said == 2) {
                     DecMsg m = {.type = SCN_AGAIN};
+                    store_give(true);
                     helper_send(&m, NULL, 0);
                     return 0;
                 }
@@ -276,8 +424,8 @@ int main(int argc, char **argv)
         int i = helper_free();
         if (!want || !out[0] || i < 0) continue;
         want = idle = false;
-        draw(&ask, i);
-        if (!settled && now_s() - ready > SETTLE_S) { malloc_trim(0); settled = true; }
+        if (!draw(&ask, i)) return 0;
+        if (!settled && now_s() - ready > SETTLE_S) { say_notes(); malloc_trim(0); settled = true; }
     }
     return 0; /* ending the process frees the rest, faster than piece by piece */
 }

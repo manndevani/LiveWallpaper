@@ -112,6 +112,7 @@ struct Parts {
     double pointer[3];
     Changes tied, seen, ch;  /* as the scene has them now, as they were, and in use: the colour as 0 to 1 */
     uint8_t color_set, color_255, cp_set, angle_set;
+    uint8_t paused;          /* by a script: the root's emitters stand still */
     Image *image;            /* one for each of the root's emitters */
     uint32_t images;
 };
@@ -1653,6 +1654,8 @@ static void emit(Parts *q, uint32_t which, double dt)
     const Def *d = q->inst[which].def;
     uint32_t k;
     int live = 0;
+    if (q->paused && q->inst[which].root)
+        return;
     for (k = 0; k < d->emitters; k++) {
         Emit *e = &q->emits[(size_t)which * q->stride + k];
         if (!e->begun) {
@@ -2260,7 +2263,7 @@ void parts_step(Parts *q, const float *m, const double *pointer)
             invert4(q->back, m);
     }
     q->placed = 1;
-    speed = most(0.01, q->ch.rate); /* the layer's "rate" is how fast its time runs */
+    speed = q->ch.rate > 0.01 ? least(q->ch.rate, 100) : q->ch.rate == q->ch.rate ? 0.01 : 1; /* the layer's "rate" is how fast its time runs */
     q->sim_t = !q->played || now < q->layer_t ? now * speed : q->sim_t + (now - q->layer_t) * speed;
     q->layer_t = now;
     q->played = 1;
@@ -2270,6 +2273,72 @@ void parts_step(Parts *q, const float *m, const double *pointer)
         q->t = q->sim_t - CATCH_UP;
     while (q->sim_t - q->t > 1e-6)
         step(q, least(1.0 / 30, q->sim_t - q->t));
+}
+
+/* ---- for scripts ---- */
+
+double *parts_change(Parts *q, uint32_t i, uint32_t *n)
+{
+    *n = i < 7 ? 1 : 3;
+    return i < 7 ? &q->tied.count + i : i == 7 ? q->tied.color : i < 16 ? q->tied.cp[i - 8] : q->tied.angle[i - 16];
+}
+
+void parts_given(Parts *q, int what, int i)
+{
+    if (what == 1) {
+        q->cp_set |= (uint8_t)(1 << i);
+    } else if (what == 2) {
+        q->angle_set |= (uint8_t)(1 << i);
+    } else {
+        q->color_set = 1;
+        q->color_255 = 0;
+    }
+    memset(&q->seen, 0xFF, sizeof q->seen); /* looked at again, also when the numbers are the same */
+}
+
+void parts_color(const Parts *q, double out[3])
+{
+    int i;
+    for (i = 0; i < 3; i++)
+        out[i] = q->color_255 ? q->tied.color[i] / 255 : q->tied.color[i];
+}
+
+void parts_point(const Parts *q, int i, double out[3])
+{
+    if (q->cp_set >> i & 1 && !(q->list[0]->cp_set >> i & 1) && !(q->list[0]->cp_there & q->list[0]->cp_pointer & 1 << i))
+        copy3(out, q->tied.cp[i]);
+    else
+        control_point(q, q->list[0], i, out);
+}
+
+void parts_pause(Parts *q, int on) { q->paused = (uint8_t)on; }
+
+void parts_burst(Parts *q, uint32_t n)
+{
+    uint32_t i, k, m;
+    changes_now(q);
+    for (i = 0; i < q->insts && !q->inst[i].root; i++)
+        ;
+    for (k = 0; i < q->insts && k < q->list[0]->emitters; k++)
+        for (m = n; m && spawn(q, i, k); m--)
+            ;
+}
+
+void parts_again(Parts *q)
+{
+    changes_now(q);
+    restart(q);
+    q->t = q->sim_t;
+}
+
+void parts_clear(Parts *q)
+{
+    uint32_t i;
+    for (i = 0; i < q->lists; i++) {
+        Def *d = q->list[i];
+        while (d->n)
+            particle_end(q, d, &d->p[--d->n]);
+    }
 }
 
 /* ---- drawing ---- */

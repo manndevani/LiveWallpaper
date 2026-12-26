@@ -45,14 +45,35 @@ static Bytes map_file(const char *path)
 
 static Pkg g_scene, g_base;
 static Bytes g_project;
+static Bytes g_before;
+static const char *g_fonts = "/mnt/c/Windows/Fonts";
 static Bytes find(void *with, const char *name, size_t len)
 {
     Bytes b;
     (void)with;
     if (len == 12 && !memcmp(name, "project.json", 12))
         return g_project;
+    if (len > 9 && !memcmp(name, "livewall/", 9)) { /* livewall's own; for tests with something in front (before=) */
+        b = pkg_get(&g_base, name, len);
+        if (len == 19 && !memcmp(name, "livewall/scripts.js", 19) && g_before.p && b.p) {
+            char *z = calloc(1, g_before.n + b.n + 1);
+            memcpy(z, g_before.p, g_before.n);
+            memcpy(z + g_before.n, b.p, b.n);
+            b.p = (const uint8_t *)z;
+            b.n += g_before.n;
+        }
+        return b;
+    }
     b = pkg_get(&g_scene, name, len);
     return b.p ? b : pkg_get(&g_base, name, len);
+}
+
+static Bytes font(void *with, const char *name, size_t len) /* Windows' own, from fonts=<folder> */
+{
+    char path[600];
+    (void)with;
+    snprintf(path, sizeof path, "%s/%.*s", g_fonts, (int)len, name);
+    return map_file(path);
 }
 
 static double clock_ms(clockid_t id)
@@ -128,6 +149,7 @@ int main(int argc, char **argv)
     Bytes pkg, base, kept = { 0 };
     Js project = { 0 };
     uint32_t w, h, frames = 0;
+    double click = -1;
     double end, t = 0, start, loaded, played;
     GfxTex *out;
     GLenum bad;
@@ -156,6 +178,15 @@ int main(int argc, char **argv)
     }
     start = clock_ms(CLOCK_MONOTONIC);
     host.find = find;
+    host.font = font;
+    host.w = w;
+    host.h = h;
+    if (option(argc, argv, "day"))
+        host.day = atof(option(argc, argv, "day"));
+    if (option(argc, argv, "before"))
+        g_before = map_file(option(argc, argv, "before"));
+    if (option(argc, argv, "fonts"))
+        g_fonts = option(argc, argv, "fonts");
     host.random = map_file(argv[3]);
     host.gfx = gfx_open_gles();
     o = option(argc, argv, "settings");
@@ -193,6 +224,8 @@ int main(int argc, char **argv)
         str_free(&k);
     }
     loaded = clock_ms(CLOCK_MONOTONIC) - start;
+    if (option(argc, argv, "day"))
+        scene_clock(s, host.day);
     for (said = scene_cannot(s); *said; said = strchr(said, '\n') + 1)
         printf("  can't: %.*s\n", (int)(strchr(said, '\n') - said), said);
     if (option(argc, argv, "ptr")) {
@@ -200,6 +233,9 @@ int main(int argc, char **argv)
         sscanf(option(argc, argv, "ptr"), "%f,%f", &x, &y);
         scene_pointer(s, x, y);
     }
+    o = option(argc, argv, "click");
+    if (o)
+        click = atof(o);
     o = option(argc, argv, "change");
     if (o)
         printf("  settings changed: %d\n", scene_set(s, map_file(o)));
@@ -211,6 +247,8 @@ int main(int argc, char **argv)
     start = clock_ms(CLOCK_MONOTONIC);
     while (t + 1 / 30.0 <= end + 1e-6) {
         t += 1 / 30.0;
+        if (click >= 0) /* down for a tenth of a second */
+            scene_button(s, t >= click && t < click + 0.1);
         scene_frame(s, t, 1 / 30.0, out, w, h);
         if (++frames % 8 == 0)
             glFinish(), gfx_rest(host.gfx);
@@ -223,6 +261,11 @@ int main(int argc, char **argv)
     }
     glFinish();
     played = clock_ms(CLOCK_MONOTONIC) - start;
+    said = scene_notes(s);
+    if (*said)
+        printf("  its scripts say: %s\n", said);
+    if (s->scripts)
+        printf("  scripts hold %.1f MB\n", scripts_memory(s) / 1048576.0);
     o = option(argc, argv, "live");
     if (o) {
         double until = atof(o) * 1000, from = clock_ms(CLOCK_MONOTONIC), c0 = clock_ms(CLOCK_PROCESS_CPUTIME_ID), left;

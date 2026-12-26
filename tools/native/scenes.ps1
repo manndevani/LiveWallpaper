@@ -9,15 +9,18 @@ $root = Split-Path (Split-Path $PSScriptRoot)
 $exe = Join-Path $root 'build\livewall.exe'
 foreach ($d in 'plain', 'shaders', 'appdata', 'local') { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-$files = ('pkg json tex prep shader maths values anim sound base material figure particles layers scene' -split ' ' | ForEach-Object { "`"$root\src\native\$_.c`"" }) -join ' '
+$files = ('pkg json tex prep shader maths values anim sound base material figure particles text script layers scene' -split ' ' | ForEach-Object { "`"$root\src\native\$_.c`"" }) -join ' '
+# What build.bat made of QuickJS and FreeType, and how it sets FreeType up.
+$third = "`"$root\build\third\quickjs.lib`" `"$root\build\third\freetype.lib`""
+$ft = "`"/DFT_CONFIG_OPTIONS_H=<ftoption_lw.h>`" `"/DFT_CONFIG_MODULES_H=<ftmodule_lw.h>`" `"/DFT_CONFIG_STANDARD_LIBRARY_H=<ftstdlib_lw.h>`" /I`"$root\tools\freetype`" /I`"$root\third_party\freetype\include`""
 $bat = Join-Path $Out 'scenes.cmd'
 @"
 @echo off
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
 cd /d "$Out"
 if not "%~1"=="" goto run
-cl /nologo /utf-8 /O2 /W4 /wd4201 /wd4204 /wd4221 /wd4706 "$root\tools\native\natscene.c" $files "$root\src\native\gfx_d3d11.c" /Fe:natscene.exe /link d3d11.lib dxgi.lib ole32.lib windowscodecs.lib psapi.lib user32.lib || exit /b 1
-cl /nologo /utf-8 /O1 /Zi /MT /fsanitize=address "$root\tools\native\scenebreak.c" $files /Fe:scenebreak.exe >nul || exit /b 1
+cl /nologo /utf-8 /O2 /W4 /wd4201 /wd4204 /wd4221 /wd4706 $ft "$root\tools\native\natscene.c" $files "$root\src\native\gfx_d3d11.c" $third /Fe:natscene.exe /link d3d11.lib dxgi.lib ole32.lib windowscodecs.lib psapi.lib user32.lib || exit /b 1
+cl /nologo /utf-8 /O1 /Zi /MT /fsanitize=address $ft "$root\tools\native\scenebreak.c" $files $third /Fe:scenebreak.exe >nul || exit /b 1
 exit /b 0
 :run
 %*
@@ -28,6 +31,7 @@ $random = Join-Path $root 'src\scene\base_random.bin'
 node "$root\tools\native\basepack.js" "$Out\base.pkg"
 foreach ($id in $Ids) { node "$root\tools\native\plain.js" "$Scenes\$id" "$Out\plain\$id" }
 if ($Break) {
+    $env:FONTS = Join-Path $env:windir 'Fonts'
     $all = $Ids | ForEach-Object { (Get-ChildItem "$Out\plain\$_\*.pkg").FullName }
     cmd /c $bat .\scenebreak.exe base.pkg $random $Break 1 @all
     exit $LASTEXITCODE

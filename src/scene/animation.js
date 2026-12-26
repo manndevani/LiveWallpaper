@@ -99,11 +99,6 @@ function stepAnimation(an, dt) {
 function passEvents(an, from, to) {
   for (const e of an.events) { const t = e.frame / an.fps; if (t > from && t <= to) an.fired.push(e); }
 }
-function animationEvents(list) {
-  if (!Array.isArray(list)) return [];
-  return list.filter(e => e && typeof e.name === 'string' && e.name.trim())
-    .map(e => ({ name: e.name.trim(), frame: Number(e.frame) || 0 })).sort((x, y) => x.frame - y.frame);
-}
 function resetAnimation(an) { an.fired.length = 0; an.time = 0; an.back = false; an.done = false; an.playing = !an.startPaused; }
 
 // Channel values now, into out (an array as long as the channels).

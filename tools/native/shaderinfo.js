@@ -1,13 +1,13 @@
 // shaderinfo.js <list.txt> <info.txt>: compares what the C code says each shader declares ("natshader info=...") with
 // what the browser player reads from it (player.js).
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const dir = path.join(__dirname, '../../src/scene/'), src = fs.readFileSync(dir + 'player.js', 'utf8').replace(/\r\n/g, '\n');
-const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('player.js changed: ' + a); return src.slice(i, j); };
+const dir = path.join(__dirname, '../../src/scene/'), read = f => fs.readFileSync(dir + f, 'utf8').replace(/\r\n/g, '\n'), player = read('player.js'), values = read('values.js');
+const cut = (a, b, src = player) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('player.js changed: ' + a); return src.slice(i, j); };
 const BASE = vm.runInNewContext(fs.readFileSync(dir + 'base.js', 'utf8') + '\n;BASE_FILES', { TextEncoder, TextDecoder });
 let pkg;
 const getText = async p => { const b = pkg.get(p); return b ? new TextDecoder().decode(b).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : BASE[p] ?? null; };
 const { readPkg, parseLoose, withIncludes, shaderInfo, balanceIfs } = new Function('getText', 'missing',
-  cut('class Reader {', '// ---- files: the package first') + cut('function parseLoose(', 'async function getJson(') + cut('async function withIncludes(', 'const shaderSources') + cut('function balanceIfs(', '// GLSL ES errors on') +
+  cut('class Reader {', '// ---- files: the package first') + cut('function parseLoose(', '// ---- values:', values) + cut('async function withIncludes(', 'const shaderSources') + cut('function balanceIfs(', '// GLSL ES errors on') +
   'return { readPkg, parseLoose, withIncludes, shaderInfo, balanceIfs };')(getText, () => {});
 const hash = s => { let h = 2166136261; for (const c of new TextEncoder().encode(s)) h = Math.imul(h ^ c, 16777619); return h >>> 0; };
 (async () => {

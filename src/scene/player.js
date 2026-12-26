@@ -121,14 +121,19 @@ const fontsUrl = q.get('fonts') || '';
 // real one and reads <clock> at the frame drawn: scripts that wait for Date.now() to move on (Pixels'
 // log and number panels change once a second) then do what they did by that time.
 const pageClock = { sceneTime: false };
+// Scripts' timers: the page's, or with clock= and at= the scene's.
+let scriptTimers = window;
 {
   const at = +q.get('clock'), atScene = +q.get('at') || 0;
   if (at || q.has('at')) {
     const D = Date, off = (at || D.now()) - D.now(), base = at || D.now();
     const now = () => pageClock.sceneTime ? Math.round(base + (time - atScene) * 1000) : D.now() + off;
     window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };
+    if (atScene) scriptTimers = sceneTimers(() => time * 1000);
   }
 }
+// random=<number>: Math.random starts from it, so scripts that roll dice do the same in every run. For comparing.
+if (q.has('random')) Math.random = rng(+q.get('random'));
 let pkg = null, pkgUrl = null, pkgAgain = null;
 // Once the scene runs, the files it was built from are on the graphics card or parsed, and keeping
 // them cost about 30 MB of memory on Momo Ayase and Angel (FINDINGS.md, 2026-12-14). A file wanted
@@ -160,73 +165,14 @@ async function getText(path) {
   const b = await getFile(path);
   return b ? new TextDecoder().decode(b).replace(/^﻿/, '').replace(/\r\n?/g, '\n') : null;
 }
-// Some of Wallpaper Engine's JSON files have // comments and trailing commas.
-function parseLoose(text) {
-  try { return JSON.parse(text); } catch { /* fall through */ }
-  let out = '';
-  for (let i = 0; i < text.length;) {
-    const c = text[i];
-    if (c === '"') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      out += text.slice(i, j + 1); i = j + 1;
-    } else if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; }
-    else if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? text.length : e + 2; }
-    // A number with a leading zero ("range":[0,01] in 3601699317's shift_hue): Wallpaper Engine reads
-    // it, and the setting it names ("Speed") only works when the line is read.
-    else if (c === '0' && /\d/.test(text[i + 1] || '') && !/[\w.]/.test(out[out.length - 1] || '')) i++;
-    else { out += c; i++; }
-  }
-  return JSON.parse(out.replace(/,(\s*[\]}])/g, '$1'));
-}
 async function getJson(path) {
   const t = await getText(path);
   if (t == null) { missing('file not found: ' + path); return null; }
   return parseLoose(t);
 }
 
-// ---- values: plain, bound to a user setting, or driven by a script ---------------------------
-
-let props = {};
-function val(x) {
-  if (x && typeof x === 'object' && 'value' in x) {
-    // A 'text' setting is only a label in the settings panel: a value bound to it keeps its own (Pixels binds
-    // an empty text layer to one whose stored value is false; Wallpaper Engine shows nothing).
-    if (typeof x.user === 'string' && props[x.user] && 'value' in props[x.user] && props[x.user].type !== 'text') return props[x.user].value;
-    if (x.user && typeof x.user === 'object') {          // shown when a setting equals a value
-      const p = props[x.user.name];
-      return p ? String(p.value) === String(x.user.condition) : x.value;
-    }
-    return x.value;
-  }
-  return x;
-}
-// The numbers in a text like "0 0 1". The same few texts are read over and over, so they are remembered
-// (all are forgotten once in a while: a script can make new ones without end). Copy it before changing it.
-const readNumbers = new Map();
-function numbers(text) {
-  let a = readNumbers.get(text);
-  if (!a) {
-    if (readNumbers.size > 4000) readNumbers.clear();
-    readNumbers.set(text, a = text.trim().split(/\s+/).map(Number));
-  }
-  return a;
-}
-function vec(x, def) {
-  x = val(x);
-  if (x == null) return def;
-  if (typeof x === 'number' || typeof x === 'boolean') return [+x, +x, +x];
-  const a = numbers(String(x)).slice();
-  while (def && a.length < def.length) a.push(def[a.length]);
-  return a;
-}
-// A value the user (through the scene's settings), a script or keyframes can change while the scene runs.
-function changeable(x) { return !!x && typeof x === 'object' && (x.user != null || x.script != null || x.animation != null); }
 // A hidden layer is loaded anyway if it, or a parent, could be shown later.
 function mayShow(n) { for (let p = n; p; p = p.parent) if (changeable(p.o.visible)) return true; return loadHidden; }
-
-function bool(x, def) { x = val(x); return x == null ? def : !!x; }
-function num(x, def) { x = val(x); return x == null ? def : +x; }
 
 // ---- WebGL 2 -----------------------------------------------------------------
 
@@ -1505,7 +1451,7 @@ function makeBehindMaterial() {
   const sh = {
     name: 'livewall-behind', combos: {}, uniforms: {},
     vs: 'attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nuniform mat4 g_EffectTextureProjectionMatrix;\nvarying vec4 v_Screen;\nvoid main() { v_Screen = mul(vec4(a_Position.xy, 0.0, 1.0), g_EffectTextureProjectionMatrix); gl_Position = vec4(a_Position.xy, 0.0, 1.0); }\n',
-    fs: 'uniform sampler2D g_Texture0;\nvarying vec4 v_Screen;\nvoid main() { gl_FragColor = vec4(texSample2D(g_Texture0, v_Screen.xy / v_Screen.w * 0.5 + 0.5).rgb, 0.0); }\n',
+    fs: 'uniform sampler2D g_Texture0;\nvarying vec4 v_Screen;\nvoid main() { vec2 at = v_Screen.xy / v_Screen.w * 0.5; gl_FragColor = vec4(texSample2D(g_Texture0, vec2(at.x + 0.5, 0.5 - at.y)).rgb, 0.0); }\n',
   };
   return { name: sh.name, prog: program(sh, {}), fixed: new Map(), units: [], loaded: [], blending: 'normal' };
 }
@@ -1708,16 +1654,6 @@ function updateAnimations(dt) {
 // setting is worked out again; values a script drives are left to the script.
 
 const linkedMaterials = [];
-const NODE_VALUES = {
-  origin: x => vec(x, [0, 0, 0]).slice(0, 3), scale: x => vec(x, [1, 1, 1]).slice(0, 3),
-  angles: x => vec(x, [0, 0, 0]).slice(0, 3), alpha: x => num(x, 1), color: x => vec(x, [1, 1, 1]).slice(0, 3),
-  brightness: x => num(x, 1), own: x => bool(x, true), text: x => String(val(x)),
-  volume: x => num(x, 1),                     // sound layers (sounds.js reads n.volume)
-  zoom: x => num(x, 1), fov: x => num(x, 50), // camera layers (activeCamera)
-  intensity: x => num(x, 1),                  // lights, read every frame (models.js); 2975469561 animates two
-  maxwidth: x => num(x, 0),                   // text layers (textRows); 2902406982 animates it
-};
-const NODE_KEYS = { own: 'visible' };          // our name -> the scene file's name, where they differ
 function applySettings(changes) {
   const changed = new Set();
   for (const [k, c] of Object.entries(changes || {})) {
@@ -1750,18 +1686,6 @@ function applySettings(changes) {
   if (typeof settingsChanged === 'function') settingsChanged(changed);
 }
 window.wallpaperPropertyListener = { applyUserProperties: applySettings };
-function makeNode(o) {
-  const n = {
-    id: o.id != null ? o.id : nextId++, name: o.name || '', o, parent: null, L: null, dead: false, t0: time,
-    origin: vec(o.origin, [0, 0, 0]).slice(0, 3), scale: vec(o.scale, [1, 1, 1]).slice(0, 3), angles: vec(o.angles, [0, 0, 0]).slice(0, 3),
-    own: bool(o.visible, true), alpha: num(o.alpha, 1), color: vec(o.color, [1, 1, 1]).slice(0, 3), brightness: num(o.brightness, 1),
-    intensity: num(o.intensity, 1),                     // lights; scripts may change it
-    zoom: num(val(o.zoom), 1), fov: num(val(o.fov), 50),  // camera layers; the program's defaults
-    text: o.text != null ? String(val(o.text)) : null, solid: bool(o.solid, true), persp: bool(o.perspective, false), stop: bool(o.disablepropagation, false), alignment: val(o.alignment) || 'center',
-    edge: edgeSigns(val(o.anchor)), depth: vec(o.parallaxDepth, [1, 1]).slice(0, 2), wf: -1, w: null,
-  };
-  return n;
-}
 // A layer made by a script while the scene runs: it appears once its files are loaded.
 function createNode(o) {
   const n = makeNode(o);
@@ -2923,11 +2847,12 @@ function drawBloom() {
 // group of child pictures (Workshop authors use an "Adjustable Composition Layer" for that), and Lofi's
 // sign shows only its own pictures, small and corner-pinned by the composition's perspective effect.
 // A { group } entry marks where a group's children start.
-const drawList = { src: null, len: 0, list: null };
+const drawList = { src: null, list: null };       // src: live()'s list (scripts.js), a new one when layers come, go or move
 function drawOrder() {
-  if (drawList.src === nodes && drawList.len === nodes.length) return drawList.list;
-  const list = nodes.slice(), under = (n, top) => { for (let q = n.parent; q; q = q.parent) if (q === top) return true; return false; };
-  for (const top of nodes) {
+  const now = live();
+  if (drawList.src === now) return drawList.list;
+  const list = now.slice(), under = (n, top) => { for (let q = n.parent; q; q = q.parent) if (q === top) return true; return false; };
+  for (const top of now) {
     if (!top.L || !top.L.passthrough || top.L.fullscreen || !top.L.effects || !top.L.effects.length) continue;
     const at = list.indexOf(top);
     let last = at;
@@ -2936,7 +2861,7 @@ function drawOrder() {
     list.splice(at, 1); list.splice(last, 0, top);
     list.splice(at, 0, { group: top });
   }
-  drawList.src = nodes; drawList.len = nodes.length; drawList.list = list;
+  drawList.src = now; drawList.list = list;
   return list;
 }
 // The screens put aside while a group's children are drawn (a stack, for groups inside groups).
@@ -3011,6 +2936,7 @@ function step(t, dt) {
   guarded('audio', updateAudio, dt);
   guarded('animations', updateAnimations, dt);
   guarded('videos', updateVideos);
+  if (scriptTimers !== window) guarded('timers', scriptTimers.run);
   guarded('scripts', runScripts, dt);
   guarded('sounds', updateSounds);
   frameNo++;                                 // scripts may have moved layers

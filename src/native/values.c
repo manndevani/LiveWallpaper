@@ -376,6 +376,7 @@ void tie(Scene *s, Ref r, int kind, uint32_t n, void *to, const float *def, uint
 {
     Link l = { 0 };
     uint32_t i;
+    int scripted = 0;
     Ref a = in(r, "animation");
     l.to = to;
     l.kind = (uint8_t)kind;
@@ -389,11 +390,13 @@ void tie(Scene *s, Ref r, int kind, uint32_t n, void *to, const float *def, uint
             if (s->prop[i].self.v == r.v)
                 l.prop = (int32_t)i;
     l.anim = l.prop < 0 && type_of(a) == JS_OBJECT ? anim_make(s, r, a) : -1;
+    if (there(in(r, "script"))) /* the script is asked instead */
+        scripted = 1;
     if (l.anim >= 0)
         put_anim(s, &l);
     else
         put(&l, value(s, r));
-    if (l.anim < 0 && l.prop < 0)
+    if (l.anim < 0 && (l.prop < 0 || scripted))
         return;
     if (!room((void **)&s->link, &s->link_cap, s->links + 1, sizeof l)) {
         s->failed = 1;
@@ -449,11 +452,16 @@ int scene_set(Scene *s, Bytes settings)
             else if (l->prop == (int32_t)i)
                 put(l, v);
         }
+        for (k = 0; k < s->nodes; k++)
+            if (s->node[k].layer && s->node[k].layer->text)
+                text_settings(s, s->node[k].layer->text, (int32_t)i, v);
     }
-    js_close(&j);
     for (i = 0; i < s->nodes; i++)
         if (s->node[i].layer && s->node[i].layer->figure)
             figure_settings(s, s->node[i].layer->figure);
+    if (scripts_set(s, &j))
+        said = 2;
+    js_close(&j);
     return said;
 }
 

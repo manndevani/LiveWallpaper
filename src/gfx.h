@@ -16,6 +16,7 @@ typedef struct {
     float click[2];     /* last click on the desktop, back-buffer pixels */
     float click_age;    /* seconds since that click (large when none) */
     float mouse_on;     /* 1 while the cursor is over the desktop */
+    BOOL held;          /* the left button was pressed on the desktop and is still down */
 } FrameInfo;
 
 /* Mirrors cbuffer Frame in src/shaders/common.hlsli (64 bytes). */
@@ -60,8 +61,10 @@ extern float source_speed; /* playback speed, 1 = normal */
 extern UINT source_fps;    /* the frame cap: videos show at most this many frames a second */
 extern UINT source_breath; /* Halo's rhythm: config.h, Breath */
 
-extern BOOL source_ultra;   /* [scene] ultra and sound: only scenes look */
+extern BOOL source_ultra;   /* [scene] ultra, sound and media: only scenes look */
 extern BOOL source_sound;
+extern BOOL source_media;
+extern UINT source_w, source_h; /* the area it is opened for; 0: the picture there is now (previews) */
 
 float phase_at(double t);
 float breath_at(double t, UINT rhythm); /* 0..1, breathed out .. in, t seconds into it */

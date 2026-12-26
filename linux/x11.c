@@ -103,6 +103,7 @@ int x11_list_screens(char ids[][SCREEN_ID], int max)
 }
 static float click_x, click_y;
 static double click_at = -1e9, now_s;
+static bool held; /* the left button is down since then */
 static Atom a_active, a_state, a_fs, a_max_v, a_max_h, a_hidden, a_pid;
 
 static Atom atom(const char *n) { return XInternAtom(dpy, n, False); }
@@ -126,7 +127,7 @@ static bool x_init(void)
     vi = XGetVisualInfo(dpy, VisualIDMask, &tmpl, &n);
     XSetWindowAttributes wa = {0};
     wa.colormap = XCreateColormap(dpy, root, vi ? vi->visual : DefaultVisual(dpy, scr), AllocNone);
-    wa.event_mask = ButtonPressMask | StructureNotifyMask | ExposureMask;
+    wa.event_mask = ButtonPressMask | ButtonReleaseMask | StructureNotifyMask | ExposureMask;
     wa.background_pixel = 0;
     win = XCreateWindow(dpy, root, 0, 0, (unsigned)sw, (unsigned)sh, 0,
                         vi ? vi->depth : DefaultDepth(dpy, scr), InputOutput,
@@ -160,7 +161,9 @@ static bool x_dispatch(bool readable)
     while (XPending(dpy)) {
         XEvent e;
         XNextEvent(dpy, &e);
-        if (e.type == ButtonPress) {
+        if (e.type == ButtonRelease && e.xbutton.button == Button1) held = false;
+        if (e.type == ButtonPress && e.xbutton.button == Button1) {
+            held = true;
             click_x = (float)e.xbutton.x;
             click_y = (float)e.xbutton.y;
             click_at = now_s;
@@ -266,6 +269,7 @@ static void x_pointer(int i, Frame *f, double now)
     f->click[0] = click_x;
     f->click[1] = click_y;
     f->click_age = (float)(now - click_at);
+    f->held = held;
 }
 
 static int x_screens(char ids[][SCREEN_ID], int max)

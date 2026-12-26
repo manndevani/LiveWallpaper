@@ -403,24 +403,6 @@ function puppetMorphWeights(P, layers, t, w, at) {
   return w;
 }
 
-function layerSeconds(l, t) {
-  return l.paused != null ? l.paused : (l.at || 0) + (t - (l.start || 0)) * l.rate;
-}
-function moveLayer(l, s) { if (l.paused != null) l.paused = s; else { l.at = s; l.start = time; } }
-// It goes on from where it is, faster, slower or not at all: WE adds up the time gone by times the rate
-// (0x1403168D0, the clock at 0x14029E100).
-function setLayerRate(l, rate) {
-  const s = layerSeconds(l, time);
-  l.rate = rate;
-  moveLayer(l, s);
-}
-function animFrame(anim, t) {
-  const n = anim.length, f = Math.max(0, t * anim.fps);
-  if (n <= 0) return 0;
-  if (anim.mode === 'single') return Math.min(f, n);
-  if (anim.mode === 'mirror') { const g = f % (2 * n); return g > n ? 2 * n - g : g; }
-  return f % n;
-}
 // Position, rotation and scale as a column-major 4×4.
 function poseMatrix(q, o) {
   const w = q[3], x = q[4], y = q[5], z = q[6];

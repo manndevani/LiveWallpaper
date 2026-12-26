@@ -40,6 +40,7 @@ typedef struct {              /* one of the scene's animation layers */
     Motion *motion;
     double id, since, from;   /* its clock: `from` seconds of its animation at the time `since` */
     float blend, rate, shown, additive, was_rate;
+    double paused;            /* where a script stopped it, in seconds; -1: it goes on */
     double frame, weight;     /* now */
     int on;
 } Playing;
@@ -632,6 +633,7 @@ Figure *figure_open(Scene *s, const char *path, Ref layers)
         tie(s, in(l, "visible"), V_BOOL, 1, &p->shown, &kOn, NULL);
         tie(s, in(l, "additive"), V_BOOL, 1, &p->additive, &kOff, NULL);
         p->was_rate = p->rate;
+        p->paused = -1;
     }
     if (!f->bones)
         return f;
@@ -766,6 +768,30 @@ void figure_settings(const Scene *s, Figure *f)
     }
 }
 
+int figure_layer(Figure *f, uint32_t i, FigureLayer *o)
+{
+    Playing *p = &f->play[i];
+    if (i >= f->plays)
+        return 0;
+    o->blend = &p->blend;
+    o->shown = &p->shown;
+    o->additive = &p->additive;
+    o->fps = p->motion ? p->motion->fps : 0;
+    o->length = p->motion ? p->motion->length : 0;
+    o->mode = p->motion ? p->motion->mode : ANIM_LOOP;
+    return 1;
+}
+
+void figure_clock(Figure *f, uint32_t i, double at, double since, double rate, double paused)
+{
+    if (i >= f->plays)
+        return;
+    f->play[i].from = at;
+    f->play[i].since = since;
+    f->play[i].rate = f->play[i].was_rate = (float)rate;
+    f->play[i].paused = paused;
+}
+
 /* Each layer's place in its animation, in frames. 0: nothing moved since the last time. */
 static int clocks(Scene *s, Figure *f)
 {
@@ -777,7 +803,7 @@ static int clocks(Scene *s, Figure *f)
         double at, n, frame = 0, weight = p->blend < 0 ? 0 : p->blend > 1 ? 1 : p->blend;
         int on = p->shown != 0 && m && weight > 0;
         if (on && m->length) {
-            at = (p->from + (s->time - p->since) * p->rate) * m->fps;
+            at = (p->paused >= 0 ? p->paused : p->from + (s->time - p->since) * p->rate) * m->fps;
             n = m->length;
             at = at > 0 ? at : 0;
             if (m->mode == ANIM_SINGLE) {
@@ -788,6 +814,7 @@ static int clocks(Scene *s, Figure *f)
             } else {
                 frame = remains(at, n);
             }
+            frame = frame > 0 ? frame < n ? frame : n : 0; /* a script may set the clock to anything */
         }
         moved |= on != p->on || (on && (frame != p->frame || weight != p->weight));
         p->on = on;

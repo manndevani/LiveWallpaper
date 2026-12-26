@@ -22,7 +22,8 @@ static BOOL time_open; /* begin was issued for times[time_next] */
 float source_speed = 1.0f;
 UINT source_fps = 30;
 UINT source_breath = BREATH_CALM;
-BOOL source_ultra, source_sound;
+BOOL source_ultra, source_sound, source_media;
+UINT source_w, source_h;
 
 float phase_at(double t)
 {

@@ -64,6 +64,17 @@ void sound_step(Scene *s, double dt)
                 to[side][i] = from[2 * i] > from[2 * i + 1] ? from[2 * i] : from[2 * i + 1];
         }
     }
+    if (s->scripted) {
+        float *all = a->band[2];
+        for (i = 0; i < 64; i++)
+            all[i] = (float)(((double)a->band[0][i] + a->band[1][i]) * 0.5);
+        for (n = 32; n >= 16; n /= 2) {
+            float *from = all;
+            all += 2 * n;
+            for (i = 0; i < n; i++)
+                all[i] = from[2 * i] > from[2 * i + 1] ? from[2 * i] : from[2 * i + 1];
+        }
+    }
 }
 
 const float *sound_bands(const Scene *s, int side, int n) { return s->sound.band[side] + (n == 64 ? 0 : n == 32 ? 64 : 96); }

@@ -214,7 +214,7 @@ static void forget(Scene *s, Kept *k)
 
 static int may_stand_still(Layer *l)
 {
-    if (l->passthrough || l->fullscreen || !l->kept.mark)
+    if (l->passthrough || l->fullscreen || l->text || !l->kept.mark)
         return 0;
     if (l->kept.wait > 0) {
         l->kept.wait--;
@@ -481,6 +481,14 @@ static void layer_values(const Node *n, Ctx *c, int alpha)
         over(c, E_USER_ALPHA, 1, n->alpha, 0, 0, 0);
 }
 
+static void text_values(const Text *t, Ctx *c)
+{
+    const float *v = t ? text_vars(t) : NULL;
+    int i;
+    for (i = 0; v && i < 4; i++, v += 4)
+        over(c, E_RENDER0 + i, 4, v[0], v[1], v[2], v[3]);
+}
+
 static double abs_of(double x) { return x < 0 ? -x : x; }
 static double larger(double a, double b) { return a > b ? a : b; }
 static double rounded(double x) { return x >= 1 ? nat_floor(x + 0.5) : 1; }
@@ -565,7 +573,9 @@ static void draw_layer(Scene *s, Node *n)
     static const float kClear[4] = { 0, 0, 0, 0 };
     Layer *l = n->layer;
     const float *proj = s->proj;
-    float model[16], mvp[16], fx[16], back[16], q[8], uv[4];
+    float model[16], mvp[16], fx[16], fx_back[16], q[8], uv[4];
+    float back_color[4], bright = 1, inner[2];
+    const Material *back = NULL;
     const Pass *last = NULL;
     Pic *file, *now, *input;
     Ctx c = plain();
@@ -575,6 +585,10 @@ static void draw_layer(Scene *s, Node *n)
     int point, noted, any = shown(l, 0) != NULL;
     if (!n->shown && !l->keep)
         return;
+    if (l->text) {
+        text_draw(s, l);
+        back = text_back(l->text, back_color, &bright, inner);
+    }
     /* The flat camera sees a layer's own z = 0 plane: one tilted in x or y is drawn foreshortened. */
     memcpy(model, n->m, sizeof model);
     model[2] = model[3] = model[6] = model[7] = model[8] = model[9] = model[11] = model[14] = 0;
@@ -605,13 +619,27 @@ static void draw_layer(Scene *s, Node *n)
     for (i = 0; i < 3; i++)
         c.color[i] = (float)(n->color[i] * k);
     c.color[3] = n->alpha;
+    for (i = 0; back && i < 3; i++)
+        back_color[i] *= s->screen_hdr ? bright : 1;
+    back_color[3] = n->alpha;
     file = l->base->file[0];
     if (!any && !l->keep) { /* the plain case: straight onto the scene */
         if (l->passthrough && !l->fullscreen)
             return; /* only a copy of what is under it */
+        if (back) {
+            const float x = (float)((x0 + x1) / 2), y = (float)((y0 + y1) / 2);
+            const float r[8] = { x - inner[0] / 2, y + inner[1] / 2, x + inner[0] / 2, y - inner[1] / 2, 0, 0, 1, 1 };
+            Ctx d = plain();
+            d.mvp = mvp;
+            d.model = model;
+            d.vp = proj;
+            memcpy(d.color, back_color, sizeof d.color);
+            draw(s, back, s->screen, &d, -1, r);
+        }
         textures(s, l->base, l, NULL, NULL, NULL, &c);
-        sheet_frame(s, file, uv);
+        sheet_frame(s, file, l->sheet_at, uv);
         layer_values(n, &c, 1);
+        text_values(l->text, &c);
         if (l->figure) {
             if (file && file->frame_count)
                 memcpy(c.frame, uv, sizeof uv);
@@ -630,7 +658,7 @@ static void draw_layer(Scene *s, Node *n)
     if (l->fullscreen) {
         bw = s->w;
         bh = s->h;
-    } else if (l->passthrough || !file) {
+    } else if (l->passthrough || l->text || !file) {
         bw = abs_of(l->w);
         bh = abs_of(l->h);
     } else {
@@ -680,19 +708,35 @@ static void draw_layer(Scene *s, Node *n)
         draw(s, l->base, now, &d, BLEND_NORMAL, corners);
         if (l->passthrough && !l->fullscreen)
             group_end(s, l); /* a group: its children are taken in, the screen comes back */
+    } else if (l->text) {
+        /* The letters, coloured, over the background or over what is on the screen under them (its colour alone,
+           with no alpha), as Wallpaper Engine starts them (checked there; FINDINGS.md "Text layers with effects"). */
+        Ctx d = plain();
+        if (back) {
+            clear(s, now, back_color);
+        } else {
+            d.fx = fx;
+            d.tex[0] = screen_copy(s);
+            draw(s, s->under, now, &d, BLEND_NORMAL, kFull);
+            d = plain();
+        }
+        d.tex[0] = file;
+        memcpy(d.color, c.color, sizeof d.color);
+        text_values(l->text, &d);
+        draw(s, l->base, now, &d, BLEND_TRANSLUCENT, kFull);
     } else if (file) {
         /* The layer's colour and opacity go on the picture before the effects; what puts the result on the scene
            has white and full opacity. The HDR brightness stays for the end: these pictures hold 0..1. */
         Ctx d = plain();
         float r[8];
         memcpy(r, kFull, sizeof r);
-        sheet_frame(s, file, r + 4);
+        sheet_frame(s, file, l->sheet_at, r + 4);
         d.tex[0] = file;
         memcpy(d.color, n->color, sizeof n->color);
         d.color[3] = n->alpha;
         draw(s, s->tinted, now, &d, BLEND_NORMAL, r);
     }
-    invert4(back, fx);
+    invert4(fx_back, fx);
     /* The last pass is drawn at the layer's size on the screen, where that is larger: Wallpaper Engine draws it
        straight onto the screen, so it reads its input at that size. Not for layers others read. */
     size[0] = size[2] = bw;
@@ -732,7 +776,7 @@ static void draw_layer(Scene *s, Node *n)
             d.model = model;
             d.vp = proj;
             d.fx = fx;
-            d.fx_back = back;
+            d.fx_back = fx_back;
             for (j = 0; j < e->passes; j++)
                 one_pass(s, l, &e->pass[j], last, &now, input, size, point, &d);
         }
@@ -769,7 +813,7 @@ static void draw_layer(Scene *s, Node *n)
             draw(s, l->blend_out, s->screen, &d, -1, l->fullscreen ? kFull : q);
         } else if (l->passthrough) {
             draw(s, s->copy, s->screen, &d, l->base->blend, l->fullscreen ? kFull : q);
-        } else if (l->solid) { /* its material only paints a colour: the result is copied */
+        } else if (l->solid || l->text) { /* their material only paints a colour: the result is copied */
             draw(s, s->copy, s->screen, &d, BLEND_TRANSLUCENT, q);
         } else {
             d.model = model;
@@ -902,13 +946,19 @@ static Bytes own_shader(void *with, const char *name, size_t len)
     static const char kCopy[] = "uniform sampler2D g_Texture0;\nvarying vec2 v_TexCoord;\nvoid main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }\n";
     static const char kTint[] = "uniform sampler2D g_Texture0;\nuniform vec4 g_Color4;\nvarying vec2 v_TexCoord;\n"
         "void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord) * g_Color4; }\n";
+    /* what is on the screen under a layer, into its effect picture: colour only */
+    static const char kUnder[] = "attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nuniform mat4 g_EffectTextureProjectionMatrix;\nvarying vec4 v_Screen;\n"
+        "void main() { v_Screen = mul(vec4(a_Position.xy, 0.0, 1.0), g_EffectTextureProjectionMatrix); gl_Position = vec4(a_Position.xy, 0.0, 1.0); }\n";
+    static const char kUnderPixel[] = "uniform sampler2D g_Texture0;\nvarying vec4 v_Screen;\nvoid main() { vec2 at = v_Screen.xy / v_Screen.w * 0.5;\n"
+        "gl_FragColor = vec4(texSample2D(g_Texture0, vec2(at.x + 0.5, 0.5 - at.y)).rgb, 0.0); }\n";
     static const struct { const char *name, *text; size_t n; } kOwn[] = { { "shaders/livewall-copy.vert", kVert, sizeof kVert - 1 },
         { "shaders/livewall-tint.vert", kVert, sizeof kVert - 1 }, { "shaders/livewall-copy.frag", kCopy, sizeof kCopy - 1 },
-        { "shaders/livewall-tint.frag", kTint, sizeof kTint - 1 } };
+        { "shaders/livewall-tint.frag", kTint, sizeof kTint - 1 }, { "shaders/livewall-under.vert", kUnder, sizeof kUnder - 1 },
+        { "shaders/livewall-under.frag", kUnderPixel, sizeof kUnderPixel - 1 } };
     Bytes b = { 0 };
     uint32_t i;
     (void)with;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < sizeof kOwn / sizeof *kOwn; i++)
         if (strlen(kOwn[i].name) == len && !memcmp(kOwn[i].name, name, len)) {
             b.p = (const uint8_t *)kOwn[i].text;
             b.n = kOwn[i].n;
@@ -942,7 +992,8 @@ int layers_open(Scene *s)
     int i;
     s->copy = own(s, "livewall-copy");
     s->tinted = own(s, "livewall-tint");
-    if (!s->copy || !s->tinted)
+    s->under = own(s, "livewall-under");
+    if (!s->copy || !s->tinted || !s->under)
         return 0;
     if (!s->general.bloom && !changeable(in(g, "bloom")))
         return 1;
@@ -1016,8 +1067,10 @@ void layers_close(Scene *s)
     for (i = 0; i < s->nodes; i++)
         if (s->node && s->node[i].layer) {
             nat_free(s->node[i].layer->kept.list);
+            text_close(s->node[i].layer->text);
             figure_close(s->node[i].layer->figure);
         }
+    fonts_close(s);
     nat_free(s->op);
     nat_free(s->bytes);
     nat_free(s->note);

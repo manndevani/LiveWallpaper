@@ -1,8 +1,8 @@
 // plain.js <scene folder> <new folder>: a copy of a scene with only what the C player does so far (docs/NATIVE_SCENES.md):
-// without text, sound, lights and models, and with scripts' values standing still. Both
+// without lights and models, and with "still" as a third word also without scripts and text. Both
 // players can then draw the same scene and be compared. For testing only: the scenes belong to their makers.
 const fs = require('fs'), path = require('path');
-const [, , from, to] = process.argv;
+const [, , from, to, less] = process.argv;
 const plain = f => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
 const project = plain(path.join(from, 'project.json')), main = project.file || 'scene.json', name = main.replace(/\.[^./]*$/, '') + '.pkg';
 const b = fs.readFileSync(path.join(from, name));
@@ -14,8 +14,8 @@ const base = o, get = f => b.subarray(base + f.at, base + f.at + f.size), json =
 const scene = json(main);
 if (!scene) { console.log('unreadable'); process.exit(1); }
 const still = v => { if (Array.isArray(v)) v.forEach(still); else if (v && typeof v === 'object') { delete v.script; delete v.scriptproperties; Object.values(v).forEach(still); } };
-still(scene);
-const later = x => x.text != null || x.sound || x.light || x.model;
+if (less) still(scene);
+const later = x => less && (x.text != null || x.sound) || x.light || x.model;
 const all = scene.objects.length, users = JSON.stringify(scene).includes('"type":"system"');
 scene.objects = scene.objects.filter(x => !later(x));
 if (scene.objects.length !== all) for (const x of scene.objects) delete x.dependencies;

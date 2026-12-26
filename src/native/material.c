@@ -13,7 +13,7 @@ typedef struct Opened { /* a shader's text and what is written behind its unifor
 
 /* ---- pictures ---- */
 
-static Pic *new_pic(Scene *s)
+Pic *new_pic(Scene *s)
 {
     Pic *p = keep(s, sizeof *p);
     if (!p || !room((void **)&s->pic, &s->pic_cap, s->pics + 1, sizeof *s->pic)) {
@@ -320,7 +320,7 @@ static Pic *picture(Scene *s, const char *name)
 }
 
 /* The part of a texture to show: all of the picture, or a sprite sheet's frame at the scene's time. */
-void sheet_frame(Scene *s, Pic *p, float uv[4])
+void sheet_frame(Scene *s, Pic *p, double at, float uv[4])
 {
     double k;
     const TexFrame *f;
@@ -331,7 +331,7 @@ void sheet_frame(Scene *s, Pic *p, float uv[4])
     uv[3] = p ? p->v : 1;
     if (!p || !p->frame_count)
         return;
-    k = p->total > 0 ? s->time - nat_floor(s->time / p->total) * p->total : 0;
+    k = at >= 0 ? at : p->total > 0 ? s->time - nat_floor(s->time / p->total) * p->total : 0;
     f = p->frames;
     for (i = 0; i < p->frame_count; i++) {
         if (k < p->frames[i].time) {
@@ -695,8 +695,11 @@ Material *material(Scene *s, const Recipe *recipe)
                 goto no;
             if (c->engine != E_NONE && c->engine < E_BRIGHTNESS)
                 continue; /* livewall's own, every frame */
-            if (type_of(key) == JS_STRING && js_str(key.j, key.v, name, sizeof name) < sizeof name)
+            if (type_of(key) == JS_STRING && js_str(key.j, key.v, name, sizeof name) < sizeof name) {
                 v = given(s, r, name);
+                if (s->scripted && !c->label)
+                    m->p->c[half][k].label = keep_text(s, name, strlen(name));
+            }
             if (!v.v || type_of(v) == JS_NULL)
                 v = given(s, r, (const char *)c->name.p);
             if (!v.v || type_of(v) == JS_NULL)
@@ -757,7 +760,7 @@ static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_Texture0Rotation", E_TURN }, { "g_Texture0Translation", E_MOVE }, { "g_TexelSize", E_TEXEL }, { "g_TexelSizeHalf", E_HALF_TEXEL },
     { "g_Color4", E_COLOR4 }, { "g_Color", E_COLOR }, { "g_Alpha", E_ALPHA }, { "g_LightAmbientColor", E_AMBIENT }, { "g_LightSkylightColor", E_SKYLIGHT },
     { "g_LightsPosition", E_ZERO }, { "g_LightsColorRadius", E_ZERO }, { "g_LightsColorPremultiplied", E_ZERO }, { "g_Texture3MipMapInfo", E_MIPS },
-    { "g_Brightness", E_BRIGHTNESS }, { "g_UserAlpha", E_USER_ALPHA }, { "g_RenderVar0", E_RENDER0 }, { "g_RenderVar1", E_RENDER1 }, { "g_BloomStrength", E_BLOOM_STRENGTH },
+    { "g_Brightness", E_BRIGHTNESS }, { "g_UserAlpha", E_USER_ALPHA }, { "g_RenderVar0", E_RENDER0 }, { "g_RenderVar1", E_RENDER1 }, { "g_RenderVar2", E_RENDER2 }, { "g_RenderVar3", E_RENDER3 }, { "g_BloomStrength", E_BLOOM_STRENGTH },
     { "g_BloomTint", E_BLOOM_TINT }, { "g_BloomBlendParams", E_BLOOM_PARAMS }, { "g_BloomScatter", E_BLOOM_SCATTER },
     { "g_Bones", E_BONES }, { "g_MorphTargetCount", E_SHAPE_COUNT }, { "g_MorphPositionScale", E_SHAPE_SCALE }, { "g_MorphOffsets", E_SHAPE_OFFSETS },
     { "g_MorphWeights", E_SHAPE_WEIGHTS } };

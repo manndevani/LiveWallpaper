@@ -11,5 +11,7 @@
 #undef FT_CONFIG_OPTION_MAC_FONTS
 #undef FT_CONFIG_OPTION_INCREMENTAL
 #undef TT_CONFIG_OPTION_BDF
+#undef TT_CONFIG_OPTION_GX_VAR_SUPPORT /* fonts that change their shape by a number: always drawn as they come */
+#undef TT_CONFIG_OPTION_VARC
 #undef TT_CONFIG_OPTION_GPOS_KERNING
 #define FT_CONFIG_OPTION_DISABLE_STREAM_SUPPORT

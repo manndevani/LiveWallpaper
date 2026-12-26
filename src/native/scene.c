@@ -92,6 +92,8 @@ void place_turn_size(float *m, const double *at, const float *turn, const float 
 
 /* ---- loading ---- */
 
+enum { MOST_MADE = 200 }; /* layers scripts may make */
+
 typedef struct { const char *name; uint16_t at; uint8_t kind, n; float def[3]; } Field;
 #define G(f) offsetof(General, f)
 #define N(f) offsetof(Node, f)
@@ -135,58 +137,82 @@ int32_t node_of(const Scene *s, double id)
     return -1;
 }
 
-static void nodes(Scene *s, Ref list)
+static void one_node(Scene *s, Ref r)
 {
-    uint32_t n = length_of(list), i, k, done = 0;
-    Ref r = list;
-    s->node = keep(s, ((size_t)n + 1) * sizeof *s->node);
-    s->parents_first = keep(s, ((size_t)n + 1) * sizeof *s->parents_first);
-    s->cameras = keep(s, ((size_t)n + 1) * sizeof *s->cameras);
-    if (!s->node || !s->parents_first || !s->cameras)
-        return;
-    r.v = js_first(list.j, list.v);
-    for (i = 0; i < n; i++, r.v = js_next(r.j, r.v)) {
-        Node *e = &s->node[i];
-        char *a = text_of(s, value(s, in(r, "anchor")));
-        e->o = r;
-        e->name = text_of(s, in(r, "name"));
-        if (!e->name)
-            e->name = keep_text(s, "", 0);
-        e->id = (int32_t)number(in(r, "id"), -1 - (double)i);
-        e->camera = in(r, "camera").v != 0;
-        e->perspective = (uint8_t)truth(value(s, in(r, "perspective")), 0);
-        e->edge[0] = has(a, "right") ? -1 : has(a, "left") ? 1 : 0; /* tied to an edge of the screen */
-        e->edge[1] = has(a, "top") ? -1 : has(a, "bottom") ? 1 : 0;
-        fields(s, r, kNode, sizeof kNode / sizeof *kNode, e);
-        if (e->camera)
-            s->cameras[s->camera_count++] = (int32_t)i;
-        s->nodes = i + 1;
-    }
-    for (i = 0; i < n; i++) {
-        Ref p = in(s->node[i].o, "parent");
-        s->node[i].parent = p.v && type_of(p) != JS_NULL ? node_of(s, number(p, -1e9)) : -1;
-    }
-    /* Parents before their children, so that a place is worked out once. What is left is in a circle. */
+    uint32_t i = s->nodes;
+    Node *e = &s->node[i];
+    char *a = text_of(s, value(s, in(r, "anchor")));
+    e->o = r;
+    e->name = text_of(s, in(r, "name"));
+    if (!e->name)
+        e->name = keep_text(s, "", 0);
+    e->id = (int32_t)number(in(r, "id"), -1 - (double)i);
+    e->camera = in(r, "camera").v != 0;
+    e->perspective = (uint8_t)truth(value(s, in(r, "perspective")), 0);
+    e->edge[0] = has(a, "right") ? -1 : has(a, "left") ? 1 : 0; /* tied to an edge of the screen */
+    e->edge[1] = has(a, "top") ? -1 : has(a, "bottom") ? 1 : 0;
+    fields(s, r, kNode, sizeof kNode / sizeof *kNode, e);
+    if (e->camera)
+        s->cameras[s->camera_count++] = (int32_t)i;
+    s->nodes = i + 1;
+}
+
+static void find_parent(Scene *s, Node *n)
+{
+    Ref p = in(n->o, "parent");
+    n->parent = p.v && type_of(p) != JS_NULL ? node_of(s, number(p, -1e9)) : -1;
+}
+
+/* Parents before their children, so that a place is worked out once. What is left is in a circle. */
+void parents_first(Scene *s)
+{
+    uint32_t n = s->nodes, i, done = 0;
+    for (i = 0; i < n; i++)
+        s->node[i].at = 0;
     while (done < n) {
         uint32_t before = done;
         for (i = 0; i < n; i++) {
             Node *e = &s->node[i];
-            if (!e->shown && (e->parent < 0 || s->node[e->parent].shown)) {
-                e->shown = 1;
+            if (!e->at && (e->parent < 0 || s->node[e->parent].at)) {
+                e->at = 1;
                 s->parents_first[done++] = (int32_t)i;
             }
         }
         if (done == before)
             for (i = 0; i < n; i++)
-                if (!s->node[i].shown)
+                if (!s->node[i].at)
                     s->node[i].parent = -1;
     }
-    for (k = 0; k < n; k++) {
-        Node *e = &s->node[s->parents_first[k]];
-        const Node *p = e->parent < 0 ? NULL : &s->node[e->parent];
-        e->shown = (uint8_t)(e->own != 0 && (!p || p->shown));
-        e->may_show = (uint8_t)(changeable(in(e->o, "visible")) || (p && p->may_show));
-    }
+}
+
+static void first_look(Scene *s, Node *e) /* whether it shows now, and whether it ever may; its parent first */
+{
+    const Node *p = e->parent < 0 ? NULL : &s->node[e->parent];
+    e->shown = (uint8_t)(e->own != 0 && (!p || p->shown));
+    e->may_show = (uint8_t)(s->scripted || changeable(in(e->o, "visible")) || (p && p->may_show));
+}
+
+static void nodes(Scene *s, Ref list)
+{
+    uint32_t n = length_of(list), i;
+    size_t cap = (size_t)n + (s->makes ? MOST_MADE : 0);
+    Ref r = list;
+    s->node_cap = (uint32_t)cap; /* values that change point into the list, so it never moves */
+    s->node = keep(s, (cap + 1) * sizeof *s->node);
+    s->parents_first = keep(s, (cap + 1) * sizeof *s->parents_first);
+    s->cameras = keep(s, (cap + 1) * sizeof *s->cameras);
+    s->order = s->scripted ? keep(s, (cap + 1) * sizeof *s->order) : NULL;
+    s->turn = keep(s, (cap * 2 + 1) * sizeof *s->turn);
+    if (!s->node || !s->parents_first || !s->cameras || !s->turn || (s->scripted && !s->order))
+        return;
+    r.v = js_first(list.j, list.v);
+    for (i = 0; i < n; i++, r.v = js_next(r.j, r.v))
+        one_node(s, r);
+    for (i = 0; i < n; i++)
+        find_parent(s, &s->node[i]);
+    parents_first(s);
+    for (i = 0; i < n; i++)
+        first_look(s, &s->node[s->parents_first[i]]);
 }
 
 /* The slot a name means for this effect: its own buffer first ("unique"), then a shared one. In the scene a
@@ -287,7 +313,10 @@ void pictures(Scene *s, Recipe *r, Ref first, Ref second, Ref user)
         } else if (type_of(u) == JS_OBJECT) {
             char type[8];
             js_str(u.j, in(u, "type").v, type, sizeof type);
-            cannot(s, text_is(type, "system") ? "the playing song's picture" : "a picture of an unknown kind", NULL);
+            if (!text_is(type, "system"))
+                cannot(s, "a picture of an unknown kind", NULL);
+            else if (s->host.media) /* no song: the slot keeps its file */
+                cannot(s, "the playing song's picture", NULL);
         }
     }
 }
@@ -306,7 +335,7 @@ static int format_named(Scene *s, Ref r)
     return TEX_RGBA8;
 }
 
-static void number_text(char *out, int32_t v)
+void number_text(char *out, int32_t v)
 {
     char t[12];
     int n = 0, k = 0;
@@ -383,7 +412,7 @@ static int effect(Scene *s, Node *n, Layer *l, Effect *e, int32_t at, Ref o, Rec
     return 1;
 }
 
-static void effects(Scene *s, Node *n, Layer *l, Recipe *r)
+void effects(Scene *s, Node *n, Layer *l, Recipe *r)
 {
     static const float kOn = 1;
     Ref list = in(n->o, "effects");
@@ -394,7 +423,7 @@ static void effects(Scene *s, Node *n, Layer *l, Recipe *r)
     for (i = 0; i < count; i++) { /* first the buffers of all, since one effect may read another's */
         Ref e = item(list, i);
         char *file = text_of(s, in(e, "file"));
-        if (truth(value(s, in(e, "visible")), 1) || changeable(in(e, "visible")))
+        if (s->scripted || truth(value(s, in(e, "visible")), 1) || changeable(in(e, "visible")))
             b += length_of(in(scene_json(s, file ? file : ""), "fbos"));
     }
     l->buffer = keep(s, (b + 1) * sizeof *l->buffer);
@@ -404,7 +433,7 @@ static void effects(Scene *s, Node *n, Layer *l, Recipe *r)
         Ref e = item(list, i), f;
         char *file = text_of(s, in(e, "file"));
         double id = number(in(e, "id"), 0);
-        if (!truth(value(s, in(e, "visible")), 1) && !changeable(in(e, "visible")))
+        if (!s->scripted && !truth(value(s, in(e, "visible")), 1) && !changeable(in(e, "visible")))
             continue;
         f = in(scene_json(s, file ? file : ""), "fbos");
         for (k = 0; k < length_of(f) && l->buffers < b; k++) {
@@ -436,10 +465,11 @@ static void effects(Scene *s, Node *n, Layer *l, Recipe *r)
     for (i = 0; i < count; i++) {
         Ref e = item(list, i);
         Effect *q = &l->effect[l->effects];
-        if (!truth(value(s, in(e, "visible")), 1) && !changeable(in(e, "visible")))
+        if (!s->scripted && !truth(value(s, in(e, "visible")), 1) && !changeable(in(e, "visible")))
             continue;
         tie(s, in(e, "visible"), V_BOOL, 1, &q->shown, &kOn, NULL);
         q->id = (int32_t)l->effects;
+        q->at = (int32_t)i;
         if (!effect(s, n, l, q, (int32_t)l->effects, e, r))
             q->passes = 0; /* said why; the browser player shows the scene */
         l->effects++;
@@ -470,6 +500,7 @@ static void image(Scene *s, Node *n, Recipe *r)
         cannot(s, "a layer's file that isn't there", file);
         return;
     }
+    l->sheet_at = -1;
     l->fullscreen = (uint8_t)truth(in(model, "fullscreen"), 0);
     l->passthrough = (uint8_t)(l->fullscreen || truth(in(model, "passthrough"), 0));
     l->solid = (uint8_t)truth(in(model, "solidlayer"), 0);
@@ -556,6 +587,7 @@ static void shape(Scene *s, Node *n, Recipe *r)
     if (!l)
         return;
     l->shape = 1;
+    l->sheet_at = -1;
     effects(s, n, l, r);
     if (!l->effects)
         return;
@@ -573,13 +605,26 @@ static void shape(Scene *s, Node *n, Recipe *r)
 static void node(Scene *s, Node *n, Recipe *r)
 {
     /* a sound: nothing to do, as a wallpaper never makes one here (the browser player is mute) */
-    static const struct { const char *key, *what; } kLater[] = { { "text", "text" }, { "sound", NULL },
-        { "light", "lights" }, { "model", "a 3D model" } };
+    static const struct { const char *key, *what; } kLater[] = { { "sound", NULL }, { "light", "lights" }, { "model", "a 3D model" } };
     int may = n->shown || n->may_show;
+    Layer *l;
     uint32_t i;
     if (type_of(in(n->o, "particle")) == JS_STRING) {
-        if (may && !parts_open(s, n, r))
+        if (may && !parts_open(s, n, r)) {
+            parts_close(n->parts); /* half made: no script may find it */
+            n->parts = NULL;
+        }
+        if (may && !n->parts)
             cannot(s, "particles that couldn't be made", n->name);
+        return;
+    }
+    if (in(n->o, "text").v && type_of(in(n->o, "text")) != JS_NULL) {
+        if (may && (l = keep(s, sizeof *l)) != NULL) {
+            l->sheet_at = -1;
+            l->keep = n->wanted;
+            if (text_open(s, n, l, r))
+                n->layer = l;
+        }
         return;
     }
     for (i = 0; i < sizeof kLater / sizeof *kLater; i++) {
@@ -603,6 +648,38 @@ static void node(Scene *s, Node *n, Recipe *r)
     }
     if (type_of(in(n->o, "image")) == JS_STRING && (may || n->wanted))
         image(s, n, r);
+}
+
+int32_t node_make(Scene *s, const char *json, size_t n)
+{
+    Recipe *r;
+    Doc *d;
+    Ref o;
+    Node *e;
+    Bytes b;
+    if (s->nodes >= s->node_cap || !(d = keep(s, sizeof *d)) || !(d->name = keep_text(s, "", 0)))
+        return -1;
+    b.p = (const uint8_t *)keep_text(s, json, n);
+    b.n = n;
+    if (!b.p)
+        return -1;
+    d->ok = js_open(&d->j, b);
+    d->next = s->docs;
+    s->docs = d;
+    o.j = &d->j;
+    o.v = d->ok ? 1 : 0;
+    if (type_of(o) != JS_OBJECT || !(r = nat_alloc(sizeof *r)))
+        return -1;
+    e = &s->node[s->nodes];
+    one_node(s, o);
+    find_parent(s, e);
+    if (e->parent == (int32_t)(e - s->node))
+        e->parent = -1;
+    parents_first(s);
+    first_look(s, e);
+    node(s, e, r);
+    nat_free(r);
+    return (int32_t)(e - s->node);
 }
 
 /* Layers other layers read are made even when hidden. */
@@ -672,21 +749,23 @@ static int under(const Scene *s, int32_t n, int32_t top)
 /* The drawing order: the file's, except that the children of a composition layer (passthrough) with effects come
    just before it. They are drawn into a clear picture, which is what its effects work on; a group turn says
    where they start. */
-static void turns(Scene *s)
+void turns(Scene *s)
 {
     uint32_t n = 0, i, k;
-    Turn *t = keep(s, ((size_t)s->nodes * 2 + 1) * sizeof *t);
-    if (!t)
-        return;
-    for (i = 0; i < s->nodes; i++)
-        t[n++].node = (int32_t)i;
+    Turn *t = s->turn;
+    for (i = 0; i < (s->ordered ? s->ordered : s->nodes); i++) {
+        t[n].group = 0;
+        t[n++].node = s->ordered ? s->order[i] : (int32_t)i;
+    }
     for (i = 0; i < s->nodes; i++) {
         const Layer *l = s->node[i].layer;
         uint32_t at = 0, last;
         if (!l || !l->passthrough || l->fullscreen || !l->effects)
             continue;
-        while (t[at].group || t[at].node != (int32_t)i)
+        while (at < n && (t[at].group || t[at].node != (int32_t)i))
             at++;
+        if (at == n)
+            continue; /* gone */
         for (last = at, k = at + 1; k < n; k++)
             if (!t[k].group && under(s, t[k].node, (int32_t)i))
                 last = k;
@@ -699,26 +778,78 @@ static void turns(Scene *s)
         t[at].group = 1;
         n++;
     }
-    s->turn = t;
     s->turns = n;
 }
 
-static void ahead(Scene *s)
+void look(Scene *s, const float eye[3], const float c[3])
 {
-    static const float kEye[3] = { 0, 0, 0 }, kCenter[3] = { 0, 0, -1 };
-    float c[3];
+    static const float kCenter[3] = { 0, 0, -1 };
     double d[3], len;
     int i;
-    Ref cam = in(s->scene, "camera");
-    memcpy(s->eye, kEye, sizeof kEye);
-    memcpy(c, kCenter, sizeof kCenter);
-    numbers(value(s, in(cam, "eye")), s->eye, 3);
-    numbers(value(s, in(cam, "center")), c, 3);
+    memcpy(s->eye, eye, sizeof s->eye);
     for (i = 0; i < 3; i++)
         d[i] = (double)c[i] - s->eye[i];
     len = nat_sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     for (i = 0; i < 3; i++)
         s->ahead[i] = len > 0 ? (float)(d[i] / len) : kCenter[i];
+}
+
+static void ahead(Scene *s)
+{
+    float eye[3] = { 0, 0, 0 }, center[3] = { 0, 0, -1 };
+    Ref cam = in(s->scene, "camera");
+    numbers(value(s, in(cam, "eye")), eye, 3);
+    numbers(value(s, in(cam, "center")), center, 3);
+    look(s, eye, center);
+}
+
+/* A setting of the scene ("general") from a script: ours, or one of the bloom's first step. */
+void general_put(Scene *s, const char *key, const double *v, uint32_t n)
+{
+    const Material *m = s->bloom[0];
+    uint32_t i, k, at = 0;
+    int half;
+    for (i = 0; i < sizeof kGeneral / sizeof *kGeneral; i++)
+        if (text_is(kGeneral[i].name, key)) {
+            float *to = (float *)((uint8_t *)&s->general + kGeneral[i].at);
+            for (k = 0; k < kGeneral[i].n && k < n; k++)
+                to[k] = kGeneral[i].kind == V_BOOL ? v[k] != 0 : (float)v[k];
+            return;
+        }
+    for (half = 0; m && half < 2; half++)
+        for (i = 0; i < m->p->n[half]; i++, at++) {
+            const Const *c = &m->p->c[half][i];
+            if ((c->label && text_is(c->label, key)) || text_is((const char *)c->name.p, key)) {
+                for (k = 0; k < n && k < 4; k++)
+                    m->fixed[at].v[k] = (float)v[k];
+                m->fixed[at].n = (uint8_t)k;
+            }
+        }
+}
+
+static int mentions(Ref r, const char *what) /* in one of the file's texts */
+{
+    size_t n = strlen(what), i;
+    for (i = 0; i + n <= r.j->len; i++)
+        if (r.j->text[i] == *what && !memcmp(r.j->text + i, what, n))
+            return 1;
+    return 0;
+}
+
+/* Whether a script may set a text layer's text, size or width. One that hides it better is noticed when it does
+   (text_draw). */
+static int sets_text(Ref r)
+{
+    static const char *const kWord[] = { "text", "pointsize", "maxwidth" }, *const kBefore[] = { ".", "'", "`", "\\\"" }, *const kAfter[] = { "", "'", "`", "\\\"" };
+    char w[24];
+    uint32_t i, k;
+    for (i = 0; i < sizeof kWord / sizeof *kWord; i++)
+        for (k = 0; k < sizeof kBefore / sizeof *kBefore; k++) {
+            text_join(w, sizeof w, kBefore[k], kWord[i], kAfter[k]);
+            if (mentions(r, w))
+                return 1;
+        }
+    return 0;
 }
 
 static int has_scripts(Ref r)
@@ -742,6 +873,10 @@ Scene *scene_open(const SceneHost *h)
     s->host = *h;
     s->g = h->gfx;
     s->pointer[0] = s->pointer[1] = 0.5f;
+    s->camera_zoom = 1;
+    s->w = h->w ? h->w : 1920;
+    s->h = h->h ? h->h : 1080;
+    s->day = h->day;
     if (!values_open(s))
         goto no;
     root.j = &s->project;
@@ -757,8 +892,9 @@ Scene *scene_open(const SceneHost *h)
         cannot(s, "a 3D scene", NULL);
     s->flat[0] = (float)number(value(s, in(op, "width")), 0);
     s->flat[1] = (float)number(value(s, in(op, "height")), 0);
-    if (has_scripts(s->scene))
-        cannot(s, "scripts", NULL);
+    s->scripted = has_scripts(s->scene);
+    s->makes = s->scripted && (mentions(s->scene, "createLayer") || mentions(s->scene, "duplicateLayer"));
+    s->new_texts = s->scripted && sets_text(s->scene);
     if (h->strict && s->cannot.n)
         goto done;
     ahead(s);
@@ -777,7 +913,15 @@ Scene *scene_open(const SceneHost *h)
     turns(s);
     if (s->failed)
         goto no;
+    if (s->scripted && !(h->strict && s->cannot.n)) {
+        s->stamp++;
+        if (!scripts_open(s, root))
+            cannot(s, "scripts", scene_notes(s));
+        if (s->failed)
+            goto no;
+    }
 done:
+    fonts_rest(s);
     materials_loaded(s);
     values_close(s);
     nat_free(r);
@@ -794,6 +938,7 @@ void scene_close(Scene *s)
     Program *p;
     if (!s)
         return;
+    scripts_close(s);
     for (i = 0; s->node && i < s->nodes; i++)
         parts_close(s->node[i].parts);
     materials_loaded(s);
@@ -824,6 +969,7 @@ void scene_pointer(Scene *s, float x, float y)
     s->pointer[1] = y;
 }
 
+void scene_button(Scene *s, int down) { s->button = down != 0; }
 void scene_clock(Scene *s, double day) { s->day = day; }
 void scene_ultra(Scene *s, int on) { s->host.ultra = on; }
 
@@ -873,53 +1019,101 @@ static void shake(const Scene *s, double *x, double *y)
     *y = b * g->shake_amount * 0.1 * 0.1 * s->flat[1];
 }
 
+static int showing(const Scene *s, int32_t i)
+{
+    for (; i >= 0; i = s->node[i].parent)
+        if (s->node[i].own == 0)
+            return 0;
+    return 1;
+}
+
+static void view(Scene *s) /* how large the scene is on the screen, and what the screen crops; once a stamp */
+{
+    double wide = (double)s->w / s->flat[0], tall = (double)s->h / s->flat[1], z = s->general.zoom > 0 ? s->general.zoom : 1;
+    uint32_t i;
+    if (s->fit_stamp == s->stamp)
+        return;
+    s->fit_stamp = s->stamp;
+    s->cam = -1;
+    for (i = s->camera_count; i-- && s->cam < 0; ) /* the last camera layer that shows sets the view */
+        if (showing(s, s->cameras[i]))
+            s->cam = s->cameras[i];
+    if (s->cam < 0)
+        z *= s->camera_zoom;
+    else if (s->node[s->cam].zoom > 0)
+        z *= s->node[s->cam].zoom;
+    s->fit = (wide > tall ? wide : tall) * z;
+    s->margin[0] = (float)((s->flat[0] - s->w / s->fit) / 2);
+    s->margin[1] = (float)((s->flat[1] - s->h / s->fit) / 2);
+}
+
+static void place(Scene *s, Node *n) /* its parent's is known */
+{
+    const General *g = &s->general;
+    double at[3];
+    float own[16];
+    int c;
+    if (n->edge[0] || n->edge[1])
+        view(s);
+    for (c = 0; c < 3; c++)
+        at[c] = n->origin[c];
+    for (c = 0; c < 2; c++) {
+        if (n->edge[c])
+            at[c] += n->edge[c] * (double)s->margin[c];
+        if (s->para_on && n->parent < 0 && !n->camera)
+            at[c] += g->parallax_amount * (at[c] - s->para[c]) * n->depth[c];
+    }
+    place_turn_size(own, at, n->angles, n->scale);
+    if (n->parent < 0)
+        memcpy(n->m, own, sizeof own);
+    else
+        mul4(n->m, s->node[n->parent].m, own);
+    n->shown = (uint8_t)(n->own != 0 && (n->parent < 0 || s->node[n->parent].shown));
+    n->stamp = s->stamp;
+}
+
+void place_of(Scene *s, int32_t i)
+{
+    while (s->node[i].stamp != s->stamp) { /* the topmost one that isn't known, then the next */
+        int32_t k = i;
+        while (s->node[k].parent >= 0 && s->node[s->node[k].parent].stamp != s->stamp)
+            k = s->node[k].parent;
+        place(s, &s->node[k]);
+    }
+}
+
+static void moved(Scene *s, double *x, double *y) /* the view: camera shake, and the camera layer's place */
+{
+    view(s);
+    shake(s, x, y);
+    if (s->cam >= 0) {
+        place_of(s, s->cam);
+        *x += s->node[s->cam].m[12];
+        *y += s->node[s->cam].m[13];
+    }
+}
+
+void pointer_scene(Scene *s, double at[2])
+{
+    double cx, cy;
+    moved(s, &cx, &cy);
+    at[0] = (s->pointer[0] - 0.5) * s->w / s->fit + s->flat[0] / 2 + cx;
+    at[1] = s->flat[1] / 2 - (s->pointer[1] - 0.5) * s->h / s->fit + cy;
+}
+
 static void places(Scene *s)
 {
     const General *g = &s->general;
-    const Node *cam = NULL;
-    double fit, z, cx, cy, sx, sy, fov, k, tall;
+    double fit, cx, cy, sx, sy, fov, k;
     uint32_t i;
     float *m = s->proj;
-    for (i = 0; i < s->nodes; i++) {
-        Node *n = &s->node[s->parents_first[i]];
-        n->shown = (uint8_t)(n->own != 0 && (n->parent < 0 || s->node[n->parent].shown));
-    }
-    for (i = s->camera_count; i-- && !cam; ) /* the last camera layer that shows sets the view */
-        if (s->node[s->cameras[i]].shown)
-            cam = &s->node[s->cameras[i]];
-    z = g->zoom > 0 ? g->zoom : 1;
-    if (cam && cam->zoom > 0)
-        z *= cam->zoom;
-    fit = (double)s->w / s->flat[0];
-    tall = (double)s->h / s->flat[1];
-    fit = (fit > tall ? fit : tall) * z;
-    s->margin[0] = (float)((s->flat[0] - s->w / fit) / 2);
-    s->margin[1] = (float)((s->flat[1] - s->h / fit) / 2);
-    for (i = 0; i < s->nodes; i++) {
-        Node *n = &s->node[s->parents_first[i]];
-        double at[3];
-        float own[16];
-        int c;
-        for (c = 0; c < 3; c++)
-            at[c] = n->origin[c];
-        for (c = 0; c < 2; c++) {
-            at[c] += n->edge[c] * (double)s->margin[c];
-            if (s->para_on && n->parent < 0 && !n->camera)
-                at[c] += g->parallax_amount * (at[c] - s->para[c]) * n->depth[c];
-        }
-        place_turn_size(own, at, n->angles, n->scale);
-        if (n->parent < 0)
-            memcpy(n->m, own, sizeof own);
-        else
-            mul4(n->m, s->node[n->parent].m, own);
-    }
-    shake(s, &cx, &cy);
-    if (cam) {
-        cx += cam->m[12];
-        cy += cam->m[13];
-    }
-    s->mouse[0] = (s->pointer[0] - 0.5) * s->w / fit + s->flat[0] / 2 + cx;
-    s->mouse[1] = s->flat[1] / 2 - (s->pointer[1] - 0.5) * s->h / fit + cy;
+    s->stamp++;
+    view(s);
+    for (i = 0; i < s->nodes; i++)
+        place(s, &s->node[s->parents_first[i]]);
+    moved(s, &cx, &cy);
+    pointer_scene(s, s->mouse);
+    fit = s->fit;
     /* The flat camera keeps what lies within 2000 in front of or behind it. Depth runs from 0 to 1 here. */
     sx = 2 * fit / s->w;
     sy = 2 * fit / s->h;
@@ -955,6 +1149,10 @@ void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_
     parallax(s, dt);
     sound_step(s, dt);
     values_step(s, dt);
+    if (s->scripts) {
+        s->stamp++;
+        scripts_frame(s);
+    }
     places(s);
     layers_draw(s, out);
 }

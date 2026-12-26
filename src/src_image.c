@@ -148,7 +148,7 @@ static BOOL im_open(const WCHAR *path, SourceInfo *info)
         pass[2] = im.done;
         pass[3] = self;
         pass[4] = file;
-        ok = sandbox_start(args, pass, 5, &im.helper);
+        ok = sandbox_start(args, pass, 5, SANDBOX_MB, &im.helper);
     }
     /* The helper has its own copies now. */
     CloseHandle(file);

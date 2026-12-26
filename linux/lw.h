@@ -139,6 +139,7 @@ typedef struct {
     float phase;
     float mouse[2], click[2];
     float click_age, mouse_on;
+    bool held;               /* the left button was pressed on the desktop there and is still down */
     float breath; /* 0..1 (breath_at) */
 } Frame;
 float phase_at(double t);
@@ -205,7 +206,10 @@ void scene_want(int w, int h);          /* a screen of this size shows it */
 bool scene_ready(void);                 /* there is a picture for every screen it started with */
 bool scene_fresh(void);                 /* a new one, since scene_drawn() */
 void scene_drawn(void);
-void scene_draw(int w, int h, float mx, float my); /* into the viewport as it is; the mouse as a part of it, y down */
+void scene_let_go(void);                /* the screens changed: no button is held any more */
+void scene_draw(int w, int h, float mx, float my, double clicked, bool held, int who); /* into the viewport as it is; the mouse as a part of
+                                           it, y down; clicked: when its button was pressed there (CLOCK_MONOTONIC), 0: not lately;
+                                           held: it still is, on screen `who` */
 void scene_ask(const Config *c, double t, bool tick); /* the next frame, for the ones that are done with the last; tick
                                            false: only where something but the time changed */
 void scene_poll(void);                  /* now and then: what isn't needed any more goes */
@@ -213,6 +217,7 @@ int  scene_fds(struct pollfd *pf);      /* room for SCREEN_MAX; how many */
 SceneEvent scene_service(const Config *c); /* when one of them is readable */
 void scene_again(const Config *c);      /* config.ini changed */
 bool scene_snapshot(const Config *c, const char *path, double at, int w, int h, int fbo);
+int  scene_font_run(int argc, char **argv); /* livewall -scene-font, started by scene.c */
 
 /* png.c */
 bool png_write(const char *path, const uint8_t *rgba, int w, int h);

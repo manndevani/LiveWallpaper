@@ -127,6 +127,7 @@ int32_t anim_make(Scene *s, Ref r, Ref a)
     n.spf = 1 / n.fps;
     js_str(o.j, in(o, "mode").v, mode, sizeof mode);
     n.mode = text_is(mode, "mirror") ? ANIM_MIRROR : text_is(mode, "single") ? ANIM_SINGLE : ANIM_LOOP;
+    n.rate = 1;
     n.playing = type_of(in(o, "startpaused")) != JS_TRUE;
     n.base_n = type_of(in(r, "value")) == JS_NUMBER ? (numbers(in(r, "value"), n.base, 1), 1) : numbers(in(r, "value"), n.base, 4);
     for (i = 0; i < 4 && type_of(in(a, kName[i])) == JS_ARRAY; i++)
@@ -147,28 +148,53 @@ int32_t anim_make(Scene *s, Ref r, Ref a)
 static double rest(double x, double d) { return x - nat_floor(x / d) * d; } /* x and d of 0 and more */
 
 /* "single" stops at the end, a loop wraps round, "mirror" turns at each end. */
+static void passes(Anim *a, double from, double to)
+{
+    if (a->passes < 2) {
+        a->passed[a->passes * 2] = from;
+        a->passed[a->passes++ * 2 + 1] = to;
+    }
+}
+
 void anim_step(Anim *a, double dt)
 {
-    double d = a->duration;
+    double d = a->duration, was = a->time;
+    a->passes = 0;
     if (!a->playing || a->done)
         return;
+    dt *= a->rate;
     if (a->mode == ANIM_SINGLE) {
         a->time += dt;
         if (a->time >= d) {
             a->time = d;
             a->done = 1;
         }
+        passes(a, was, a->time);
     } else if (a->mode == ANIM_MIRROR) {
         a->time += a->back ? -dt : dt;
         if (a->back && a->time <= 0) {
+            passes(a, 0, was);
             a->time = rest(-a->time, d);
             a->back = 0;
+            passes(a, 0, a->time);
         } else if (!a->back && a->time >= d) {
+            passes(a, was, d);
             a->time = d - rest(a->time, d);
             a->back = 1;
+            passes(a, a->time, d);
+        } else if (a->back) {
+            passes(a, a->time, was);
+        } else {
+            passes(a, was, a->time);
         }
     } else {
         a->time = rest(a->time + dt, d);
+        if (was + dt >= d) {
+            passes(a, was, d);
+            passes(a, -1, a->time);
+        } else if (a->time >= was) {
+            passes(a, was, a->time);
+        }
     }
 }
 

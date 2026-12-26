@@ -11,14 +11,14 @@ text();
 const files = new Map();
 for (let n = u32(); n--;) { const name = text(); files.set(name, [u32(), u32()]); }
 const base = o;
-const player = read(root + 'player.js'), grab = (src, name) => { const at = src.indexOf('\nfunction ' + name + '('); return src.slice(at, src.indexOf('\n}', at) + 2 < src.indexOf('\n', at + 1) ? undefined : /\}\s*(\/\/.*)?$/.test(src.slice(at + 1, src.indexOf('\n', at + 1))) ? src.indexOf('\n', at + 1) : src.indexOf('\n}', at) + 2); };
+const player = read(root + 'player.js'), grab = (src, name) => { const at = src.indexOf('\nfunction ' + name + '('); if (at < 0) throw new Error('player.js changed: ' + name); return src.slice(at, src.indexOf('\n}', at) + 2 < src.indexOf('\n', at + 1) ? undefined : /\}\s*(\/\/.*)?$/.test(src.slice(at + 1, src.indexOf('\n', at + 1))) ? src.indexOf('\n', at + 1) : src.indexOf('\n}', at) + 2); };
 const own = read(root + 'base.js');
 const quiet = { sets: { 16: { left: new Float32Array(16), right: new Float32Array(16) } } };
-const box = { console, URLSearchParams, location: { search: '' }, props: project.general && project.general.properties || {}, audio: quiet, report: { missing: {} }, TextEncoder, TextDecoder,
+const box = { console, URLSearchParams, location: { search: '' }, chosen: project.general && project.general.properties || {}, audio: quiet, report: { missing: {} }, TextEncoder, TextDecoder,
   fileText: n => { const f = files.get(n); return f ? b.toString('utf8', base + f[0], base + f[0] + f[1]) : null; }, nodes: [], screen: { w: 1280, h: 720 }, out: [] };
 vm.createContext(box);
-const names = ['val', 'vec', 'num', 'bool', 'numbers', 'mat4mul', 'mul3', 'invert4', 'missing', 'writesDepth'];
-vm.runInContext(own + '\nlet time = 0, ultra = false, scene = null; const gl = {}, readNumbers = new Map();\n' + names.map(n => grab(player, n)).join('\n') + grab(read(root + 'models.js'), 'trs3') +
+const names = ['mat4mul', 'mul3', 'invert4', 'missing', 'writesDepth'];
+vm.runInContext(own + '\nlet time = 0, ultra = false, scene = null; const gl = {};\n' + read(root + 'values.js').replace("'use strict';", '') + '\nprops = chosen;\n' + names.map(n => grab(player, n)).join('\n') + grab(read(root + 'models.js'), 'trs3') +
   '\nfunction hdrOn() { return false; } function noteOnce() {} function userShaderValues() { return {}; }\n' +
   'async function getJson(p) { const t = fileText(p) || (typeof BASE_FILES[p] === "string" ? BASE_FILES[p] : null); try { return JSON.parse(t.replace(/^\\uFEFF/, "")); } catch { return null; } }\n' +
   'async function material(name) { return name ? { loaded: [], combos: {} } : null; }\n' + read(root + 'particles.js') +

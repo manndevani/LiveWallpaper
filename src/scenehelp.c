@@ -3,6 +3,7 @@
 #include "common.h"
 #include "scenehelp.h"
 #include "scenepack.h"
+#include "libc.h"
 #include "native/scene.h"
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
@@ -10,7 +11,8 @@
 
 #define STEP (1.0 / 30.0)  /* previews play up to their moment in these steps, as the browser player does */
 #define LONGEST_STEP 0.25  /* after a hiccup the scene moves on by this at most, as there */
-#define SETTLE_MS 5000     /* playing: what only loading needed goes back to Windows after this */
+#define SETTLE_MS 5000     /* playing: what only loading needed goes back to Windows after this, and scripts' mistakes are told */
+#define NO_LIBC 0xC06D007F /* what libc.c raises when a function it doesn't have is called */
 #define CARD_MS 10000      /* Windows resets a stuck card well before this */
 #define IDLE_MS 2000       /* paused: memory goes back after this */
 
@@ -32,6 +34,31 @@ static int fail(LONG where, HRESULT hr)
     sh->error_at = where;
     InterlockedExchange(&sh->state, SCENE_FAILED);
     return 1;
+}
+
+static void say(char to[SCENE_SAID], const char *what)
+{
+    int n;
+    for (n = 0; what[n] && n < SCENE_SAID - 1; n++)
+        to[n] = what[n];
+    to[n] = 0;
+}
+
+/* The browser player has to show it. */
+static int give_up(const char *why)
+{
+    say(sh->cannot, why);
+    InterlockedExchange(&sh->state, SCENE_CANNOT);
+    return 1;
+}
+
+/* Only watched for when Windows' C library couldn't be loaded: just scripts and text call it. */
+static LONG CALLBACK libc_missed(EXCEPTION_POINTERS *x)
+{
+    if (x->ExceptionRecord->ExceptionCode != NO_LIBC)
+        return EXCEPTION_CONTINUE_SEARCH;
+    TerminateProcess(GetCurrentProcess(), (UINT)give_up("scripts or text, for which Windows' C library is missing"));
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 static HANDLE next_handle(const WCHAR **s)
@@ -112,8 +139,77 @@ static Bytes find(void *with, const char *name, size_t len)
     Bytes b;
     if (len == 12 && !memcmp(name, "project.json", 12))
         return f->project;
+    if (len >= 9 && !memcmp(name, "livewall", 8) && (name[8] == '/' || name[8] == '\\'))
+        return pkg_get(&f->base, name, len); /* livewall's own: never the scene's */
     b = pkg_get(&f->scene, name, len);
     return b.p ? b : pkg_get(&f->base, name, len);
+}
+
+static Bytes fonts[SCENE_FONTS];
+static BOOL font_asked[SCENE_FONTS];
+
+/* One of the fonts the engine has opened for us. The name can come from the scene: it is only looked up. */
+static Bytes font(void *with, const char *name, size_t len)
+{
+    Bytes none = {0};
+    UINT i;
+    (void)with;
+    for (i = 0; i < SCENE_FONTS; i++) {
+        const WCHAR *is = kSceneFonts[i];
+        size_t k = 0;
+        while (k < len && is[k] && is[k] == (WCHAR)(BYTE)name[k])
+            k++;
+        if (k < len || is[k])
+            continue;
+        if (!font_asked[i]) {
+            font_asked[i] = TRUE;
+            fonts[i] = map_file(sh->font[i]);
+        }
+        return fonts[i];
+    }
+    return none;
+}
+
+/* The scene is open: no more are asked for. Those that were stay mapped, as its texts may need them; their pages are
+   Windows' to take back. */
+static void fonts_done(void)
+{
+    UINT i;
+    for (i = 0; i < SCENE_FONTS; i++) {
+        if (!font_asked[i] && sh->font[i])
+            CloseHandle((HANDLE)(ULONG_PTR)sh->font[i]);
+        font_asked[i] = TRUE;
+    }
+}
+
+/* What the scripts keep for the next time, until the engine can take it. */
+static char stored[SCENE_STORED];
+static LONG stored_n;
+
+static void store(void *with, const char *text, size_t n)
+{
+    (void)with;
+    if (!n || n > sizeof stored)
+        return;
+    memcpy(stored, text, n);
+    stored_n = (LONG)n;
+}
+
+static void give_stored(void)
+{
+    if (!stored_n || sh->stored_seen != sh->stored_gen)
+        return;
+    memcpy(sh->stored, stored, (size_t)stored_n);
+    sh->stored_size = stored_n;
+    stored_n = 0;
+    InterlockedIncrement(&sh->stored_gen);
+}
+
+static double time_of_day(void) /* 0 to 1 */
+{
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    return (t.wHour * 3600 + t.wMinute * 60 + t.wSecond + t.wMilliseconds / 1000.0) / 86400;
 }
 
 static Str fresh; /* compiled shaders to keep, until the engine has taken them */
@@ -125,7 +221,6 @@ static int load(void)
     SceneBase base;
     Bytes pkg = map_file(sh->package), kept = map_file(sh->kept), b;
     const char *said;
-    int i, n = 0;
 
     f.project = copy_file(sh->project);
     if (!pkg.p || !f.project.p || !scene_base_open(&base))
@@ -145,18 +240,21 @@ static int load(void)
     host.settings = sh->settings;
     host.ultra = sh->ultra != 0;
     host.strict = 1;
+    host.w = sh->w;
+    host.h = sh->h;
+    host.day = time_of_day();
+    host.media = sh->media != 0;
+    host.stored = sh->stored[0] ? sh->stored : NULL;
+    host.store = store;
+    host.font = font;
     gfx_kept(g, kept);
     scene = scene_open(&host);
     if (!scene)
         return fail(SCENE_AT_SCENE, E_FAIL);
     said = scene_cannot(scene);
-    if (said[0]) {
-        for (i = 0; said[i] && n < (int)sizeof sh->cannot - 1; i++)
-            sh->cannot[n++] = said[i];
-        sh->cannot[n] = 0;
-        InterlockedExchange(&sh->state, SCENE_CANNOT);
-        return 1;
-    }
+    if (said[0])
+        return give_up(said);
+    fonts_done();
     if (gfx_keep(g, &fresh) && fresh.n && fresh.n < 0x7FFFFFFF)
         sh->fresh_size = (LONG)fresh.n;
     else
@@ -216,9 +314,7 @@ static HRESULT open_texture(void)
 
 static void step(double to, double dt)
 {
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    scene_clock(scene, (t.wHour * 3600 + t.wMinute * 60 + t.wSecond + t.wMilliseconds / 1000.0) / 86400);
+    scene_clock(scene, time_of_day());
     at = to;
     scene_frame(scene, at, dt, out, out_w, out_h);
 }
@@ -257,11 +353,12 @@ static HRESULT draw(void)
     if (!(dt > 0))
         dt = 0;
     scene_pointer(scene, sh->mouse[0], sh->mouse[1]);
+    scene_button(scene, sh->button);
     if (sh->hears)
         scene_sound(scene, sh->sound);
     if (!frames && sh->run_to > 0) {
         LONG n = 0;
-        while (at + STEP <= sh->run_to + 1e-6) {
+        while (at + STEP <= sh->run_to + 1e-6 && !scene_cannot(scene)[0]) {
             step(at + STEP, STEP);
             if (++n % 8 == 0)
                 ID3D11DeviceContext_Flush(ctx);
@@ -298,6 +395,8 @@ int scenehelp_run(const WCHAR *args)
     if (!sh)
         return 1;
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    if (!libc_load())
+        AddVectoredExceptionHandler(1, libc_missed);
 #ifdef LW_TEST_SCENE
     ready = GetTickCount();
 #endif
@@ -372,8 +471,17 @@ int scenehelp_run(const WCHAR *args)
                 SetEvent(waits[0]);
                 continue;
             }
+            if (scene_cannot(scene)[0]) /* a script made a layer now, say */
+                return give_up(scene_cannot(scene));
+            sh->hears = scene_hears(scene);
+            give_stored();
             InterlockedExchange(&sh->drawn, want);
             if (!settled && GetTickCount() - ready > SETTLE_MS) {
+                const char *notes = scene_notes(scene);
+                if (notes[0]) {
+                    say(sh->notes, notes);
+                    InterlockedExchange(&sh->notes_there, 1);
+                }
                 give_back();
                 settled = TRUE;
             }
