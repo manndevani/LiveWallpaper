@@ -92,17 +92,29 @@ static IDXGIAdapter1 *pick_adapter(Card card)
     return best;
 }
 
-BOOL gfx_has_faster(void)
+BOOL gfx_card(Card card, LUID *out)
+{
+    DXGI_ADAPTER_DESC1 d = {0};
+    IDXGIAdapter1 *ad = pick_adapter(card);
+    BOOL ok = ad && SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d));
+    *out = d.AdapterLuid;
+    RELEASE(ad);
+    return ok;
+}
+
+BOOL gfx_has_faster(void) { return gfx.dev && gfx.card != CARD_FAST && gfx_faster_than(&gfx.luid); }
+
+BOOL gfx_faster_than(const LUID *card)
 {
     IDXGIFactory1 *f = NULL;
     IDXGIAdapter1 *ad;
     DXGI_ADAPTER_DESC1 d;
     BOOL other = FALSE;
-    if (!gfx.dev || gfx.card == CARD_FAST || FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f)))
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f)))
         return FALSE;
     ad = card_by_preference(f, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE);
     if (ad && SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)))
-        other = !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && memcmp(&d.AdapterLuid, &gfx.luid, sizeof gfx.luid) != 0;
+        other = !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && memcmp(&d.AdapterLuid, card, sizeof *card) != 0;
     RELEASE(ad);
     RELEASE(f);
     return other;
@@ -113,20 +125,68 @@ BOOL gfx_has_faster(void)
 #define LW_FORCE_WARP 0
 #endif
 
-static HRESULT create_device(IDXGIAdapter *ad, D3D_DRIVER_TYPE type)
+static HRESULT create_device(IDXGIAdapter *ad, D3D_DRIVER_TYPE type, ID3D11Device **dev, ID3D11DeviceContext **ctx)
 {
     static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
     UINT flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-    HRESULT hr = D3D11CreateDevice(ad, type, NULL, flags, levels, 3, D3D11_SDK_VERSION, &gfx.dev, NULL, &gfx.ctx);
+    HRESULT hr = D3D11CreateDevice(ad, type, NULL, flags, levels, 3, D3D11_SDK_VERSION, dev, NULL, ctx);
     if (FAILED(hr)) /* no video support on this adapter: shaders and images still work */
         hr = D3D11CreateDevice(ad, type, NULL, flags & ~D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels, 3,
-                               D3D11_SDK_VERSION, &gfx.dev, NULL, &gfx.ctx);
+                               D3D11_SDK_VERSION, dev, NULL, ctx);
     return hr;
+}
+
+static HRESULT open_card(Card card, ID3D11Device **dev, ID3D11DeviceContext **ctx)
+{
+    IDXGIAdapter1 *pick = pick_adapter(card);
+    HRESULT hr = create_device((IDXGIAdapter *)pick, pick ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, dev, ctx);
+    RELEASE(pick);
+    return hr;
+}
+
+/* Opening a card takes 60 to 400 ms. A change of card has it done by a thread, so the wallpaper goes on meanwhile. */
+static struct {
+    HANDLE thread;
+    Card card;
+    ID3D11Device *dev;
+    ID3D11DeviceContext *ctx;
+} early;
+
+static DWORD WINAPI early_open(void *none)
+{
+    (void)none;
+    open_card(early.card, &early.dev, &early.ctx);
+    return 0;
+}
+
+static void early_done(void)
+{
+    if (!early.thread)
+        return;
+    WaitForSingleObject(early.thread, INFINITE);
+    CloseHandle(early.thread);
+    early.thread = NULL;
+}
+
+void gfx_early_drop(void)
+{
+    early_done();
+    RELEASE(early.ctx);
+    RELEASE(early.dev);
+}
+
+void gfx_early(Card card)
+{
+    if (early.card == card && (early.thread || early.dev))
+        return;
+    gfx_early_drop();
+    early.card = card;
+    if (!LW_FORCE_WARP)
+        early.thread = CreateThread(NULL, 0, early_open, NULL, 0, NULL);
 }
 
 BOOL gfx_init(Card card)
 {
-    IDXGIAdapter1 *pick = NULL;
     D3D11_BUFFER_DESC bd;
     D3D11_SAMPLER_DESC sd;
     D3D11_BLEND_DESC bl;
@@ -136,15 +196,22 @@ BOOL gfx_init(Card card)
     DXGI_ADAPTER_DESC1 desc;
     HRESULT hr = E_FAIL;
 
-    if (!LW_FORCE_WARP) {
-        pick = pick_adapter(card);
-        hr = create_device((IDXGIAdapter *)pick, pick ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE);
-        RELEASE(pick);
+    early_done();
+    if (early.dev && early.card == card && ID3D11Device_GetDeviceRemovedReason(early.dev) == S_OK) {
+        gfx.dev = early.dev;
+        gfx.ctx = early.ctx;
+        early.dev = NULL;
+        early.ctx = NULL;
+        hr = S_OK;
+    } else {
+        gfx_early_drop();
+        if (!LW_FORCE_WARP)
+            hr = open_card(card, &gfx.dev, &gfx.ctx);
     }
     /* No GPU driver (some virtual machines, a broken or missing driver):
        Direct3D's own CPU renderer draws the same thing, just more slowly. */
     if (FAILED(hr))
-        hr = create_device(NULL, D3D_DRIVER_TYPE_WARP);
+        hr = create_device(NULL, D3D_DRIVER_TYPE_WARP, &gfx.dev, &gfx.ctx);
     if (FAILED(hr))
         return FALSE;
 
@@ -417,7 +484,7 @@ void gfx_screens(HWND wnd)
    frame is converted and presented at the smaller size. Content as big as
    the screen or bigger keeps the full-size buffer. 0 x 0 forgets it (the
    next gfx_resize goes back to the window size). */
-BOOL gfx_content_size(UINT cw, UINT ch)
+void gfx_content(UINT cw, UINT ch, UINT *w, UINT *h)
 {
     float sx, sy;
     UINT fw = 0, fh = 0;
@@ -431,6 +498,14 @@ BOOL gfx_content_size(UINT cw, UINT ch)
         if (fw >= gfx.ww && fh >= gfx.wh)
             fw = fh = 0; /* not smaller: the normal size */
     }
+    *w = fw;
+    *h = fh;
+}
+
+BOOL gfx_content_size(UINT cw, UINT ch)
+{
+    UINT fw, fh;
+    gfx_content(cw, ch, &fw, &fh);
     if (fw == gfx.fix_w && fh == gfx.fix_h)
         return TRUE;
     gfx.fix_w = fw;
@@ -626,6 +701,7 @@ BOOL gfx_test_grab(BYTE *dst, SIZE_T cap, UINT *w, UINT *h)
 {
     static ID3D11Texture2D *t;
     static UINT tw, th;
+    static ID3D11Device *on;
     D3D11_TEXTURE2D_DESC d;
     D3D11_MAPPED_SUBRESOURCE m;
     UINT y;
@@ -636,7 +712,7 @@ BOOL gfx_test_grab(BYTE *dst, SIZE_T cap, UINT *w, UINT *h)
     *h = d.Height;
     if (!dst || (SIZE_T)d.Width * d.Height * 4 > cap)
         return FALSE;
-    if (!t || tw != d.Width || th != d.Height) {
+    if (!t || on != gfx.dev || tw != d.Width || th != d.Height) {
         RELEASE(t);
         d.Usage = D3D11_USAGE_STAGING;
         d.BindFlags = 0;
@@ -644,6 +720,7 @@ BOOL gfx_test_grab(BYTE *dst, SIZE_T cap, UINT *w, UINT *h)
         d.MiscFlags = 0;
         if (FAILED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)))
             return FALSE;
+        on = gfx.dev;
         tw = d.Width;
         th = d.Height;
     }

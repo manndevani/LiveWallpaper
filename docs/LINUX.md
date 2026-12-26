@@ -90,7 +90,7 @@ Everything can also be done with commands:
 
 The wait starts again whenever you pick a wallpaper yourself, and a change waits while the wallpaper is paused, so it happens when you can see it.
 
-Every change, by hand or by itself, fades from the old wallpaper to the new one over half a second. A video waits a moment for its first frame, showing the old wallpaper's last frame until then.
+Every change, by hand or by itself, fades from the old wallpaper to the new one over half a second. A Steam scene or a video is made ready first, while the old wallpaper keeps moving.
 
 **Pause for apps**: the wallpaper pauses while one of these programs is the window in front, for example a game or a video editor.
 

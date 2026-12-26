@@ -84,6 +84,11 @@ typedef struct {
     double anim, last;
     char screen[SCREEN_ID]; /* a screen copy (-screen): the one screen it draws; "" for the engine */
     bool screen_gone;       /* the copy's screen has no wallpaper of its own any more */
+    char shown[PATH_LEN];   /* the wallpaper that plays: cfg.current, unless the next one is still made ready (next_tick) */
+    Kind next_kind;         /* a scene, or a video or picture */
+    double next_since;
+    int next_frames;        /* so many of a video's have come */
+    bool next, next_ready;  /* one is being made ready; it is, and open_wallpaper takes it */
     bool page_shown;        /* a web page is on the screens (page.c): ours aren't needed */
     double page_left;       /* when a page gave way to another kind of wallpaper */
     bool held;                 /* a video's frame waits for the frame cap */
@@ -147,9 +152,9 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
     else if (E.kind == KIND_SCENE) scene_on(i, w, h, &f, now);
-    else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current)));
+    else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution, builtin_find(E.shown)));
     if (!i && !fbo) {
-        int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.cfg.current));
+        int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.shown));
         E.frames++;
         E.draw_w = (w + s - 1) / s;
         E.draw_h = (h + s - 1) / s;
@@ -174,6 +179,12 @@ static bool kwin_hides_all(void)
     return mine > 0;
 }
 
+/* Is there a wallpaper of ours on the screens, moving? */
+static bool plays(void)
+{
+    return B && !E.paused && (E.shader || (E.kind == KIND_MEDIA && media_ready()) || (own_scene() && scene_ready()));
+}
+
 /* The old wallpaper's last frame on each screen. Only while it plays: a
    paused one has no frames to fade with. */
 static void fade_start(bool to_page)
@@ -181,7 +192,7 @@ static void fade_start(bool to_page)
     double now = now_s();
     bool any = false;
     fade_stop();
-    if (!B || E.paused || to_page || !(E.shader || (E.kind == KIND_MEDIA && media_ready()) || (own_scene() && scene_ready()))) return;
+    if (to_page || !plays()) return;
     for (int i = 0; i < B->outputs() && i < FADE_MAX; i++) {
         int w, h;
         if (!B->target(i, &w, &h)) continue;
@@ -204,11 +215,89 @@ static void page_screens_update(void)
     if (k) page_screens(ids, k); /* none: every screen is unplugged, or about to have its own */
 }
 
+/* ---- the next scene or video, made ready while this wallpaper plays on ----------- */
+
+/* As on Windows (src/engine.c), without its timing: here a scene stays on one graphics card. */
+#define NEXT_FRAMES 3
+
+static void next_swap(void)
+{
+    if (E.next_kind == KIND_SCENE) scene_swap();
+    else media_swap();
+}
+
+static void next_drop(void)
+{
+    if (!E.next) return;
+    next_swap();
+    if (E.next_kind == KIND_SCENE) scene_close();
+    else media_close();
+    next_swap();
+    E.next = false;
+}
+
+static void media_sizes(void)
+{
+    int w, h;
+    for (int i = 0; i < B->outputs(); i++) if (B->target(i, &w, &h)) media_size(w, h);
+}
+
+static void open_wallpaper(void);
+
+static void next_show(void)
+{
+    E.next_ready = true;
+    open_wallpaper();
+}
+
+/* now and then: also what is looked at less often */
+static void next_tick(bool now_and_then)
+{
+    bool ok = true, ready;
+    next_swap();
+    if (E.next_kind == KIND_SCENE) {
+        ok = scene_service() == SCENE_PLAYS;
+        if (ok && now_and_then) { scene_sizes(); scene_poll(); }
+        if (ok) scene_ask(&E.cfg, E.anim, false); /* its first frame, which nobody sees yet */
+        ready = scene_ready();
+    } else {
+        media_service();
+        E.next_frames += media_has_frame();
+        /* After its first frame a video starts over in the size of the screen, which takes a moment too. */
+        ready = media_still() || (media_ready() && E.next_frames >= NEXT_FRAMES) ||
+                media_fd() < 0 || now_s() - E.next_since > FADE_WAIT_S; /* what can't be shown is said as before */
+    }
+    next_swap();
+    if (!ok) open_wallpaper(); /* once more, or the stand-in */
+    else if (ready || E.paused) next_show(); /* paused: nobody sees the old one move */
+}
+
+/* The user, or the timer, chose another wallpaper. */
+static void change_wallpaper(void)
+{
+    if (E.next && !strcmp(E.shown, E.cfg.current)) { next_drop(); return; } /* back to the one that still plays */
+    next_drop();
+    E.next_kind = kind_of(E.cfg.current);
+    E.next_since = now_s();
+    E.next_frames = 0;
+    if ((E.next_kind == KIND_SCENE || E.next_kind == KIND_MEDIA) && !E.stand_in && plays()) {
+        next_swap();
+        E.next = E.next_kind == KIND_SCENE ? scene_open(&E.cfg, E.cfg.current) : media_open(E.cfg.current, E.cfg.fit, false);
+        if (E.next && E.next_kind == KIND_SCENE) scene_sizes();
+        else if (E.next) media_sizes();
+        next_swap();
+    }
+    if (!E.next) open_wallpaper();
+}
+
 #define STAND_IN "builtin:aurora" /* the first built-in, for what can't be shown */
 
 static void open_wallpaper(void)
 {
     Kind kind = kind_of(E.cfg.current);
+    bool ready = E.next_ready;
+    if (!ready) next_drop();
+    E.next = E.next_ready = false;
     fade_start(kind == KIND_WEB);
     eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_egl_ctx); /* GL objects are shared by every surface */
     shader_free(E.shader);
@@ -219,7 +308,11 @@ static void open_wallpaper(void)
     E.kind = kind;
     owed = ~0u;
     E.page = kind == KIND_WEB;
-    E.stand_in = kind == KIND_SCENE && !scene_open(&E.cfg, E.cfg.current);
+    snprintf(E.shown, sizeof E.shown, "%s", E.cfg.current);
+    if (ready) next_swap();
+    if (ready && kind == KIND_SCENE) scene_again(&E.cfg); /* a setting may have changed meanwhile */
+    if (ready && kind == KIND_MEDIA) { media_aloud(E.cfg.own_sound); media_pause(E.paused); }
+    E.stand_in = kind == KIND_SCENE && !ready && !scene_open(&E.cfg, E.cfg.current);
     if (E.page) fade_stop();
     if (!E.page && E.page_shown) {
         E.page_shown = false;
@@ -232,7 +325,7 @@ static void open_wallpaper(void)
         E.shader = shader_load(E.cfg.current);
         if (!E.shader) lw_log("could not show %s", E.cfg.current);
     } else if (E.kind == KIND_MEDIA) {
-        if (!media_open(E.cfg.current, E.cfg.fit, E.cfg.own_sound)) lw_log("could not show %s", E.cfg.current);
+        if (!ready && !media_open(E.cfg.current, E.cfg.fit, E.cfg.own_sound)) lw_log("could not show %s", E.cfg.current);
     } else if (own_scene()) {
         scene_sizes();
     } else if (E.page) {
@@ -534,7 +627,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             if (rot_due() && rotate_now()) {
                 load_config();
                 tray_config();
-                open_wallpaper();
+                change_wallpaper();
                 if (E.kind == KIND_MEDIA) media_pause(E.paused);
                 timer_on = -1;
                 if (E.shader) draw_all(now);
@@ -548,6 +641,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 scene_poll();
                 if (scene_service() == SCENE_ENDED) open_wallpaper(), timer_on = -1; /* it couldn't even start */
             }
+            if (E.next) { next_tick(true); timer_on = -1; }
             if (E.page) page_screens_update(); /* one was plugged in, or got its own wallpaper */
             else if (page_old() && now - E.page_left > FADE_WAIT_S) page_drop_old(); /* the new one never drew */
             if (screen && copy_done()) break;
@@ -557,7 +651,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* Shaders tick on a timer; media draws when mpv has a new frame.
            The timer is off while paused or while the compositor holds us. */
         /* While fading, media ticks too: a picture has no more frames to come. */
-        bool want_timer = !E.paused && (E.shader || own_scene() || fade_on()) && !B->waiting();
+        bool want_timer = !E.paused && (E.shader || own_scene() || fade_on() || E.next) && !B->waiting();
         if (want_timer != timer_on) {
             /* On Wayland it goes off and on around every frame, so it goes on
                from when the next frame is due: starting over here would add the
@@ -604,7 +698,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     /* The user chose a wallpaper or changed the timing: a full wait from now. */
                     if (!lock_bg && !screen && E.cfg.rot_on && (strcmp(old, E.cfg.current) || !old_rot || old_every != E.cfg.rot_every))
                         rot_touch();
-                    if (strcmp(old, E.cfg.current) || (!E.page && !can_draw()) || /* or try again: the file may be repaired */
+                    if (strcmp(old, E.cfg.current)) change_wallpaper();
+                    else if ((!E.page && !can_draw()) || /* or try again: the file may be repaired */
                         (E.kind == KIND_MEDIA && old_fit != E.cfg.fit) ||
                         /* a page is given these when it starts, as on Windows */
                         (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
@@ -631,10 +726,11 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         if (pf[2].revents & POLLIN) {
             uint64_t ticks;
             if (read(tfd, &ticks, sizeof ticks) > 0 && !E.paused) {
-                E.anim += (now - E.last) * (breathes(E.cfg.current) || E.kind == KIND_SCENE ? 100 : E.cfg.speed) / 100.0;
+                E.anim += (now - E.last) * (breathes(E.shown) || E.kind == KIND_SCENE ? 100 : E.cfg.speed) / 100.0;
                 E.last = now;
                 due += 1.0 / E.cfg.fps;
                 if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
+                if (E.next) next_tick(false);
                 if (own_scene()) { /* the frame asked for a tick ago, then the next */
                     scene_said = scene_service() == SCENE_ENDED;
                     if (fade_on()) owed = ~0u;
@@ -688,6 +784,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
     kwin_close();
     clock_close(B);
     media_close();
+    next_drop();
     scene_close();
     page_close();
     B->shutdown();

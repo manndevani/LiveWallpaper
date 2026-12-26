@@ -63,7 +63,7 @@ typedef struct {
     int seen;                /* the last frame it had drawn then */
 } Copy;
 
-static struct {
+static struct Scene {
     Copy copy[SCREEN_MAX];
     char path[PATH_LEN], pkg[PATH_LEN], *settings;
     bool open, ultra, media, aloud, shown, listening, deaf, again;
@@ -78,7 +78,7 @@ static struct {
     Frames song;             /* the program that tells what another app plays */
     int news[NOW_KINDS];     /* the last it said of each kind, for a copy that starts later; 0: nothing */
     bool watching, blind;    /* blind: it can't be told */
-} S;
+} S, ahead;                  /* ahead: made ready while another wallpaper plays; scene_swap puts it in S's place to be worked on */
 
 static struct { char path[PATH_LEN]; double at; int n; } bad; /* the scene that failed last, when, and how often in a row */
 
@@ -417,6 +417,13 @@ static void watch(bool on)
         frames_stop(&S.song);
         for (int i = 0; i < NOW_KINDS; i++) { if (S.news[i] > 0) close(S.news[i]); S.news[i] = 0; }
     }
+}
+
+void scene_swap(void)
+{
+    struct Scene s = S;
+    S = ahead;
+    ahead = s;
 }
 
 void scene_close(void)

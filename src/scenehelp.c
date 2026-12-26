@@ -323,6 +323,23 @@ static HRESULT open_texture(void)
     return hr;
 }
 
+static HRESULT own_texture(void)
+{
+    ID3D11Texture2D *t = NULL;
+    D3D11_TEXTURE2D_DESC d = {0};
+    HRESULT hr;
+    d.Width = out_w = sh->w;
+    d.Height = out_h = sh->h;
+    d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    hr = ID3D11Device_CreateTexture2D(dev, &d, NULL, &t);
+    if (SUCCEEDED(hr))
+        out = gfx_wrap(g, t);
+    RELEASE(t);
+    return SUCCEEDED(hr) && !out ? E_FAIL : hr;
+}
+
 static void step(double to, double dt)
 {
     scene_clock(scene, time_of_day());
@@ -352,10 +369,15 @@ static HRESULT card_done(void)
 static HRESULT draw(void)
 {
     double dt = frames ? sh->time - last : 0;
-    HRESULT hr;
+    HRESULT hr = S_OK;
+    if (!out && sh->alone)
+        hr = own_texture();
+    if (FAILED(hr))
+        return hr;
     if (!out)
         return S_OK; /* asked for before there is a texture: the engine asks again */
-    hr = IDXGIKeyedMutex_AcquireSync(km, 0, 100);
+    if (km)
+        hr = IDXGIKeyedMutex_AcquireSync(km, 0, 100);
     if (hr != S_OK)
         hr = IDXGIKeyedMutex_AcquireSync(km, 1, 100); /* a frame nobody took */
     if (hr != S_OK)
@@ -383,7 +405,7 @@ static HRESULT draw(void)
     }
     frames++;
     hr = card_done();
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && km)
         hr = IDXGIKeyedMutex_ReleaseSync(km, 1);
     return FAILED(hr) ? hr : ID3D11Device_GetDeviceRemovedReason(dev);
 }
@@ -501,20 +523,18 @@ int scenehelp_run(const WCHAR *args)
             hear_song();
         if (sh->want != sh->drawn) {
             LONG want = sh->want;
-#ifdef LW_TEST_SCENE
             LARGE_INTEGER a, b, q;
             QueryPerformanceFrequency(&q);
             QueryPerformanceCounter(&a);
-#endif
             hr = draw();
             if (FAILED(hr))
                 return fail(SCENE_AT_FRAME, hr);
-#ifdef LW_TEST_SCENE
             QueryPerformanceCounter(&b);
-            b.QuadPart = (b.QuadPart - a.QuadPart) * 1000000 / q.QuadPart;
-            sh->total_us += (LONG)b.QuadPart;
-            if (b.QuadPart > sh->slowest_us && want > 1)
-                sh->slowest_us = (LONG)b.QuadPart;
+            sh->took_us = (LONG)((b.QuadPart - a.QuadPart) * 1000000 / q.QuadPart);
+#ifdef LW_TEST_SCENE
+            sh->total_us += sh->took_us;
+            if (sh->took_us > sh->slowest_us && want > 1)
+                sh->slowest_us = sh->took_us;
 #endif
             idle = FALSE;
             if (hr == S_FALSE) {

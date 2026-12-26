@@ -190,6 +190,8 @@ bool media_still(void);                 /* and it is the only one */
 void media_pause(bool pause);
 void media_seek(double sec);
 void media_close(void);
+void media_size(int w, int h);          /* an area of this size will show it */
+void media_swap(void);                  /* the next one, made ready while another wallpaper plays, takes its place, or gives it back */
 
 /* decoder.c - the helper (livewall -decode), started by media.c with the
    file on fd 3 and a SOCK_SEQPACKET socket on fd 4. It runs sandboxed and
@@ -204,6 +206,7 @@ struct pollfd;
 int scenefold_pack(const char *project); /* scenefold.c: a scene kept as loose files, as a package in memory; -1: it can't be */
 bool scene_open(const Config *c, const char *path);    /* false: it can't be, or it failed twice (said why) */
 void scene_close(void);
+void scene_swap(void);                 /* the next scene, made ready while this one plays on, takes its place, or gives it back */
 void scene_want(int w, int h);          /* a screen of this size shows it */
 bool scene_ready(void);                 /* there is a picture for every screen it started with */
 bool scene_fresh(void);                 /* a new one, since scene_drawn() */

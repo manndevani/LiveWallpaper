@@ -10,12 +10,12 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-static Frames F = FRAMES_NONE;
-static struct {
+static struct Media {
     Fit fit;
     bool picture;
     int sent_w, sent_h;  /* the largest area drawn, as last told to the helper */
-} S;
+} S, next_s;
+static Frames F = FRAMES_NONE, next_f = FRAMES_NONE; /* next: made ready while another wallpaper plays (media_swap) */
 
 static void send_msg(const DecMsg *m) { frames_send(&F, m, NULL, 0, NULL, 0); }
 
@@ -60,16 +60,30 @@ bool media_has_frame(void)
     return f;
 }
 
+void media_swap(void)
+{
+    Frames f = F;
+    struct Media s = S;
+    F = next_f;
+    S = next_s;
+    next_f = f;
+    next_s = s;
+}
+
+void media_size(int w, int h)
+{
+    if ((w <= S.sent_w && h <= S.sent_h) || F.sock < 0) return;
+    S.sent_w = w > S.sent_w ? w : S.sent_w;
+    S.sent_h = h > S.sent_h ? h : S.sent_h;
+    DecMsg m = {.type = DEC_SIZE, .w = S.sent_w, .h = S.sent_h};
+    send_msg(&m);
+}
+
 void media_draw(int fbo, int w, int h, bool flip_y)
 {
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     glViewport(0, 0, w, h);
-    if ((w > S.sent_w || h > S.sent_h) && F.sock >= 0) { /* draw it no bigger than the largest area */
-        S.sent_w = w > S.sent_w ? w : S.sent_w;
-        S.sent_h = h > S.sent_h ? h : S.sent_h;
-        DecMsg m = {.type = DEC_SIZE, .w = S.sent_w, .h = S.sent_h};
-        send_msg(&m);
-    }
+    media_size(w, h); /* the helper draws it no bigger than the largest area */
     GLuint t = frames_tex(&F);
     if (!t) {
         glClearColor(0, 0, 0, 1);

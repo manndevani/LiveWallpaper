@@ -45,9 +45,12 @@ static struct {
     HWND host;  /* the Explorer window it is a child of */
     HWND old;   /* the last window, still showing its last frame while the next card is made ready */
     IDXGISwapChain1 *old_sc; /* keeps that frame there */
-    BOOL trial, too_slow;    /* a new scene is timed behind the old wallpaper's last frame (trial_frame) */
-    LONGLONG trial_from, trial_at, trial_good, trial_last;
-    UINT trial_n;
+    WCHAR shown[MAX_PATH];   /* the wallpaper that plays: cfg.current, unless the next one is still made ready (next_tick) */
+    const Source *next_src;  /* what plays it */
+    BOOL next, next_ready;   /* one is being made ready; it is, and load_source takes it */
+    BOOL next_timed, next_alone, next_elsewhere, hold; /* to be timed; timed alone now; on another card; the old one stands still for that */
+    UINT next_n, next_good, next_all;
+    LONGLONG next_since, next_from;
     BOOL polling;            /* in poll(), or something else it may not interrupt */
     HWND icons; /* icon layer we stay directly under (24H2+) */
     HICON icon;
@@ -240,6 +243,7 @@ static UINT want_scale(void) { return e.info.full_res ? 1 : cfg.scale; }
 #define FADE_WAIT_S 5.0
 
 static void update_state(void);
+static void poll(void);
 
 #ifdef LW_TEST_FADE
 /* Test builds: log every fade frame, and keep every presented frame (the
@@ -341,48 +345,6 @@ static void fade_over(LONGLONG now)
     test_fade((float)(1.0 - x * x * (3.0 - 2.0 * x)), now);
 }
 
-/* A Steam scene livewall hasn't timed yet, on a card that isn't the PC's fastest, first plays unseen behind the old
-   wallpaper's last frame. One that clearly lags goes to the fastest card before anyone sees it stutter; scene_guard
-   finds the closer calls later. Its first moments are slower and don't count. */
-#define TRIAL_WARM_S 0.3
-#define TRIAL_S 0.7
-#define TRIAL_PCT 75
-#define TRIAL_SOON_S 0.25 /* one that shows fewer than TRIAL_SOON_PCT by then has no chance */
-#define TRIAL_SOON_PCT 60
-#define TRIAL_GOOD_S 0.4  /* and one whose frames all came in time for so long, from the start too, keeps up */
-
-static void trial_frame(LONGLONG now)
-{
-    double s, pct;
-    if (!e.trial_from) {
-        e.trial_from = e.trial_good = e.trial_last = now;
-        return;
-    }
-    if (now - e.trial_last > e.interval * 3 / 2)
-        e.trial_good = now;
-    e.trial_last = now;
-    if ((double)(now - e.trial_good) >= TRIAL_GOOD_S * (double)e.qpf) {
-        e.trial = FALSE;
-        scene_is_fine(cfg.current);
-        return;
-    }
-    if (!e.trial_at) {
-        if ((double)(now - e.trial_from) >= TRIAL_WARM_S * (double)e.qpf)
-            e.trial_at = now;
-        return;
-    }
-    e.trial_n++;
-    s = (double)(now - e.trial_at);
-    pct = (double)e.trial_n * (double)e.interval * 100.0 / s;
-    if (s < TRIAL_S * (double)e.qpf && (s < TRIAL_SOON_S * (double)e.qpf || pct >= TRIAL_SOON_PCT))
-        return;
-    e.trial = FALSE;
-    e.fps = (UINT)(e.trial_n * (double)e.qpf / s + 0.5);
-    e.too_slow = pct < TRIAL_PCT;
-    if (!e.too_slow)
-        scene_is_fine(cfg.current);
-}
-
 /* Draws one frame into the back buffer, brightness included. FALSE: the
    source had nothing new (a video between frames) or nothing yet. */
 static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
@@ -448,16 +410,18 @@ static void render(BOOL advance, BOOL force)
 
     if (!e.src || !gfx.sc)
         return;
+    if (e.hold) { /* the next one is timed alone */
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        e.last = t.QuadPart;
+        return;
+    }
     if (e.src == &src_shader)
         gfx_time_begin();
     /* Once the fade has begun every tick draws, also between a video's
        frames (force takes its last one again), so the fade stays smooth. */
     if (draw_frame(advance, force || (fading && e.fade_start), &now)) {
         HRESULT hr;
-        if (fading && e.trial) {
-            trial_frame(now);
-            return; /* not shown: the old wallpaper's last frame stays */
-        }
         if (fading)
             fade_over(now);
         test_record(now);
@@ -813,6 +777,20 @@ static void boot_sync(void)
     }
 }
 
+static void next_drop(void)
+{
+    if (e.next_src)
+        e.next_src->next_drop();
+    gfx_early_drop();
+    e.next_src = NULL;
+    e.next = e.next_ready = e.hold = FALSE;
+}
+
+static Card card_for(const WCHAR *id)
+{
+    return kind_of(id) == KIND_SCENE && scene_on_fast(id) ? CARD_FAST : cfg.low_power ? CARD_SAVING : CARD_SCREEN;
+}
+
 /* Open cfg.current, or a built-in if that fails (or fallback is set). */
 static void load_source(BOOL fallback)
 {
@@ -824,6 +802,11 @@ static void load_source(BOOL fallback)
     BYTE *px = NULL;
     UINT pw = 0, ph = 0;
 
+    if (!e.next_ready || fallback)
+        next_drop();
+    e.next_src = NULL; /* its open() takes it */
+    e.next = e.next_ready = e.hold = FALSE;
+    str_copy(e.shown, id, MAX_PATH);
     /* The old wallpaper's last frame, for the fade. Only while it plays: a
        paused one would have no frames to fade with. When the one before
        never came on screen, the frame that is still there stays. */
@@ -834,7 +817,6 @@ static void load_source(BOOL fallback)
     } else {
         gfx_fade_free();
     }
-    e.trial = e.too_slow = FALSE;
     if (!gfx.fade && e.src && e.running && gfx.sc && draw_frame(FALSE, TRUE, &at) && gfx_fade_save()) {
         e.fade_saved = at;
         e.fade_start = 0;
@@ -884,7 +866,7 @@ static void load_source(BOOL fallback)
         return;
     }
     e.still = FALSE;
-    card = !fallback && k == KIND_SCENE && scene_on_fast(id) ? CARD_FAST : cfg.low_power ? CARD_SAVING : CARD_SCREEN;
+    card = fallback ? (cfg.low_power ? CARD_SAVING : CARD_SCREEN) : card_for(id);
     if (gfx.dev && gfx.card != card) { /* the other card: the next poll attaches the window again */
         px = e.wall && gfx.sc ? gfx_fade_lift(&pw, &ph) : NULL;
         if (px) {
@@ -906,6 +888,7 @@ static void load_source(BOOL fallback)
     if (px)
         gfx_fade_put(px, pw, ph);
     mem_free(px);
+    gfx_early_drop(); /* not needed after all */
 
     if (!fallback && k != KIND_UNKNOWN && k != KIND_WEB) {
         s = source_for(k);
@@ -949,11 +932,6 @@ static void load_source(BOOL fallback)
         wall_swap();
     if (gfx.sc && !gfx_resize(gfx.ww, gfx.wh, want_scale()))
         wall_detach();
-    if (s == &src_scene && gfx.fade && gfx_has_faster() && !scene_was_fine(id)) {
-        e.trial = TRUE;
-        e.trial_from = e.trial_at = 0;
-        e.trial_n = 0;
-    }
     render(FALSE, TRUE);
     update_state();
     boot_sync();
@@ -964,6 +942,7 @@ static void rebuild(void)
 {
     log_line(L"rebuilding the graphics device");
     e.lost = FALSE;
+    next_drop();
     if (e.src) {
         e.src->close();
         e.parked = FALSE;
@@ -1050,6 +1029,137 @@ static void scene_faster(void)
              (UINT)(e.qpf / e.interval));
     scene_to_fast(cfg.current);
     load_source(FALSE);
+    poll(); /* its window now, not in half a second */
+}
+
+/* ---- the next scene or video, made ready while this wallpaper plays on ----------- */
+
+/* A scene takes a third of a second to open, a large one a second. It is opened, and its first frames are drawn unseen,
+   while the wallpaper before it goes on moving; the change itself is then a matter of one frame. A scene not timed yet
+   is timed meanwhile: NEXT_GOOD frames in a row in NEXT_EASY_PCT of the time there is, with the other wallpaper drawn
+   too, and it keeps up. One that takes over NEXT_HOPELESS times as long as there is doesn't, even without the other
+   (two that share a card at most double each other's time). When NEXT_BOTH_S didn't tell, the old wallpaper is held
+   still for a moment and the new one timed alone, until ALONE_SURE frames in a row from the start came in time, or none
+   of them, and otherwise for ALONE_S: then ALONE_PCT must have. One that lags goes to the fastest card before anyone
+   sees it stutter; scene_guard finds the closer calls later. */
+#define NEXT_SKIP 2 /* the first frames also load */
+#define NEXT_GOOD 6
+#define NEXT_EASY_PCT 70
+#define NEXT_HOPELESS 3
+#define NEXT_BOTH_S 0.3
+#define ALONE_SURE 5
+#define ALONE_S 0.5
+#define ALONE_PCT 75
+
+static BOOL next_start(void)
+{
+    LARGE_INTEGER now;
+    LUID luid;
+    const WCHAR *id = cfg.current;
+    Card card;
+    const Source *s = source_for(kind_of(id));
+    next_drop();
+    if (!s->next_open || !e.running || !e.src || !gfx.dev || !gfx.sc || (gfx.fade && !e.fade_start) ||
+        (e.losses >= 2 && str_ieq(id, e.lost_for)))
+        return FALSE;
+    e.next_alone = FALSE;
+    card = card_for(id);
+    e.next_elsewhere = gfx.card != card;
+    if (e.next_elsewhere && !gfx_card(card, &luid))
+        return FALSE;
+    if (e.next_elsewhere)
+        gfx_early(card);
+    e.next_src = s;
+    if (!s->next_open(id, e.next_elsewhere ? &luid : NULL))
+        return FALSE;
+    QueryPerformanceCounter(&now);
+    e.next_since = now.QuadPart;
+    e.next_n = e.next_good = 0;
+    e.next_timed = s == &src_scene && !scene_was_fine(id) &&
+                   (e.next_elsewhere ? card != CARD_FAST && gfx_faster_than(&luid) : gfx_has_faster());
+    e.next = TRUE;
+    return TRUE;
+}
+
+static void next_show(void)
+{
+    e.next_ready = TRUE;
+    load_source(FALSE);
+    if (e.src && e.src->again)
+        e.src->again(); /* a setting may have changed meanwhile */
+    if (!e.wall)
+        poll(); /* another card: its window now, not in half a second */
+}
+
+static void next_slow(UINT us)
+{
+    log_line(L"%s takes %u ms a frame here; the faster graphics card will draw it", cfg.current, us / 1000);
+    scene_to_fast(cfg.current);
+    if (!next_start()) {
+        load_source(FALSE);
+        poll();
+    }
+}
+
+static void next_tick(void)
+{
+    LARGE_INTEGER now;
+    UINT us = 0, room = 1000000 / cfg.fps;
+    double s;
+    NextState n;
+    QueryPerformanceCounter(&now);
+    n = e.next_src->next_step(e.anim + (double)(now.QuadPart - e.next_since) / (double)e.qpf, &us);
+    if (n == NEXT_FAILED) {
+        load_source(FALSE); /* once more, or a built-in in its place (src_scene.c) */
+        return;
+    }
+    if (n != NEXT_DREW)
+        return;
+    if (!e.next_timed) {
+        next_show();
+        return;
+    }
+    if (++e.next_n <= NEXT_SKIP) {
+        e.next_from = now.QuadPart;
+        return;
+    }
+    s = (double)(now.QuadPart - e.next_from) / (double)e.qpf;
+    if (!e.next_alone) {
+        e.next_good = us * 100 <= room * NEXT_EASY_PCT ? e.next_good + 1 : 0;
+        if (e.next_good == NEXT_GOOD) {
+            scene_is_fine(cfg.current);
+            next_show();
+        } else if (us > room * NEXT_HOPELESS && e.next_n > NEXT_SKIP + 1) {
+            next_slow(us);
+        } else if (s >= NEXT_BOTH_S) {
+            e.next_alone = TRUE;
+            e.hold = !e.next_elsewhere;
+            e.next_from = now.QuadPart;
+            e.next_good = e.next_all = 0;
+        }
+        return;
+    }
+    e.next_all++;
+    e.next_good += us <= room;
+    if (s < ALONE_S && (e.next_all < ALONE_SURE || (e.next_good && e.next_good < e.next_all)))
+        return;
+    if (e.next_good * 100 < e.next_all * ALONE_PCT) {
+        e.hold = FALSE;
+        next_slow(us);
+    } else {
+        scene_is_fine(cfg.current);
+        next_show();
+    }
+}
+
+/* The user, or the timer, chose another wallpaper. */
+static void change_source(void)
+{
+    if (e.next && !e.error && str_ieq(e.shown, cfg.current)) { /* back to the one that still plays */
+        next_drop();
+    } else if (!next_start()) {
+        load_source(FALSE);
+    }
 }
 
 static void scene_guard(void)
@@ -1071,6 +1181,10 @@ static void speed_guard(void)
     UINT n = gfx.gpu_n, us, pct;
     double per;
 
+    if (e.next) { /* two are drawn, and cfg.current isn't the one that shows */
+        e.heavy = 0;
+        return;
+    }
     gfx.gpu_n = 0;
     per = n ? gfx.gpu_sum / n : 0;
     gfx.gpu_sum = 0;
@@ -1485,6 +1599,10 @@ static void poll(void)
     }
 
     update_state();
+    if (e.next && !e.running) { /* paused: nobody sees the old one move */
+        e.next_ready = TRUE;
+        load_source(FALSE);
+    }
     rot_check();
     if (!e.screen[0] && (e.wall || e.still || e.web || e.no_area)) /* it goes above the wallpaper */
         clock_poll(e.msg, !e.locked && !e.display_off);
@@ -1566,7 +1684,10 @@ static void reload(void)
         rebuild();    /* move to the other GPU */
     } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN) ||
                (aloud != cfg.own_sound && (e.src == &src_video || e.src == &src_scene))) { /* their helpers are told at the start */
-        load_source(FALSE);
+        if (str_ieq(prev, cfg.current))
+            load_source(FALSE);
+        else
+            change_source();
     } else {
         update_interval();
         if (scale != cfg.scale && gfx.sc && !gfx_resize(gfx.ww, gfx.wh, want_scale()))
@@ -1591,7 +1712,7 @@ static void select_wallpaper(const WCHAR *id)
     if (cfg.rot_on)
         rot_touch();
     area_update();
-    load_source(FALSE);
+    change_source();
     kids_post(e.wm_reload, 0); /* the copies see they aren't needed and stop */
 }
 
@@ -1950,11 +2071,11 @@ static void run(BOOL quiet)
         DWORD r = MsgWaitForMultipleObjectsEx(n, &e.timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (n && r == WAIT_OBJECT_0 && e.running) {
             LARGE_INTEGER now;
+            if (e.next)
+                next_tick(); /* first: the last frame asked for is finished by now */
             render(TRUE, FALSE);
             if (e.lost) {
                 recover();
-            } else if (e.too_slow) {
-                scene_faster();
             } else {
                 QueryPerformanceCounter(&now);
                 e.due += e.interval;
@@ -1980,6 +2101,7 @@ done:
     tray(NIM_DELETE);
     web_stop();
     clock_close();
+    next_drop();
     if (e.src)
         e.src->close();
     wall_detach();

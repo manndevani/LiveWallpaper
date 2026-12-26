@@ -12,6 +12,13 @@ typedef struct {
     UINT tick_fps;    /* wake-up rate override, 0 = use the fps setting */
 } SourceInfo;
 
+/* How far the next wallpaper is. */
+typedef enum {
+    NEXT_WAIT,   /* nothing new */
+    NEXT_DREW,   /* it has drawn one more frame, unseen, in *us microseconds */
+    NEXT_FAILED
+} NextState;
+
 typedef struct Source {
     BOOL (*open)(const WCHAR *id, SourceInfo *info);
     void (*close)(void);
@@ -25,6 +32,11 @@ typedef struct Source {
     void (*park)(BOOL park);
     /* optional: config.ini may have changed (a scene's own settings) */
     void (*again)(void);
+    /* optional: one that takes a moment to open can be made ready while the wallpaper before it plays on (engine.c,
+       next_tick); open() then takes it. card: the one it will be drawn on; NULL: the one in use. next_step: a tick. */
+    BOOL (*next_open)(const WCHAR *path, const LUID *card);
+    NextState (*next_step)(double time, UINT *us);
+    void (*next_drop)(void);
 } Source;
 
 extern const Source src_shader, src_video, src_image, src_model, src_scene;

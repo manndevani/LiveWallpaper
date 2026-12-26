@@ -2139,3 +2139,24 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - `compose` in an effect's pass changes nothing in Wallpaper Engine.
 - A mouse test in Wallpaper Engine itself is remembered by it: a clock that a test dragged (3521337568) stays where it was dropped.
 - The head start of a system (`starttime`) is now worked out when the layer is first shown, because it needs to know where the layer is.
+
+## The wait and the stop when wallpapers change (2026-12-27, Intel UHD and RTX A3000, 1920×1080, 60 fps)
+
+- **Making a scene's shaders no longer costs anything you could notice the first time:** with eight threads, 24 scenes opened in the same time without kept shaders as with them (for example 236 and 252 ms, 371 and 366). So preparing shaders when a scene is added would gain nothing.
+- **What did cost was standing still.** The old wallpaper stopped the moment the new one was chosen. How long it stood still, before and after opening the new one in the background (test copy, power-saving graphics on):
+
+| Change | Before | After |
+|---|---|---|
+| to a scene, first time (2935186600, 3094637759) | 785 ms | 5 to 11 ms |
+| to a scene seen before | 333 ms | 0 to 4 ms |
+| to one that needs the fast card, first time (3554354268) | 2.7 s | 42 ms, the longest gap between two frames |
+| to another card, seen before (1444077782) | 790 ms | 70 ms |
+| to a video, first and later | 743 and 190 ms | up to 49 ms |
+| Linux (X11 in WSL): to a scene | 436 to 580 ms | 29 to 48 ms |
+| Linux: to a video | 675 to 887 ms | 34 to 44 ms |
+
+- **From the choice to the start of the fade,** the first time: about 800 → 470 ms. A scene is now timed by how long its helper takes for a frame: six in a row in 70% of the time there is, with the old wallpaper drawn too, are enough. Before, it took 0.4 s of frames in time.
+- **What two scenes on one card tell about one:** each at most doubles the other's time. So one that takes over three times as long as there is, is too slow by itself. In between (1444077782: 26 ms with 16.7 available) the old one stands still for about 0.2 s, once, and the new one is timed alone.
+- **A change of card took up to 0.5 s longer than needed:** its window was only made at the next look, twice a second. Now at once.
+- **The fade was sometimes left out** when the old scene's helper was just drawing: its last picture couldn't be had. The engine waits for that frame now.
+- **On Linux a video's first frame isn't enough:** the helper then starts over with pictures in the size of the screen, 0.25 s without one. The change waits for three frames.

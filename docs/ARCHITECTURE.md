@@ -112,6 +112,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 
 `MsgWaitForMultipleObjectsEx` waits on a high-resolution waitable timer, and the timer is armed only while something animates. A still image draws once, and then the engine just sleeps.
 
+- **A change to a scene or video** (since 2026-12-27): while the old wallpaper plays, `change_source()` has the new one's source open it beside the old (`next_open`: a second helper; `ahead` in `src_scene.c` and `src_video.c`), and each tick `next_tick()` asks how far it is (`next_step`). A scene not seen before is timed there, also on the other card (into a texture of the helper's own). `load_source()` then takes it (`next_ready`), or the engine goes back to the old one, or tries the faster card. A change of card opens that card on a thread (`gfx_early`). Paused, nothing is prepared: it opens as before.
 - **Frame tick** (`fps` from the config; 60 for video, which presents only when a new frame arrives, and no more often than the `fps` cap, through `source_fps`) → `render()`.
 - **Poll** (500 ms, coalescable timer): attach or re-attach to the desktop, fix the z-order, check whether the desktop is covered, resize, check the source for failure, update the fps counter.
 - **Pause reasons** (any one stops the frame timer and video playback):

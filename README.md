@@ -96,7 +96,7 @@ Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, 
 
 - **Sound:** **Play its sound**, under Brightness, lets videos, web pages and scenes be heard. It is off to start with, and the switch shows only for wallpapers that can have sound. The sound stops when the wallpaper pauses.
 - **Frame rate:** 60 frames a second to start with. **Playback rules** lets you pick a lower one.
-- **Smooth changes:** a new wallpaper fades in over half a second, whether you pick it or **Change wallpaper** moves on. A video waits a moment for its first frame, showing the old wallpaper's last frame until then. Pictures are shown by Windows itself, and web pages and scenes have a window of their own, so changes to and from these are instant.
+- **Smooth changes:** a new wallpaper fades in over half a second, whether you pick it or **Change wallpaper** moves on. A Steam scene or a video is made ready first, while the old wallpaper keeps moving. Pictures are shown by Windows itself, and web pages have a window of their own, so changes to and from these don't fade.
 - **Smart pausing:** it stops when nobody can see it (a window or game covers the screen, an app you listed under **Pause for apps** is in use, the PC is locked) and, if you want, on battery.
 - **Lock screen:** Settings → **Lock screen** plays a wallpaper when your PC sits idle. Press **Ctrl+Alt+L** to lock with it playing. Windows' own sign-in screen asks for your password; livewall never sees it.
 - **Keyboard, screen readers and high contrast** all work.

@@ -80,11 +80,15 @@ typedef enum {
 } Card;
 BOOL gfx_init(Card card);
 BOOL gfx_has_faster(void); /* another card than the one that draws is the PC's fastest */
+BOOL gfx_faster_than(const LUID *card);
+void gfx_early(Card card); /* gets a card ready in the background, for the next gfx_init */
+void gfx_early_drop(void);
 void gfx_free(void);
 BOOL gfx_attach(HWND wnd, UINT w, UINT h, UINT scale);
 void gfx_detach(void);
 BOOL gfx_resize(UINT w, UINT h, UINT scale);
 BOOL gfx_content_size(UINT cw, UINT ch); /* see gfx.c */
+void gfx_content(UINT cw, UINT ch, UINT *fw, UINT *fh); /* the size that would give; 0: the window's */
 void gfx_screens(HWND wnd); /* which screens wnd covers (NULL: the whole desktop), for gfx.part */
 
 void gfx_consts(FrameConsts *c, const FrameInfo *f);
@@ -94,6 +98,7 @@ void gfx_draw_in(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const Fra
                  float w, float h); /* only this part of the back buffer */
 void gfx_dim(float amount); /* darken the frame: 0 none, 1 black */
 void gfx_clear(void);
+BOOL gfx_card(Card card, LUID *out); /* which graphics card that would be */
 BOOL gfx_adapter(LUID *out); /* which graphics card this is: a helper must use the same one to share a picture */
 /* The fade between two wallpapers: save copies the frame just drawn (call
    it before present; the swap chain discards the back buffer after), draw

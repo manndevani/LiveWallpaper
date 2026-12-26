@@ -33,7 +33,7 @@
 #define SAID_MOST 600          /* letters of what the helper says that go into a line of the log */
 #define LETTERS 65536          /* as web.c gives a page */
 
-static struct {
+static struct Playing {
     Sandboxed helper;
     SceneShare *sh;
     HANDLE kick;
@@ -55,12 +55,14 @@ static struct {
     DWORD saved, saved_at; /* the file: a sum of what is in it, and when it was written */
     BOOL preview;    /* only a picture of it: nothing is kept */
     BOOL reopen;     /* a setting takes opening it again */
+    BOOL told_start; /* how long its first picture took is in the log */
     BOOL told;       /* the scripts' mistakes are in the log */
     BOOL hears;      /* the scene uses the sound this PC plays */
     BOOL asks, watching, deaf; /* it shows the playing song; that is read now; it can't be */
     DWORD sent;      /* a sum of the settings it was given last */
+    BOOL elsewhere;  /* made ready for another graphics card than the one in use then */
     WCHAR path[MAX_PATH];
-} sc;
+} sc, ahead; /* ahead: made ready while another wallpaper plays; it takes sc's place for a moment to be worked on */
 
 static WCHAR fast_for[MAX_PATH]; /* drawn on the fastest card, also when a setting of it changes, until another is chosen */
 static struct { WCHAR path[MAX_PATH]; DWORD at; int n; } bad; /* the scene that failed last, when, and how often in a row */
@@ -304,7 +306,7 @@ void scene_to_fast(const WCHAR *path)
     note(L"fast", path);
 }
 
-/* It kept up on the card in use: no need to time it again (engine.c, trial_frame). */
+/* It kept up on the card in use: no need to time it again (engine.c, next_tick). */
 BOOL scene_was_fine(const WCHAR *path) { return noted(L"fine", path); }
 void scene_is_fine(const WCHAR *path) { note(L"fine", path); }
 
@@ -523,7 +525,57 @@ static void open_fonts(HANDLE out[SCENE_FONTS])
     }
 }
 
-static BOOL s_open(const WCHAR *path, SourceInfo *info)
+static void swap(void)
+{
+    struct Playing p = sc;
+    sc = ahead;
+    ahead = p;
+}
+
+static void s_next_drop(void)
+{
+    swap();
+    s_close();
+    swap();
+}
+
+static BOOL opened(SourceInfo *info)
+{
+    info->animated = TRUE;
+    info->full_res = TRUE;
+    info->interactive = TRUE;
+    info->breathes = TRUE; /* scenes play at their own speed */
+    return TRUE;
+}
+
+/* TRUE: the scene made ready is the open one now. */
+static BOOL next_taken(const WCHAR *path)
+{
+    LUID now;
+    if (!ahead.sh)
+        return FALSE;
+    if (str_ieq(ahead.path, path) && gfx_adapter(&now) && !memcmp(&now, &ahead.sh->adapter, sizeof now)) {
+        DWORD t = GetTickCount();
+        memset(&sc, 0, sizeof sc);
+        swap();
+        if (sc.elsewhere) { /* from now on into a texture of this card */
+            while (sc.sh->state == SCENE_READY && sc.sh->want != sc.sh->drawn && GetTickCount() - t < 250)
+                Sleep(1);
+            sc.sh->alone = 0;
+            sc.elsewhere = FALSE;
+        }
+        if (!sc.ps)
+            sc.ps = picture_shader();
+        if (sc.ps)
+            return TRUE;
+        s_close();
+        return FALSE;
+    }
+    s_next_drop();
+    return FALSE;
+}
+
+static BOOL open_on(const WCHAR *path, const LUID *card)
 {
     static WCHAR file[MAX_PATH];
     SECURITY_ATTRIBUTES inh = {sizeof inh, NULL, TRUE};
@@ -536,6 +588,7 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
     if (given_up(path))
         return FALSE;
     memset(&sc, 0, sizeof sc);
+    sc.elsewhere = card != NULL;
     str_copy(sc.path, path, MAX_PATH);
     log_line(L"scene: opening %s", path); /* "Report it" takes what follows (settings.cpp) */
     sc.opened = sc.looked = GetTickCount();
@@ -547,9 +600,11 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
     sc.kick = CreateEventW(&inh, FALSE, FALSE, NULL);
     DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0);
     sc.sh = map ? (SceneShare *)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SceneShare)) : NULL;
-    sc.ps = picture_shader();
-    ok = files[0] && files[1] && sc.sh && sc.kick && self && sc.ps && gfx_adapter(&sc.sh->adapter);
+    sc.ps = card ? NULL : picture_shader(); /* made when that card is in use */
+    ok = files[0] && files[1] && sc.sh && sc.kick && self && (card || (sc.ps && gfx_adapter(&sc.sh->adapter)));
     if (ok) {
+        if (card)
+            sc.sh->adapter = *card;
         sc.sh->project = (UINT64)(ULONG_PTR)files[0];
         sc.sh->package = (UINT64)(ULONG_PTR)files[1];
         sc.sh->loose = loose;
@@ -594,11 +649,22 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
         log_line(L"scene: %s can't be opened: its files can't be read, or its helper didn't start (0x%08X)", path, GetLastError());
         return FALSE;
     }
-    info->animated = TRUE;
-    info->full_res = TRUE;
-    info->interactive = TRUE;
-    info->breathes = TRUE; /* scenes play at their own speed */
     return TRUE;
+}
+
+static BOOL s_open(const WCHAR *path, SourceInfo *info)
+{
+    return (next_taken(path) || open_on(path, NULL)) && opened(info);
+}
+
+static BOOL s_next_open(const WCHAR *path, const LUID *card)
+{
+    BOOL ok;
+    s_next_drop();
+    swap();
+    ok = open_on(path, card);
+    swap();
+    return ok;
 }
 
 static void s_play(BOOL on)
@@ -616,18 +682,18 @@ static void s_play(BOOL on)
     }
 }
 
-/* A texture the size of our back buffer, shared with the helper. */
-static BOOL make_texture(void)
+/* A texture the size of our back buffer (or what that will be), shared with the helper. */
+static BOOL make_texture(UINT w, UINT h)
 {
     D3D11_TEXTURE2D_DESC d;
     IDXGIResource1 *res = NULL;
-    HANDLE h = NULL, theirs = NULL;
+    HANDLE share = NULL, theirs = NULL;
     BOOL ok;
 
     drop_texture();
     memset(&d, 0, sizeof d);
-    d.Width = gfx.bw;
-    d.Height = gfx.bh;
+    d.Width = w;
+    d.Height = h;
     d.MipLevels = 1;
     d.ArraySize = 1;
     d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; /* the scene player's own order: it copies whole pictures */
@@ -640,21 +706,21 @@ static BOOL make_texture(void)
          SUCCEEDED(ID3D11Texture2D_QueryInterface(sc.tex, &IID_IDXGIKeyedMutex, (void **)&sc.km)) &&
          SUCCEEDED(ID3D11Texture2D_QueryInterface(sc.tex, &IID_IDXGIResource1, (void **)&res)) &&
          SUCCEEDED(IDXGIResource1_CreateSharedHandle(res, NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-                                                     NULL, &h)) &&
-         DuplicateHandle(GetCurrentProcess(), h, sc.helper.process, &theirs, 0, FALSE,
+                                                     NULL, &share)) &&
+         DuplicateHandle(GetCurrentProcess(), share, sc.helper.process, &theirs, 0, FALSE,
                          DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE);
     RELEASE(res);
     if (!ok) {
-        if (h && !theirs)
-            CloseHandle(h);
+        if (share && !theirs)
+            CloseHandle(share);
         drop_texture();
         if (!sc.broken)
             log_line(L"scene: cannot share a picture with the helper (0x%08X)", GetLastError());
         sc.broken = TRUE;
         return FALSE;
     }
-    sc.tex_w = gfx.bw;
-    sc.tex_h = gfx.bh;
+    sc.tex_w = w;
+    sc.tex_h = h;
     sc.sh->tex = (UINT64)(ULONG_PTR)theirs;
     InterlockedIncrement(&sc.sh->tex_gen);
     return TRUE;
@@ -748,6 +814,7 @@ static void ask(const FrameInfo *f)
 static void tell_start(void)
 {
     DWORD at[SCENE_WHENS], i;
+    sc.told_start = TRUE;
     for (i = 0; i < SCENE_WHENS; i++)
         at[i] = sc.sh->when[i] - sc.opened;
     log_line(L"scene: %s, first picture %u ms after opening (helper runs at %u, graphics card ready %u, loaded %u, drawn %u)", sc.path,
@@ -772,7 +839,7 @@ static BOOL s_draw(const FrameInfo *f, BOOL force)
     stored_write(FALSE);
     tell_notes();
     if (!sc.tex || sc.tex_w != gfx.bw || sc.tex_h != gfx.bh) {
-        if (!make_texture())
+        if (!make_texture(gfx.bw, gfx.bh))
             return FALSE;
         sc.redraw = TRUE;
     }
@@ -788,14 +855,17 @@ static BOOL s_draw(const FrameInfo *f, BOOL force)
         got = take(1, 0); /* it came between the two looks */
         next = TRUE;
     }
-    if (!got && force && sc.have)
+    if (!got && force && sc.have) {
         got = take(0, 0); /* the last one again */
+        if (!got)
+            next = got = take(1, 250); /* the helper is drawing in it: that one, then */
+    }
     if (got) {
         gfx_consts(&c, f);
         gfx_draw(sc.ps, sc.srv, &c);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 0, 1, &none);
         IDXGIKeyedMutex_ReleaseSync(sc.km, 0);
-        if (!sc.have)
+        if (!sc.have && !sc.told_start)
             tell_start();
         sc.have = TRUE;
         sc.redraw = FALSE;
@@ -884,6 +954,35 @@ static BOOL s_failed(void)
     return TRUE;
 }
 
+/* One tick of the scene that is made ready: takes its last frame, unseen, and asks for the next. */
+static NextState s_next(double time, UINT *us)
+{
+    NextState n = NEXT_WAIT;
+    swap();
+    if (!sc.sh || s_failed()) {
+        n = NEXT_FAILED;
+    } else if (sc.sh->state != SCENE_READY) {
+        n = NEXT_WAIT;
+    } else if (sc.elsewhere ? !sc.sh->alone : !sc.tex) { /* the first */
+        sc.sh->time = time;
+        sc.sh->alone = sc.elsewhere;
+        if (sc.elsewhere || make_texture(gfx.ww, gfx.wh))
+            ask(NULL);
+    } else if (sc.sh->drawn == sc.sh->want && (sc.elsewhere || take(1, 0))) {
+        if (!sc.elsewhere)
+            IDXGIKeyedMutex_ReleaseSync(sc.km, 0);
+        if (!sc.told_start)
+            tell_start();
+        sc.have = !sc.elsewhere;
+        *us = (UINT)sc.sh->took_us;
+        n = NEXT_DREW;
+        sc.sh->time = time;
+        ask(NULL);
+    }
+    swap();
+    return n;
+}
+
 BOOL scene_preview(double at)
 {
     LONG want;
@@ -898,7 +997,7 @@ BOOL scene_preview(double at)
         return FALSE;
     }
     sc.sh->run_to = sc.sh->time = at;
-    if (!make_texture())
+    if (!make_texture(gfx.bw, gfx.bh))
         return FALSE;
     ask(NULL);
     want = sc.sh->want;
@@ -914,4 +1013,4 @@ BOOL scene_preview(double at)
     return TRUE;
 }
 
-const Source src_scene = {s_open, s_close, s_draw, s_play, s_failed, NULL, s_again};
+const Source src_scene = {s_open, s_close, s_draw, s_play, s_failed, NULL, s_again, s_next_open, s_next, s_next_drop};

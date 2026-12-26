@@ -48,6 +48,7 @@ typedef struct {
     LONG media;            /* [scene] media */
     volatile LONG tex_gen; /* goes up when tex changes */
     UINT64 tex;            /* the shared texture (NT handle in the helper) */
+    volatile LONG alone;   /* draw into a texture of its own, w by h, that nobody sees: the engine still uses another card */
     LONG ultra;            /* [scene] ultra */
     LONG aloud;            /* the user wants to hear its sound layers */
     volatile LONG playing; /* 0: a pause; its sounds stop too */
@@ -71,6 +72,7 @@ typedef struct {
     HRESULT error;
     LONG error_at;         /* SCENE_AT_* */
     volatile LONG drawn;   /* = want once that frame is in the texture */
+    LONG took_us;          /* that frame, from asked for to finished */
     volatile LONG settings_seen;
     LONG hears;            /* the scene moves with sound */
     LONG asks;             /* the scene shows the playing song */
