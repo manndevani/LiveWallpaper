@@ -100,7 +100,7 @@ Compared with Wallpaper Engine 2.9.0.74 itself; the rules are in FINDINGS.md ("S
 - Four test copies of the beach sample against Wallpaper Engine: 0.08, 0.15, 0.16 and 0.16 of 255 apart on average.
 - Whole scenes against Wallpaper Engine, with its own difference between two runs behind: Dino Run 1.8 (2.6), 3521337568 0.9 (0.8), 3402234131 9.0 (12.3), 1444077782 before the rain was fixed 8.2 (7.4), 3491889918 5.2 (2.6: its font is a stand-in).
 - Facing: ten kinds of layer, flat and in 3D, and two ropes: the same as in Wallpaper Engine, by eye.
-- All installed scenes open in the C player: 62, one of them of the old `gifscene.pkg` kind.
+- All 62 installed scenes open in the C player (one of the old `gifscene.pkg` kind) **while *Show what's playing* is off. With it on, 12 of them go to the browser player**, because the C player can't show the playing song: 2134765860, 2370927443, 2902406982, 2938612768, 3078285611, 3122339805, 3151551777, 3358993827, 3554354268, 3601699317, 3662790108, 3757825891. Every number about the C player here and in parts 5 to 9 was measured with it off. It is on in the user's livewall, so 3554354268 still plays in the browser player there, with the fixes above.
 - The two players against each other at 4 s, 24 scenes that the last changes touch: at most 2 of 255 apart, except the edges of Chinese letters in 2734266359 (known since part 8), a few points of 2854680269 (17) and Dino Run's coin (a quirk of the browser player's test mode).
 - Linux against Windows on the same card: 13 of those scenes at most 2 of 255 apart.
 - Old against new C pictures of 68 scenes: only what these changes explain.
@@ -114,6 +114,11 @@ Compared with Wallpaper Engine 2.9.0.74 itself; the rules are in FINDINGS.md ("S
 | | Wallpaper Engine | 637.9 MB | 1,219 MB | 53 ms | 30% |
 
 **Not checked:** the line of light with the real mouse on the desktop; real music with the new sound bands on Linux; lit and reflecting layers and jointed figures with colour, opacity or brightness (they keep the old order: not measured); a real Linux PC; 4K; hours of play; `collisionmodel` and `colormode`, which no installed Workshop scene uses.
+
+**Next, before the browser player can go: the playing song in C (part 11, not started).** What is needed, looked up 2026-12-26:
+- Windows: the engine would read the song (`nowplaying.c`, today only in the web helper) and hand each change to the scene helper: text by kind, the newest counts, and the cover as a block of memory. What Windows' media session costs in the engine's memory has to be measured first; if too much, a small process of its own.
+- Linux: `playing.c` needs GLib, which the engine there doesn't have, and the engine is within 8 KB of its 256 KB limit. So either the engine's own small D-Bus client (`bus.h`) learns it, or a program beside it reads the song.
+- The scene helper: decode the cover (`gfx_decode` is there), `$mediaThumbnail` and `$mediaPreviousThumbnail` as pictures of a pass, its colours (`coverColours` in `scripts.js`; in C, too slow in a script), and the calls to the scripts (`livewallMedia`, already in the shared `scripts.js`).
 
 **Then:** what Wallpaper Engine 2.9 (10 December 2026) added and neither player has: paths that layers, text and particles follow; state machines, blended animations and root motion for figures; ambient occlusion, soft shadows and light beams in 3D; new blend modes; soft particles; more script commands. The update of 20 December (2.9.74) replaced programs only.
 
