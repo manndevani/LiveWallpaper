@@ -2,6 +2,7 @@
  * src/scene/base.js (which says how each was measured). */
 #include "scene.h"
 #include <string.h>
+#include "art.h"
 #include "shapes.h"
 
 /* Colour ramps: a strip 64 wide and 2 high, from stops of x, red, green, blue joined by straight lines. */
@@ -116,6 +117,11 @@ static int dot(uint32_t which, OwnPicture *o)
         for (x = 0; x < size; x++, p += 4) {
             double dx = (x + 0.5 - half) / half, dy = (y + 0.5 - half) / half, r = nat_sqrt(dx * dx + dy * dy);
             p[0] = p[1] = p[2] = byte_of(dot_curve(c[0], r));
+            if (kDots[which].split) { /* red a little to the left, green and blue to the right */
+                double by = kDots[which].split / 100.0;
+                p[0] = byte_of(dot_curve(c[0], nat_sqrt((dx + by) * (dx + by) + dy * dy)));
+                p[1] = p[2] = byte_of(dot_curve(c[0], nat_sqrt((dx - by) * (dx - by) + dy * dy)));
+            }
             p[3] = byte_of(dot_curve(c[1], r));
             if (c[2] >= 0) {
                 double s = dot_curve(c[2], r) / (r > 1e-6 ? r : 1e-6);
@@ -140,11 +146,14 @@ static int pixels(uint32_t which, OwnPicture *o) /* its size and format, and roo
     return o->level[0] != NULL;
 }
 
+static double smooth(double f) { return f * f * (3 - 2 * f); }
+
 /* A light shaft, a beam or a drop: its transparency is a curve across times a curve along. */
 static int strip(uint32_t which, OwnPicture *o)
 {
     const uint8_t *across = kStripCurve[kShapes[which].curve], *along = across + 33, *rgb = kShapes[which].rgb;
     uint32_t x, y, nc = channels(kShapes[which].format);
+    const double *by = kShapes[which].by; /* its width at the top and the bottom, how long it is at the left and the right; or 0 */
     double mean = 0;
     uint8_t *p;
     if (!pixels(which, o))
@@ -155,7 +164,9 @@ static int strip(uint32_t which, OwnPicture *o)
     p = o->level[0];
     for (y = 0; y < o->h; y++)
         for (x = 0; x < o->w; x++, p += nc) {
-            uint8_t a = byte_of(curve(across, 33, (double)x / (o->w - 1)) * curve(along, 33, (double)y / (o->h - 1)) / mean);
+            double u = (double)x / (o->w - 1), v = (double)y / (o->h - 1), size = by[0] ? by[0] + (by[1] - by[0]) * v : 1;
+            double s = (u - 0.5) / size + 0.5, end = by[2] ? by[2] + (by[3] - by[2]) * smooth(s < 0 ? 0 : s > 1 ? 1 : s) : 1;
+            uint8_t a = byte_of(s < 0 || s > 1 || v > end ? 0 : curve(across, 33, s) * curve(along, 33, v / end) / mean / size);
             if (nc == 4)
                 memcpy(p, rgb, 3);
             else
@@ -172,8 +183,6 @@ static double hash3(int32_t x, int32_t y, int32_t z, int32_t seed)
     h = (h ^ h >> 13) * 1274126177u;
     return (h ^ h >> 16) / 4294967296.0 * 2 - 1;
 }
-
-static double smooth(double f) { return f * f * (3 - 2 * f); }
 
 static double value3(double x, double y, double z, int32_t seed)
 {
@@ -219,6 +228,8 @@ static void noise(float *out, int w, int h, double z, int32_t seed, double *acro
 
 static int held(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+static double cover_at(const void *with, double d) { return curve(with, 17, d) / 255; }
+
 /* Frame by frame an ellipse with a lumpy brightness, one curve for each channel out from its middle. */
 static int blob(uint32_t which, OwnPicture *o)
 {
@@ -229,7 +240,8 @@ static int blob(uint32_t which, OwnPicture *o)
     float *lumps = nat_alloc((size_t)n * sizeof *lumps);
     double *work = nat_alloc((size_t)(w + SIDE * SIDE * 2) * sizeof *work);
     uint8_t *px;
-    int ok = pixels(which, o) && lumps && work;
+    struct Art *art = kShapes[which].art ? art_open(kShapes[which].art, seed) : NULL;
+    int ok = pixels(which, o) && lumps && work && (art || !kShapes[which].art);
     if (ok && kShapes[which].columns) {
         ok = (o->frames = nat_alloc((size_t)frames * sizeof *o->frames)) != NULL;
         o->frame_count = (uint32_t)frames;
@@ -253,6 +265,13 @@ static int blob(uint32_t which, OwnPicture *o)
             t->y = (float)top;
             t->w = o->frame_w;
             t->h = o->frame_h;
+        }
+        if (art) {
+            const uint8_t(*of)[17] = &kBlobCurve[kShapes[which].curve];
+            ArtFrame a = { px + ((size_t)y0 * W + x0) * nc, W, held(w, 1, W - x0), held(h, 1, H - y0), nc, k, frames, cx, cy, f[2], s1, s2, gain, of[shape][2],
+                { of[0][4], of[nc > 2][4], of[nc > 2 ? 2 : 0][4] }, cover_at, of[shape], lumps };
+            art_frame(art, &a);
+            continue;
         }
         noise(lumps, w, h, k * 0.25, seed, work, work + w);
         for (x = 0; x < n; x++) {
@@ -291,6 +310,7 @@ static int blob(uint32_t which, OwnPicture *o)
                 p[3] = byte_of(128 + a);
             }
     }
+    art_close(art);
     nat_free(lumps);
     nat_free(work);
     return ok;

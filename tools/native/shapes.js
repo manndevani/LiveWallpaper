@@ -8,9 +8,10 @@ const small = (n, lo, hi) => { if (!Number.isInteger(n) || n < lo || n > hi) thr
 const dots = [], curves = [], frames = [], strips = [], shapes = [];
 for (const [name, [size, c]] of Object.entries(BASE_DOTS)) {
   const of = k => { if (!c[k]) return -1; dots.push(c[k].map(v => small(v, -128, 255))); return dots.length - 1; };
-  shapes.push({ name, dot: `{ "${name}", ${size}, ${c.mips ? 1 : 0}, { ${of('grey')}, ${of('alpha')}, ${of('slope')} } }` });
+  shapes.push({ name, dot: `{ "${name}", ${size}, ${c.mips ? 1 : 0}, { ${of('grey')}, ${of('alpha')}, ${of('slope')} }, ${c.split || 0} }` });
 }
 const blobs = [], fields = [], draws = [], stops = [], around = [], strokes = [], ops = Object.keys(BASE_STROKES);
+const arts = ['', 'maple', 'oak', 'toothed', 'petal', 'bubble', 'threads', 'puffs', 'lit', 'shard', 'glints', 'frost']; // as in src/native/art.h
 let seed = 100;
 for (const [name, s] of Object.entries(BASE_SHAPES)) {
   seed++;
@@ -27,7 +28,7 @@ for (const [name, s] of Object.entries(BASE_SHAPES)) {
     draws.push(`    { "${name}", ${s.size.join(', ')}, ${seed}, ${s.fmt}, ${s.flags}, ${s.grow || 0}, ${sheet[0]}, ${s.count || 1}, { ${(s.rgb || [0, 0, 0]).join(', ')} }, ${sheet.slice(1).map(f).join(', ')}, ${at}, ${s.draw.length} }`);
     continue;
   }
-  const [w, h] = s.strip || s.size, rgb = s.rgb || [0, 0, 0], sheet = s.sheet || [1, w, h, 0], pair = (s.slope || s.lumps || []).concat([0, 0, 0, 0]).slice(0, 4);
+  const [w, h] = s.strip || s.size, rgb = s.rgb || [0, 0, 0], sheet = s.sheet || [1, w, h, 0], pair = (s.slope || s.lumps || s.shape || []).concat([0, 0, 0, 0]).slice(0, 4);
   const at = s.strip ? strips.length : curves.length, first = frames.length;
   if (s.strip) strips.push(s.across.map(v => small(v, 0, 255)), s.along.map(v => small(v, 0, 255)));
   else {
@@ -35,12 +36,12 @@ for (const [name, s] of Object.entries(BASE_SHAPES)) {
     s.frames.forEach(r => frames.push(r.map(v => small(Math.round(v * 1000), -32768, 32767))));
   }
   blobs.push(`    { "${name}", ${w}, ${h}, ${seed}, ${s.fmt}, ${s.flags}, ${s.every || 1}, ${s.strip ? 0 : s.count || s.frames.length}, ${s.strip ? 'STRIP' : s.colour ? 'COLOUR' : s.slope ? 'SLOPE' : s.lumps ? 'LUMPS' : 'BLOB'}, ${at}, ${first}, ` +
-    `{ ${rgb.join(', ')} }, ${s.sheet ? sheet[0] : 0}, ${sheet.slice(1).map(f).join(', ')}, ${f(s.rough || 0)}, { ${pair.map(f).join(', ')} } }`);
+    `{ ${rgb.join(', ')} }, ${s.sheet ? sheet[0] : 0}, ${sheet.slice(1).map(f).join(', ')}, ${f(s.rough || 0)}, { ${pair.map(f).join(', ')} }, ${small(arts.indexOf(s.art || ''), 0, 11)} }`);
 }
 fs.writeFileSync(path.join(root, 'src/native/shapes.h'), `/* shapes.h - what the particles' pictures look like, for base.c. Written by tools/native/shapes.js from src/scene/base.js,
  * which says how each was measured: change it there. */
 static const int16_t kDotCurve[][17] = {${rows(dots, 1)} };
-static const struct { const char *name; uint8_t size, mips; int8_t curve[3]; } kDots[] = {
+static const struct { const char *name; uint8_t size, mips; int8_t curve[3]; uint8_t split; } kDots[] = {
     ${shapes.map(s => s.dot).join(',\n    ')} };
 static const uint8_t kStripCurve[][33] = {${rows(strips, 1)} };
 static const uint8_t kBlobCurve[][17] = {${rows(curves, 1)} };
@@ -53,6 +54,7 @@ static const struct {
     uint16_t curve, frame;         /* the first of its curves and frames */
     uint8_t rgb[3], columns;       /* columns: of a sprite sheet, 0 for one picture */
     double fw, fh, time, rough, by[4];
+    uint8_t art;                   /* how art.c draws it, or 0 */
 } kShapes[] = {
 ${blobs.join(',\n')} };
 typedef struct { uint16_t at, n; } Stops; /* of kStop: distance in thousandths, value */

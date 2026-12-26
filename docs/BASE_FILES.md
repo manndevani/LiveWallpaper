@@ -71,6 +71,21 @@ These are drawn artwork. Ours (`BASE_SHAPES` in base.js) are made from a measure
 
 Measured on all 62 scenes, the frame with our files only against the frame with Wallpaper Engine's files, mean difference in levels: the sum over all scenes went from 100.8 (missing pictures left out) to 56.5. Light shaft scenes went from about 5 to 0.5 (2282120494: 5.2 to 0.5), 1959836574 from 7.4 to 1.2, 3096277901 from 7.0 to 0.8, 3402234131 from 16.7 to 9.0.
 
+### Redrawn with real shapes (2026-12-27)
+
+The user's decision: no dependence on Wallpaper Engine, so its pictures are never read from its folder; ours must look the same. Beside the originals (one still particle of each, both players) many of ours were only a coloured blot. Now:
+
+- `src/native/art.c` draws what needs a shape. The blob's measured ellipses still say where each frame's picture is, how far it spreads, how it is turned and how bright it is (`art: '...'` in `BASE_SHAPES`); outlines, veins and curls are our own.
+  - `threads` (fog1, fog3, fire1, fire2): 40,000 specks of dust carried by swirling air, drawn where they gather. Frames follow from each other, so it flows.
+  - `puffs`, `lit` (smoke2, smoke2light): round puffs that swell, shaded from the upper left.
+  - `maple`, `oak`, `toothed`, `petal` (leaves1, 2, 3, 5 to 8, rosepetals): one flat leaf, turned and curled per frame.
+  - `bubble`, `shard` (debris1), `glints` (bubble3), `frost` (snow).
+- Strips can taper and be longer on one side (`shape`: drop, light_shafts_0 and 6). light_shafts_1, flare_2, sickle and star are made of lines, rings and dots; lightning3 is brighter; chromaticdot has its coloured fringe.
+- Time to load one, whole test scene: fog1 46 → 73 ms, smoke2 52 → 104 ms, smoke2light 22 → 45 ms, leaves1 22 → 50 ms.
+- They look alike, they are not the same picture: single curls, leaf teeth and glints sit elsewhere.
+- `base.js`'s own drawing functions don't know `art`, `shape` and `split`; only the C player does.
+- Not redrawn, because no installed scene uses them: smoke1, 3 and 4, leaves4, the other bubbles and debris.
+
 ## Fonts (2026-12-15)
 
 Thirteen fonts come from Wallpaper Engine's `assets/fonts` (Atami, Alcubierre, Monofur, 8bitOperatorPlus8, CursedTimer, summer85, spincycle, opensticks, Lazer84, Blackout 2 AM) or are missing in it too (OpenSans). They are other people's fonts with their own licences, so we don't ship them. Instead `BASE_FONTS` in base.js names the Windows font (one that every Windows 10 and 11 has) that comes closest. Each was chosen by drawing every scene that uses the font with each of 20 Windows fonts (`basefont=<file>` in the player's options) and keeping the one with the smallest difference from the frame drawn with the real font:
