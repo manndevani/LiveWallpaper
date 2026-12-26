@@ -416,6 +416,20 @@ void values_step(Scene *s, double dt)
                 put_anim(s, &s->link[i]);
 }
 
+static void choose(Scene *s, Bytes settings) /* what the user chose, for the layers being made */
+{
+    uint32_t i;
+    Ref r;
+    js_close(&s->chosen);
+    if (!js_open(&s->chosen, settings))
+        js_close(&s->chosen);
+    for (i = 0; i < s->props; i++) {
+        r.j = &s->chosen;
+        r.v = s->chosen.n ? js_get(&s->chosen, 1, s->prop[i].name) : 0;
+        s->prop[i].given = in(r, "value").v ? in(r, "value") : r;
+    }
+}
+
 int scene_set(Scene *s, Bytes settings)
 {
     Js j;
@@ -459,8 +473,19 @@ int scene_set(Scene *s, Bytes settings)
     for (i = 0; i < s->nodes; i++)
         if (s->node[i].layer && s->node[i].layer->figure)
             figure_settings(s, s->node[i].layer->figure);
-    if (scripts_set(s, &j))
-        said = 2;
+    if (s->makes) { /* for the layers its scripts make from now on */
+        char *text = nat_alloc(settings.n + 1);
+        if (text) {
+            Bytes b;
+            memcpy(text, settings.p, settings.n);
+            b.p = (const uint8_t *)text;
+            b.n = settings.n;
+            choose(s, b);
+            nat_free(s->chosen_text);
+            s->chosen_text = text;
+        }
+    }
+    scripts_set(s, &j);
     js_close(&j);
     return said;
 }
@@ -497,13 +522,9 @@ int values_open(Scene *s)
         Bytes b;
         b.p = (const uint8_t *)s->host.settings;
         b.n = strlen(s->host.settings);
-        if (js_open(&s->chosen, b))
-            for (i = 0; i < s->props; i++) {
-                r.j = &s->chosen;
-                r.v = js_get(&s->chosen, 1, s->prop[i].name);
-                s->prop[i].given = in(r, "value").v ? in(r, "value") : r;
-                s->prop[i].changed = r.v != 0;
-            }
+        choose(s, b);
+        for (i = 0; i < s->props; i++)
+            s->prop[i].changed = s->prop[i].given.v != 0;
     }
     return 1;
 }
@@ -515,7 +536,8 @@ void values_close(Scene *s) /* the JSON; what plays doesn't need it */
     for (d = s->docs; d; d = d->next)
         js_close(&d->j);
     s->docs = NULL;
-    js_close(&s->chosen);
+    if (!s->makes) /* a layer made later asks what the user chose */
+        js_close(&s->chosen);
     for (i = 0; i < s->nodes; i++)
         s->node[i].o.v = 0;
     s->scene.v = 0;

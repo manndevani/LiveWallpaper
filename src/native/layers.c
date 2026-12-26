@@ -102,8 +102,10 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
     int known = 1;
     Op *o;
     const GfxMesh *mesh = s->mesh;
+    const Caster *part = s->part;
     s->pieces = 0;
     s->mesh = NULL;
+    s->part = NULL;
     if (!to || !to->tex)
         return;
     if (blend < 0)
@@ -124,8 +126,25 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
     memcpy(o->d.quad, quad, sizeof o->d.quad);
     o->d.pieces = pieces;
     o->d.mesh = mesh;
+    o->d.copies = m->copies;
+    if (to->format == GFX_DEPTH) {
+        o->d.to = NULL;
+        o->d.depth = to->tex;
+        o->d.state = s->state;
+    } else if (s->state && (to == s->screen || to == s->mirror)) {
+        o->d.depth = s->depth ? s->depth->tex : NULL;
+        o->d.state = s->state;
+    }
+    if (part) {
+        o->d.part[0] = (uint16_t)part->x;
+        o->d.part[1] = (uint16_t)part->y;
+        o->d.part[2] = (uint16_t)part->w;
+        o->d.part[3] = (uint16_t)part->h;
+    }
     for (i = 0; i < GFX_UNITS; i++) {
         const Pic *t = p->samples >> i & 1 ? c->tex[i] : NULL;
+        if (t && t->video)
+            video_show(s, t);
         o->d.tex[i] = t ? t->tex : NULL;
         o->d.how[i] = t ? t->how : 0;
     }
@@ -356,6 +375,17 @@ static void end_notes(Scene *s, Layer *l)
 
 /* ---- the pictures a drawing reads ---- */
 
+static int same_size(Scene *s, Pic **p, uint32_t w, uint32_t h, int format) /* a picture kept from frame to frame, made again when its size changes */
+{
+    if (!*p || (*p)->w != w || (*p)->h != h) {
+        if (*p)
+            pic_free(s, *p);
+        let_go(*p);
+        *p = target(s, w, h, format, 0);
+    }
+    return *p != NULL;
+}
+
 static Pic *screen_copy(Scene *s) /* the screen so far */
 {
     if (!s->behind || s->behind->w != s->w || s->behind->h != s->h || s->behind->format != s->screen->format) {
@@ -399,6 +429,7 @@ static Pic *from(Scene *s, Source x, const Layer *l, Pic *before, Pic *input)
     case FROM_BEFORE: return input ? input : before;
     case FROM_SCREEN: return screen_copy(s);
     case FROM_LAST: return last_frame(s);
+    case FROM_MIRROR: return s->mirrors ? s->mirror : NULL;
     case FROM_LAYER: return x.at >= 0 && s->node[x.at].layer ? s->node[x.at].layer->composite : NULL;
     case FROM_BUFFER: return x.at >= 0 && l ? l->buffer[x.at].pic : NULL;
     }
@@ -418,6 +449,8 @@ static void textures(Scene *s, const Material *m, const Layer *l, Pic *before, c
         else if (m->from[i].kind == FROM_SCREEN || m->from[i].kind == FROM_LAST)
             c->tex[i] = &s->screen_size; /* not read, but the shader asks for its size: no copy is made for that */
     }
+    if (m->p->shadowed)
+        c->tex[6] = s->shadow;
     if (before && m->first)
         c->tex[0] = before;
     for (i = 0; p && i < p->bind_count; i++)
@@ -591,9 +624,15 @@ static void draw_layer(Scene *s, Node *n)
     }
     /* The flat camera sees a layer's own z = 0 plane: one tilted in x or y is drawn foreshortened. */
     memcpy(model, n->m, sizeof model);
-    model[2] = model[3] = model[6] = model[7] = model[8] = model[9] = model[11] = model[14] = 0;
-    model[10] = model[15] = 1;
-    if (n->perspective) {
+    s->state = 0;
+    if (s->deep) { /* in space, it stands where it is */
+        proj = s->shot.vp;
+        s->state = l->base ? l->base->state & (GFX_NEARER | GFX_MARKS) : 0;
+    } else {
+        model[2] = model[3] = model[6] = model[7] = model[8] = model[9] = model[11] = model[14] = 0;
+        model[10] = model[15] = 1;
+    }
+    if (n->perspective && !s->deep) {
         model[14] = n->m[14];
         proj = s->persp;
     }
@@ -835,7 +874,7 @@ static void draw_layer(Scene *s, Node *n)
 
 static void draw_parts(Scene *s, Node *n)
 {
-    const float *proj = n->perspective ? s->persp : s->proj;
+    const float *proj = s->deep ? s->shot.vp : n->perspective ? s->persp : s->proj;
     Flock f;
     if (!n->shown)
         return;
@@ -849,6 +888,11 @@ static void draw_parts(Scene *s, Node *n)
         c.model = f.model;
         c.vp = proj;
         c.eye = 1e5f;
+        if (s->deep) {
+            c.at = s->shot.at;
+            c.shot = &s->shot;
+        }
+        s->state = s->deep ? f.mat->state & (GFX_NEARER | GFX_MARKS) : 0;
         over(&c, E_RENDER0, 4, f.trail[0], f.trail[1], f.trail[2], f.trail[3]);
         over(&c, E_RENDER1, 4, f.sheet[0], f.sheet[1], f.sheet[2], f.sheet[3]);
         textures(s, f.mat, NULL, NULL, NULL, NULL, &c);
@@ -864,6 +908,101 @@ static void draw_parts(Scene *s, Node *n)
         }
     }
     s->copied = 0;
+}
+
+/* ---- 3D models ---- */
+
+/* part: 0 what nothing is seen through, 1 the rest (in space it comes after), -1 all, as the file has them. */
+static void draw_model(Scene *s, const Node *n, int part, const float *vp, Pic *to)
+{
+    const GfxMesh *mesh, *bare;
+    const Material *m;
+    float mvp[16];
+    uint32_t i;
+    mul4(mvp, vp, n->m);
+    for (i = 0; (m = model_piece(n->model, i, &mesh, &bare)) != NULL; i++) {
+        Ctx c = plain();
+        if (part >= 0 && (m->blend == BLEND_TRANSLUCENT || m->blend == BLEND_ADDITIVE) != part)
+            continue;
+        c.mvp = mvp;
+        c.model = n->m;
+        c.vp = vp;
+        c.at = s->shot.at;
+        memcpy(c.color, n->color, sizeof n->color);
+        c.color[3] = n->alpha;
+        over(&c, E_TEXEL, 2, 1.0f / s->w, 1.0f / s->h, 0, 0);
+        textures(s, m, NULL, NULL, NULL, NULL, &c);
+        s->state = s->deep ? m->state : m->state & GFX_FRONT;
+        s->mesh = mesh;
+        draw(s, m, to, &c, -1, kFull);
+        s->copied = 0;
+    }
+    s->state = 0;
+}
+
+static void draw_whole_model(Scene *s, const Node *n, const float *vp, Pic *to)
+{
+    if (!s->deep) {
+        draw_model(s, n, -1, vp, to);
+        return;
+    }
+    draw_model(s, n, 0, vp, to);
+    draw_model(s, n, 1, vp, to);
+}
+
+static const Node *model_turn(const Scene *s, uint32_t i) /* the i-th to draw, when it is a model that shows */
+{
+    const Node *n = &s->node[s->turn[i].node];
+    return !s->turn[i].group && n->model && n->shown && !n->dead ? n : NULL;
+}
+
+/* What the lights see that cast shadows: each into its part of one picture that holds only how far away things are. */
+static void draw_shadows(Scene *s)
+{
+    uint32_t casters, i, k, j, w, h;
+    const Caster *c = shadow_casters(s, &casters);
+    if (!s->deep || !s->caster || !shadow_size(s, &w, &h) || !same_size(s, &s->shadow, w, h, GFX_DEPTH))
+        return;
+    s->shadow->how = GFX_COMPARE;
+    gfx_fill(s->g, s->shadow->tex, NULL);
+    for (i = 0; i < casters; i++)
+        for (k = 0; k < s->turns; k++) {
+            const Node *n = model_turn(s, k);
+            const GfxMesh *mesh, *bare;
+            const Material *m;
+            float mvp[16];
+            if (!n || !model_casts(n->model))
+                continue;
+            mul4(mvp, c[i].vp, n->m);
+            for (j = 0; (m = model_piece(n->model, j, &mesh, &bare)) != NULL; j++) {
+                Ctx x = plain();
+                int cut = m->blend == BLEND_COVERAGE && !m->copies; /* fur casts the shadow of all of its mesh */
+                x.mvp = mvp;
+                x.color[3] = cut ? 0.0f : 1.0f;
+                x.tex[0] = cut ? m->file[0] : NULL;
+                s->state = (uint8_t)(GFX_NEARER | GFX_MARKS | GFX_SLOPE | (m->state & GFX_FRONT));
+                s->mesh = bare;
+                s->part = &c[i];
+                draw(s, s->caster, s->shadow, &x, -1, kFull);
+            }
+        }
+    s->state = 0;
+}
+
+/* The scene from below the floor, for what mirrors it: before the scene itself, and with the same depth picture. */
+static void draw_mirror(Scene *s, const float *clear_to)
+{
+    uint32_t i;
+    if (!s->deep || !s->mirrors || !same_size(s, &s->mirror, s->w, s->h, TEX_RGBA8))
+        return;
+    gfx_fill(s->g, s->mirror->tex, clear_to);
+    if (s->depth)
+        gfx_fill(s->g, s->depth->tex, NULL);
+    for (i = 0; i < s->turns; i++) {
+        const Node *n = model_turn(s, i);
+        if (n && model_mirrored(n->model))
+            draw_whole_model(s, n, s->shot.mirror, s->mirror);
+    }
 }
 
 /* ---- bloom: the scene's bright parts, blurred and added back ---- */
@@ -951,10 +1090,14 @@ static Bytes own_shader(void *with, const char *name, size_t len)
         "void main() { v_Screen = mul(vec4(a_Position.xy, 0.0, 1.0), g_EffectTextureProjectionMatrix); gl_Position = vec4(a_Position.xy, 0.0, 1.0); }\n";
     static const char kUnderPixel[] = "uniform sampler2D g_Texture0;\nvarying vec4 v_Screen;\nvoid main() { vec2 at = v_Screen.xy / v_Screen.w * 0.5;\n"
         "gl_FragColor = vec4(texSample2D(g_Texture0, vec2(at.x + 0.5, 0.5 - at.y)).rgb, 0.0); }\n";
+    /* into a shadow picture; with an alpha of 0, only where the material's picture is there */
+    static const char kShadowPixel[] = "uniform sampler2D g_Texture0;\nuniform vec4 g_Color4;\nvarying vec2 v_TexCoord;\nvoid main() { float a = texSample2D(g_Texture0, v_TexCoord).a;\n"
+        "a = max(g_Color4.a, (a - 0.5) / max(fwidth(a), 0.0001) + 0.5); if (a < 0.5) discard; gl_FragColor = CAST4(1.0); }\n";
     static const struct { const char *name, *text; size_t n; } kOwn[] = { { "shaders/livewall-copy.vert", kVert, sizeof kVert - 1 },
         { "shaders/livewall-tint.vert", kVert, sizeof kVert - 1 }, { "shaders/livewall-copy.frag", kCopy, sizeof kCopy - 1 },
         { "shaders/livewall-tint.frag", kTint, sizeof kTint - 1 }, { "shaders/livewall-under.vert", kUnder, sizeof kUnder - 1 },
-        { "shaders/livewall-under.frag", kUnderPixel, sizeof kUnderPixel - 1 } };
+        { "shaders/livewall-under.frag", kUnderPixel, sizeof kUnderPixel - 1 }, { "shaders/livewall-shadow.vert", kVert, sizeof kVert - 1 },
+        { "shaders/livewall-shadow.frag", kShadowPixel, sizeof kShadowPixel - 1 } };
     Bytes b = { 0 };
     uint32_t i;
     (void)with;
@@ -966,7 +1109,7 @@ static Bytes own_shader(void *with, const char *name, size_t len)
     return b;
 }
 
-static Material *own(Scene *s, const char *name)
+static Material *own(Scene *s, const char *name, int corners)
 {
     Recipe *r = nat_alloc(sizeof *r);
     FindFile theirs = s->host.find;
@@ -974,6 +1117,7 @@ static Material *own(Scene *s, const char *name)
     if (r) {
         r->shader = name;
         r->blend = BLEND_TRANSLUCENT;
+        r->corners = (uint8_t)corners;
         s->host.find = own_shader;
         m = material(s, r);
         s->host.find = theirs;
@@ -990,9 +1134,10 @@ int layers_open(Scene *s)
         "materials/util/hdr_upsample_cubic.json", "materials/util/combine_hdr_upsample_linear.json" };
     Ref g = in(s->scene, "general"), none = { 0 };
     int i;
-    s->copy = own(s, "livewall-copy");
-    s->tinted = own(s, "livewall-tint");
-    s->under = own(s, "livewall-under");
+    s->copy = own(s, "livewall-copy", GFX_QUAD);
+    s->tinted = own(s, "livewall-tint", GFX_QUAD);
+    s->under = own(s, "livewall-under", GFX_QUAD);
+    s->caster = lights_shadow(s) ? own(s, "livewall-shadow", GFX_MESH) : NULL;
     if (!s->copy || !s->tinted || !s->under)
         return 0;
     if (!s->general.bloom && !changeable(in(g, "bloom")))
@@ -1029,7 +1174,13 @@ void layers_draw(Scene *s, GfxTex *out)
         return;
     memcpy(cc, g->clear, sizeof g->clear);
     cc[3] = 1;
+    if (s->deep && !same_size(s, &s->depth, s->w, s->h, GFX_DEPTH))
+        return;
+    draw_shadows(s);
+    draw_mirror(s, cc);
     gfx_fill(s->g, s->screen->tex, cc);
+    if (s->deep)
+        gfx_fill(s->g, s->depth->tex, NULL);
     s->copied = s->last_used = 0;
     for (i = 0; i < s->turns; i++) {
         Node *n = &s->node[s->turn[i].node];
@@ -1039,8 +1190,12 @@ void layers_draw(Scene *s, GfxTex *out)
         }
         if (n->parts)
             draw_parts(s, n);
+        if (model_turn(s, i))
+            draw_whole_model(s, n, s->shot.vp, s->screen);
+        s->state = 0;
         if (n->layer) {
             draw_layer(s, n);
+            s->state = 0;
             group_end(s, n->layer); /* hidden, or drew nothing */
         }
     }
@@ -1070,6 +1225,9 @@ void layers_close(Scene *s)
             text_close(s->node[i].layer->text);
             figure_close(s->node[i].layer->figure);
         }
+    for (i = 0; i < s->nodes; i++)
+        if (s->node && s->node[i].model)
+            model_close(s->node[i].model);
     fonts_close(s);
     nat_free(s->op);
     nat_free(s->bytes);

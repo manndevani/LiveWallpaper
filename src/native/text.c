@@ -192,6 +192,7 @@ static void glyphs_forget(Text *t)
 void fonts_rest(Scene *s)
 {
     Font *f;
+    Name *k;
     uint32_t i;
     if (!s->fonts)
         return;
@@ -211,6 +212,10 @@ void fonts_rest(Scene *s)
         nat_free(f->file);
         f->face = NULL;
         f->file = NULL;
+        f->from = ""; /* a text made later opens it anew */
+        for (k = s->fonts->names; k; k = k->next)
+            if (k->font == f)
+                k->name = "\1";
     }
 }
 

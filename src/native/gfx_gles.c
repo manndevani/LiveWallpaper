@@ -39,7 +39,7 @@ static void *regrow(void *p, size_t old, size_t n)
 struct GfxTex {
     Gfx *g;
     GLuint t, fbo;
-    uint32_t w, h;
+    uint32_t w, h, id, with; /* with: the id of the depth picture its framebuffer has, or 0 */
     uint8_t format, foreign; /* foreign: made elsewhere, not ours to delete */
 };
 
@@ -66,7 +66,7 @@ struct GfxMesh { GLuint corners, order; uint32_t count; uint8_t wide; };
 typedef struct Made { struct Made *next; uint64_t key; uint32_t n, kind; const uint8_t *p; uint8_t *own; } Made;
 
 struct Gfx {
-    GLuint samplers[8], order;
+    GLuint samplers[9], order; /* the last sampler compares */
     GfxTex *nothing;       /* what a unit without a picture reads: 0, 0, 0, 0 as in Direct3D (here it would be 0, 0, 0, 1) */
     Row values, corners, many; /* the shaders' numbers; a picture's 4 corners; particles' and ropes' */
     Row pixels;            /* WSL only: pictures go through it (pixels) */
@@ -75,7 +75,8 @@ struct Gfx {
     float quad[8];         /* what the corners hold in the place they were put last */
     GfxProg *prog;         /* what is set now */
     GfxTex *to;
-    int blend;
+    int blend, state, parted; /* parted: the last drawing went into a part of its picture */
+    uint32_t ids;
     GfxTex *tex[GFX_UNITS];
     GLuint read[GFX_UNITS];
     uint64_t driver;       /* compiled shaders are only good for the driver that made them */
@@ -92,7 +93,8 @@ static const Format kFormats[] = {
     { TEX_RGBA8, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE }, { TEX_RG8, 1, GL_RG8, GL_RG, GL_UNSIGNED_BYTE }, { TEX_R8, 1, GL_R8, GL_RED, GL_UNSIGNED_BYTE },
     { TEX_DXT1, 0, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0, 8 }, { TEX_DXT3, 0, GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, 0, 16 },
     { TEX_DXT5, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 0, 16 }, { GFX_R16F, 1, GL_R16F, GL_RED, GL_HALF_FLOAT },
-    { GFX_RG16F, 1, GL_RG16F, GL_RG, GL_HALF_FLOAT }, { GFX_RGBA16F, 1, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT } };
+    { GFX_RG16F, 1, GL_RG16F, GL_RG, GL_HALF_FLOAT }, { GFX_RGBA16F, 1, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT },
+    { GFX_DEPTH, 1, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT } };
 
 static const Format *format_of(int f)
 {
@@ -118,12 +120,17 @@ static void hold(Gfx *g, const GfxTex *t)
 
 static int aim(Gfx *g, GfxTex *t)
 {
-    if (t == g->to)
+    if (t == g->to && !g->parted)
         return 1;
     if (!t->fbo) {
+        const GLenum none = GL_NONE;
         glGenFramebuffers(1, &t->fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->t, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, t->format == GFX_DEPTH ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->t, 0);
+        if (t->format == GFX_DEPTH) {
+            glDrawBuffers(1, &none);
+            glReadBuffer(GL_NONE);
+        }
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             glDeleteFramebuffers(1, &t->fbo);
             t->fbo = 0;
@@ -135,7 +142,39 @@ static int aim(Gfx *g, GfxTex *t)
     }
     glViewport(0, 0, (GLsizei)t->w, (GLsizei)t->h);
     g->to = t;
+    g->parted = 0;
     return 1;
+}
+
+/* Near and far, and far sides. The shaders turn the picture over, so what goes round one way here goes the other way in it. */
+static void set_state(Gfx *g, int state)
+{
+    if (state & GFX_NEARER)
+        glEnable(GL_DEPTH_TEST);
+    else
+        glDisable(GL_DEPTH_TEST);
+    glDepthMask(state & GFX_MARKS ? GL_TRUE : GL_FALSE);
+    if (state & GFX_FRONT)
+        glEnable(GL_CULL_FACE);
+    else
+        glDisable(GL_CULL_FACE);
+    if (state & GFX_SLOPE)
+        glEnable(GL_POLYGON_OFFSET_FILL);
+    else
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    g->state = state;
+}
+
+static void clear(Gfx *g, const GfxTex *t, const float *rgba) /* what is aimed at */
+{
+    static const float kFar = 1;
+    if (t->format == GFX_DEPTH) {
+        glDepthMask(GL_TRUE);
+        glClearBufferfv(GL_DEPTH, 0, &kFar);
+        g->state = -1;
+    } else {
+        glClearBufferfv(GL_COLOR, 0, rgba);
+    }
 }
 
 /* 16 bits from -1 to 1 aren't in OpenGL ES itself: kept as floats. */
@@ -176,6 +215,7 @@ static void pixels(Gfx *g, GLint level, GLsizei w, GLsizei h, GLenum as, GLenum 
         at += (GLsizei)n;
     }
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glFlush(); /* with hundreds of pictures waiting it hung in the same way */
 }
 
 static GfxTex *exact(Gfx *g, uint32_t w, uint32_t h, const uint8_t *px)
@@ -232,6 +272,7 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     t->w = w;
     t->h = h;
     t->format = (uint8_t)format;
+    t->id = ++g->ids;
     while (glGetError() != GL_NO_ERROR)
         ;
     glGenTextures(1, &t->t);
@@ -251,14 +292,59 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
         return NULL;
     }
     if (!count && how)
-        glClearBufferfv(GL_COLOR, 0, kNone); /* it could hold anything */
+        clear(g, t, kNone); /* it could hold anything */
     return t;
+}
+
+/* What is the same for all drawings here. */
+static void ours(void)
+{
+    static const GLenum kOff[] = { GL_DITHER, GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_RASTERIZER_DISCARD, GL_SAMPLE_COVERAGE, GL_SAMPLE_ALPHA_TO_COVERAGE };
+    uint32_t i;
+    for (i = 0; i < sizeof kOff / sizeof *kOff; i++)
+        glDisable(kOff[i]);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBlendEquation(GL_FUNC_ADD);
+    glDepthFunc(GL_LESS);
+    glDepthRangef(0, 1);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CW);
+    glPolygonOffset(4, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+}
+
+unsigned gfx_lend(Gfx *g, GfxTex *t)
+{
+    uint32_t i;
+    unsigned to = t && aim(g, t) ? t->fbo : 0;
+    glBindVertexArray(0);
+    glUseProgram(0);
+    for (i = 0; i < GFX_UNITS; i++) /* they would go before what a texture itself says */
+        glBindSampler(i, 0);
+    set_state(g, GFX_MARKS);
+    glDisable(GL_BLEND);
+    glFrontFace(GL_CCW);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+    glActiveTexture(GL_TEXTURE0);
+    return to;
 }
 
 void gfx_forget(Gfx *g)
 {
     memset(g->tex, 0, sizeof g->tex);
+    memset(g->read, 0, sizeof g->read);
+    memset(g->quad, 0, sizeof g->quad);
     g->to = NULL;
+    g->prog = NULL;
+    g->blend = -1;
+    g->state = -1;
+    ours();
 }
 
 GfxTex *gfx_wrap(Gfx *g, unsigned texture, uint32_t w, uint32_t h)
@@ -307,7 +393,7 @@ void gfx_make_mips(Gfx *g, GfxTex *t)
 void gfx_fill(Gfx *g, GfxTex *t, const float *rgba)
 {
     if (aim(g, t))
-        glClearBufferfv(GL_COLOR, 0, rgba);
+        clear(g, t, rgba);
 }
 
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
@@ -634,6 +720,7 @@ static void *room(GLenum what, Row *r, uint32_t n)
             do
                 r->size *= 2;
             while (r->size < n * 2);
+            glFinish(); /* seldom; WSL's driver (d3d12) can wait forever for itself when the card still uses the old one */
             glBufferData(what, (GLsizeiptr)r->size, NULL, GL_STREAM_DRAW);
         } else {
             how &= ~(GLbitfield)GL_MAP_UNSYNCHRONIZED_BIT;
@@ -727,6 +814,24 @@ static void put_values(Gfx *g, GfxProg *p, const GfxDraw *d, int moved)
     }
 }
 
+/* The picture drawn into, the depth picture that goes with it, and the part of them that is meant. */
+static int aim_at(Gfx *g, const GfxDraw *d)
+{
+    GfxTex *to = d->to ? d->to : d->depth;
+    uint32_t with = d->to && d->depth ? d->depth->id : 0;
+    if (!to || !aim(g, to))
+        return 0;
+    if (with != to->with) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, with ? d->depth->t : 0, 0);
+        to->with = with;
+    }
+    if (d->part[2]) {
+        glViewport(d->part[0], d->part[1], d->part[2], d->part[3]);
+        g->parted = 1;
+    }
+    return 1;
+}
+
 void gfx_put(Gfx *g, const GfxDraw *d)
 {
     GfxProg *p = d->prog;
@@ -740,8 +845,10 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         if (!d->pieces || !g->many.at)
             return;
     }
-    if (!aim(g, d->to))
+    if (!aim_at(g, d))
         return;
+    if (d->state != g->state)
+        set_state(g, d->state);
     if (moved) {
         glUseProgram(p->p);
         glBindVertexArray(p->vao);
@@ -749,8 +856,8 @@ void gfx_put(Gfx *g, const GfxDraw *d)
     }
     put_values(g, p, d, moved);
     for (i = 0; i < GFX_UNITS; i++) {
-        GfxTex *t = d->tex[i] && d->tex[i] != d->to ? d->tex[i] : g->nothing;
-        GLuint s = g->samplers[d->how[i] & 7];
+        GfxTex *t = d->tex[i] && d->tex[i] != d->to && d->tex[i] != d->depth ? d->tex[i] : g->nothing;
+        GLuint s = g->samplers[d->how[i] & GFX_COMPARE ? 8 : d->how[i] & 7];
         if (!(p->units >> i & 1))
             continue;
         if (t != g->tex[i]) {
@@ -790,7 +897,7 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         glBindBuffer(GL_ARRAY_BUFFER, d->mesh->corners);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, d->mesh->order);
         lay(p, 0);
-        glDrawElements(GL_TRIANGLES, (GLsizei)d->mesh->count, d->mesh->wide ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, NULL);
+        glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)d->mesh->count, d->mesh->wide ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, NULL, d->copies > 1 ? d->copies : 1);
     } else if (p->corners == GFX_QUAD) {
         glDrawArrays(GL_TRIANGLE_STRIP, (GLint)g->quad_start, 4);
     } else {
@@ -836,10 +943,8 @@ Gfx *gfx_open_gles(void)
     }
     glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &n);
     g->keeps = n > 0;
-    glDisable(GL_DITHER);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glGenSamplers(8, g->samplers);
+    ours();
+    glGenSamplers(9, g->samplers);
     for (i = 0; i < 8; i++) {
         GLuint s = g->samplers[i];
         glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, i & GFX_POINT ? GL_NEAREST : GL_LINEAR_MIPMAP_LINEAR); /* "no smoothing" reads the picture itself, never a smaller copy */
@@ -849,6 +954,12 @@ Gfx *gfx_open_gles(void)
         if (i & GFX_ANISO && !(i & GFX_POINT) && has(list, "GL_EXT_texture_filter_anisotropic"))
             glSamplerParameterf(s, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
     }
+    glSamplerParameteri(g->samplers[8], GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glSamplerParameteri(g->samplers[8], GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(g->samplers[8], GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(g->samplers[8], GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(g->samplers[8], GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glSamplerParameteri(g->samplers[8], GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
     row(GL_ARRAY_BUFFER, &g->corners, 8000);
     row(GL_ARRAY_BUFFER, &g->many, 32768);
     row(GL_UNIFORM_BUFFER, &g->values, 32768);
@@ -872,7 +983,7 @@ Gfx *gfx_open_gles(void)
     g->nothing = gfx_texture(g, 1, 1, TEX_RGBA8, &none, 1, 0);
     if (!g->nothing)
         goto no;
-    g->blend = -1;
+    g->blend = g->state = -1;
     return g;
 no:
     gfx_close(g);
@@ -888,7 +999,7 @@ void gfx_close(Gfx *g)
     str_free(&s);
     unmap(g);
     gfx_drop(g->nothing);
-    glDeleteSamplers(8, g->samplers);
+    glDeleteSamplers(9, g->samplers);
     glDeleteBuffers(1, &g->corners.b);
     glDeleteBuffers(1, &g->many.b);
     glDeleteBuffers(1, &g->order);

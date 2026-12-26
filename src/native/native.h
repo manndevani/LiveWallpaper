@@ -114,6 +114,7 @@ typedef struct {
     ShaderOption *options;
     ShaderSetting *settings;
     uint32_t option_count, setting_count;
+    int lit;                   /* the scene's lights are written in (light_into) */
 } ShaderFile;
 
 int shader_open(ShaderFile *f, const char *name, FindFile find, void *with, Str *missing);
@@ -136,7 +137,7 @@ typedef struct {
 } ShaderHalf;
 typedef struct {
     ShaderHalf vs, fs;
-    int needs_light;           /* it asks for the scene's lights (PerformLighting_V1), which isn't done here yet */
+    int needs_light;           /* it asks for the scene's lights (PerformLighting_V1), which nobody has written in (light.c) */
     PpText text[2];            /* the names above point into these */
 #ifdef NAT_GLES
     Str why;                   /* when shader_make returns 0: what it didn't know, or empty */

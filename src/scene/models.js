@@ -768,7 +768,7 @@ function drawReflection(list, cam) {
 // material with alpha-to-coverage blending keeps its albedo's alpha test (0x1401564A4).
 function drawShadows(list, cam) {
   const casters = cam.over.shadowCasters, L = cam.over.shadowAtlas;
-  if (!casters || !casters.length || !L) return;
+  if (!casters || !L) return;               // no light casts one now: the empty picture is still read
   const t = shadowAtlas(L.w, L.h), P = shadowCaster();
   gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
   gl.viewport(0, 0, t.w, t.h);

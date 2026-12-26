@@ -30,7 +30,10 @@ void pic_free(Scene *s, Pic *p)
     (void)s;
     if (!p)
         return;
-    if (p->pages)
+    if (p->video) {
+        clip_close(p->video->clip); /* and its picture */
+        p->video = NULL;
+    } else if (p->pages)
         for (i = 0; i < p->page_count; i++)
             gfx_drop(p->pages[i]);
     else
@@ -166,8 +169,14 @@ static int tex_file(Scene *s, Pic *p, Bytes file)
         cannot(s, "a damaged or unknown texture", p->name);
         return 0;
     }
-    if (t.video || t.flags & 0x40) {
-        cannot(s, t.video ? "a video texture" : "a colour table texture", p->name);
+    if (t.flags & 0x40) {
+        cannot(s, "a colour table texture", p->name);
+        goto done;
+    }
+    if (t.video) {
+        ok = video_open(s, p, &t);
+        if (!ok)
+            cannot(s, "a video that can't be played", p->name);
         goto done;
     }
     pages = t.frame_count ? t.images : 1; /* a texture made from a GIF holds several pictures of frames */
@@ -522,14 +531,24 @@ static int may_be_numbers(Ref r) /* a text that is no list of numbers sets nothi
     return i > 0;
 }
 
+static int32_t chosen(const Recipe *r, const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < r->options; i++)
+        if (text_is(r->option[i].name, name))
+            return r->option[i].value;
+    return 0;
+}
+
 static Program *program(Scene *s, Opened *o, const Recipe *r)
 {
+    ShaderFile lit = { 0 }; /* its text must live as long as `sh`, whose names point into it */
     Str defines = { 0 }, why = { 0 };
     Shader sh;
     Program *p = NULL;
     uint64_t key = 14695981039346656037ull;
     uint32_t i, k;
-    int half;
+    int half, with_light = 0, made;
     for (i = 0; i < r->options; i++) {
         str_z(&defines, "#define ");
         str_z(&defines, r->option[i].name);
@@ -545,7 +564,11 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
     for (p = s->programs; p; p = p->next)
         if (p->key == key)
             goto done;
-    if (!shader_make(&sh, &o->f, defines.p ? defines.p : "")) {
+    with_light = light_into(s, &o->f, chosen(r, "PUPPET_VIRTUAL_DEPTH") != 0, &lit) == 1;
+    if (with_light && lights_shadow(s))
+        str_z(&defines, "#define LIGHTS_SHADOW_MAPPING 1\n#define LIGHTS_SHADOW_MAPPING_QUALITY 4\n");
+    made = shader_make(&sh, with_light ? &lit : &o->f, defines.p ? defines.p : "");
+    if (!made) {
 #ifdef NAT_GLES
         cannot(s, sh.why.n ? sh.why.p : "a shader that couldn't be read", o->name);
         shader_free(&sh);
@@ -597,17 +620,37 @@ static Program *program(Scene *s, Opened *o, const Recipe *r)
                 p->in_pixels = 1;
         }
         for (k = 0; k < h->texture_count; k++)
-            if (h->textures[k].unit < GFX_UNITS && !h->textures[k].cube3d)
+            if (h->textures[k].unit < GFX_UNITS && !h->textures[k].cube3d) {
                 p->samples |= (uint16_t)(1 << h->textures[k].unit);
+                p->shadowed |= h->textures[k].compare;
+            }
     }
     p->next = s->programs;
     s->programs = p;
 close:
     shader_free(&sh);
 done:
+    str_free(&lit.vs);
+    str_free(&lit.fs);
     str_free(&defines);
     str_free(&why);
     return p;
+}
+
+/* How a 3D scene's depth and a mesh's far sides are treated: "depthtest", "depthwrite" and "cullmode". What can be
+   seen through doesn't hide what is behind it. */
+void depth_of(Material *m, Ref pass)
+{
+    static const struct { const char *key, *off; uint8_t bit; } kWord[] = { { "depthtest", "disabled", GFX_NEARER }, { "depthwrite", "disabled", GFX_MARKS }, { "cullmode", "nocull", GFX_FRONT } };
+    uint32_t i;
+    for (i = 0; m && i < 3; i++) {
+        char t[16] = "";
+        Ref v = in(pass, kWord[i].key);
+        if (type_of(v) == JS_STRING)
+            js_str(v.j, v.v, t, sizeof t);
+        if (!text_is(t, kWord[i].off) && !(kWord[i].bit == GFX_MARKS && (m->blend == BLEND_TRANSLUCENT || m->blend == BLEND_ADDITIVE)))
+            m->state |= kWord[i].bit;
+    }
 }
 
 Material *material(Scene *s, const Recipe *recipe)
@@ -680,6 +723,8 @@ Material *material(Scene *s, const Recipe *recipe)
         recipe_option(r, "ALPHATOCOVERAGE", 1);
     if (m->blend == BLEND_ADDITIVE || m->blend == BLEND_COVERAGE)
         recipe_option(r, "NATIVEBLENDPREP", m->blend == BLEND_ADDITIVE ? 1 : 2);
+    i = (uint32_t)chosen(r, "INSTANCECOUNT");
+    m->copies = (uint16_t)(i < 1000 ? i : 0);
     m->p = program(s, o, r);
     if (!m->p || !m->p->c[1])
         goto no;
@@ -746,7 +791,7 @@ void materials_loaded(Scene *s)
 
 enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
     E_SCREEN, E_POINTER, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_AHEAD, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
-    E_MIPS, E_RESOLUTION, E_TEXEL4 };
+    E_MIPS, E_RESOLUTION, E_TEXEL4, E_LIGHT };
 static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_Time", E_TIME }, { "g_Frametime", E_FRAMETIME }, { "g_PointerState", E_ZERO },
     /* From the effect picture's -1..1 space (y up) to the screen's: how effects find the mouse on the layer. */
@@ -759,7 +804,7 @@ static const struct { const char *name; int16_t what; } kEngine[] = {
     { "g_ViewUp", E_UP }, { "g_OrientationUp", E_UP }, { "g_ViewRight", E_RIGHT }, { "g_OrientationRight", E_RIGHT }, { "g_OrientationForward", E_AHEAD },
     { "g_Texture0Rotation", E_TURN }, { "g_Texture0Translation", E_MOVE }, { "g_TexelSize", E_TEXEL }, { "g_TexelSizeHalf", E_HALF_TEXEL },
     { "g_Color4", E_COLOR4 }, { "g_Color", E_COLOR }, { "g_Alpha", E_ALPHA }, { "g_LightAmbientColor", E_AMBIENT }, { "g_LightSkylightColor", E_SKYLIGHT },
-    { "g_LightsPosition", E_ZERO }, { "g_LightsColorRadius", E_ZERO }, { "g_LightsColorPremultiplied", E_ZERO }, { "g_Texture3MipMapInfo", E_MIPS },
+    { "g_Texture3MipMapInfo", E_MIPS },
     { "g_Brightness", E_BRIGHTNESS }, { "g_UserAlpha", E_USER_ALPHA }, { "g_RenderVar0", E_RENDER0 }, { "g_RenderVar1", E_RENDER1 }, { "g_RenderVar2", E_RENDER2 }, { "g_RenderVar3", E_RENDER3 }, { "g_BloomStrength", E_BLOOM_STRENGTH },
     { "g_BloomTint", E_BLOOM_TINT }, { "g_BloomBlendParams", E_BLOOM_PARAMS }, { "g_BloomScatter", E_BLOOM_SCATTER },
     { "g_Bones", E_BONES }, { "g_MorphTargetCount", E_SHAPE_COUNT }, { "g_MorphPositionScale", E_SHAPE_SCALE }, { "g_MorphOffsets", E_SHAPE_OFFSETS },
@@ -780,6 +825,11 @@ int16_t engine_named(Bytes name, int16_t *unit)
         u = sound_named(rest);
         *unit = (int16_t)u;
         return u < 0 ? E_NONE : E_SOUND;
+    }
+    u = light_named(name);
+    if (u >= 0) {
+        *unit = (int16_t)u;
+        return E_LIGHT;
     }
     if (is(name, "g_TextureShadowAtlasTexel")) {
         *unit = 6;
@@ -835,10 +885,18 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
     case E_POINTER: return TWO(s->pointer[0], s->pointer[1]);
     case E_PARALLAX: /* the mouse, y up, held inside the window */
         return s->para_on ? TWO(held(s->para[0] / s->para_size[0]), held(s->para[1] / s->para_size[1])) : TWO(held(s->pointer[0]), 1 - held(s->pointer[1]));
-    case E_EYE: return THREE(0, 0, c->eye != 0 ? c->eye : 1);
-    case E_UP: return THREE(0, 1, 0);
-    case E_RIGHT: return THREE(1, 0, 0);
-    case E_AHEAD: return THREE(0, 0, -1);
+    case E_EYE:
+        if (c->at) {
+            *p = c->at;
+            return 3;
+        }
+        return THREE(0, 0, c->eye != 0 ? c->eye : 1);
+    case E_UP: return c->shot ? THREE(c->shot->up[0], c->shot->up[1], c->shot->up[2]) : THREE(0, 1, 0);
+    case E_RIGHT: return c->shot ? THREE(c->shot->right[0], c->shot->right[1], c->shot->right[2]) : THREE(1, 0, 0);
+    case E_AHEAD: return c->shot ? THREE(c->shot->ahead[0], c->shot->ahead[1], c->shot->ahead[2]) : THREE(0, 0, -1);
+    case E_LIGHT:
+        *p = light_values(s, k->unit, &n);
+        return n;
     case E_TURN: return FOUR(c->frame[2] - c->frame[0], 0, 0, c->frame[3] - c->frame[1]);
     case E_MOVE: return TWO(c->frame[0], c->frame[1]);
     case E_TEXEL: return c->tex[0] ? TWO(1.0 / c->tex[0]->res[0], 1.0 / c->tex[0]->res[1]) : TWO(1, 1);

@@ -634,6 +634,7 @@ static void view(Scene *s, const Node *node, Def *d, Ref o, Ref file, Ref pass, 
     v->mat = material(s, r);
     if (!v->mat)
         return;
+    depth_of(v->mat, pass);
     sources(s, v->mat, node, NULL, -1);
     if (v->rope && v->trail && !d->segments) {
         d->segments = v->segments;

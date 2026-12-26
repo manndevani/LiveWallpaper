@@ -239,16 +239,20 @@ int main(int argc, char **argv)
     o = option(argc, argv, "change");
     if (o)
         printf("  settings changed: %d\n", scene_set(s, map_file(o)));
-    pkg_close(&g_scene);
-    pkg_close(&g_base);
-    munmap((void *)pkg.p, pkg.n);
-    munmap((void *)base.p, base.n);
+    if (scene_keeps_files(s) != KEEP_ALL) {
+        pkg_close(&g_scene);
+        pkg_close(&g_base);
+        munmap((void *)base.p, base.n);
+    }
+    if (!scene_keeps_files(s))
+        munmap((void *)pkg.p, pkg.n);
     out = gfx_texture(host.gfx, w, h, TEX_RGBA8, NULL, 0, GFX_TARGET);
     start = clock_ms(CLOCK_MONOTONIC);
     while (t + 1 / 30.0 <= end + 1e-6) {
         t += 1 / 30.0;
         if (click >= 0) /* down for a tenth of a second */
             scene_button(s, t >= click && t < click + 0.1);
+        scene_videos(s, t + 1 / 30.0 <= end + 1e-6 ? VIDEOS_WAIT : VIDEOS_EXACT);
         scene_frame(s, t, 1 / 30.0, out, w, h);
         if (++frames % 8 == 0)
             glFinish(), gfx_rest(host.gfx);

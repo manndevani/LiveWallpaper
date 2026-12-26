@@ -1933,3 +1933,31 @@ Part 8 of NATIVE_SCENES.md. `src/native/script.c`, `host.js` and `text.c`, on Wi
 - **The helper's memory limit was too small for one scene:** 2936703786 needs 2.2 GB with its pictures, the limit was 1.5 GB (Windows counts what the graphics driver keeps for a program as its own). So part 7's count of 24 was one too many inside livewall on Windows; the test tool has no limit. Scenes now have 3 GB, videos and pictures keep 1.5.
 - **Size:** livewall.exe 1,273,856 to 2,312,704 bytes; the browser player's `freetype.wasm` 403,957 to 351,843, the same pictures (parts of FreeType that livewall never used are left out).
 - **Damaged and hostile scenes:** about 470 damaged copies of 12 scenes under the address checker, with real fonts that were damaged now and then, and 14 scripts written to do harm (endless loops, also while loading; memory; nesting; patterns that never end; promises without end; 100,000 timers; changed built-in objects): none went outside its memory, all stopped at their limits (5 s in a frame, 20 s while loading).
+
+## 3D, lights and videos in C (2026-12-26)
+
+1280x720 at a fixed moment, C against the browser player, RTX A3000, unless said otherwise.
+
+- **Live on Windows** (Intel chip, 30 a second asked, 8 s each; "in memory" is what is only theirs and really in memory):
+
+| Scene | Player | In memory | All theirs | Card memory | Processor, a second | Card busy |
+|---|---|---|---|---|---|---|
+| 3714466840 (video) | browser | 181.7 MB | 757 MB | 397 MB | 161 ms | 98.7% |
+| | C | 11.4 MB | 357 MB | 332 MB | 140 ms | 22.7% |
+| 3013702907 (3D) | browser | 171.2 MB | 485 MB | 207 MB | 147 ms | 28.0% |
+| | C | 5.3 MB | 164 MB | 153 MB | 20 ms | 12.0% |
+| 3662790108 (made layers, 213 links) | browser | 1,178.9 MB | 1,800 MB | 1,082 MB | 580 ms | 31.1% |
+| | C | 33.0 MB | 1,100 MB | 973 MB | 379 ms | 32.0% |
+| 2515150033 (lights) | browser | 138.9 MB | 428 MB | 228 MB | 119 ms | 32.2% |
+| | C | 4.6 MB | 181 MB | 170 MB | 29 ms | 19.1% |
+
+  Paused (PC locked): C 0.3 to 1.9 MB in memory, the browser player 75 to 619 MB.
+- **Pictures:** the six 3D and two light scenes at most 0.00% over 3 of 255 apart; made-up scenes with each kind of light, shadows and fog too. Eight older scenes, three of them with layers made by scripts, are the same to the bit as before this part.
+- **Windows' video processor changes the colours** (darker rims round scaled pictures), so the clip's NV12 is turned into RGB by a shader of ours: at most 1 of 255 from the browser.
+- **A video's first frame needn't start at 0:** Media Foundation's times are counted from the first frame's own stamp, or the picture is 1 or 2 frames off.
+- **mpv seeks to the first frame at or after a moment, not the one shown at it.** Asked for 4.0 s it gave the next frame. The moment is now rounded down to the frame's own (`container-fps`). Waiting for a frame that was drawn already cost 5 s in a test.
+- **The browser player was black in a 3D scene whose only light casts no shadow:** the shader reads the shadow picture anyway, and nobody had made it. Fixed there too.
+- **WSL's `d3d12` driver, two more hangs of the same kind** (it waits for a lock it holds itself): growing a buffer the card still uses (`glFinish` before it; seldom) and hundreds of picture uploads waiting (`glFlush` after each picture).
+- **Old object files look like a broken heap.** The Linux scene player crashed in most starts, at another place each time, in the driver or in `free`. Address checker, sandbox switches and memory limits all said nothing. The cause: FreeType's objects in the test folder were built before the order of the include folders was put right in the Makefile, so the halves disagreed about the size of a structure. Only the test folder had this; a clean build doesn't. The Makefile's scene parts now depend on the Makefile itself. Lesson: when a crash moves about, build cleanly first; and when most starts fail, one start that works proves nothing.
+- **Damaged files:** about 1,400 damaged copies of 12 scenes (models, lights, videos) under the address checker: none went outside its memory. A video that can't be read sends the scene to the browser player, on both.
+- **Size:** livewall.exe 2,312,704 to 2,348,544 bytes (limit 2,355,200); Linux `livewall` unchanged (254,624), `livewall-scene` 2,640,016.

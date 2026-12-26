@@ -9,7 +9,7 @@ for (const k in props) own[k] = props[k] && props[k].value;
 const bare = v => v && typeof v === 'object' && 'value' in v ? v.value : v;
 for (const [k, v] of Object.entries(N.chosen)) (props[k] || (props[k] = {})).value = bare(v);
 const window = {}, sceneUrl = '', animated = [], handlers = {}, pointer = [0.5, 0.5];
-const screen = { w: 1, h: 1, cam: null };
+const screen = { w: 1, h: 1, get cam() { return { vp: N.view() }; } };
 const report = { scriptErrors: [], missing: [], set audio(on) { N.hears(); }, set media(on) { N.beyond(0); } };
 const console = { log() {}, info() {}, warn() {}, error() {} };
 const audio = { sets: N.sound };
@@ -20,7 +20,7 @@ const pointerScene = () => N.pointer();
 function world(n) { const [m4, visible] = N.world(n.at); return { m4, m: [m4[0], m4[1], 0, m4[4], m4[5], 0, m4[12], m4[13], 1], visible }; }
 const livewallMedia = m => window.livewallMedia(m);   // scripts.js sets it
 function addEventListener(type, f) { (handlers[type] || (handlers[type] = [])).push(f); }
-const invert4 = m => m, mat4mul = a => a;       // only for 3D scenes, which aren't played here yet
+const invert4 = m => N.invert(m), mat4mul = (a, b) => b.map((x, i) => [0, 1, 2, 3].reduce((s, k) => s + a[k * 4 + i % 4] * b[(i & ~3) + k], 0));
 
 const scriptTimers = sceneTimers(() => now);
 
@@ -37,7 +37,7 @@ window.localStorage = {
 
 // ---- layers ----
 // A layer's values, in the order script.c gives them their places.
-const PLACES = 9;
+const PLACES = 11;
 class Node {
   constructor(at) { this.at = at; }
   get origin() { return this._origin; } set origin(v) { this._origin = v; N.put(this.at * PLACES, v); }
@@ -49,6 +49,8 @@ class Node {
   get brightness() { return this._brightness; } set brightness(v) { this._brightness = v; N.put(this.at * PLACES + 6, v); }
   get own() { return this._own; } set own(v) { this._own = v; N.put(this.at * PLACES + 7, v); }
   get zoom() { return this._zoom; } set zoom(v) { this._zoom = v; N.put(this.at * PLACES + 8, v); }
+  get intensity() { return this._intensity; } set intensity(v) { this._intensity = v; N.put(this.at * PLACES + 9, v); }
+  get fov() { return this._fov; } set fov(v) { this._fov = v; N.put(this.at * PLACES + 10, v); }
   get text() { return this._text; } set text(v) { if (v !== this._text) { this._text = v; if (v != null) N.text(this.at, v); } }
   get pointsize() { return this._points; } set pointsize(v) { this._points = v; N.textSize(this.at, v); }
   get maxwidth() { return this._maxwidth; } set maxwidth(v) { this._maxwidth = v; N.textWidth(this.at, v); }
@@ -64,7 +66,7 @@ function adopt(o, at) {
   n.sound = soundOf(o);
   return n;
 }
-const EMPTY = { _origin: 0, _scale: 0, _angles: 0, _color: 0, _depth: 0, _alpha: 0, _brightness: 0, _own: 0, _zoom: 0, _text: 0, _maxwidth: 0, _parent: 0, _dead: 0 };
+const EMPTY = { _origin: 0, _scale: 0, _angles: 0, _color: 0, _depth: 0, _alpha: 0, _brightness: 0, _own: 0, _zoom: 0, _intensity: 0, _fov: 0, _text: 0, _maxwidth: 0, _parent: 0, _dead: 0 };
 
 // A layer's sound: livewall is mute, but scripts see whether it plays (sounds.js). How long its files last is not
 // known here, so a script that asks whether a sound played once has ended goes to the browser player.
@@ -129,13 +131,29 @@ class Particles {
   reset() { N.partsReset(this.at); }
 }
 const ownClocks = new Set();                  // layers whose sprite sheet has a clock of its own
+// A video texture, as the video element videoApi (scripts.js) talks to.
+const films = new Set();
+class Film {
+  constructor(at) { this.at = at; this.el = this; this.ends = []; this.count = N.video(at, 5); films.add(this); }
+  get duration() { return N.video(this.at, 1); }
+  get currentTime() { return N.video(this.at, 0); } set currentTime(x) { N.video(this.at, 0, x); }
+  get playbackRate() { return N.video(this.at, 2); } set playbackRate(x) { N.video(this.at, 2, x); }
+  get loop() { return !N.video(this.at, 4); } set loop(x) { N.video(this.at, 4, x ? 0 : 1); }
+  get paused() { return !N.video(this.at, 3); }
+  get ended() { return this.paused && this.duration > 0 && this.currentTime >= this.duration; }
+  play() { N.video(this.at, 3, 1); return { catch() {} }; }
+  pause() { N.video(this.at, 3, 0); }
+  passed() { const c = N.video(this.at, 5); for (; this.count < c; this.count++) this.ends.forEach(f => f()); }
+}
 function layerOf(n) {
   const l = N.layer(n.at), o = n.o;
   if (!l) return null;
+  if ('model' in l) return { node: n, effects: [], model: { box: l.model && [l.model.slice(0, 3), l.model.slice(3)] } };
   if (l.parts >= 0) return { node: n, effects: [], particle: new Particles(n.at, l.parts) };
   const L = { node: n, at: n.at, fullscreen: l.fullscreen, textLayer: l.text, base: { loaded: [] }, _sheet: null };
   L.effects = l.effects.map(e => new Effect((o.effects || [])[e[0]], e));
   if (l.sheet) L.base.loaded[0] = { sheet: { list: l.sheet.map(t => ({ time: t })), total: l.sheet.reduce((a, t) => a + t, 0) } };
+  if (l.video) { const f = new Film(n.at); L.base.loaded[0] = { video: { el: f, ended: f.ends } }; }
   if (l.layers) L.puppet = { layers: l.layers.map((x, i) => new FigureLayer(n.at, i, (o.animationlayers || [])[i] || {}, x)) };
   // A text layer's size changes with its text.
   for (const [k, f] of [['size', v => [v[0], v[1]]], ['ax', v => v[2]], ['ay', v => v[3]]])
@@ -150,7 +168,7 @@ function createNode(o) {
   if (at < 0) return adopt(o, -1);            // C says why, and the browser player takes over
   const n = adopt(o, at);
   if (o.parent != null) n._parent = nodes.find(p => p.id === o.parent) || null;
-  for (const k of ['origin', 'scale', 'angles', 'color', 'depth', 'alpha', 'brightness', 'own', 'zoom']) n[k] = n['_' + k];
+  for (const k of ['origin', 'scale', 'angles', 'color', 'depth', 'alpha', 'brightness', 'own', 'zoom', 'intensity', 'fov']) n[k] = n['_' + k];
   if (n._text != null) N.text(at, n._text);
   nodes.push(n);
   return n;
@@ -214,9 +232,10 @@ function start() {
   nodes = scene.objects.map((o, i) => { nextId = Math.max(nextId, (+o.id || 0) + 1); return adopt(o, i); });
   for (const n of nodes) n._parent = n.o.parent != null ? nodes.find(p => p.id === n.o.parent) || null : null;
   for (const a of animated) if (a.target.owner) a.node = nodes.find(n => n.o === a.target.owner) || null;
+  const deep = !val(scene.general.orthogonalprojection);
   // What scripts set of the scene itself goes to C as well.
   scene.general = new Proxy(scene.general, { set(t, k, v) { t[k] = v; if (typeof k === 'string') N.general(k, typeof v === 'string' ? numbers(v) : v); return true; } });
-  scene.camera = new Proxy(scene.camera || {}, { set(t, k, v) { t[k] = v; N.camera(vec(t.eye, [0, 0, 0]), vec(t.center, [0, 0, -1])); return true; } });
+  scene.camera = new Proxy(scene.camera || {}, { set(t, k, v) { t[k] = v; N.camera(vec(t.eye, [0, 0, deep ? 1 : 0]), vec(t.center, [0, 0, deep ? 0 : -1]), vec(t.up, [0, 1, 0])); return true; } });
   let zoom = 1;
   Object.defineProperty(scene, 'cameraZoom', { get: () => zoom, set: v => { zoom = v; N.cameraZoom(v); } });
   shownList = live();
@@ -245,6 +264,7 @@ function frame(dt, t, ms, d, w, h, x, y, down) {
   }
   guarded('scripts', runScripts, dt);
   for (const L of ownClocks) N.sheet(L.at, L._sheet.time);
+  for (const f of films) f.passed();
   const l = live();
   if (l !== shownList) { shownList = l; N.order(l.map(n => n.at)); }
   if (keptChanged) { keptChanged = false; N.store(JSON.stringify(Object.fromEntries(kept))); }

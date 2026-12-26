@@ -55,9 +55,7 @@ struct Figure {
     double (*joint)[3];
     uint32_t bones, points, limbs, plays;
     int posed;
-    /* the mesh, until it is on the graphics card */
-    Bytes corners, order;
-    uint32_t parts, stride;
+    MdlMesh file;             /* the mesh, until it is on the graphics card */
     /* blend shapes */
     uint32_t shapes, shaped, first;      /* shaped: how many corners they move; first: where the shader's lists start */
     float shape_scale, offset[SHAPES + 1], weight[SHAPES + 1];
@@ -446,7 +444,7 @@ static int shapes(Scene *s, Figure *f, Reader *r, uint32_t word)
     uint32_t n = whole(r, 2), i, k, side = 1;
     float scale;
     uint32_t count;
-    if (!n || f->shape_data || !(f->parts & 0x10000))
+    if (!n || f->shape_data || !(f->file.parts & 0x10000))
         return 1;
     scale = f32(r);
     count = u32(r);
@@ -500,60 +498,108 @@ static int is_model(Bytes b) /* "MDLV0023" */
 }
 static int digits(const uint8_t *p) { return (p[0] - '0') * 1000 + (p[1] - '0') * 100 + (p[2] - '0') * 10 + p[3] - '0'; }
 
-static int read(Scene *s, Figure *f, Bytes file)
+typedef struct { int version; uint32_t flags, skins, meshes; } Head;
+
+static int head(Reader *r, Bytes file, Head *h)
 {
-    Reader r = { 0 };
-    Counts has = { 0 };
-    uint32_t flags, skins, i, k, word = 0;
-    int version;
     Bytes b;
-    r.p = file.p;
-    r.n = file.n;
-    b = text(&r);
+    r->p = file.p;
+    r->n = file.n;
+    r->at = 0;
+    b = text(r);
     if (!is_model(b))
         return 0;
-    version = digits(b.p + 4);
-    flags = u32(&r);
-    skins = u32(&r);
-    has.meshes = u32(&r);
-    if (!has.meshes)
+    h->version = digits(b.p + 4);
+    h->flags = u32(r);
+    h->skins = u32(r);
+    h->meshes = u32(r);
+    return h->meshes != 0;
+}
+
+/* The next mesh: the name of its material under this skin, and where its corners are. 0: the file is one that isn't known. */
+static int next_mesh(Reader *r, const Head *h, uint32_t skin, Bytes *material, MdlMesh *m, uint32_t *word)
+{
+    uint32_t k, w = 0;
+    memset(material, 0, sizeof *material);
+    for (k = 0; k < h->skins && left(r); k++) {
+        Bytes b = text(r);
+        if (k <= skin)
+            *material = b;
+    }
+    if (h->version >= 4)
+        w = u32(r);
+    if (w & 2)
+        u32(r);
+    if (h->version >= 17)
+        skip(r, 24);
+    m->parts = h->version >= 15 ? u32(r) : h->flags;
+    m->corners = blob(r);
+    m->order = blob(r);
+    m->stride = 0;
+    for (k = 0; k < sizeof kParts / sizeof *kParts; k++)
+        m->stride += m->parts & kParts[k].bit ? kParts[k].bytes : 0;
+    if (h->version >= 21) {
+        if (whole(r, 1)) {
+            u32(r);
+            blob(r);
+        }
+        if (whole(r, 1))
+            blob(r);
+    }
+    *word = w;
+    return h->version < 23 || !u32(r);
+}
+
+uint32_t mdl_count(Bytes file)
+{
+    Reader r;
+    Head h;
+    return !head(&r, file, &h) ? 0 : h.meshes < file.n ? h.meshes : (uint32_t)file.n; /* a mesh takes more than a byte */
+}
+
+int mdl_meshes(Bytes file, uint32_t skin, int (*each)(void *with, const MdlMesh *m, Bytes material), void *with)
+{
+    Reader r;
+    Head h;
+    uint32_t i, word;
+    if (!head(&r, file, &h))
         return 0;
+    for (i = 0; i < h.meshes && left(&r); i++) {
+        MdlMesh m;
+        Bytes material;
+        if (!next_mesh(&r, &h, skin, &material, &m, &word))
+            return 0;
+        if (m.stride && m.corners.n >= m.stride && m.order.n >= 6 && !each(with, &m, material))
+            return 0;
+    }
+    return 1;
+}
+
+static int read(Scene *s, Figure *f, Bytes file)
+{
+    Reader r;
+    Counts has = { 0 };
+    Head h;
+    uint32_t i, k, word = 0;
+    int version;
+    Bytes b;
+    if (!head(&r, file, &h))
+        return 0;
+    version = h.version;
+    has.meshes = h.meshes;
     if (has.meshes > 1)
         cannot(s, "a figure of several meshes", NULL);
     for (i = 0; i < has.meshes && left(&r); i++) {
-        uint32_t w = 0, parts;
-        Bytes corners, order;
-        for (k = 0; k < skins && left(&r); k++)
-            text(&r);
-        if (version >= 4)
-            w = u32(&r);
-        if (w & 2)
-            u32(&r);
-        if (version >= 17)
-            skip(&r, 24);
-        parts = version >= 15 ? u32(&r) : flags;
-        corners = blob(&r);
-        order = blob(&r);
-        if (version >= 21) {
-            if (whole(&r, 1)) {
-                u32(&r);
-                blob(&r);
-            }
-            if (whole(&r, 1))
-                blob(&r);
-        }
-        if (version >= 23 && u32(&r))
+        MdlMesh m;
+        uint32_t w;
+        if (!next_mesh(&r, &h, 0, &b, &m, &w))
             return 0;
         if (!i) {
-            f->corners = corners;
-            f->order = order;
-            f->parts = parts;
+            f->file = m;
             word = w;
         }
     }
-    for (k = 0; k < sizeof kParts / sizeof *kParts; k++)
-        f->stride += f->parts & kParts[k].bit ? kParts[k].bytes : 0;
-    if (!f->stride || f->corners.n < f->stride || f->order.n < 6)
+    if (!f->file.stride || f->file.corners.n < f->file.stride || f->file.order.n < 6)
         return 0;
     while (version >= 13 && left(&r)) { /* the sections: a name, where it ends, and what it holds */
         size_t end;
@@ -656,16 +702,17 @@ Figure *figure_open(Scene *s, const char *path, Ref layers)
 uint32_t figure_bones(const Figure *f) { return f->bones; }
 int figure_shapes(const Figure *f) { return f->shapes != 0; }
 
-/* Puts the mesh on the graphics card, with only what the material's shader reads. */
-int figure_mesh(Scene *s, Figure *f, const Program *p)
+/* Puts a mesh on the graphics card, with only these parts of its corners. */
+GfxMesh *mesh_make(Scene *s, const MdlMesh *f, const MeshPart mesh[MESH_PARTS], uint32_t bones)
 {
     static const uint32_t kMost = 1u << 22;
     uint32_t n = (uint32_t)(f->corners.n / f->stride > kMost ? kMost : f->corners.n / f->stride), stride = 0, i, k, order;
     int wide = f->corners.n / f->stride > 65536;
     uint8_t *out, *list;
+    GfxMesh *made = NULL;
     for (i = 0; i < MESH_PARTS; i++)
-        if (p->mesh[i].input >= 0)
-            stride = p->mesh[i].at + (p->mesh[i].whole ? 4u : p->mesh[i].numbers * 4u);
+        if (mesh[i].input >= 0)
+            stride = mesh[i].at + (mesh[i].whole ? 4u : mesh[i].numbers * 4u);
     order = (uint32_t)(f->order.n / (wide ? 4 : 2) > 0x3FFFFFF ? 0x3FFFFFF : f->order.n / (wide ? 4 : 2)) / 3 * 3;
     out = stride ? nat_alloc((size_t)n * stride) : NULL;
     list = nat_alloc((size_t)order * (wide ? 4 : 2));
@@ -676,25 +723,25 @@ int figure_mesh(Scene *s, Figure *f, const Program *p)
             uint8_t *to = out + (size_t)i * stride;
             static const float kNone[4] = { 0, 0, 0, 1 }; /* what the mesh doesn't have */
             for (k = 0; k < MESH_PARTS; k++)
-                if (p->mesh[k].input >= 0 && !p->mesh[k].whole)
-                    memcpy(to + p->mesh[k].at, kNone, p->mesh[k].numbers * 4u);
+                if (mesh[k].input >= 0 && !mesh[k].whole)
+                    memcpy(to + mesh[k].at, kNone, mesh[k].numbers * 4u);
             for (k = 0; k < sizeof kParts / sizeof *kParts; k++) {
-                const MeshPart *t = kParts[k].part == P_NONE ? NULL : &p->mesh[kParts[k].part];
+                const MeshPart *t = kParts[k].part == P_NONE ? NULL : &mesh[kParts[k].part];
                 if (!(f->parts & kParts[k].bit))
                     continue;
                 if (kParts[k].part == P_BONES && t->input >= 0) {
                     uint32_t b[4], q;
                     memcpy(b, from, 16);
                     for (q = 0; q < 4; q++)
-                        to[t->at + q] = (uint8_t)(b[q] < f->bones ? b[q] : 0);
+                        to[t->at + q] = (uint8_t)(b[q] < bones ? b[q] : 0);
                 } else if (t && t->input >= 0) {
                     memcpy(to + t->at, from, kParts[k].bytes);
                 }
                 /* A shader can ask for the texture position with 2 numbers or with 4. */
-                if (kParts[k].part == P_TEX && p->mesh[P_TEX4].input >= 0)
-                    memcpy(to + p->mesh[P_TEX4].at, from, 8);
-                if (kParts[k].part == P_TEX4 && !tex && p->mesh[P_TEX].input >= 0)
-                    memcpy(to + p->mesh[P_TEX].at, from, 8);
+                if (kParts[k].part == P_TEX && mesh[P_TEX4].input >= 0)
+                    memcpy(to + mesh[P_TEX4].at, from, 8);
+                if (kParts[k].part == P_TEX4 && !tex && mesh[P_TEX].input >= 0)
+                    memcpy(to + mesh[P_TEX].at, from, 8);
                 from += kParts[k].bytes;
             }
         }
@@ -705,11 +752,18 @@ int figure_mesh(Scene *s, Figure *f, const Program *p)
             if (v >= n)
                 memset(list + (size_t)i * (wide ? 4 : 2), 0, wide ? 4 : 2);
         }
-        f->mesh = gfx_mesh(s->g, out, n * stride, list, order, wide);
+        made = (uint64_t)n * stride < UINT32_MAX ? gfx_mesh(s->g, out, n * stride, list, order, wide) : NULL;
     }
     nat_free(out);
     nat_free(list);
-    f->corners.p = f->order.p = NULL;
+    return made;
+}
+
+int figure_mesh(Scene *s, Figure *f, const Program *p)
+{
+    uint32_t i;
+    f->mesh = mesh_make(s, &f->file, p->mesh, f->bones);
+    f->file.corners.p = f->file.order.p = NULL;
     if (f->shape_data && f->mesh) {
         const uint8_t *px = (const uint8_t *)f->shape_data;
         Pic *t = &f->shape_pic;

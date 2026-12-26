@@ -2,7 +2,7 @@
  * here by a stand-in that draws nothing but checks what it is asked. First the scene as it is, then damaged copies of
  * it, each made from its own number so a crash can be repeated. Built with the address checker by scenes.ps1; also
  * runs on Linux:
- *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,particles,text,script,layers,scene}.c
+ *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,model,light,video,particles,text,script,layers,scene}.c
  *     with FreeType and QuickJS, set up as in linux/Makefile. FONTS=<folder>: Windows' fonts, damaged now and then too.
  *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ...
  *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for partcheck.js here
@@ -22,6 +22,7 @@ struct Gfx { int none; };
 struct GfxTex { uint32_t w, h; int format, how, alive; };
 struct GfxProg { uint32_t size[2]; int corners; uint32_t stride; };
 struct GfxMesh { uint32_t bytes, corners; };
+struct Clip { GfxTex *tex; uint32_t bytes; Bytes file; };
 static struct Gfx g_gfx;
 
 static void wrong(const char *what) { if (g_wrong++ < 20) printf("  WRONG: %s\n", what); }
@@ -130,18 +131,56 @@ void gfx_put(Gfx *g, const GfxDraw *d)
             wrong("a triangle of a corner that isn't there");
     } else if (d->prog->corners != GFX_QUAD && (d->pieces != g_pieces || d->prog->corners != g_kind))
         wrong("particles drawn without their corners");
-    if (!(d->to->how & GFX_TARGET))
+    if (!d->to && !d->depth)
+        wrong("drawing into nothing");
+    if (d->to && !(d->to->how & GFX_TARGET))
         wrong("drawing into a picture from a file");
+    if ((d->to && d->to->format == GFX_DEPTH) || (d->depth && d->depth->format != GFX_DEPTH))
+        wrong("a depth picture in the wrong place");
+    if (d->to && d->depth && (d->to->w != d->depth->w || d->to->h != d->depth->h))
+        wrong("a depth picture of another size");
+    if (d->part[2]) {
+        const GfxTex *t = d->to ? d->to : d->depth;
+        if (d->part[0] + d->part[2] > t->w || d->part[1] + d->part[3] > t->h)
+            wrong("drawing beside the picture");
+    }
     for (i = 0; i < GFX_UNITS; i++) {
         if (d->tex[i] && !d->tex[i]->alive)
             wrong("a freed picture");
-        if (d->tex[i] == d->to)
+        if (d->tex[i] && (d->tex[i] == d->to || d->tex[i] == d->depth))
             wrong("a drawing that reads what it draws into");
     }
     for (i = 0; i < 2; i++)
         if (d->prog->size[i])
             sum = (uint8_t)(sum + d->values[i][0] + d->values[i][d->prog->size[i] - 1]);
 }
+
+/* A video that is its file's first and last byte. */
+Clip *clip_open(Clips **all, Gfx *g, Bytes mp4, GfxTex **tex, uint32_t *w, uint32_t *h, double *length)
+{
+    Clip *c = calloc(1, sizeof *c);
+    (void)all;
+    if (!mp4.p || !mp4.n) {
+        free(c);
+        return NULL;
+    }
+    c->file = mp4;
+    *tex = c->tex = gfx_texture(g, *w = 64, *h = 36, TEX_RGBA8, NULL, 0, 0);
+    *length = 2.5;
+    return c;
+}
+int clip_show(Clip *c, double t, double rate, int exact)
+{
+    volatile uint8_t sum = (uint8_t)(c->file.p[0] + c->file.p[c->file.n - 1]);
+    (void)sum;
+    (void)exact;
+    if (!(t >= 0 && t <= 2.5) || !(rate >= 0 && rate <= 100))
+        wrong("a moment the video doesn't have");
+    return 1;
+}
+void clips_rest(Clips *all, int every) { (void)all; (void)every; }
+void clip_close(Clip *c) { if (c) { gfx_drop(c->tex); free(c); } }
+void clips_close(Clips *all) { (void)all; }
 
 static Bytes read_file(const char *path)
 {

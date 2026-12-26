@@ -261,10 +261,13 @@ static int load(void)
         str_free(&fresh);
     if (kept.p)
         UnmapViewOfFile(kept.p);
-    pkg_close(&f.scene);
-    pkg_close(&f.base);
-    UnmapViewOfFile(pkg.p);
-    mem_free(base.all);
+    if (scene_keeps_files(scene) != KEEP_ALL) {
+        pkg_close(&f.scene);
+        pkg_close(&f.base);
+        mem_free(base.all);
+    }
+    if (!scene_keeps_files(scene))
+        UnmapViewOfFile(pkg.p);
     sh->hears = scene_hears(scene);
     return 0;
 }
@@ -359,12 +362,14 @@ static HRESULT draw(void)
     if (!frames && sh->run_to > 0) {
         LONG n = 0;
         while (at + STEP <= sh->run_to + 1e-6 && !scene_cannot(scene)[0]) {
+            scene_videos(scene, at + 2 * STEP <= sh->run_to + 1e-6 ? VIDEOS_WAIT : VIDEOS_EXACT); /* only the last frame is seen */
             step(at + STEP, STEP);
             if (++n % 8 == 0)
                 ID3D11DeviceContext_Flush(ctx);
         }
         if (!n)
             step(at, 0);
+        scene_videos(scene, VIDEOS_LIVE);
     } else {
         step(at + dt, dt < LONGEST_STEP ? dt : LONGEST_STEP);
     }

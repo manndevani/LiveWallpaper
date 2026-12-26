@@ -44,7 +44,7 @@ FT           := '-DFT_CONFIG_OPTIONS_H=<ftoption_lw.h>' '-DFT_CONFIG_MODULES_H=<
                 '-DFT_CONFIG_STANDARD_LIBRARY_H=<ftstdlib_lw.h>' -I../tools/freetype -I../third_party/freetype/include
 THIRD_OBJ    := $(QUICKJS:%=$(BUILD)/quickjs/%.o) $(FREETYPE:%=$(BUILD)/freetype/%.o)
 APART        := -ffunction-sections -fdata-sections # so the linker can leave out what nothing uses
-NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c,$(wildcard ../src/native/*.c)))
+NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c %/clip_mf.c,$(wildcard ../src/native/*.c)))
 SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(THIRD_OBJ) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
@@ -64,7 +64,7 @@ $(BUILD)/livewall: $(OBJ)
 	strip $@
 
 $(BUILD)/livewall-scene: $(SCENE_OBJ)
-	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -lm
+	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -ldl -lm
 	objcopy --only-keep-debug $@ $(BUILD)/livewall-scene.debug
 	strip $@
 
@@ -88,7 +88,7 @@ $(BUILD)/files.o: $(BUILD)/files.S
 	$(CC) -c -o $@ $<
 
 # As on Windows: small, but for what is worked out every frame.
-$(BUILD)/native/%.o: ../src/native/%.c $(wildcard ../src/native/*.h)
+$(BUILD)/native/%.o: ../src/native/%.c $(wildcard ../src/native/*.h) Makefile # flags that change a structure must reach every part
 	@mkdir -p $(BUILD)/native
 	$(CC) $(NATIVE_FIRST) $(CFLAGS) -Os $(NATIVE_FAST) $(APART) $(NATIVE_ALSO) -Wno-missing-field-initializers -DNAT_GLES -c -o $@ $<
 $(BUILD)/native/particles.o $(BUILD)/native/maths.o: NATIVE_FAST := -O2
@@ -98,13 +98,13 @@ $(BUILD)/native/script.o: NATIVE_ALSO := -Wno-unused-parameter -Wno-sign-compare
 $(BUILD)/native/script.o: ../third_party/quickjs/quickjs.h
 
 # Not ours to put right: no warnings. QuickJS counts on whole numbers that wrap around (-fwrapv, as its own Makefile has it).
-$(BUILD)/quickjs/%.o: ../third_party/quickjs/%.c $(wildcard ../third_party/quickjs/*.h)
+$(BUILD)/quickjs/%.o: ../third_party/quickjs/%.c $(wildcard ../third_party/quickjs/*.h) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -std=gnu11 -O2 -fwrapv $(APART) -w -DLW_NO_ATOMICS '-DCONFIG_VERSION="lw"' -c -o $@ $<
-$(BUILD)/freetype/%.o: ../third_party/freetype/src/%.c $(wildcard ../tools/freetype/*.h)
+$(BUILD)/freetype/%.o: ../third_party/freetype/src/%.c $(wildcard ../tools/freetype/*.h) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(FT) $(CFLAGS) -std=gnu11 -Os $(APART) -w -DFT2_BUILD_LIBRARY -c -o $@ $<
-$(BUILD)/scenehelp.o: $(wildcard ../src/native/*.h)
+$(BUILD)/scenehelp.o: $(wildcard ../src/native/*.h) Makefile
 $(BUILD)/scenehelp.o: CFLAGS += -DNAT_GLES -Wno-missing-field-initializers $(APART)
 $(BUILD)/scenebase.S: ../src/native/base.pkg ../src/scene/base_random.bin | $(BUILD)
 	{ echo '.section .rodata'; echo '.global scene_base, scene_base_end, scene_random, scene_random_end'; echo '.balign 4096'; \

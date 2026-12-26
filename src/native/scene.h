@@ -2,7 +2,7 @@
  * (src/scene/player.js) is the reference: what is worked out here follows it, and its comments say where
  * each rule was measured. The first half is for the program around it, the rest is shared by the files here. */
 #pragma once
-#include "gfx.h"
+#include "clip.h"
 
 typedef struct Scene Scene;
 typedef struct {
@@ -22,7 +22,15 @@ typedef struct {
                              stay until it is closed */
 } SceneHost;
 
-Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns; project.json until scene_close. */
+Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns; project.json until scene_close.
+                                          And the scene's files too when it has videos: */
+enum { KEEP_SCENE = 1, KEEP_ALL = 3 }; /* its own package: a video is read as it plays; livewall's too: its scripts make layers */
+void scene_rest(Scene *s); /* no frames are wanted for a while */
+int scene_keeps_files(const Scene *s); /* what `find` gave that is still read when the scene is open */
+/* Its videos: in step with the frames, as time passes; exactly (tests, where frames come faster than that); or standing still
+   for now, because these frames are only passed through. */
+enum { VIDEOS_LIVE, VIDEOS_EXACT, VIDEOS_WAIT };
+void scene_videos(Scene *s, int how);
 void scene_close(Scene *s);
 /* What the scene needs that isn't done here yet, a line each. Not empty: the browser player should show it. */
 const char *scene_cannot(const Scene *s);
@@ -70,6 +78,14 @@ typedef struct {        /* a value that can change while the scene plays: by key
 } Link;
 
 /* ---- pictures and materials (material.c) ---- */
+typedef struct {             /* a video that is a texture: its clock runs with the scene's (video.c) */
+    Clip *clip;
+    double time, length;
+    float rate;
+    uint8_t playing, once, broken; /* once: it doesn't start over */
+    uint32_t ended;          /* how often it came to its end */
+} Video;
+
 typedef struct {
     GfxTex *tex, **pages;   /* pages: a sprite sheet on several pictures; tex is the one its frame is on */
     uint32_t page_count, w, h, still, frame_count;
@@ -80,6 +96,7 @@ typedef struct {
     uint8_t how, target, held, in_use, unused; /* unused: frames since it was last drawn into */
     uint32_t notes, by;     /* the drawing of these notes that filled it (layers.c) */
     char *name;
+    Video *video;
 } Pic;
 
 typedef struct { int16_t engine; int16_t unit; uint16_t count, at; uint8_t type, cols, rows; Bytes name; const char *label; } Const; /* label: the name scenes use, kept for scripts */
@@ -92,9 +109,10 @@ typedef struct Program {
     uint32_t n[2], size[2], id;
     uint16_t samples;       /* the texture units it reads */
     uint8_t in_pixels;      /* its vertex half places the corners with the matrix */
+    uint8_t shadowed;       /* it reads the shadow picture */
 } Program;
 
-enum { FROM_FILE, FROM_BEFORE, FROM_SCREEN, FROM_LAST, FROM_LAYER, FROM_BUFFER };
+enum { FROM_FILE, FROM_BEFORE, FROM_SCREEN, FROM_LAST, FROM_LAYER, FROM_BUFFER, FROM_MIRROR };
 typedef struct { uint8_t kind; int16_t at; } Source;
 
 enum { BLEND_NORMAL, BLEND_TRANSLUCENT, BLEND_ADDITIVE, BLEND_COVERAGE, BLEND_OTHER };
@@ -106,6 +124,8 @@ typedef struct {
     char *unit[GFX_UNITS];  /* the name of what each unit reads */
     Source from[GFX_UNITS];
     uint8_t blend, first;   /* first: unit 0 takes the picture so far */
+    uint8_t state;          /* in 3D: GFX_NEARER, GFX_MARKS and GFX_FRONT (depth_of) */
+    uint16_t copies;        /* a mesh is drawn so many times (fur) */
 } Material;
 
 typedef struct { char name[60]; int32_t value; } Option;
@@ -143,6 +163,10 @@ typedef struct Figure Figure; /* a jointed one (figure.c) */
 typedef struct Text Text;     /* a text layer's (text.c) */
 typedef struct Fonts Fonts;
 typedef struct Scripts Scripts; /* (script.c) */
+typedef struct Model Model;   /* a 3D one (model.c) */
+typedef struct Path Path;     /* the 3D camera's */
+typedef struct Light Light;   /* (light.c) */
+typedef struct Lights Lights;
 
 typedef struct Layer {
     Figure *figure;
@@ -162,7 +186,7 @@ typedef struct {
     Ref o;
     char *name;
     int32_t id, parent;
-    float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom;
+    float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom, intensity, fov;
     int8_t edge[2];
     uint8_t camera, perspective, wanted, may_show, shown, dead;
     uint32_t stamp;          /* m and shown were worked out for this one (place_of) */
@@ -170,11 +194,14 @@ typedef struct {
     float m[16];
     Layer *layer;
     struct Parts *parts;
+    Model *model;
+    Light *light;
 } Node;
 
 typedef struct {             /* scene.json's "general", as far as it is used here */
     float shake, shake_speed, shake_rough, shake_amount, zoom, fov, clear[3], ambient[3], skylight[3];
     float parallax, parallax_amount, parallax_mouse, parallax_delay, bloom, hdr;
+    float fov3, near_, far_; /* the 3D camera's */
     float hdr_strength, hdr_threshold, hdr_feather, hdr_scatter, hdr_steps, tint[3];
 } General;
 
@@ -188,6 +215,14 @@ typedef struct {             /* what the PC plays (sound.c) */
     int heard;
 } Sound;
 
+typedef struct {             /* the 3D camera, this frame (camera_frame) */
+    float eye[3], ahead[3], right[3], up[3]; /* where it is and its axes */
+    float at[3];             /* the eye as models' shaders get it */
+    float vp[16], mirror[16];
+} Shot;
+
+typedef struct { float vp[16]; uint32_t x, y, w, h; } Caster; /* what a light sees, and its part of the shadow picture */
+
 typedef struct Block { struct Block *next; size_t used, size; } Block;
 typedef struct { int32_t node; uint8_t group; } Turn;
 typedef struct { int32_t node; Pic *behind; } Group;
@@ -199,7 +234,8 @@ struct Scene {
     Doc *docs;
     Str cannot;
     int failed;              /* out of memory while loading */
-    Js project, chosen;
+    Js project, chosen;      /* chosen: only while loading, or while scripts may make layers */
+    char *chosen_text;
     Ref scene;
     Prop *prop;
     uint32_t props;
@@ -209,7 +245,16 @@ struct Scene {
     uint32_t anims, anim_cap;
     General general;
     float flat[2];           /* the flat scene's size */
-    float eye[3], ahead[3];
+    int deep;                /* it is a 3D scene */
+    Clips *clips;
+    uint8_t videos, video_how, keeps_files;
+    float eye[3], ahead[3], center[3], up[3];
+    Shot shot;
+    Path *path;
+    Lights *lights;
+    int mirrors;             /* something in it reads the mirrored picture */
+    Pic *depth, *mirror, *shadow;
+    Material *caster;        /* draws into the shadow picture */
     Node *node;
     int32_t *parents_first, *cameras, *order; /* order: the layers as they are drawn, when scripts may change that */
     uint32_t nodes, node_cap, camera_count, ordered, turns, stamp, fit_stamp;
@@ -247,25 +292,28 @@ struct Scene {
     uint32_t bytes_n, bytes_cap;
     int taking;
     uint32_t pieces;         /* of the next drawing: particles */
-    const GfxMesh *mesh;     /* the next drawing's: a figure */
+    const GfxMesh *mesh;     /* the next drawing's: a figure or a model */
+    uint8_t state;           /* of the drawings on the screen from now on (GFX_NEARER ...) */
+    const Caster *part;      /* the next drawing's part of the picture, or NULL */
     uint32_t notes_id;
     uint64_t *note;
     uint32_t notes, note_cap, *mark, marks, mark_cap, reused;
     uint64_t kept_bytes;
 };
 
-int32_t node_make(Scene *s, const char *json, size_t n); /* a layer a script asks for, while the scene opens; -1: it couldn't be */
+int32_t node_make(Scene *s, const char *json, size_t n); /* a layer a script asks for; -1: it couldn't be */
 void parents_first(Scene *s);
 void turns(Scene *s);
 void place_of(Scene *s, int32_t node); /* where it is now (m, shown), worked out once a stamp */
 void pointer_scene(Scene *s, double at[2]);
 void general_put(Scene *s, const char *key, const double *v, uint32_t n);
-void look(Scene *s, const float eye[3], const float center[3]);
+void look(Scene *s, const float eye[3], const float center[3], const float up[3]);
+void shake(const Scene *s, int flat, double o[3]); /* how far the camera is shaken now */
 
 /* ---- scripts (script.c) ---- */
 int scripts_open(Scene *s, Ref project); /* 0: they couldn't be started */
 void scripts_frame(Scene *s);
-int scripts_set(Scene *s, const Js *now); /* the settings changed; 1: the scene has to be opened again */
+void scripts_set(Scene *s, const Js *now); /* the settings changed */
 void scripts_close(Scene *s);
 
 /* ---- text (text.c) ---- */
@@ -324,6 +372,7 @@ typedef struct {            /* one of livewall's own; nat_free its levels and fr
 } OwnPicture;
 int base_picture(const char *name, Bytes random, OwnPicture *o); /* 0: there is none of that name, or no memory */
 
+void depth_of(Material *m, Ref pass);  /* what the material's file says of 3D scenes */
 void recipe_option(Recipe *r, const char *name, int32_t v);
 void recipe_options(Scene *s, Recipe *r, Ref o);
 uint8_t blend_named(Scene *s, Ref r, uint8_t def);
@@ -344,8 +393,10 @@ typedef struct { int16_t what; uint16_t n; float v[4]; const float *list; } Over
 typedef struct {
     const float *mvp, *model, *vp, *fx, *fx_back; /* NULL: the identity */
     float color[4], frame[4], eye; /* eye: how far the camera is, when it isn't 1 */
+    const float *at;                      /* or where it is, in 3D */
+    const Shot *shot;                     /* its axes, for what turns to face it */
     const Pic *tex[GFX_UNITS];
-    Over over[7];
+    Over over[8];
     uint32_t overs;
 } Ctx;
 enum { E_NONE = -1, E_SOUND = 99, E_BRIGHTNESS = 100, E_USER_ALPHA, E_RENDER0, E_RENDER1, E_RENDER2, E_RENDER3, E_BLOOM_STRENGTH, E_BLOOM_TINT, E_BLOOM_PARAMS, E_BLOOM_SCATTER,
@@ -361,6 +412,41 @@ void invert4(float *o, const float *m);
 int layers_open(Scene *s);
 void layers_draw(Scene *s, GfxTex *out);
 void layers_close(Scene *s);
+
+/* ---- a .mdl file's meshes (figure.c) ---- */
+typedef struct { Bytes corners, order; uint32_t parts, stride; } MdlMesh; /* parts: what its corners have, stride bytes each */
+uint32_t mdl_count(Bytes file);       /* 0: not such a file */
+int mdl_meshes(Bytes file, uint32_t skin, int (*each)(void *with, const MdlMesh *m, Bytes material), void *with); /* 0: damaged, or each said so */
+GfxMesh *mesh_make(Scene *s, const MdlMesh *m, const MeshPart mesh[MESH_PARTS], uint32_t bones);
+
+/* ---- 3D: the camera and models (model.c) ---- */
+void path_open(Scene *s, Ref camera);
+void path_at(Scene *s, double t);     /* where it is after t seconds */
+void path_step(Scene *s, double dt);
+void camera_frame(Scene *s);
+int model_open(Scene *s, Node *n, Recipe *r); /* 0: there is nothing of it to draw */
+void model_close(Model *m);
+const float *model_box(const Model *m); /* its lowest and its highest corner, or NULL */
+int model_mirrored(const Model *m);
+int model_casts(const Model *m);
+const Material *model_piece(const Model *m, uint32_t i, const GfxMesh **mesh, const GfxMesh **bare); /* NULL: there are no more */
+
+/* ---- lights (light.c) ---- */
+int lights_open(Scene *s);
+int light_open(Scene *s, Node *n, const char *kind); /* 0: a kind that isn't known */
+int light_named(Bytes name);          /* a value shaders read of the lights; -1: not one */
+const float *light_values(const Scene *s, int i, uint32_t *n);
+int light_into(const Scene *s, const ShaderFile *f, int puppet, ShaderFile *lit); /* 1: lit is the shader with the light written in (str_free its halves) */
+int lights_shadow(const Scene *s);    /* some may cast shadows */
+int shadow_size(const Scene *s, uint32_t *w, uint32_t *h); /* 0: there is no shadow picture */
+const Caster *shadow_casters(const Scene *s, uint32_t *n);
+void lights_frame(Scene *s);          /* after camera_frame */
+
+/* ---- videos (video.c) ---- */
+int video_open(Scene *s, Pic *p, const Tex *t); /* 0: it can't be played */
+void videos_step(Scene *s, double dt);
+void video_show(Scene *s, const Pic *p);  /* its frame for now, before it is read */
+Video *video_of(const Scene *s, int32_t node);
 
 /* ---- jointed figures (figure.c) ---- */
 Figure *figure_open(Scene *s, const char *path, Ref layers); /* NULL: not there, or damaged. layers: the scene's "animationlayers" */

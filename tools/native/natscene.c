@@ -270,16 +270,20 @@ int main(int argc, char **argv)
     o = option(argc, argv, "change");
     if (o) /* as if the user changed them while it plays */
         printf("  settings changed: %d\n", scene_set(s, map_file(o)));
-    pkg_close(&g_scene);
-    pkg_close(&g_base);
-    UnmapViewOfFile(pkg.p);
-    UnmapViewOfFile(base.p);
+    if (scene_keeps_files(s) != KEEP_ALL) {
+        pkg_close(&g_scene);
+        pkg_close(&g_base);
+        UnmapViewOfFile(base.p);
+    }
+    if (!scene_keeps_files(s))
+        UnmapViewOfFile(pkg.p);
     out = gfx_texture(host.gfx, w, h, TEX_RGBA8, NULL, 0, GFX_TARGET);
     start = ms();
     while (t + 1 / 30.0 <= end + 1e-6) {
         t += 1 / 30.0;
         if (click >= 0) /* down for a tenth of a second */
             scene_button(s, t >= click && t < click + 0.1);
+        scene_videos(s, t + 1 / 30.0 <= end + 1e-6 && !option(argc, argv, "every") ? VIDEOS_WAIT : VIDEOS_LIVE); /* every: decode each of a video's frames */
         scene_frame(s, t, 1 / 30.0, out, w, h);
         if (++frames % 8 == 0)
             ID3D11DeviceContext_Flush(ctx);

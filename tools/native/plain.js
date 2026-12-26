@@ -1,6 +1,5 @@
-// plain.js <scene folder> <new folder>: a copy of a scene with only what the C player does so far (docs/NATIVE_SCENES.md):
-// without lights and models, and with "still" as a third word also without scripts and text. Both
-// players can then draw the same scene and be compared. For testing only: the scenes belong to their makers.
+// plain.js <scene folder> <new folder> [still]: a copy of a scene for comparing the two players: with "still" without its
+// scripts and text. For testing only: the scenes belong to their makers.
 const fs = require('fs'), path = require('path');
 const [, , from, to, less] = process.argv;
 const plain = f => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
@@ -15,7 +14,7 @@ const scene = json(main);
 if (!scene) { console.log('unreadable'); process.exit(1); }
 const still = v => { if (Array.isArray(v)) v.forEach(still); else if (v && typeof v === 'object') { delete v.script; delete v.scriptproperties; Object.values(v).forEach(still); } };
 if (less) still(scene);
-const later = x => less && (x.text != null || x.sound) || x.light || x.model;
+const later = x => less && (x.text != null || x.sound);
 const all = scene.objects.length, users = JSON.stringify(scene).includes('"type":"system"');
 scene.objects = scene.objects.filter(x => !later(x));
 if (scene.objects.length !== all) for (const x of scene.objects) delete x.dependencies;

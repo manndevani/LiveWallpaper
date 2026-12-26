@@ -15,7 +15,7 @@
 #ifdef NAT_GLES
 #include <string.h>
 
-enum { VALUE, NOTHING, TEXTURE, STRUCT };
+enum { VALUE, NOTHING, TEXTURE, SHADOW, STRUCT }; /* SHADOW: a depth picture that is compared with */
 enum { DEEP = 200, ARGS = 32 };
 
 typedef struct { uint8_t kind, type, cols, rows; uint32_t count; } Ty; /* as ShaderConst; count 0: not an array. A struct's type: which */
@@ -296,6 +296,10 @@ static int type_at(const P *p, const PpTok *t, Ty *r) /* float3, int, bool2, flo
         r->kind = t->s[0] == 'v' ? NOTHING : TEXTURE;
         return 1;
     }
+    if (pp_is(t, "sampler2DComparison")) {
+        r->kind = SHADOW;
+        return 1;
+    }
     for (i = 0; i < p->struct_count; i++)
         if (same(p->structs[i], t)) {
             r->kind = STRUCT;
@@ -510,10 +514,10 @@ enum { SAME,     /* decimal, all of one size; so is what comes out */
        ANY,      /* the same, but whole numbers stay whole */
        ONE,      /* decimal, all of one size; one number comes out */
        SIGN, CROSS, MUL, SAT, FMOD, POW, CLIP, BITS_F, BITS_I, BITS_U, ALL, TURN, TURNED, MIX, REFRACT, BACK,
-       TEX, TEX_LOD, TEX_GRAD, TEX_LOAD };
+       TEX, TEX_LOD, TEX_GRAD, TEX_LOAD, TEX_COMPARE };
 static const struct { const char *name, *as; uint8_t how, args; } kCalls[] = {
     { "mul", "wl_mul(", MUL, 2 }, { "texSample2D", "texture(", TEX, 2 }, { "texSample2DLod", "textureLod(", TEX_LOD, 3 },
-    { "texSample2DGrad", "textureGrad(", TEX_GRAD, 4 }, { "texLoad2D", "wl_load(", TEX_LOAD, 3 }, { "saturate", "wl_sat(", SAT, 1 },
+    { "texSample2DGrad", "textureGrad(", TEX_GRAD, 4 }, { "texLoad2D", "wl_load(", TEX_LOAD, 3 }, { "texSample2DCompare", "wl_nearer(", TEX_COMPARE, 3 }, { "saturate", "wl_sat(", SAT, 1 },
     { "lerp", "mix(", SAME, 3 }, { "frac", "fract(", SAME, 1 }, { "rsqrt", "inversesqrt(", SAME, 1 }, { "ddx", "dFdx(", SAME, 1 }, { "ddy", "dFdy(", SAME, 1 },
     { "ddx_fine", "dFdx(", SAME, 1 }, { "ddy_fine", "dFdy(", SAME, 1 }, { "ddx_coarse", "dFdx(", SAME, 1 }, { "ddy_coarse", "dFdy(", SAME, 1 },
     { "fwidth", "fwidth(", SAME, 1 }, { "atan2", "atan(", SAME, 2 }, { "atan", "atan(", SAME, 1 }, { "atan", "atan(", SAME, 2 }, { "round", "roundEven(", SAME, 1 },
@@ -536,18 +540,18 @@ static int call_known(P *p, Ex *e, Ex *a, uint32_t n, uint32_t which)
     Ty want[4], r;
     if (how >= TEX) {
         first = 1;
-        if (a[0].t.kind != TEXTURE)
+        if (a[0].t.kind != (how == TEX_COMPARE ? SHADOW : TEXTURE))
             return fail(p, "not a texture");
         want[0] = a[0].t;
         want[1] = vec(SV_FLOAT, 2);
-        want[2] = want[3] = how == TEX_LOD ? kFloat : vec(SV_FLOAT, 2);
+        want[2] = want[3] = how == TEX_LOD || how == TEX_COMPARE ? kFloat : vec(SV_FLOAT, 2);
     }
     for (i = first; i < n; i++)
         if (!is_num(&a[i]))
             return fail(p, "not a number");
     r = a[first].t;
     if (how >= TEX) {
-        r = vec(SV_FLOAT, 4);
+        r = how == TEX_COMPARE ? kFloat : vec(SV_FLOAT, 4);
     } else if (how == MUL) {
         Ty x = a[0].t, y = a[1].t;
         int k;
@@ -1159,7 +1163,7 @@ static void type_out(P *p, Ty t)
     else if (t.kind == STRUCT)
         name_out(p->s, "s_", p->structs[t.type]);
     else
-        str_z(p->s, t.kind == TEXTURE ? "sampler2D" : "void");
+        str_z(p->s, t.kind == TEXTURE ? "sampler2D" : t.kind == SHADOW ? "sampler2DShadow" : "void");
 }
 
 static int length(P *p, Ty *t) /* [3] after a name */
@@ -1608,7 +1612,8 @@ static const char kHelpers[] =
     "#define wl_rcp(a) (1.0 / (a))\n"
     "#define wl_log10(a) (log2(a) * 0.30102999566)\n"
     "#define wl_mad(a, b, c) ((a) * (b) + (c))\n"
-    "#define wl_load(t, u, r) texelFetch(t, ivec2((u) * (r)), 0)\n";
+    "#define wl_load(t, u, r) texelFetch(t, ivec2((u) * (r)), 0)\n"
+    "#define wl_nearer(t, u, d) textureLod(t, vec3(u, d), 0.0)\n";
 static const char kFmod[] =
     "float wl_fmod(float a, float b) { return a - b * trunc(a / b); }\n"
     "vec2 wl_fmod(vec2 a, vec2 b) { return a - b * trunc(a / b); }\n"
@@ -1649,7 +1654,7 @@ int glsl_write(Str *out, const PpText *text, const uint8_t *drop, const GlslName
         y.count = names[i].count;
         if (names[i].texture) {
             memset(&y, 0, sizeof y);
-            y.kind = TEXTURE;
+            y.kind = names[i].compare ? SHADOW : TEXTURE;
         }
         if (!add_var(&p, names[i].name, y))
             goto done;

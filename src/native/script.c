@@ -34,7 +34,7 @@ __declspec(dllimport) int __stdcall QueryUnbiasedInterruptTime(uint64_t *t);
 #include <time.h>
 #endif
 
-enum { PLACES = 9, FIRST_SLOT = 1 << 24, MEMORY = 128 << 20, STACK = 400 << 10, JOBS = 10000 };
+enum { PLACES = 11, FIRST_SLOT = 1 << 24, MEMORY = 128 << 20, STACK = 400 << 10, JOBS = 10000 };
 static const double kLoadTime = 20, kFrameTime = 5; /* seconds; a script that takes longer is one that never ends */
 
 typedef struct { void *to; uint8_t *count, kind, n; } Slot;
@@ -49,7 +49,7 @@ struct Scripts {
     const Material **mat;
     uint32_t mats, mat_cap;
     double until;
-    int loading, stopped, again, late;
+    int loading, stopped, late;
     char *notes;
 };
 
@@ -170,7 +170,8 @@ static int slot_at(JSContext *c, JSValueConst v, Slot *o)
 {
     static const struct { uint16_t at; uint8_t kind, n; } kPlace[PLACES] = { { offsetof(Node, origin), V_VEC, 3 }, { offsetof(Node, scale), V_VEC, 3 },
         { offsetof(Node, angles), V_VEC, 3 }, { offsetof(Node, color), V_VEC, 3 }, { offsetof(Node, depth), V_VEC, 2 }, { offsetof(Node, alpha), V_NUM, 1 },
-        { offsetof(Node, brightness), V_NUM, 1 }, { offsetof(Node, own), V_BOOL, 1 }, { offsetof(Node, zoom), V_NUM, 1 } };
+        { offsetof(Node, brightness), V_NUM, 1 }, { offsetof(Node, own), V_BOOL, 1 }, { offsetof(Node, zoom), V_NUM, 1 },
+        { offsetof(Node, intensity), V_NUM, 1 }, { offsetof(Node, fov), V_NUM, 1 } };
     Scripts *q = of(c);
     double d = num(c, v);
     uint32_t i;
@@ -313,7 +314,7 @@ NATIVE(file)
     const char *name = JS_ToCString(c, v[0]);
     Bytes b = { 0 };
     UNUSED;
-    if (name && of(c)->loading)
+    if (name && (of(c)->loading || s->keeps_files == KEEP_ALL))
         b = scene_file(s, name);
     JS_FreeCString(c, name);
     return b.p ? JS_NewStringLen(c, (const char *)b.p, b.n) : JS_NULL;
@@ -324,7 +325,7 @@ NATIVE(has)
     const char *name = JS_ToCString(c, v[0]);
     Bytes b = { 0 };
     UNUSED;
-    if (name && of(c)->loading)
+    if (name && (of(c)->loading || of(c)->s->keeps_files == KEEP_ALL))
         b = scene_file(of(c)->s, name);
     JS_FreeCString(c, name);
     return JS_NewBool(c, b.p != NULL);
@@ -406,14 +407,13 @@ NATIVE(make)
     Scripts *q = of(c);
     size_t n;
     const char *text = JS_ToCStringLen(c, &n, v[0]);
-    int32_t at = -1;
+    int32_t at;
     UNUSED;
     if (!text)
         return JS_EXCEPTION;
-    if (!q->loading)
-        q->again = 1; /* its files are gone: the scene is opened again (scene_set), or is the browser player's */
-    else
-        at = node_make(q->s, text, n);
+    at = node_make(q->s, text, n);
+    if (at < 0)
+        cannot(q->s, "a layer its scripts make", NULL);
     JS_FreeCString(c, text);
     return JS_NewInt32(c, at);
 }
@@ -515,9 +515,17 @@ NATIVE(layer)
     JSValue o, a, e, p;
     uint32_t i, k;
     UNUSED;
-    if (!n || (!l && !n->parts))
+    if (!n || (!l && !n->parts && !n->model))
         return JS_NULL;
     o = JS_NewObject(c);
+    if (n->model) {
+        const float *box = model_box(n->model);
+        double d[6];
+        for (i = 0; box && i < 6; i++)
+            d[i] = box[i];
+        JS_SetPropertyStr(c, o, "model", box ? array(c, d, 6) : JS_NULL);
+        return o;
+    }
     if (n->parts) {
         int32_t first = -1;
         for (i = 0; i < 24; i++) {
@@ -533,6 +541,7 @@ NATIVE(layer)
     }
     JS_SetPropertyStr(c, o, "parts", JS_NewInt32(c, -1));
     JS_SetPropertyStr(c, o, "fullscreen", JS_NewBool(c, l->fullscreen));
+    JS_SetPropertyStr(c, o, "video", JS_NewBool(c, video_of(of(c)->s, (int32_t)(n - of(c)->s->node)) != NULL));
     JS_SetPropertyStr(c, o, "text", JS_NewBool(c, l->text != NULL));
     a = JS_NewArray(c);
     for (i = 0; i < l->effects; i++) {
@@ -722,21 +731,69 @@ NATIVE(general_set)
 
 NATIVE(camera_set)
 {
-    double eye[3] = { 0 }, at[3] = { 0, 0, -1 };
-    float e[3], a[3];
+    double eye[3] = { 0 }, at[3] = { 0, 0, -1 }, up[3] = { 0, 1, 0 };
+    float e[3], a[3], u[3];
     int i;
     UNUSED;
     nums(c, v[0], eye, 3);
     nums(c, v[1], at, 3);
+    nums(c, v[2], up, 3);
     for (i = 0; i < 3; i++) {
         e[i] = (float)eye[i];
         a[i] = (float)at[i];
+        u[i] = (float)up[i];
     }
-    look(of(c)->s, e, a);
+    look(of(c)->s, e, a, u);
     return JS_UNDEFINED;
 }
 
+NATIVE(camera_view) /* the view and depth of the frame before, for what is under the mouse */
+{
+    double d[16];
+    int i;
+    (void)v;
+    UNUSED;
+    for (i = 0; i < 16; i++)
+        d[i] = i % 4 == 2 ? 2.0 * of(c)->s->shot.vp[i] - of(c)->s->shot.vp[i + 1] : of(c)->s->shot.vp[i]; /* depth from -1 to 1, as the scripts' side has it */
+    return array(c, d, 16);
+}
+
+NATIVE(invert)
+{
+    double d[16] = { 0 };
+    float m[16];
+    int i;
+    UNUSED;
+    nums(c, v[0], d, 16);
+    for (i = 0; i < 16; i++)
+        m[i] = (float)d[i];
+    invert4(m, m);
+    return array_of_floats(c, m, 16);
+}
+
 NATIVE(camera_zoom) { double d = num(c, v[0]); UNUSED; of(c)->s->camera_zoom = d > 0 && d < 1e6 ? d : 1; return JS_UNDEFINED; }
+
+NATIVE(video) /* one of a layer's video's numbers, set first when there is a second */
+{
+    Video *f = video_of(of(c)->s, (int32_t)num(c, v[0]));
+    int what = (int)num(c, v[1]);
+    double to = argc > 2 ? num(c, v[2]) : 0;
+    (void)self;
+    if (!f)
+        return JS_UNDEFINED;
+    if (argc > 2 && to == to)
+        switch (what) {
+        case 0: f->time = to > 0 ? f->length > 0 && to > f->length ? f->length : to : 0; break;
+        case 2: f->rate = (float)(to > 0 && to < 100 ? to : 1); break;
+        case 3:
+            if (to != 0 && !f->playing && f->length > 0 && f->time >= f->length)
+                f->time = 0; /* from its start again */
+            f->playing = to != 0;
+            break;
+        case 4: f->once = to != 0; break;
+        }
+    return JS_NewFloat64(c, what == 0 ? f->time : what == 1 ? f->length : what == 2 ? f->rate : what == 3 ? f->playing : what == 4 ? f->once : f->ended);
+}
 
 NATIVE(store)
 {
@@ -760,8 +817,9 @@ static const JSCFunctionListEntry kNative[] = { JS_CFUNC_DEF("put", 2, put), JS_
     JS_CFUNC_DEF("layer", 1, layer), JS_CFUNC_DEF("clock", 6, clock_of), JS_CFUNC_DEF("material", 1, material_of), JS_CFUNC_DEF("partsSet", 3, parts_was_set),
     JS_CFUNC_DEF("partsColor", 1, parts_tint), JS_CFUNC_DEF("partsPoint", 2, parts_where), JS_CFUNC_DEF("partsEmit", 2, parts_more),
     JS_CFUNC_DEF("partsReset", 1, parts_over), JS_CFUNC_DEF("partsClear", 1, parts_none), JS_CFUNC_DEF("anim", 3, anim), JS_CFUNC_DEF("animNow", 1, anim_now),
-    JS_CFUNC_DEF("animPassed", 1, anim_passed), JS_CFUNC_DEF("general", 2, general_set), JS_CFUNC_DEF("camera", 2, camera_set),
-    JS_CFUNC_DEF("cameraZoom", 1, camera_zoom), JS_CFUNC_DEF("store", 1, store) };
+    JS_CFUNC_DEF("animPassed", 1, anim_passed), JS_CFUNC_DEF("general", 2, general_set), JS_CFUNC_DEF("camera", 3, camera_set),
+    JS_CFUNC_DEF("view", 0, camera_view), JS_CFUNC_DEF("invert", 1, invert),
+    JS_CFUNC_DEF("cameraZoom", 1, camera_zoom), JS_CFUNC_DEF("store", 1, store), JS_CFUNC_DEF("video", 3, video) };
 
 static void note(Scripts *q, const char *t)
 {
@@ -998,23 +1056,19 @@ void scripts_frame(Scene *s)
     jobs(q);
     if (q->stopped) {
         engine_close(q); /* what they held is let go of; the scene goes on without them */
-        return;
     }
-    if (q->again)
-        cannot(s, "a layer made while it plays", NULL);
 }
 
-int scripts_set(Scene *s, const Js *now) /* 1: the scene has to be opened again */
+void scripts_set(Scene *s, const Js *now)
 {
     Scripts *q = s->scripts;
     JSValue v;
     if (!q || !q->c || q->stopped)
-        return 0;
+        return;
     hurry(q, kFrameTime);
     v = to_js(q, now, 1, 0);
     if (!run(q, q->settings, 1, &v, NULL) && q->stopped)
         engine_close(q);
-    return q->again;
 }
 
 const char *scene_notes(Scene *s)

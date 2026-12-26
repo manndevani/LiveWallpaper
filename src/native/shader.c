@@ -37,6 +37,7 @@ static const char kNames[] =
 #ifdef NAT_GLES
     "#define sampler2DBackBuffer sampler2D\n#define sampler2DShadow sampler2DComparison\n"
     "#define DECLARE_SAMPLER2D_PARAMETER(t) sampler2D t\n#define MAKE_SAMPLER2D_ARGUMENT(t) t\n"
+    "#define DECLARE_SAMPLER2D_COMPARE_PARAMETER(t) sampler2DComparison t\n#define MAKE_SAMPLER2D_COMPARE_ARGUMENT(t) t\n"
     "#define texture2D texSample2D\n#define texSample2DBackBuffer texLoad2D\n"
 #else
     "#define sampler2DBackBuffer sampler2D\n#define sampler2DShadow sampler2DComparison\n"
@@ -621,9 +622,10 @@ static int constants(ShaderHalf *o, const Half *h)
         if (x->unit > 15)
             return 0;
 #ifdef NAT_GLES
-        if (x->cube3d || x->compare)
+        if (x->cube3d)
             return 0;
-        number_after(s, h->vertex ? "uniform sampler2D wl_v" : "uniform sampler2D wl_f", x->unit);
+        str_z(s, x->compare ? "uniform sampler2DShadow" : "uniform sampler2D");
+        number_after(s, h->vertex ? " wl_v" : " wl_f", x->unit);
         str_z(s, ";\n#define ");
         glsl_name(s, d->name);
         number_after(s, h->vertex ? " wl_v" : " wl_f", x->unit);
@@ -824,7 +826,7 @@ static int write_half(Shader *r, const Half *h, int half)
     int ok = 0;
     if (!names)
         return 0;
-    str_z(s, "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n");
+    str_z(s, "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DShadow;\n");
     if (!constants(o, me))
         goto done;
     for (i = 0; i < me->n; i++) {
@@ -835,6 +837,7 @@ static int write_half(Shader *r, const Half *h, int half)
         n++;
         v->name = d->name;
         v->texture = d->kind == D_TEXTURE;
+        v->compare = v->texture && pp_is(d->what, "sampler2DComparison");
         if (v->texture)
             continue;
         v->type = d->type->type;
@@ -960,7 +963,7 @@ int shader_make(Shader *r, const ShaderFile *f, const char *options)
         goto done;
     for (half = 0; half < 2; half++)
         for (i = 0; i < h[half].text->n; i++)
-            if (h[half].drop[i] != 1 && pp_is(&h[half].text->t[i], "PerformLighting_V1"))
+            if (h[half].drop[i] != 1 && !f->lit && pp_is(&h[half].text->t[i], "PerformLighting_V1"))
                 r->needs_light = 1;
 #ifdef NAT_GLES
     if (!r->needs_light && (!write_half(r, h, 0) || !write_half(r, h, 1)))

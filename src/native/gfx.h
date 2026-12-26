@@ -9,9 +9,9 @@ typedef struct GfxProg GfxProg;
 typedef struct GfxMesh GfxMesh;
 
 /* The numbers of TEX_RGBA8 and the others in native.h, then those only drawn into. */
-enum { GFX_R16F = 32, GFX_RG16F, GFX_RGBA16F, GFX_RGBA16S }; /* RGBA16S: from -1 to 1, not drawn into */
+enum { GFX_R16F = 32, GFX_RG16F, GFX_RGBA16F, GFX_RGBA16S, GFX_DEPTH }; /* RGBA16S: from -1 to 1, not drawn into. DEPTH: how far away what is drawn is, 0 to 1 */
 enum { GFX_TARGET = 1, GFX_MAKE_MIPS = 2 };          /* can be drawn into; has smaller copies made from it */
-enum { GFX_POINT = 1, GFX_CLAMP = 2, GFX_ANISO = 4 }; /* how a texture is read */
+enum { GFX_POINT = 1, GFX_CLAMP = 2, GFX_ANISO = 4, GFX_COMPARE = 8 }; /* how a texture is read; COMPARE: a depth picture, whether something is nearer */
 enum { GFX_COPY, GFX_OVER, GFX_ADD };                 /* how a drawing goes onto what is there */
 enum { GFX_UNITS = 16 };
 
@@ -19,7 +19,7 @@ enum { GFX_UNITS = 16 };
 GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *const *mips, uint32_t count, int how);
 void gfx_drop(GfxTex *t);
 void gfx_make_mips(Gfx *g, GfxTex *t);
-void gfx_fill(Gfx *g, GfxTex *t, const float *rgba);
+void gfx_fill(Gfx *g, GfxTex *t, const float *rgba); /* a depth picture: with "nothing is there" */
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from); /* same size and format */
 
 /* A whole PNG or JPEG file as RGBA, 4 bytes a pixel (nat_free it). NULL: not readable. */
@@ -48,14 +48,20 @@ uint32_t mesh_lay(const Shader *s, MeshPart part[MESH_PARTS]); /* a corner's siz
 GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide);
 void gfx_mesh_free(GfxMesh *m);
 
+/* near and far: only what is nearer than what is there is drawn; it says how near it is itself; a mesh's far sides are
+   left out; and (shadows) what is steep counts as a little farther away. */
+enum { GFX_NEARER = 1, GFX_MARKS = 2, GFX_FRONT = 4, GFX_SLOPE = 8 };
 typedef struct {
     GfxProg *prog;
-    GfxTex *to;
+    GfxTex *to;               /* NULL: only into `depth` */
+    GfxTex *depth;            /* of the same size, for GFX_NEARER and GFX_MARKS, or NULL */
     GfxTex *tex[GFX_UNITS];
     uint8_t how[GFX_UNITS];   /* how each is read */
     const uint8_t *values[2]; /* the constants of the vertex and the pixel half */
     float quad[8];            /* x0 y0 x1 y1, then the texture's u0 v0 u1 v1 */
-    uint8_t blend;
+    uint8_t blend, state;     /* state: GFX_NEARER and the others */
+    uint16_t part[4];         /* x, y, width and height: only this part of the picture; width 0: all of it */
+    uint16_t copies;          /* a mesh drawn more than once (the shader has gl_InstanceID) */
     const GfxMesh *mesh;      /* for a mesh */
     uint32_t pieces;          /* for sprites and ropes: how many of those gfx_corners was given to draw */
 } GfxDraw;
@@ -74,12 +80,15 @@ int gfx_keep(Gfx *g, Str *file); /* 1: something new is in it */
 
 #ifdef _WIN32
 Gfx *gfx_open_d3d11(void *device, void *context, void *wic); /* ID3D11Device and its context, IWICImagingFactory */
+void *gfx_device(Gfx *g); /* the ID3D11Device */
+int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why); /* a shader's code ("wl_entry"; half: 0 vertex, 1 pixel), kept between runs */
 GfxTex *gfx_wrap(Gfx *g, void *texture); /* an ID3D11Texture2D made elsewhere, to draw into; it keeps its own hold on it */
 #endif
 #ifdef NAT_GLES
 Gfx *gfx_open_gles(void); /* on the OpenGL ES 3.0 context that is current, which nothing else may use */
 GfxTex *gfx_wrap(Gfx *g, unsigned texture, uint32_t w, uint32_t h); /* a texture made elsewhere, to draw into; it stays its maker's */
 void gfx_rest(Gfx *g);   /* the card has done all that was asked (glFinish or a picture read back): what drawings needed can go */
+unsigned gfx_lend(Gfx *g, GfxTex *t); /* leaves the context as OpenGL starts, for others to draw with; t's framebuffer, or 0. gfx_forget comes next */
 void gfx_forget(Gfx *g); /* others used the context since the last call here */
 #endif
 void gfx_close(Gfx *g);

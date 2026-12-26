@@ -340,7 +340,7 @@ function withUserTextures(textures, user) {
     if (!u) return;
     if (typeof u === 'string') { const p = props[u]; if (p && typeof p.value === 'string' && p.value) out[k] = p.value; }
     else if (u.type === 'system' && typeof u.name === 'string') system[k] = u.name;
-    else missing('user texture of type ' + u.type);
+    else if (u.type !== 'usershortcut') missing('user texture of type ' + u.type); // a shortcut's icon: none picked, the file stays
   });
   return { textures: out, system };
 }

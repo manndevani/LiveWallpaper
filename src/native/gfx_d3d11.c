@@ -15,6 +15,7 @@ struct GfxTex {
     ID3D11Texture2D *t;
     ID3D11ShaderResourceView *srv;
     ID3D11RenderTargetView *rtv;
+    ID3D11DepthStencilView *dsv;
     uint32_t w, h;
 };
 
@@ -41,17 +42,18 @@ struct Gfx {
     IWICImagingFactory *wic;
     HMODULE compiler;
     pD3DCompile compile;
-    ID3D11SamplerState *samplers[8];
+    ID3D11SamplerState *samplers[9]; /* the last compares */
     ID3D11BlendState *blends[3];
-    ID3D11RasterizerState *raster;
+    ID3D11RasterizerState *raster[4]; /* bit 0: without far sides, bit 1: GFX_SLOPE */
+    ID3D11DepthStencilState *depths[4]; /* GFX_NEARER and GFX_MARKS */
     ID3D11Buffer *corners, *nothing;
     ID3D11Buffer *many, *order; /* the corners of particles, filled from front to back and then again; which make a piece */
     uint32_t many_size, many_at, many_start;
     uint8_t mapped, laid;  /* laid: what the corners are laid out for now */
     float quad[8];         /* what the corners hold */
     GfxProg *prog;         /* what is set now */
-    GfxTex *to;
-    int blend;
+    GfxTex *to, *depth;
+    int blend, state, parted;
     GfxTex *tex[GFX_UNITS];
     ID3D11SamplerState *read[GFX_UNITS];
     Bytes kept;
@@ -73,6 +75,7 @@ static DXGI_FORMAT format_of(int f)
     case GFX_RG16F: return DXGI_FORMAT_R16G16_FLOAT;
     case GFX_RGBA16F: return DXGI_FORMAT_R16G16B16A16_FLOAT;
     case GFX_RGBA16S: return DXGI_FORMAT_R16G16B16A16_SNORM;
+    case GFX_DEPTH: return DXGI_FORMAT_R32_TYPELESS;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
@@ -88,7 +91,10 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     D3D11_SUBRESOURCE_DATA data[16];
     GfxTex *t;
     uint32_t i;
-    int make = how & GFX_MAKE_MIPS;
+    int make = how & GFX_MAKE_MIPS, deep = format == GFX_DEPTH;
+    D3D11_SHADER_RESOURCE_VIEW_DESC r = { DXGI_FORMAT_R32_FLOAT, D3D11_SRV_DIMENSION_TEXTURE2D };
+    D3D11_DEPTH_STENCIL_VIEW_DESC v = { DXGI_FORMAT_D32_FLOAT, D3D11_DSV_DIMENSION_TEXTURE2D };
+    r.Texture2D.MipLevels = 1;
     if (!w || !h || w > 16384 || h > 16384 || count > 15 || format_of(format) == DXGI_FORMAT_UNKNOWN)
         return NULL;
     t = nat_alloc(sizeof *t);
@@ -104,7 +110,7 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     d.Format = format_of(format);
     d.SampleDesc.Count = 1;
     d.Usage = count && !make ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DEFAULT;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE | (how ? D3D11_BIND_RENDER_TARGET : 0);
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE | (deep ? D3D11_BIND_DEPTH_STENCIL : how ? D3D11_BIND_RENDER_TARGET : 0);
     d.MiscFlags = make ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
     for (i = 0; i < count; i++) {
         data[i].pSysMem = mips[i];
@@ -112,8 +118,9 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
         data[i].SysMemSlicePitch = 0;
     }
     if (FAILED(ID3D11Device_CreateTexture2D(g->dev, &d, count && !make ? data : NULL, &t->t)) ||
-        FAILED(ID3D11Device_CreateShaderResourceView(g->dev, (ID3D11Resource *)t->t, NULL, &t->srv)) ||
-        ((how & GFX_TARGET) && FAILED(ID3D11Device_CreateRenderTargetView(g->dev, (ID3D11Resource *)t->t, NULL, &t->rtv)))) {
+        FAILED(ID3D11Device_CreateShaderResourceView(g->dev, (ID3D11Resource *)t->t, deep ? &r : NULL, &t->srv)) ||
+        (deep && FAILED(ID3D11Device_CreateDepthStencilView(g->dev, (ID3D11Resource *)t->t, &v, &t->dsv))) ||
+        (!deep && (how & GFX_TARGET) && FAILED(ID3D11Device_CreateRenderTargetView(g->dev, (ID3D11Resource *)t->t, NULL, &t->rtv)))) {
         gfx_drop(t);
         return NULL;
     }
@@ -123,6 +130,8 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     }
     return t;
 }
+
+void *gfx_device(Gfx *g) { return g->dev; }
 
 GfxTex *gfx_wrap(Gfx *g, void *texture)
 {
@@ -157,20 +166,31 @@ static void unread(Gfx *g, const GfxTex *t)
         }
 }
 
-static void aim(Gfx *g, GfxTex *t)
+static void aim(Gfx *g, GfxTex *t, GfxTex *depth, const uint16_t *part)
 {
     D3D11_VIEWPORT v = { 0 };
-    if (t == g->to)
+    const GfxTex *size = t ? t : depth;
+    int some = part && part[2];
+    if (t != g->to || depth != g->depth) {
+        if (t)
+            unread(g, t);
+        if (depth)
+            unread(g, depth);
+        ID3D11DeviceContext_OMSetRenderTargets(g->ctx, t ? 1 : 0, t ? &t->rtv : NULL, depth ? depth->dsv : NULL);
+        g->to = t;
+        g->depth = depth;
+    } else if (!some && !g->parted) {
         return;
-    if (t) {
-        unread(g, t);
-        v.Width = (float)t->w;
-        v.Height = (float)t->h;
+    }
+    if (size) {
+        v.TopLeftX = some ? part[0] : 0.0f;
+        v.TopLeftY = some ? part[1] : 0.0f;
+        v.Width = some ? part[2] : (float)size->w;
+        v.Height = some ? part[3] : (float)size->h;
         v.MaxDepth = 1;
         ID3D11DeviceContext_RSSetViewports(g->ctx, 1, &v);
     }
-    ID3D11DeviceContext_OMSetRenderTargets(g->ctx, t ? 1 : 0, t ? &t->rtv : NULL, NULL);
-    g->to = t;
+    g->parted = some;
 }
 
 void gfx_drop(GfxTex *t)
@@ -178,9 +198,10 @@ void gfx_drop(GfxTex *t)
     if (!t)
         return;
     unread(t->g, t);
-    if (t->g->to == t)
-        aim(t->g, NULL);
+    if (t->g->to == t || t->g->depth == t)
+        aim(t->g, NULL, NULL, NULL);
     FREE(t->rtv);
+    FREE(t->dsv);
     FREE(t->srv);
     FREE(t->t);
     nat_free(t);
@@ -189,11 +210,17 @@ void gfx_drop(GfxTex *t)
 void gfx_make_mips(Gfx *g, GfxTex *t)
 {
     if (g->to == t)
-        aim(g, NULL);
+        aim(g, NULL, NULL, NULL);
     ID3D11DeviceContext_GenerateMips(g->ctx, t->srv);
 }
 
-void gfx_fill(Gfx *g, GfxTex *t, const float *rgba) { ID3D11DeviceContext_ClearRenderTargetView(g->ctx, t->rtv, rgba); }
+void gfx_fill(Gfx *g, GfxTex *t, const float *rgba)
+{
+    if (t->dsv)
+        ID3D11DeviceContext_ClearDepthStencilView(g->ctx, t->dsv, D3D11_CLEAR_DEPTH, 1, 0);
+    else
+        ID3D11DeviceContext_ClearRenderTargetView(g->ctx, t->rtv, rgba);
+}
 
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
 {
@@ -248,7 +275,7 @@ void gfx_kept(Gfx *g, Bytes file)
         g->kept.n = 0;
 }
 
-static int compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why)
+int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why)
 {
     uint64_t key = key_of(hlsl, half);
     size_t at = 8;
@@ -363,7 +390,7 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
         return NULL;
     p->g = g;
     p->corners = (uint8_t)corners;
-    if (s->vs.input_count > 16 || !compiled(g, &s->vs.hlsl, 0, &code[0], &n[0], why) || !compiled(g, &s->fs.hlsl, 1, &code[1], &n[1], why))
+    if (s->vs.input_count > 16 || !gfx_compiled(g, &s->vs.hlsl, 0, &code[0], &n[0], why) || !gfx_compiled(g, &s->fs.hlsl, 1, &code[1], &n[1], why))
         goto no;
     if (corners == GFX_MESH)
         p->stride = mesh_lay(s, part);
@@ -394,7 +421,7 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
     for (half = 0; half < 2; half++) {
         const ShaderHalf *h = half ? &s->fs : &s->vs;
         for (i = 0; i < h->texture_count; i++)
-            if (h->textures[i].unit < GFX_UNITS && !h->textures[i].cube3d && !h->textures[i].compare)
+            if (h->textures[i].unit < GFX_UNITS && !h->textures[i].cube3d)
                 p->units[half] |= (uint16_t)(1 << h->textures[i].unit);
         p->size[half] = h->const_size;
         if (h->const_size) {
@@ -559,6 +586,30 @@ static void lay(Gfx *g, const GfxProg *p, const GfxMesh *m)
     g->laid = (uint8_t)corners;
 }
 
+/* Near and far, and far sides; made when the first drawing asks for them. */
+static void set_state(Gfx *g, int state)
+{
+    int i = (state & GFX_FRONT ? 1 : 0) | (state & GFX_SLOPE ? 2 : 0), k = state & (GFX_NEARER | GFX_MARKS);
+    if (!g->raster[i]) {
+        D3D11_RASTERIZER_DESC r = { D3D11_FILL_SOLID };
+        r.CullMode = i & 1 ? D3D11_CULL_BACK : D3D11_CULL_NONE;
+        r.FrontCounterClockwise = TRUE;
+        r.SlopeScaledDepthBias = i & 2 ? 4.0f : 0;
+        r.DepthClipEnable = TRUE;
+        ID3D11Device_CreateRasterizerState(g->dev, &r, &g->raster[i]);
+    }
+    if (!g->depths[k]) {
+        D3D11_DEPTH_STENCIL_DESC s = { 0 };
+        s.DepthEnable = (k & GFX_NEARER) != 0;
+        s.DepthWriteMask = k & GFX_MARKS ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        s.DepthFunc = D3D11_COMPARISON_LESS;
+        ID3D11Device_CreateDepthStencilState(g->dev, &s, &g->depths[k]);
+    }
+    ID3D11DeviceContext_RSSetState(g->ctx, g->raster[i]);
+    ID3D11DeviceContext_OMSetDepthStencilState(g->ctx, g->depths[k], 0);
+    g->state = state;
+}
+
 void gfx_put(Gfx *g, const GfxDraw *d)
 {
     GfxProg *p = d->prog;
@@ -572,7 +623,9 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         if (!d->pieces || !g->many)
             return;
     }
-    aim(g, d->to);
+    aim(g, d->to, d->depth, d->part);
+    if (d->state != g->state)
+        set_state(g, d->state);
     lay(g, p, p->corners == GFX_MESH ? d->mesh : NULL);
     if (p != g->prog) {
         ID3D11DeviceContext_VSSetShader(g->ctx, p->vs, NULL, 0);
@@ -591,9 +644,9 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         }
     }
     for (i = 0; i < GFX_UNITS; i++) {
-        ID3D11SamplerState *s = g->samplers[d->how[i] & 7];
+        ID3D11SamplerState *s = g->samplers[d->how[i] & GFX_COMPARE ? 8 : d->how[i] & 7];
         ID3D11ShaderResourceView *srv;
-        GfxTex *t = d->tex[i] == d->to ? NULL : d->tex[i];
+        GfxTex *t = d->tex[i] == d->to || d->tex[i] == d->depth ? NULL : d->tex[i];
         if (!((p->units[0] | p->units[1]) >> i & 1))
             continue;
         if (t != g->tex[i]) {
@@ -618,7 +671,9 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         ID3D11DeviceContext_OMSetBlendState(g->ctx, g->blends[d->blend], NULL, ~0u);
         g->blend = d->blend;
     }
-    if (p->corners == GFX_MESH)
+    if (p->corners == GFX_MESH && d->copies > 1)
+        ID3D11DeviceContext_DrawIndexedInstanced(g->ctx, d->mesh->count, d->copies, 0, 0, 0);
+    else if (p->corners == GFX_MESH)
         ID3D11DeviceContext_DrawIndexed(g->ctx, d->mesh->count, 0, 0);
     else if (p->corners == GFX_QUAD)
         ID3D11DeviceContext_Draw(g->ctx, 4, 0);
@@ -629,7 +684,6 @@ void gfx_put(Gfx *g, const GfxDraw *d)
 Gfx *gfx_open_d3d11(void *device, void *context, void *wic)
 {
     static const float kNothing[4] = { 0, 0, 0, 1 };
-    D3D11_RASTERIZER_DESC r = { D3D11_FILL_SOLID, D3D11_CULL_NONE };
     UINT i, sizes[2] = { 20, 0 }, at[2] = { 0, 0 };
     ID3D11Buffer *vb[2];
     Gfx *g = nat_alloc(sizeof *g);
@@ -638,15 +692,17 @@ Gfx *gfx_open_d3d11(void *device, void *context, void *wic)
     g->dev = device;
     g->ctx = context;
     g->wic = wic;
-    r.DepthClipEnable = TRUE;
-    if (FAILED(ID3D11Device_CreateRasterizerState(g->dev, &r, &g->raster)))
-        goto no;
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 9; i++) {
         D3D11_SAMPLER_DESC s = { 0 };
         s.Filter = i & GFX_POINT ? D3D11_FILTER_MIN_MAG_MIP_POINT : i & GFX_ANISO ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         s.AddressU = s.AddressV = s.AddressW = i & GFX_CLAMP ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
         s.MaxAnisotropy = i & GFX_ANISO && !(i & GFX_POINT) ? 8 : 1;
         s.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        if (i == 8) {
+            s.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+            s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            s.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+        }
         s.MaxLOD = i & GFX_POINT ? 0 : D3D11_FLOAT32_MAX; /* "no smoothing" reads the picture itself, never a smaller copy */
         if (FAILED(ID3D11Device_CreateSamplerState(g->dev, &s, &g->samplers[i])))
             goto no;
@@ -672,8 +728,8 @@ Gfx *gfx_open_d3d11(void *device, void *context, void *wic)
     vb[1] = g->nothing;
     ID3D11DeviceContext_IASetVertexBuffers(g->ctx, 0, 2, vb, sizes, at);
     ID3D11DeviceContext_IASetPrimitiveTopology(g->ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    ID3D11DeviceContext_RSSetState(g->ctx, g->raster);
     g->blend = -1;
+    set_state(g, 0);
     return g;
 no:
     gfx_close(g);
@@ -688,11 +744,14 @@ void gfx_close(Gfx *g)
         return;
     gfx_keep(g, &s);
     str_free(&s);
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < 9; i++)
         FREE(g->samplers[i]);
     for (i = 0; i < 3; i++)
         FREE(g->blends[i]);
-    FREE(g->raster);
+    for (i = 0; i < 4; i++) {
+        FREE(g->raster[i]);
+        FREE(g->depths[i]);
+    }
     unmap(g);
     FREE(g->corners);
     FREE(g->nothing);

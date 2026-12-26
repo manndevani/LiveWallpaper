@@ -298,9 +298,12 @@ static bool load(const DecMsg *m, const int *fds, int nfds)
     str_free(&fresh);
     unmap(kept);
     free((void *)before.p);
-    pkg_close(&f.scene);
-    pkg_close(&f.base);
-    unmap(pkg);
+    int keeps = scene_keeps_files(scene);
+    if (keeps != KEEP_ALL) {
+        pkg_close(&f.scene);
+        pkg_close(&f.base);
+    }
+    if (!keeps) unmap(pkg);
     madvise((void *)((uintptr_t)scene_base & ~(uintptr_t)4095), (size_t)(scene_random_end - scene_base), MADV_DONTNEED); /* loading only */
     say_ready();
     return true;
@@ -337,10 +340,12 @@ static bool draw(const Said *s, int i)
     if (s->m.index) { /* a preview */
         int n = 0;
         while (at + STEP <= s->m.t + 1e-6 && !scene_cannot(scene)[0]) {
+            scene_videos(scene, at + 2 * STEP <= s->m.t + 1e-6 ? VIDEOS_WAIT : VIDEOS_EXACT); /* only the last frame is seen */
             step(at + STEP, STEP, out[i]);
             if (++n % 8 == 0) { glFinish(); gfx_rest(g); }
         }
         if (!n) step(at, 0, out[i]);
+        scene_videos(scene, VIDEOS_LIVE);
     } else {
         step(at + dt, dt < LONGEST_STEP ? dt : LONGEST_STEP, out[i]);
     }
@@ -380,7 +385,7 @@ int main(int argc, char **argv)
         if (loaded && !laters) {
             struct pollfd pf = {HELPER_SOCK, POLLIN, 0};
             int r = poll(&pf, 1, want || idle ? -1 : IDLE_MS);
-            if (!r) { store_give(true); malloc_trim(0); idle = true; continue; } /* paused */
+            if (!r) { scene_rest(scene); store_give(true); malloc_trim(0); idle = true; continue; } /* paused */
         }
         if (!hear(&s, fds, &nfds)) break;
         switch (s.m.type) {
