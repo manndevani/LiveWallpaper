@@ -97,7 +97,7 @@ static void defaults(Config *c)
 {
     memset(c, 0, sizeof *c);
     snprintf(c->current, sizeof c->current, "%s", g_builtins[0].id);
-    c->fps = 30;
+    c->fps = 60;
     c->resolution = 0;
     c->speed = 100;
     c->brightness = 100;

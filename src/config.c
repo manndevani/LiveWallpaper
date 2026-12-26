@@ -46,7 +46,7 @@ BOOL config_load(Config *c)
     c->speed = get_uint(path, L"wallpaper", L"speed", 100, 10, 400);
     c->brightness = get_uint(path, L"wallpaper", L"brightness", 100, 10, 100);
     c->breath = get_uint(path, L"wallpaper", L"breathing", BREATH_CALM, 0, BREATHS - 1);
-    c->fps = get_uint(path, L"engine", L"fps", 30, 1, 240);
+    c->fps = get_uint(path, L"engine", L"fps", 60, 1, 240);
     /* "resolution" replaced the old "scale" key (default half) in 0.1.1, so
        existing installs move to the new default, Auto. */
     c->scale = get_uint(path, L"engine", L"resolution", 0, 0, 4);

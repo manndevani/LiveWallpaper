@@ -926,13 +926,13 @@ static void start_quiet(BOOL attached)
 #define GUARD_BUSY_PCT 50
 #define GUARD_SECS 5
 
-/* A Steam scene may keep the card busy, but not lag: when fewer than four in five of its frames come in time for
+/* A Steam scene may keep the card busy, but not lag: when fewer than nine in ten of its frames come in time for
    GUARD_SECS seconds in a row, the PC's fastest card draws it, now and the next time. Where it is drawn there already
    nothing is done: drawing it smaller was tried and didn't help, as its effects keep their own size (FINDINGS). */
 static void scene_guard(void)
 {
     UINT want = (UINT)(e.qpf / e.interval);
-    if (!e.running || !gfx.sc || !e.fps || e.fps * 5 >= want * 4) { /* 0: it is still loading */
+    if (!e.running || !gfx.sc || !e.fps || e.fps * 10 >= want * 9) { /* 0: it is still loading */
         e.heavy = 0;
         return;
     }
