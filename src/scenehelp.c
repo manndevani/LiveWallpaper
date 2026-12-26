@@ -152,7 +152,16 @@ static Bytes find(void *with, const char *name, size_t len)
 static Bytes fonts[SCENE_FONTS];
 static BOOL font_asked[SCENE_FONTS];
 
-/* One of the fonts the engine has opened for us. The name can come from the scene: it is only looked up. */
+static Bytes own_font(const WCHAR *name) /* one that comes with livewall */
+{
+    Bytes b = {0};
+    DWORD n;
+    b.p = scene_font(name, &n);
+    b.n = b.p ? n : 0;
+    return b;
+}
+
+/* One of the fonts the engine has opened for us, or that come with livewall. The name can come from the scene: it is only looked up. */
 static Bytes font(void *with, const char *name, size_t len)
 {
     Bytes none = {0};
@@ -168,6 +177,8 @@ static Bytes font(void *with, const char *name, size_t len)
         if (!font_asked[i]) {
             font_asked[i] = TRUE;
             fonts[i] = map_file(sh->font[i]);
+            if (!fonts[i].p && i >= SCENE_WINDOWS_FONTS)
+                fonts[i] = own_font(is);
         }
         return fonts[i];
     }

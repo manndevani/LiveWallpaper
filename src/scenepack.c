@@ -12,9 +12,9 @@ typedef BOOL(WINAPI *DecompressFn)(DECOMPRESSOR_HANDLE, LPCVOID, SIZE_T, PVOID, 
 typedef BOOL(WINAPI *CloseDecompressorFn)(DECOMPRESSOR_HANDLE);
 
 /* The resource, decompressed. The caller frees it. */
-static BYTE *pack_bytes(SIZE_T *size)
+static BYTE *pack_bytes(const WCHAR *resource, SIZE_T *size)
 {
-    HRSRC res = FindResourceW(NULL, L"SCENES", MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    HRSRC res = FindResourceW(NULL, resource, MAKEINTRESOURCEW(10) /* RT_RCDATA */);
     HGLOBAL g = res ? LoadResource(NULL, res) : NULL;
     const void *src = g ? LockResource(g) : NULL;
     DWORD n = res ? SizeofResource(NULL, res) : 0;
@@ -78,7 +78,7 @@ BOOL scene_base_open(SceneBase *b)
     SIZE_T size, at = 0;
     DWORD n;
     memset(b, 0, sizeof *b);
-    b->all = pack_bytes(&size);
+    b->all = pack_bytes(L"SCENES", &size);
     while (b->all && next_file(b->all, size, &at, name, 64, &data, &n)) {
         if (str_ieq(name, L"base.pkg")) {
             b->base = data;
@@ -93,4 +93,18 @@ BOOL scene_base_open(SceneBase *b)
     mem_free(b->all);
     b->all = NULL;
     return FALSE;
+}
+
+BYTE *scene_font(const WCHAR *name, DWORD *size)
+{
+    WCHAR is[64];
+    const BYTE *data;
+    BYTE *font = NULL, *all;
+    SIZE_T n, at = 0;
+    all = pack_bytes(L"FONTS", &n);
+    while (all && !font && next_file(all, n, &at, is, 64, &data, size))
+        if (str_ieq(is, name) && (font = (BYTE *)mem_alloc(*size)) != NULL)
+            memcpy(font, data, *size);
+    mem_free(all);
+    return font;
 }

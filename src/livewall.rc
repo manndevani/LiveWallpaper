@@ -10,6 +10,7 @@
 // livewall's own scene files, LZMS-compressed by tools\pack.c (build.bat). The
 // scene helper unpacks them (scenepack.c).
 SCENES RCDATA "scenes.bin"
+FONTS RCDATA "fonts.bin"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    LW_VERSION_MAJOR, LW_VERSION_MINOR, LW_VERSION_PATCH, 0

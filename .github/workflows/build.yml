@@ -35,7 +35,7 @@ jobs:
           "livewall.exe: $size bytes"
           # What it is made of: docs/ARCHITECTURE.md. 2300 KB since 2026-12-26: scenes are played by the player in C
           # only (QuickJS and FreeType built in), no longer by a browser page beside it: 2,188,800 bytes.
-          if ($size -gt 2300KB) { throw "livewall.exe grew past 2300 KB" }
+          if ($size -gt 2400KB) { throw "livewall.exe grew past 2400 KB" } # 2,357,248 on 2026-12-27, with the free fonts
 
       - name: Check the scene player's own files are packed anew
         shell: pwsh

@@ -26,7 +26,8 @@
 
 /* The fonts a scene can ask for. First Windows' own: those font_named (src\native\text.c) knows and the stand-ins in
    BASE_FONTS (src\scene\base.js); one missing here is shown as Arial. Then those that come with Wallpaper Engine: they
-   have licences of their own, so livewall doesn't bring them, but takes them from its folder if it is installed. */
+   have licences of their own, so livewall doesn't bring them, but takes them from its folder if it is installed. Three of these are free and come
+   with livewall too, as do the last two, which stand in for others (src\scene\fonts). */
 #define SCENE_WINDOWS_FONTS 10
 static const WCHAR kSceneFonts[][32] = {L"arial.ttf",   L"calibri.ttf", L"cambria.ttc", L"comic.ttf",   L"consola.ttf",
                                         L"micross.ttf", L"segoeui.ttf", L"verdana.ttf", L"framd.ttf",   L"cour.ttf",
@@ -34,7 +35,8 @@ static const WCHAR kSceneFonts[][32] = {L"arial.ttf",   L"calibri.ttf", L"cambri
                                         L"Blackout 2 AM.ttf", L"CursedTimerUlil-Aznm.ttf", L"Lazer84.ttf",
                                         L"Monofur-PK7og.ttf", L"NotoSans-Regular.ttf", L"RobotoMono-Regular.ttf",
                                         L"Segment7Standard.otf", L"kust.ttf", L"opensticks.ttf",
-                                        L"spincycle_3d_ot.otf", L"summer85.ttf"};
+                                        L"spincycle_3d_ot.otf", L"summer85.ttf",
+                                        L"PermanentMarker-Regular.ttf", L"PoiretOne-Regular.ttf"};
 #define SCENE_FONTS (sizeof kSceneFonts / sizeof kSceneFonts[0])
 
 enum { SCENE_UP, SCENE_CARD, SCENE_LOADED, SCENE_DREW, SCENE_WHENS }; /* running, graphics card ready, scene loaded, first frame drawn */

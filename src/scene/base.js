@@ -9,13 +9,15 @@
 // levels } or a promise of it (flags as in a .tex file: 1 point sampling, 2 clamp; levels: its own mips).
 const BASE_FILES = Object.create(null);
 const BASE_TEXTURES = Object.create(null);
-// BASE_FONTS: a font a scene takes from Wallpaper Engine's folder -> the Windows font (in every Windows 10
-// and 11) that comes closest to it, chosen by drawing the scenes that use it (docs/BASE_FILES.md).
+// BASE_FONTS: a font a scene takes from Wallpaper Engine's folder -> what stands in for it where that isn't installed: a
+// free one from scene/fonts, or the Windows font (in every Windows 10 and 11) that comes closest (docs/BASE_FILES.md).
+// 8bitOperatorPlus8, Monofur and Segment7 are in scene/fonts themselves.
 const BASE_FONTS = Object.assign(Object.create(null), {
-  'fonts/Atami-Regular.otf': 'framd.ttf', 'fonts/Alcubierre.otf': 'cour.ttf', 'fonts/Monofur-PK7og.ttf': 'cour.ttf',
-  'fonts/8bitOperatorPlus8-Regular.ttf': 'calibri.ttf', 'fonts/CursedTimerUlil-Aznm.ttf': 'cour.ttf', 'fonts/summer85.ttf': 'calibri.ttf',
-  // these four are used in one test scene only (3233141951), all at once: what is best for that scene
-  'fonts/spincycle_3d_ot.otf': 'cour.ttf', 'fonts/opensticks.ttf': 'cour.ttf', 'fonts/Lazer84.ttf': 'cour.ttf', 'fonts/Blackout 2 AM.ttf': 'cour.ttf',
+  'fonts/Atami-Regular.otf': 'framd.ttf', 'fonts/Alcubierre.otf': 'PoiretOne-Regular.ttf', 'fonts/CursedTimerUlil-Aznm.ttf': 'cour.ttf',
+  'fonts/summer85.ttf': 'PermanentMarker-Regular.ttf', 'fonts/Lazer84.ttf': 'PermanentMarker-Regular.ttf', 'fonts/kust.ttf': 'PermanentMarker-Regular.ttf',
+  'fonts/RobotoMono-Regular.ttf': 'consola.ttf', 'fonts/NotoSans-Regular.ttf': 'segoeui.ttf',
+  // these three are used in one test scene only (3233141951), all at once: what is best for that scene
+  'fonts/spincycle_3d_ot.otf': 'cour.ttf', 'fonts/opensticks.ttf': 'cour.ttf', 'fonts/Blackout 2 AM.ttf': 'cour.ttf',
 });
 
 // ---- textures --------------------------------------------------------------------------------

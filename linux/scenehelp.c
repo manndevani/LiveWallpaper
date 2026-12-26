@@ -43,7 +43,7 @@
 #define STORE_S 1.0       /* what scripts keep goes to the engine at most this often */
 #define NOTES_MOST 10     /* lines for the log about what scripts did wrong */
 
-extern const uint8_t scene_base[], scene_base_end[], scene_random[], scene_random_end[]; /* scenebase.S */
+extern const uint8_t scene_base[], scene_base_end[], scene_random[], scene_random_end[], scene_fonts[], scene_fonts_end[]; /* scenebase.S */
 
 
 void lw_log(const char *fmt, ...)
@@ -149,6 +149,20 @@ static Bytes find(void *with, const char *name, size_t len)
     return b.p ? b : pkg_get(&f->base, name, len);
 }
 
+/* One of the free fonts that come with livewall (src/scene/fonts), as scenebase.S has them. */
+static Bytes own_font(const char *name)
+{
+    Bytes b = {0};
+    for (const uint8_t *p = scene_fonts; p < scene_fonts_end;) {
+        size_t len = p[0] | (size_t)p[1] << 8;
+        const uint8_t *size = p + 2 + len;
+        size_t n = size[0] | (size_t)size[1] << 8 | (size_t)size[2] << 16 | (size_t)size[3] << 24;
+        if (len == strlen(name) && !memcmp(p + 2, name, len)) return (Bytes){size + 4, n};
+        p = size + 4 + n;
+    }
+    return b;
+}
+
 /* One of Windows' fonts by its file, or one of Wallpaper Engine's. The engine finds the one installed here that is closest to it, as this
    program may not look for it. Each is asked for once and stays mapped: a text may need it again, and its pages
    are the system's to take back. */
@@ -184,7 +198,7 @@ static Bytes font(void *with, const char *name, size_t len)
         bool asked = !strcmp(s.m.text, ask.text); /* or one that came too late */
         if (asked && nfds) *to = map_file(fds[--nfds]);
         while (nfds > 0) close(fds[--nfds]);
-        if (asked) return *to;
+        if (asked) { if (!to->p) *to = own_font(ask.text); return *to; }
     }
     no_answer = true;
     lw_log("no answer about the font %s", ask.text);
