@@ -130,7 +130,7 @@ All 62 installed scenes now play in C with *Show what's playing* on too: the twe
 - Reading the song costs the engine about 0.8 MB of private memory without a player and 1.6 MB with one. A cover takes 3 to 6 ms once per song, 18 at most.
 - Live on Linux (WSL, Sway, two screens of different size), 3554354268 with a pretend player: title, album, length, cover and its colours, then the next song's; the reader ends while livewall is paused and starts again after; a cut-off cover leaves the scene's own picture; nothing is left running after quitting.
 - Damaged covers (cut off, not a picture, empty, 5000 wide, missing), one after another in one scene on Windows: it plays on.
-- The browser player still gets the song after its code was shared: a test web page showed title, state, cover and colours on Windows and, with software drawing, on Linux. With the card's driver in WSL the page's own process stopped each time, before any song; not looked into, and the earlier page tests there used software drawing too.
+- The browser player still gets the song after its code was shared: a test web page showed title, state, cover and colours on Windows and, with software drawing, on Linux. With the card's driver in WSL the page's own process stops each time: WebKit's sandbox, only in WSL (FINDINGS.md, "Web pages and WSL's graphics card").
 - Without `livewall-playing` the scene plays on without a song, and the log says so.
 
 **Not checked:** a real music app; pausing with a song on Windows; two screens with different scenes that show the song; a real Linux PC; hours of play.

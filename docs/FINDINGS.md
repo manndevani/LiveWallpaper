@@ -1997,3 +1997,8 @@ Rules read in its program (`wallpaper64.exe`) and checked against its pictures w
 - **On Linux** a program with GLib that does only this: 31 KB on disk, 0.6 MB of its own memory.
 - **When a watcher starts, everything is told again**, status first, also after each pause. The player skips what is still the same, or a scene would play its "new song" animation after every pause.
 - **A page used for comparing must show the same song:** a test copy whose page had lost the pretend song made nine of eleven scenes look different (up to 47 of 255 on average). The pictures showed it at once; the numbers alone looked like faults of the C player.
+
+## Web pages and WSL's graphics card (2026-12-26, WebKitGTK, WSL 2)
+
+- With `GALLIUM_DRIVER=d3d12` every web page ends at once: "Could not create surfaceless EGL display: EGL_NOT_INITIALIZED. Aborting" (signal 6). **WebKit's sandbox is the cause, not livewall:** a 20-line program with only WebKit does the same; without the sandbox it draws, with the card. The sandbox lets in the graphics devices of ordinary PCs (its library names `/dev/dri`, `/dev/nvidia0`, `/dev/nvidiactl`, `/dev/mali0` and a few more), not `/dev/dxg`, which only WSL has. Letting that in with `webkit_web_context_add_path_to_sandbox` doesn't help.
+- Without that variable WSL draws pages with the processor, sandbox or not, and they show. So only our tests met this. Test web pages in WSL with `GALLIUM_DRIVER=llvmpipe`; scenes in C can use the card.
