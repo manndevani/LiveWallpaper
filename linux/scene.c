@@ -234,13 +234,16 @@ static int own_file(const char *path)
 
 /* ---- fonts ---- */
 
-/* The fonts scenes name by Windows' files, and what to look for (as serve_font in web.c). Then those that come with
+/* The fonts scenes name by Windows' files, and what to look for (as serve_font in web.c); with a language, for letters
+   a text's own font hasn't (font_with, src/native/text.c): one that has that language's. Then those that come with
    Wallpaper Engine: they have licences of their own, so livewall doesn't bring them, but takes them from its folder
    if it is installed. */
-static const char *const kFonts[][2] = {
+static const char *const kFonts[][3] = {
     {"arial.ttf", "Arial"}, {"calibri.ttf", "Calibri"}, {"cambria.ttc", "Cambria"}, {"comic.ttf", "Comic Sans MS"},
     {"consola.ttf", "Consolas"}, {"cour.ttf", "Courier New"}, {"framd.ttf", "Franklin Gothic Medium"},
     {"micross.ttf", "Microsoft Sans Serif"}, {"segoeui.ttf", "Segoe UI"}, {"verdana.ttf", "Verdana"},
+    {"seguiemj.ttf", "Segoe UI Emoji", "und-zsye"}, {"seguisym.ttf", "Segoe UI Symbol", "und-zsym"},
+    {"msyh.ttc", "Microsoft YaHei", "zh-cn"}, {"malgun.ttf", "Malgun Gothic", "ko"},
     {"8bitOperatorPlus8-Regular.ttf", NULL}, {"Alcubierre.otf", NULL}, {"Atami-Regular.otf", NULL},
     {"Blackout 2 AM.ttf", NULL}, {"CursedTimerUlil-Aznm.ttf", NULL}, {"Lazer84.ttf", NULL},
     {"Monofur-PK7og.ttf", NULL}, {"NotoSans-Regular.ttf", NULL}, {"RobotoMono-Regular.ttf", NULL},
@@ -257,7 +260,7 @@ static int font_at(const char *name)
 
 /* The installed font closest to that one, opened; -1: none. Fontconfig is loaded only here, in a program that ends
    right after (as Pango is, clocktext.c), so livewall doesn't need it. */
-static int font_open(const char *family)
+static int font_open(const char *family, const char *lang)
 {
     enum { MATCH_PATTERN = 0, MATCH = 0 }; /* FcMatchPattern, FcResultMatch */
     void *(*create)(void), *(*match)(void *, void *, int *);
@@ -279,6 +282,7 @@ static int font_open(const char *family)
     }
     if (!(want = create())) return -1;
     add_text(want, "family", (const unsigned char *)family);
+    if (lang) add_text(want, "lang", (const unsigned char *)lang);
     add_yes(want, "scalable", 1);
     substitute(NULL, want, MATCH_PATTERN);
     defaults(want);
@@ -305,7 +309,7 @@ int scene_font_run(int argc, char **argv)
     int i = argc > 2 ? font_at(argv[2]) : -1;
     if (i < 0) return 2;
     alarm(FIND_S); /* the helper doesn't wait longer either */
-    int fd = kFonts[i][1] ? font_open(kFonts[i][1]) : engine_font_open(kFonts[i][0]);
+    int fd = kFonts[i][1] ? font_open(kFonts[i][1], kFonts[i][2]) : engine_font_open(kFonts[i][0]);
     Frames to = {.sock = HELPER_SOCK};
     DecMsg m = {.type = SCN_FONT};
     snprintf(m.text, sizeof m.text, "%s", kFonts[i][0]);

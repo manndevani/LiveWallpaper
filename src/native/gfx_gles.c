@@ -39,8 +39,10 @@ static void *regrow(void *p, size_t old, size_t n)
 struct GfxTex {
     Gfx *g;
     GLuint t, fbo;
+    GLuint many, flat;     /* GFX_SMOOTH: what fbo draws into, and the framebuffer of t, which is made from it when it is read (settle) */
     uint32_t w, h, id, with; /* with: the id of the depth picture its framebuffer has, or 0 */
     uint8_t format, foreign; /* foreign: made elsewhere, not ours to delete */
+    uint8_t stale;         /* many has more than t */
 };
 
 /* What a drawing needs (its numbers, its corners) goes behind what the ones
@@ -71,7 +73,7 @@ struct Gfx {
     Row values, corners, many; /* the shaders' numbers; a picture's 4 corners; particles' and ropes' */
     Row pixels;            /* WSL only: pictures go through it (pixels) */
     uint32_t values_turn, values_step, many_start, quad_start;
-    uint8_t mapped, dxt;
+    uint8_t mapped, dxt, smooths; /* smooths: GFX_SMOOTH works */
     float quad[8];         /* what the corners hold in the place they were put last */
     GfxProg *prog;         /* what is set now */
     GfxTex *to;
@@ -126,7 +128,10 @@ static int aim(Gfx *g, GfxTex *t)
         const GLenum none = GL_NONE;
         glGenFramebuffers(1, &t->fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, t->format == GFX_DEPTH ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->t, 0);
+        if (t->many)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, t->format == GFX_DEPTH ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, t->many);
+        else
+            glFramebufferTexture2D(GL_FRAMEBUFFER, t->format == GFX_DEPTH ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->t, 0);
         if (t->format == GFX_DEPTH) {
             glDrawBuffers(1, &none);
             glReadBuffer(GL_NONE);
@@ -144,6 +149,28 @@ static int aim(Gfx *g, GfxTex *t)
     g->to = t;
     g->parted = 0;
     return 1;
+}
+
+/* What was drawn smoothly into t, as one colour a pixel into the framebuffer `to`. */
+static void flatten(Gfx *g, GfxTex *t, GLuint to)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+    glBlitFramebuffer(0, 0, (GLint)t->w, (GLint)t->h, 0, 0, (GLint)t->w, (GLint)t->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    g->to = NULL;
+}
+
+static void settle(Gfx *g, GfxTex *t)
+{
+    if (!t->stale)
+        return;
+    if (!t->flat) {
+        glGenFramebuffers(1, &t->flat);
+        glBindFramebuffer(GL_FRAMEBUFFER, t->flat);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->t, 0);
+    }
+    flatten(g, t, t->flat);
+    t->stale = 0;
 }
 
 /* Near and far, and far sides. The shaders turn the picture over, so what goes round one way here goes the other way in it. */
@@ -173,7 +200,10 @@ static void clear(Gfx *g, const GfxTex *t, const float *rgba) /* what is aimed a
         glClearBufferfv(GL_DEPTH, 0, &kFar);
         g->state = -1;
     } else {
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        g->blend = -1;
         glClearBufferfv(GL_COLOR, 0, rgba);
+        ((GfxTex *)t)->stale = t->many != 0;
     }
 }
 
@@ -277,7 +307,8 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
         ;
     glGenTextures(1, &t->t);
     hold(g, t);
-    glTexStorage2D(GL_TEXTURE_2D, (GLsizei)levels, f->inside, (GLsizei)w, (GLsizei)h);
+    if (format != GFX_DEPTH || !(how & GFX_SMOOTH && g->smooths)) /* that one is never read */
+        glTexStorage2D(GL_TEXTURE_2D, (GLsizei)levels, f->inside, (GLsizei)w, (GLsizei)h);
     for (i = 0; i < (make && count ? 1 : count < levels ? count : levels); i++) {
         GLsizei x = w >> i ? (GLsizei)(w >> i) : 1, y = h >> i ? (GLsizei)(h >> i) : 1;
         if (f->as)
@@ -287,6 +318,11 @@ GfxTex *gfx_texture(Gfx *g, uint32_t w, uint32_t h, int format, const uint8_t *c
     }
     if (make && count)
         glGenerateMipmap(GL_TEXTURE_2D);
+    if (how & GFX_SMOOTH && g->smooths) {
+        glGenRenderbuffers(1, &t->many);
+        glBindRenderbuffer(GL_RENDERBUFFER, t->many);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, GFX_SAMPLES, f->inside, (GLsizei)w, (GLsizei)h);
+    }
     if (glGetError() != GL_NO_ERROR || (how && !aim(g, t))) {
         gfx_drop(t);
         return NULL;
@@ -326,6 +362,8 @@ unsigned gfx_lend(Gfx *g, GfxTex *t)
         glBindSampler(i, 0);
     set_state(g, GFX_MARKS);
     glDisable(GL_BLEND);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBlendEquation(GL_FUNC_ADD);
     glFrontFace(GL_CCW);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -379,6 +417,10 @@ void gfx_drop(GfxTex *t)
         g->to = NULL;
     if (t->fbo)
         glDeleteFramebuffers(1, &t->fbo);
+    if (t->flat)
+        glDeleteFramebuffers(1, &t->flat);
+    if (t->many)
+        glDeleteRenderbuffers(1, &t->many);
     if (!t->foreign)
         glDeleteTextures(1, &t->t);
     nat_free(t);
@@ -398,8 +440,17 @@ void gfx_fill(Gfx *g, GfxTex *t, const float *rgba)
 
 void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
 {
-    if (!aim(g, from))
+    if (from->stale && to->format == from->format && aim(g, to)) {
+        flatten(g, from, to->fbo);
         return;
+    }
+    settle(g, from);
+    if (from->flat) {
+        glBindFramebuffer(GL_FRAMEBUFFER, from->flat);
+        g->to = NULL;
+    } else if (!aim(g, from)) {
+        return;
+    }
     hold(g, to);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, (GLsizei)to->w, (GLsizei)to->h);
 }
@@ -825,7 +876,10 @@ static int aim_at(Gfx *g, const GfxDraw *d)
     if (!to || !aim(g, to))
         return 0;
     if (with != to->with) {
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, with ? d->depth->t : 0, 0);
+        if (with && d->depth->many)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, d->depth->many);
+        else
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, with ? d->depth->t : 0, 0);
         to->with = with;
     }
     if (d->part[2]) {
@@ -848,8 +902,13 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         if (!d->pieces || !g->many.at)
             return;
     }
+    for (i = 0; i < GFX_UNITS; i++)
+        if (d->tex[i] && d->tex[i] != d->to && p->units >> i & 1)
+            settle(g, d->tex[i]);
     if (!aim_at(g, d))
         return;
+    if (d->to)
+        d->to->stale = d->to->many != 0;
     if (d->state != g->state)
         set_state(g, d->state);
     if (moved) {
@@ -885,16 +944,16 @@ void gfx_put(Gfx *g, const GfxDraw *d)
             g->corners.at += sizeof v;
         }
     }
-    if (d->blend != g->blend) {
+    if (d->alpha * GFX_BLENDS + d->blend != g->blend) {
+        const GLenum rest = d->blend == GFX_ADD ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA;
+        g->blend = d->alpha * GFX_BLENDS + d->blend;
         if (d->blend == GFX_COPY)
             glDisable(GL_BLEND);
         else
             glEnable(GL_BLEND);
-        if (d->blend == GFX_OVER)
-            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        else if (d->blend == GFX_ADD)
-            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
-        g->blend = d->blend;
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, d->alpha != GFX_ALPHA_STAYS); /* gfx_fill puts it back: clearing obeys it */
+        glBlendEquationSeparate(GL_FUNC_ADD, d->alpha == GFX_ALPHA_LARGER ? GL_MAX : GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_SRC_ALPHA, rest, GL_SRC_ALPHA, rest); /* GL_MAX has no factors */
     }
     if (p->corners == GFX_MESH) {
         glBindBuffer(GL_ARRAY_BUFFER, d->mesh->corners);
@@ -946,6 +1005,16 @@ Gfx *gfx_open_gles(void)
     }
     glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &n);
     g->keeps = n > 0;
+    g->smooths = 1;
+    for (i = 0; i < 3; i++) {
+        static const GLenum kSmooth[3] = { GL_RGBA8, GL_RGBA16F, GL_DEPTH_COMPONENT32F };
+        GLint most = 0; /* the first it says is the most */
+        glGetInternalformativ(GL_RENDERBUFFER, kSmooth[i], GL_SAMPLES, 1, &most);
+        if (most < GFX_SAMPLES)
+            g->smooths = 0;
+    }
+    while (glGetError() != GL_NO_ERROR)
+        ;
     ours();
     glGenSamplers(9, g->samplers);
     for (i = 0; i < 8; i++) {

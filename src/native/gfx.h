@@ -11,9 +11,16 @@ typedef struct GfxMesh GfxMesh;
 
 /* The numbers of TEX_RGBA8 and the others in native.h, then those only drawn into. */
 enum { GFX_R16F = 32, GFX_RG16F, GFX_RGBA16F, GFX_RGBA16S, GFX_DEPTH }; /* RGBA16S: from -1 to 1, not drawn into. DEPTH: how far away what is drawn is, 0 to 1 */
-enum { GFX_TARGET = 1, GFX_MAKE_MIPS = 2 };          /* can be drawn into; has smaller copies made from it */
+/* can be drawn into; has smaller copies made from it; the edges of what is drawn into it are smoothed, where the card can
+   (a depth picture that goes with it needs it too, and can't be read) */
+enum { GFX_TARGET = 1, GFX_MAKE_MIPS = 2, GFX_SMOOTH = 4 };
+enum { GFX_SAMPLES = 2 };                             /* places looked at in every pixel then: what Wallpaper Engine starts with ("x2") */
 enum { GFX_POINT = 1, GFX_CLAMP = 2, GFX_ANISO = 4, GFX_COMPARE = 8 }; /* how a texture is read; COMPARE: a depth picture, whether something is nearer */
-enum { GFX_COPY, GFX_OVER, GFX_ADD };                 /* how a drawing goes onto what is there */
+/* What a drawing does to the alpha that is there, as Wallpaper Engine (its blend states: 0x140328AA0). In a picture: its
+   own for GFX_COPY, a * a + (1 - a) * old for GFX_OVER, a * a + old for GFX_ADD. On the scene: nothing. In a group that
+   starts empty: the larger of both. */
+enum { GFX_ALPHA, GFX_ALPHA_STAYS, GFX_ALPHA_LARGER, GFX_ALPHAS };
+enum { GFX_COPY, GFX_OVER, GFX_ADD, GFX_BLENDS };                 /* how a drawing goes onto what is there */
 enum { GFX_UNITS = 16 };
 
 /* mips: count levels, each half the size of the one before (none: an empty picture). NULL: it can't. */
@@ -65,7 +72,7 @@ typedef struct {
     uint8_t how[GFX_UNITS];   /* how each is read */
     const uint8_t *values[2]; /* the constants of the vertex and the pixel half */
     float quad[8];            /* x0 y0 x1 y1, then the texture's u0 v0 u1 v1 */
-    uint8_t blend, state;     /* state: GFX_NEARER and the others */
+    uint8_t blend, alpha, state; /* state: GFX_NEARER and the others */
     uint16_t part[4];         /* x, y, width and height: only this part of the picture; width 0: all of it */
     uint16_t copies;          /* a mesh drawn more than once (the shader has gl_InstanceID) */
     const GfxMesh *mesh;      /* for a mesh */

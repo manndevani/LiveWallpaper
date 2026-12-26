@@ -185,12 +185,12 @@ static Bytes font(void *with, const char *name, size_t len)
     return none;
 }
 
-/* The scene is open: no more are asked for. Those that were stay mapped, as its texts may need them; their pages are
-   Windows' to take back. */
+/* The scene is open: only Windows' own are still asked for, when a text gets letters its font hasn't. Those that were asked for
+   stay mapped, as its texts may need them; their pages are Windows' to take back. */
 static void fonts_done(void)
 {
     UINT i;
-    for (i = 0; i < SCENE_FONTS; i++) {
+    for (i = SCENE_WINDOWS_FONTS; i < SCENE_FONTS; i++) {
         if (!font_asked[i] && sh->font[i])
             CloseHandle((HANDLE)(ULONG_PTR)sh->font[i]);
         font_asked[i] = TRUE;

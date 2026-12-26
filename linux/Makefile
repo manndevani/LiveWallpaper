@@ -114,7 +114,7 @@ $(BUILD)/freetype/%.o: ../third_party/freetype/src/%.c $(wildcard ../tools/freet
 	$(CC) $(FT) $(CFLAGS) -std=gnu11 -Os $(APART) -w -DFT2_BUILD_LIBRARY -c -o $@ $<
 $(BUILD)/scenehelp.o: $(wildcard ../src/native/*.h) Makefile
 $(BUILD)/scenehelp.o: CFLAGS += -DNAT_GLES -Wno-missing-field-initializers $(APART)
-OWN_FONTS := $(addprefix ../src/scene/fonts/, 8bitOperatorPlus8-Regular.ttf Monofur-PK7og.ttf PermanentMarker-Regular.ttf PoiretOne-Regular.ttf Segment7Standard.otf LICENSES.txt monof_tt-be11.txt) # as tools/pack.c joins them: the length of the name, the name, the size, the bytes
+OWN_FONTS := $(addprefix ../src/scene/fonts/, 8bitOperatorPlus8-Regular.ttf Monofur-PK7og.ttf PermanentMarker-Regular.ttf PoiretOne-Regular.ttf Segment7Standard.otf livewall-round.ttf livewall-segment.ttf LICENSES.txt monof_tt-be11.txt) # as tools/pack.c joins them: the length of the name, the name, the size, the bytes
 $(BUILD)/scenebase.S: ../src/native/base.pkg ../src/scene/base_random.bin $(OWN_FONTS) | $(BUILD)
 	{ echo '.section .rodata'; echo '.global scene_base, scene_base_end, scene_random, scene_random_end'; echo '.balign 4096'; \
 	  echo 'scene_base: .incbin "../src/native/base.pkg"'; echo 'scene_base_end:'; \

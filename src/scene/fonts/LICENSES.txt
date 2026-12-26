@@ -6,7 +6,9 @@ Segment7Standard.otf: (c) Cedric Knight 2014. Reserved name: Segment7. SIL Open 
 PermanentMarker-Regular.ttf: Copyright (c) 2010 by Font Diner, Inc. Apache License 2.0.
 Monofur-PK7og.ttf: monofur (c) 2000 tobias b koehler. Freeware, see monof_tt-be11.txt.
 
-None of them was changed.
+livewall-round.ttf, livewall-segment.ttf: drawn for livewall (tools/makefonts.js). MIT License, as livewall itself.
+
+None of the others was changed.
 
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL

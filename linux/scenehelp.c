@@ -38,7 +38,7 @@
 #define SCRIPTS_MEMORY (128ull << 20) /* what scripts may use (MEMORY in script.c), on top of what the scene does */
 #define STACK_LEAST (2ul << 20) /* scripts may nest 400 KB deep (STACK there), and the graphics driver needs some too */
 #define FONT_S 10.0       /* a font that isn't here by then: the scene goes on without it */
-#define FONTS_MOST 24     /* different ones for one scene */
+#define FONTS_MOST 32     /* different ones for one scene */
 #define LATER_MOST 16     /* messages that may come while a font is waited for */
 #define STORE_S 1.0       /* what scripts keep goes to the engine at most this often */
 #define NOTES_MOST 10     /* lines for the log about what scripts did wrong */
@@ -178,7 +178,7 @@ static Bytes font(void *with, const char *name, size_t len)
     int fds[HELPER_FDS], nfds;
     double until = now_s() + FONT_S, left;
     (void)with;
-    if (scene || !len || len >= sizeof font_had[0].name) return none; /* scene: it is open already */
+    if (!len || len >= sizeof font_had[0].name) return none;
     memcpy(ask.text, name, len);
     for (int i = 0; i < fonts_had; i++) if (!strcmp(font_had[i].name, ask.text)) return font_had[i].file;
     if (no_answer || fonts_had == FONTS_MOST) return none;

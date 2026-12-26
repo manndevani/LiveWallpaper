@@ -123,6 +123,7 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
     constants(s, m, c, out);
     o->d.prog = p->prog;
     o->d.blend = blend == BLEND_ADDITIVE ? GFX_ADD : blend == BLEND_TRANSLUCENT ? GFX_OVER : GFX_COPY;
+    o->d.alpha = (uint8_t)(to == s->screen ? s->finished && s->scene_alpha == GFX_ALPHA ? GFX_ALPHA_LARGER : s->scene_alpha : to == s->mirror ? GFX_ALPHA_STAYS : GFX_ALPHA);
     memcpy(o->d.quad, quad, sizeof o->d.quad);
     o->d.pieces = pieces;
     o->d.mesh = mesh;
@@ -132,7 +133,7 @@ static void draw(Scene *s, const Material *m, Pic *to, const Ctx *c, int blend, 
         o->d.depth = to->tex;
         o->d.state = s->state;
     } else if (s->state && (to == s->screen || to == s->mirror)) {
-        o->d.depth = s->depth ? s->depth->tex : NULL;
+        o->d.depth = to == s->mirror ? s->mirror_depth->tex : s->depth ? s->depth->tex : NULL;
         o->d.state = s->state;
     }
     if (part) {
@@ -217,12 +218,14 @@ static void copy(Scene *s, Pic *to, Pic *from)
 
 static void let_go(Pic *p) { if (p && p->target && !p->held) p->in_use = 0; }
 
+static uint64_t bytes_of(const Pic *p) { return (uint64_t)p->w * p->h * (p->format == GFX_RGBA16F ? 8 : 4); }
+
 /* Nothing kept any more. The layer is looked at again after 2, 4, ... 64 frames, so one that keeps moving
    costs next to nothing. */
 static void forget(Scene *s, Kept *k)
 {
     if (k->pic) {
-        s->kept_bytes -= (uint64_t)k->pic->w * k->pic->h * 4;
+        s->kept_bytes -= bytes_of(k->pic);
         k->pic->held = 0;
         let_go(k->pic);
         k->pic = NULL;
@@ -307,7 +310,7 @@ static void keep_notes(Scene *s, Kept *k, uint32_t n)
 static Pic *step_done(Scene *s, Layer *l, int32_t b, Pic *now)
 {
     Kept *k = &l->kept;
-    uint64_t bytes = (uint64_t)now->w * now->h * 4;
+    uint64_t bytes = bytes_of(now);
     int same;
     if (!s->taking)
         return now;
@@ -379,13 +382,13 @@ static void end_notes(Scene *s, Layer *l, int32_t steps)
 
 /* ---- the pictures a drawing reads ---- */
 
-static int same_size(Scene *s, Pic **p, uint32_t w, uint32_t h, int format) /* a picture kept from frame to frame, made again when its size changes */
+static int same_size(Scene *s, Pic **p, uint32_t w, uint32_t h, int format, int how) /* a picture kept from frame to frame, made again when its size changes */
 {
     if (!*p || (*p)->w != w || (*p)->h != h) {
         if (*p)
             pic_free(s, *p);
         let_go(*p);
-        *p = target(s, w, h, format, 0);
+        *p = target(s, w, h, format, how);
     }
     return *p != NULL;
 }
@@ -464,7 +467,9 @@ static void textures(Scene *s, const Material *m, const Layer *l, Pic *before, c
 
 /* ---- groups ---- */
 
-/* The children of a composition layer are drawn into a clear picture: the screen so far is put aside. */
+/* The children of a composition layer are drawn into a picture of their own, which its effects work on: the screen so
+   far is put aside. It starts as the screen was, or empty with "copybackground": false (measured in Wallpaper Engine,
+   2026-12-27; FINDINGS.md "See-through in pictures"). */
 static void group_start(Scene *s, int32_t top)
 {
     static const float kClear[4] = { 0, 0, 0, 0 };
@@ -475,13 +480,16 @@ static void group_start(Scene *s, int32_t top)
     s->groups++;
     g->node = top;
     g->behind = NULL;
-    if (!n->shown || !shown(n->layer, 0)) /* hidden, or no effect on: the children are drawn on the screen as usual */
+    g->alpha = (uint8_t)s->scene_alpha;
+    if (!n->shown || !(n->layer->bare || shown(n->layer, 0))) /* hidden, or no effect on: the children are drawn on the screen as usual */
         return;
     g->behind = target(s, s->w, s->h, s->screen->format, 0);
     if (!g->behind)
         return;
     gfx_copy(s->g, g->behind->tex, s->screen->tex);
-    gfx_fill(s->g, s->screen->tex, kClear);
+    if (n->layer->bare)
+        gfx_fill(s->g, s->screen->tex, kClear);
+    s->scene_alpha = n->layer->bare ? GFX_ALPHA_LARGER : GFX_ALPHA;
     s->copied = 0;
 }
 
@@ -494,6 +502,7 @@ static void group_end(Scene *s, const Layer *l)
     if (g->behind) {
         gfx_copy(s->g, s->screen->tex, g->behind->tex);
         let_go(g->behind);
+        s->scene_alpha = g->alpha;
         s->copied = 0;
     }
 }
@@ -542,6 +551,9 @@ static void draw_shape(Scene *s, const Node *n, const Layer *l, const float *q, 
     s->copied = 0;
 }
 
+/* What a layer's effects work in: with Ultra, colours past white go through them too. */
+static int fx_format(const Scene *s) { return s->screen_hdr ? GFX_RGBA16F : TEX_RGBA8; }
+
 static void one_pass(Scene *s, Layer *l, const Pass *p, const Pass *last, Pic **now, Pic *input, const double size[4], int point, Ctx *c, int blend)
 {
     const float px[8] = { (float)(-size[0] / 2), (float)(size[1] / 2), (float)(size[0] / 2), (float)(-size[1] / 2), 0, 0, 1, 1 };
@@ -572,7 +584,7 @@ static void one_pass(Scene *s, Layer *l, const Pass *p, const Pass *last, Pic **
     else if (straight)
         to = s->screen;
     else
-        to = target(s, p == last ? size[2] : size[0], p == last ? size[3] : size[1], TEX_RGBA8, 0);
+        to = target(s, p == last ? size[2] : size[0], p == last ? size[3] : size[1], fx_format(s), 0);
     if (!to)
         return;
     if (!p->to_buffer && !straight)
@@ -609,6 +621,27 @@ static void draw_figure(Scene *s, const Layer *l, Ctx *c)
     draw(s, l->base, s->screen, c, -1, kFull);
 }
 
+/* How large a layer's box is on the screen, in pixels: its longer sides. 0: a corner is behind the camera. */
+static int on_screen(const Scene *s, const float *m, double x0, double y0, double x1, double y1, double *w, double *h)
+{
+    double p[4][2], side[4];
+    int i;
+    for (i = 0; i < 4; i++) { /* round the box */
+        const double x = i == 1 || i == 2 ? x1 : x0, y = i < 2 ? y0 : y1, d = m[3] * x + m[7] * y + m[15];
+        if (d <= 0)
+            return 0;
+        p[i][0] = (m[0] * x + m[4] * y + m[12]) / d * s->w / 2;
+        p[i][1] = (m[1] * x + m[5] * y + m[13]) / d * s->h / 2;
+    }
+    for (i = 0; i < 4; i++) {
+        const double x = p[(i + 1) & 3][0] - p[i][0], y = p[(i + 1) & 3][1] - p[i][1];
+        side[i] = nat_sqrt(x * x + y * y);
+    }
+    *w = larger(side[0], side[2]);
+    *h = larger(side[1], side[3]);
+    return 1;
+}
+
 static void draw_layer(Scene *s, Node *n)
 {
     static const float kClear[4] = { 0, 0, 0, 0 };
@@ -620,12 +653,14 @@ static void draw_layer(Scene *s, Node *n)
     const Pass *last = NULL;
     Pic *file, *now, *input;
     Ctx c = plain();
-    double bw, bh, k, size[4], x0, x1, y0, y1;
+    double bw, bh, k, size[4], x0, x1, y0, y1, w = 0, h = 0;
     uint32_t i, j;
     int32_t steps = 0, on = 0;
     int straight = -1; /* or the blending its last pass goes straight onto the scene with */
-    int point, noted, any = shown(l, 0) != NULL;
-    if (!n->shown && !l->keep)
+    int point, noted, seen = 0, large = 0, any = shown(l, 0) != NULL;
+    const Group *top = s->groups ? &s->group[s->groups - 1] : NULL;
+    const int grouped = top && top->behind && s->node[top->node].layer == l; /* its children are in, on a picture of its own */
+    if ((!n->shown && !l->keep) || l->unseen)
         return;
     if (l->text) {
         text_draw(s, l);
@@ -663,7 +698,9 @@ static void draw_layer(Scene *s, Node *n)
         draw_shape(s, n, l, q, &c);
         return;
     }
-    k = s->screen_hdr ? n->brightness : 1; /* with Ultra the brightness goes into the colour, so it can pass white */
+    /* With Ultra the brightness goes into the colour before the effects, so it can pass white. Text has none
+       (measured in Wallpaper Engine, 2026-12-27). */
+    k = s->screen_hdr && !l->text ? n->brightness : 1;
     for (i = 0; i < 3; i++)
         c.color[i] = (float)(n->color[i] * k);
     c.color[3] = n->alpha;
@@ -671,8 +708,8 @@ static void draw_layer(Scene *s, Node *n)
         back_color[i] *= s->screen_hdr ? bright : 1;
     back_color[3] = n->alpha;
     file = l->base->file[0];
-    if (!any && !l->keep) { /* the plain case: straight onto the scene */
-        if (l->passthrough && !l->fullscreen)
+    if (!any && !l->keep && !grouped && !(l->blend_out && !l->adds && (l->solid || l->text))) { /* the plain case: straight onto the scene */
+        if (l->passthrough && !l->fullscreen && !grouped)
             return; /* only a copy of what is under it */
         if (back) {
             const float x = (float)((x0 + x1) / 2), y = (float)((y0 + y1) / 2);
@@ -682,7 +719,7 @@ static void draw_layer(Scene *s, Node *n)
             d.model = model;
             d.vp = proj;
             memcpy(d.color, back_color, sizeof d.color);
-            draw(s, back, s->screen, &d, -1, r);
+            draw(s, back, s->screen, &d, l->adds ? BLEND_ADDITIVE : -1, r);
         }
         textures(s, l->base, l, NULL, NULL, NULL, &c);
         sheet_frame(s, file, l->sheet_at, uv);
@@ -696,7 +733,7 @@ static void draw_layer(Scene *s, Node *n)
             draw(s, l->base, s->screen, &c, -1, kFull);
         } else {
             memcpy(q + 4, uv, sizeof uv);
-            draw(s, l->base, s->screen, &c, -1, q);
+            draw(s, l->base, s->screen, &c, l->adds ? BLEND_ADDITIVE : -1, q);
         }
         s->copied = 0;
         return;
@@ -727,7 +764,7 @@ static void draw_layer(Scene *s, Node *n)
         box[13] = (float)((y0 + y1) / 2);
         mul4(fx, mvp, box);
     }
-    now = target(s, bw, bh, TEX_RGBA8, 0);
+    now = target(s, bw, bh, fx_format(s), 0);
     if (!now)
         return;
     now->how = (uint8_t)(GFX_CLAMP | (point ? GFX_POINT : 0));
@@ -744,7 +781,7 @@ static void draw_layer(Scene *s, Node *n)
         note(s, NULL, mix(4, about, sizeof about));
     }
     clear(s, now, kClear);
-    if (l->bare && !(s->groups && s->node[s->group[s->groups - 1].node].layer == l)) {
+    if (l->bare && !grouped) {
         /* "copybackground": false: its effects start from nothing, as in Wallpaper Engine (its children still go in) */
     } else if (l->fullscreen || l->solid || l->passthrough) {
         Ctx d = plain();
@@ -756,8 +793,7 @@ static void draw_layer(Scene *s, Node *n)
             d.vp = proj;
             corners = q;
         } else if (l->solid && !l->fullscreen) { /* a solid layer's colour is what the effects work on */
-            memcpy(d.color, n->color, sizeof n->color);
-            d.color[3] = n->alpha;
+            memcpy(d.color, c.color, sizeof d.color);
         }
         draw(s, l->base, now, &d, BLEND_NORMAL, corners);
         if (l->passthrough && !l->fullscreen)
@@ -787,20 +823,18 @@ static void draw_layer(Scene *s, Node *n)
         d.vp = proj;
         memcpy(r, q, 4 * sizeof *r);
         sheet_frame(s, file, l->sheet_at, r + 4);
-        memcpy(d.color, n->color, sizeof n->color);
-        d.color[3] = n->alpha;
+        memcpy(d.color, c.color, sizeof d.color);
         textures(s, l->paint, l, NULL, NULL, NULL, &d);
         draw(s, l->paint, now, &d, BLEND_NORMAL, r);
     } else if (file) {
         /* The layer's colour and opacity go on the picture before the effects; what puts the result on the scene
-           has white and full opacity. The HDR brightness stays for the end: these pictures hold 0..1. */
+           has white and full opacity. */
         Ctx d = plain();
         float r[8];
         memcpy(r, kFull, sizeof r);
         sheet_frame(s, file, l->sheet_at, r + 4);
         d.tex[0] = file;
-        memcpy(d.color, n->color, sizeof n->color);
-        d.color[3] = n->alpha;
+        memcpy(d.color, c.color, sizeof d.color);
         draw(s, s->tinted, now, &d, BLEND_NORMAL, r);
     }
     invert4(fx_back, fx);
@@ -812,26 +846,28 @@ static void draw_layer(Scene *s, Node *n)
     size[1] = size[3] = bh;
     if (n->shown && !l->keep && !l->fullscreen) {
         const Effect *e = NULL;
+        /* A finished picture much larger than the screen, or of a layer that reaches behind the camera, isn't worth
+           making. A little larger is common (room to move with the mouse) and does pay off. */
+        seen = on_screen(s, mvp, x0, y0, x1, y1, &w, &h);
+        large = !seen || w * h > 2.0 * s->w * s->h;
         for (i = 0; i < l->effects; i++)
             if (l->effect[i].shown != 0) {
                 e = &l->effect[i];
                 on++;
             }
         last = e && e->passes ? &e->pass[e->passes - 1] : NULL;
-        if (l->direct && !s->screen_hdr && last && last->mat && !last->to_buffer && last->mat->p->in_pixels &&
-            (!noted || l->kept.moves) && !(noted && l->kept.cut == on))
+        if (l->direct && last && last->mat && !last->to_buffer && last->mat->p->in_pixels &&
+            (!noted || l->kept.moves || large) && !(noted && l->kept.cut == on))
             straight = l->solid || l->text ? BLEND_TRANSLUCENT : l->base->blend;
         else
             last = NULL;
     }
-    if (straight < 0 && n->shown && !l->keep && !l->fullscreen && mvp[3] == 0 && mvp[7] == 0) {
-        double w = abs_of(x1 - x0) * nat_sqrt((double)mvp[0] * mvp[0] * s->w * s->w / 4 + (double)mvp[1] * mvp[1] * s->h * s->h / 4);
-        double h = abs_of(y1 - y0) * nat_sqrt((double)mvp[4] * mvp[4] * s->w * s->w / 4 + (double)mvp[5] * mvp[5] * s->h * s->h / 4);
+    if (straight < 0 && seen) {
         for (i = 0; i < l->effects; i++)
             for (j = 0; l->effect[i].shown != 0 && j < l->effect[i].passes; j++)
                 if (l->effect[i].pass[j].mat && !l->effect[i].pass[j].to_buffer)
                     last = &l->effect[i].pass[j];
-        k = larger(w, h) > 4096 ? 4096 / larger(w, h) : 1;
+        k = large ? nat_sqrt(2.0 * s->w * s->h / (w * h)) : 1;
         size[2] = larger(bw, nat_floor(w * k + 0.5));
         size[3] = larger(bh, nat_floor(h * k + 0.5));
     }
@@ -842,7 +878,8 @@ static void draw_layer(Scene *s, Node *n)
             continue;
         for (j = 0; j < l->buffers; j++) {
             Buffer *b = &l->buffer[j];
-            double w = bw / b->scale, h = bh / b->scale;
+            w = bw / b->scale;
+            h = bh / b->scale;
             if (b->pic || (b->effect >= 0 && b->effect != (int32_t)i))
                 continue;
             if (b->fit > 0) {
@@ -879,12 +916,12 @@ static void draw_layer(Scene *s, Node *n)
         end_notes(s, l, steps);
     if (l->keep) {
         Pic *p = l->composite;
-        if (!p || p->w != (uint32_t)bw || p->h != (uint32_t)bh) {
+        if (!p || p->w != (uint32_t)bw || p->h != (uint32_t)bh || p->format != fx_format(s)) {
             if (p) {
                 pic_free(s, p);
                 let_go(p);
             }
-            l->composite = p = target(s, bw, bh, TEX_RGBA8, 0);
+            l->composite = p = target(s, bw, bh, fx_format(s), 0);
             s->reused = 0;
         }
         if (p && !(s->reused && s->reused == (uint32_t)steps + 1)) {
@@ -911,7 +948,6 @@ static void draw_layer(Scene *s, Node *n)
         } else {
             d.model = model;
             d.vp = proj;
-            d.color[0] = d.color[1] = d.color[2] = s->screen_hdr ? n->brightness : 1;
             textures(s, l->base, l, now, NULL, NULL, &d);
             if (l->figure)
                 draw_figure(s, l, &d);
@@ -925,18 +961,23 @@ static void draw_layer(Scene *s, Node *n)
 
 /* ---- particles ---- */
 
-static void draw_parts(Scene *s, Node *n)
+static int see_through(const Material *m) { return m->blend == BLEND_TRANSLUCENT || m->blend == BLEND_ADDITIVE; }
+
+static void draw_parts(Scene *s, Node *n, int part) /* part: as for draw_model */
 {
     const float *proj = s->deep ? s->shot.vp : n->perspective ? s->persp : s->proj;
     Flock f;
     if (!n->shown)
         return;
-    parts_step(n->parts, n->m, s->mouse);
+    if (part != 1)
+        parts_step(n->parts, n->m, s->mouse);
     memset(&f, 0, sizeof f);
     while (parts_next(n->parts, &f)) {
         float mvp[16], face[3][3];
         int i;
         Ctx c = plain();
+        if (part >= 0 && see_through(f.mat) != part)
+            continue;
         mul4(mvp, proj, f.model);
         c.mvp = mvp;
         c.model = f.model;
@@ -979,7 +1020,7 @@ static void draw_model(Scene *s, const Node *n, int part, const float *vp, Pic *
     mul4(mvp, vp, n->m);
     for (i = 0; (m = model_piece(n->model, i, &mesh, &bare)) != NULL; i++) {
         Ctx c = plain();
-        if (part >= 0 && (m->blend == BLEND_TRANSLUCENT || m->blend == BLEND_ADDITIVE) != part)
+        if (part >= 0 && see_through(m) != part)
             continue;
         c.mvp = mvp;
         c.model = n->m;
@@ -1018,7 +1059,7 @@ static void draw_shadows(Scene *s)
 {
     uint32_t casters, i, k, j, w, h;
     const Caster *c = shadow_casters(s, &casters);
-    if (!s->deep || !s->caster || !shadow_size(s, &w, &h) || !same_size(s, &s->shadow, w, h, GFX_DEPTH))
+    if (!s->deep || !s->caster || !shadow_size(s, &w, &h) || !same_size(s, &s->shadow, w, h, GFX_DEPTH, 0))
         return;
     s->shadow->how = GFX_COMPARE;
     gfx_fill(s->g, s->shadow->tex, NULL);
@@ -1046,15 +1087,14 @@ static void draw_shadows(Scene *s)
     s->state = 0;
 }
 
-/* The scene from below the floor, for what mirrors it: before the scene itself, and with the same depth picture. */
+/* The scene from below the floor, for what mirrors it: before the scene itself. */
 static void draw_mirror(Scene *s, const float *clear_to)
 {
     uint32_t i;
-    if (!s->deep || !s->mirrors || !same_size(s, &s->mirror, s->w, s->h, TEX_RGBA8))
+    if (!s->deep || !s->mirrors || !same_size(s, &s->mirror, s->w, s->h, TEX_RGBA8, 0) || !same_size(s, &s->mirror_depth, s->w, s->h, GFX_DEPTH, 0))
         return;
     gfx_fill(s->g, s->mirror->tex, clear_to);
-    if (s->depth)
-        gfx_fill(s->g, s->depth->tex, NULL);
+    gfx_fill(s->g, s->mirror_depth->tex, NULL);
     for (i = 0; i < s->turns; i++) {
         const Node *n = model_turn(s, i);
         if (n && model_mirrored(n->model))
@@ -1212,6 +1252,70 @@ int layers_open(Scene *s)
     return 1;
 }
 
+static int layer_through(const Layer *l) { return l->passthrough || !l->base || see_through(l->base); }
+
+/* part: 0 what nothing is seen through, 1 the rest, -1 both. */
+static void draw_turn(Scene *s, uint32_t i, int part)
+{
+    Node *n = &s->node[s->turn[i].node];
+    if (s->turn[i].group) {
+        group_start(s, s->turn[i].node);
+        return;
+    }
+    if (n->parts)
+        draw_parts(s, n, part);
+    if (model_turn(s, i)) {
+        if (part < 0)
+            draw_whole_model(s, n, s->shot.vp, s->screen);
+        else
+            draw_model(s, n, part, s->shot.vp, s->screen);
+    }
+    s->state = 0;
+    if (n->layer && (part < 0 || layer_through(n->layer) == part)) {
+        s->finished = shown(n->layer, 0) != NULL;
+        draw_layer(s, n);
+        s->state = 0;
+        s->finished = 0;
+        group_end(s, n->layer); /* hidden, or drew nothing */
+    }
+}
+
+/* "transparentsorting", in space: first all that nothing is seen through, in the file's order; then the rest, from far
+   to near by the layers' own places, and what fills the screen last (Wallpaper Engine, 0x140174FFA and 0x1401798A0).
+   A composition layer with its children counts as one. */
+static uint32_t turn_end(const Scene *s, uint32_t i) /* where the next one starts */
+{
+    uint32_t k = i;
+    while (s->turn[i].group && ++k < s->turns && s->turn[k].node != s->turn[i].node)
+        ;
+    return k < s->turns ? k + 1 : k;
+}
+
+static void draw_sorted(Scene *s)
+{
+    uint32_t n = 0, i, k;
+    for (i = 0; i < s->turns; i = turn_end(s, i)) {
+        const Node *a = &s->node[s->turn[i].node];
+        const float *at = a->origin, *v = s->shot.ahead;
+        Later x;
+        if (!a->layer && !a->model && !a->parts)
+            continue;
+        if (!s->turn[i].group)
+            draw_turn(s, i, 0);
+        x.turn = i;
+        x.order = a->sort;
+        x.away = a->layer && a->layer->fullscreen ? -1e30f : at[0] * v[0] + at[1] * v[1] + at[2] * v[2];
+        for (k = n++; k && (s->later[k - 1].order > x.order || (s->later[k - 1].order == x.order && s->later[k - 1].away < x.away)); k--)
+            s->later[k] = s->later[k - 1];
+        s->later[k] = x;
+    }
+    for (k = 0; k < n; k++) {
+        const uint32_t from = s->later[k].turn, end = turn_end(s, from);
+        for (i = from; i < end; i++)
+            draw_turn(s, i, s->turn[from].group ? -1 : 1);
+    }
+}
+
 void layers_draw(Scene *s, GfxTex *out)
 {
     const General *g = &s->general;
@@ -1219,7 +1323,7 @@ void layers_draw(Scene *s, GfxTex *out)
     int hdr = g->hdr != 0, bloom = g->bloom != 0, chain;
     uint32_t i;
     chain = bloom && hdr && s->hdr[4] && !s->no_hdr_bloom ? 2 : bloom && !hdr && s->bloom[3] && !s->no_bloom ? 1 : 0;
-    s->screen_hdr = s->host.ultra && hdr;
+    s->screen_hdr = s->host.ultra && hdr && bloom; /* a scene without bloom is never HDR in Wallpaper Engine */
     s->out.tex = out;
     s->out.w = s->w;
     s->out.h = s->h;
@@ -1229,13 +1333,13 @@ void layers_draw(Scene *s, GfxTex *out)
     s->out.how = GFX_CLAMP;
     s->screen_size = s->out;
     s->screen_size.tex = NULL;
-    /* Without bloom the scene is drawn straight into the finished picture. */
-    s->screen = chain || s->screen_hdr ? target(s, s->w, s->h, s->screen_hdr ? GFX_RGBA16F : TEX_RGBA8, 0) : &s->out;
+    /* Without bloom a flat scene is drawn straight into the finished picture. A 3D one has the edges of its models smoothed. */
+    s->screen = chain || s->screen_hdr || s->deep ? target(s, s->w, s->h, s->screen_hdr ? GFX_RGBA16F : TEX_RGBA8, s->deep ? GFX_SMOOTH : 0) : &s->out;
     if (!s->screen)
         return;
     memcpy(cc, g->clear, sizeof g->clear);
     cc[3] = 1;
-    if (s->deep && !same_size(s, &s->depth, s->w, s->h, GFX_DEPTH))
+    if (s->deep && !same_size(s, &s->depth, s->w, s->h, GFX_DEPTH, GFX_SMOOTH))
         return;
     draw_shadows(s);
     draw_mirror(s, cc);
@@ -1243,23 +1347,12 @@ void layers_draw(Scene *s, GfxTex *out)
     if (s->deep)
         gfx_fill(s->g, s->depth->tex, NULL);
     s->copied = s->last_used = 0;
-    for (i = 0; i < s->turns; i++) {
-        Node *n = &s->node[s->turn[i].node];
-        if (s->turn[i].group) {
-            group_start(s, s->turn[i].node);
-            continue;
-        }
-        if (n->parts)
-            draw_parts(s, n);
-        if (model_turn(s, i))
-            draw_whole_model(s, n, s->shot.vp, s->screen);
-        s->state = 0;
-        if (n->layer) {
-            draw_layer(s, n);
-            s->state = 0;
-            group_end(s, n->layer); /* hidden, or drew nothing */
-        }
-    }
+    s->scene_alpha = GFX_ALPHA_STAYS;
+    if (s->deep && s->later && g->sorted != 0)
+        draw_sorted(s);
+    else
+        for (i = 0; i < s->turns; i++)
+            draw_turn(s, i, -1);
     while (s->groups)
         group_end(s, s->node[s->group[s->groups - 1].node].layer);
     if (s->last_used && s->last) {

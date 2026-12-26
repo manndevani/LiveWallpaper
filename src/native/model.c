@@ -272,6 +272,7 @@ void camera_frame(Scene *s)
 
 typedef struct {
     Material *mat;
+    Ref values; /* its file's own, for the scripts among them */
     GfxMesh *mesh, *bare; /* bare: only what its shadow needs */
 } Piece;
 struct Model {
@@ -323,6 +324,7 @@ static int one_mesh(void *with, const MdlMesh *q, Bytes name)
     p->mat = material(s, r);
     if (!p->mat)
         return 1;
+    p->values = r->values[0];
     depth_of(p->mat, pass);
     sources(s, p->mat, l->n, NULL, -1);
     for (i = 0; i < GFX_UNITS; i++)
@@ -384,6 +386,8 @@ void model_close(Model *m)
 const float *model_box(const Model *m) { return m->boxed ? m->box : NULL; }
 int model_mirrored(const Model *m) { return m->reflected != 0 && !m->mirrors; }
 int model_casts(const Model *m) { return m->casts != 0; }
+
+Ref model_values(const Model *m, uint32_t i) { return m->piece[i].values; }
 
 const Material *model_piece(const Model *m, uint32_t i, const GfxMesh **mesh, const GfxMesh **bare)
 {

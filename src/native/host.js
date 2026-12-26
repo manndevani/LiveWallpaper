@@ -58,6 +58,24 @@ class Node {
   get dead() { return this._dead; } set dead(v) { this._dead = v; if (v) N.remove(this.at); }
   get L() { return this._L === undefined ? this._L = layerOf(this) : this._L; }
 }
+// What a script may change of how a text looks, in the order text_look (text.c) has them.
+const SIDE = { left: -1, top: -1, right: 1, bottom: 1 };
+const TEXT_LOOK = { horizontalalign: 'center', verticalalign: 'center', padding: [32, 32], limitwidth: false, limitrows: false, maxrows: 1, limituseellipsis: false,
+  backgroundcolor: [0, 0, 0], backgroundbrightness: 1, outlinecolor: [0, 0, 0], dropshadowcolor: [0, 0, 0], dropshadowopacity: 1, spacing: [0, 0], blockalign: false };
+function textLook(n, api) {
+  if (n.text == null) return;
+  Object.keys(TEXT_LOOK).forEach((key, i) => {
+    const first = TEXT_LOOK[key], many = Array.isArray(first) ? first.length : 0;
+    let now = val(n.o[key]);
+    now = many ? now == null ? toVec(first) : toVec(arr(now, many)) : now == null ? first : typeof first === 'number' ? num(now, first) : now;
+    Object.defineProperty(api, key, { enumerable: true, get: () => many ? toVec(arr(now, many)) : now, set: v => {
+      if (many ? !given(v, many) : typeof v !== typeof first) return;
+      now = many ? toVec(arr(v, many)) : v;
+      const a = many ? arr(v, many) : [typeof v === 'string' ? SIDE[v] || 0 : +v];
+      N.textLook(n.at, i, a[0], a[1] || 0, a[2] || 0);
+    } });
+  });
+}
 // parent: undefined when C has it right already.
 function adopt(o, at) {
   const n = new Node(at), made = makeNode(o);
@@ -150,7 +168,8 @@ class Film {
 function layerOf(n) {
   const l = N.layer(n.at), o = n.o;
   if (!l) return null;
-  if ('model' in l) return { node: n, effects: [], model: { box: l.model && [l.model.slice(0, 3), l.model.slice(3)] } };
+  if ('model' in l) return { node: n, effects: [], model: {
+    box: l.model && [l.model.slice(0, 3), l.model.slice(3)], materials: l.materials.map(([at, values]) => ({ mat: new Material(at), values })) } };
   if (l.parts >= 0) return { node: n, effects: [], particle: new Particles(n.at, l.parts) };
   const L = { node: n, at: n.at, fullscreen: l.fullscreen, textLayer: l.text, base: { loaded: [] }, _sheet: null };
   L.effects = l.effects.map(e => new Effect((o.effects || [])[e[0]], e));
@@ -257,7 +276,7 @@ function guarded(what, f, ...args) { try { f(...args); } catch (e) { scriptError
 function frame(dt, t, ms, d, w, h, x, y, down) {
   const moved = clock(t, ms, d, w, h, x, y);
   guarded('animations', stepAnimated);
-  if (moved) guarded('pointer', fire, 'pointermove', {});
+  guarded('pointer', fire, 'pointerframe', { moved });
   if (down !== isDown) { isDown = down; guarded('pointer', fire, down ? 'pointerdown' : 'pointerup', { button: 0 }); }
   guarded('timers', scriptTimers.run);
   for (const L of ownClocks) {

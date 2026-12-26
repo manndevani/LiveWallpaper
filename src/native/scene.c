@@ -105,7 +105,7 @@ static const Field kGeneral[] = {
     { "skylightcolor", G(skylight), V_VEC, 3, { 0.3f, 0.3f, 0.3f } },
     { "cameraparallax", G(parallax), V_BOOL, 1, { 0 } }, { "cameraparallaxamount", G(parallax_amount), V_NUM, 1, { 0.5f } },
     { "cameraparallaxmouseinfluence", G(parallax_mouse), V_NUM, 1, { 1 } }, { "cameraparallaxdelay", G(parallax_delay), V_NUM, 1, { 0 } },
-    { "bloom", G(bloom), V_BOOL, 1, { 1 } }, { "hdr", G(hdr), V_BOOL, 1, { 0 } }, /* a scene without a "bloom" key gets bloom */
+    { "bloom", G(bloom), V_BOOL, 1, { 1 } }, { "hdr", G(hdr), V_BOOL, 1, { 0 } }, { "transparentsorting", G(sorted), V_BOOL, 1, { 0 } }, /* a scene without a "bloom" key gets bloom */
     { "bloomhdrstrength", G(hdr_strength), V_NUM, 1, { 2 } }, { "bloomhdrthreshold", G(hdr_threshold), V_NUM, 1, { 1 } },
     { "bloomhdrfeather", G(hdr_feather), V_NUM, 1, { 0.1f } }, { "bloomhdrscatter", G(hdr_scatter), V_NUM, 1, { 1.619f } },
     { "bloomhdriterations", G(hdr_steps), V_NUM, 1, { 8 } }, { "bloomtint", G(tint), V_VEC, 3, { 1, 1, 1 } },
@@ -114,7 +114,7 @@ static const Field kNode[] = {
     { "origin", N(origin), V_VEC, 3, { 0 } }, { "scale", N(scale), V_VEC, 3, { 1, 1, 1 } }, { "angles", N(angles), V_VEC, 3, { 0 } },
     { "color", N(color), V_VEC, 3, { 1, 1, 1 } }, { "parallaxDepth", N(depth), V_VEC, 2, { 1, 1 } }, { "alpha", N(alpha), V_NUM, 1, { 1 } },
     { "brightness", N(brightness), V_NUM, 1, { 1 } }, { "visible", N(own), V_BOOL, 1, { 1 } }, { "zoom", N(zoom), V_NUM, 1, { 1 } },
-    { "intensity", N(intensity), V_NUM, 1, { 1 } }, { "fov", N(fov), V_NUM, 1, { 50 } } };
+    { "intensity", N(intensity), V_NUM, 1, { 1 } }, { "fov", N(fov), V_NUM, 1, { 50 } }, { "sortorder", N(sort), V_NUM, 1, { 0 } } };
 
 static void fields(Scene *s, Ref o, const Field *f, uint32_t n, void *to)
 {
@@ -205,6 +205,8 @@ static void nodes(Scene *s, Ref list)
     s->cameras = keep(s, (cap + 1) * sizeof *s->cameras);
     s->order = s->scripted ? keep(s, (cap + 1) * sizeof *s->order) : NULL;
     s->turn = keep(s, (cap * 2 + 1) * sizeof *s->turn);
+    if (in(in(s->scene, "general"), "transparentsorting").v)
+        s->later = keep(s, (cap + 1) * sizeof *s->later);
     if (!s->node || !s->parents_first || !s->cameras || !s->turn || (s->scripted && !s->order))
         return;
     r.v = js_first(list.j, list.v);
@@ -546,6 +548,21 @@ static void layer_recipe(Scene *s, const Layer *l, Recipe *r, Ref pass, Ref inst
     r->blend = blend_named(s, in(pass, "blending"), BLEND_TRANSLUCENT);
 }
 
+/* A layer whose own material can't blend by "colorBlendMode": its finished picture goes on with one that can. */
+static void blends_out(Scene *s, Node *n, Layer *l, Recipe *r, double blend)
+{
+    l->adds = (uint8_t)((l->solid || l->text) && blend == 31);
+    if (!(blend > 0 && blend < 100) || (l->adds && (!l->effects || l->text))) /* a text with effects shows no "add" (measured) */
+        return;
+    memset(r, 0, sizeof *r);
+    r->shader = "genericimage3";
+    recipe_option(r, "BLENDMODE", (int32_t)blend);
+    r->blend = BLEND_NORMAL;
+    l->blend_out = material(s, r);
+    sources(s, l->blend_out, n, l, -1);
+    l->direct = 0;
+}
+
 static void image(Scene *s, Node *n, Recipe *r)
 {
     Ref o = n->o, inst = in(o, "instance"), model, pass;
@@ -578,7 +595,7 @@ static void image(Scene *s, Node *n, Recipe *r)
         return;
     first = !l->figure && !l->passthrough && !l->solid && paints_first(r);
     l->direct = !l->figure && !l->fullscreen && !(blend > 0 && blend < 100) && (first || !lit(r));
-    if (blend > 0 && blend < 100)
+    if (blend > 0 && blend < 100 && !l->solid) /* a solid layer's comes at the end: blends_out */
         recipe_option(r, "BLENDMODE", (int32_t)blend);
     if (l->figure) {
         r->corners = GFX_MESH;
@@ -598,9 +615,8 @@ static void image(Scene *s, Node *n, Recipe *r)
         return;
     }
     effects(s, n, l, r);
-    /* A passthrough layer without effects only copies what is under it. */
-    if (l->passthrough && !l->fullscreen && !l->effects && !l->keep)
-        return;
+    /* A passthrough layer without effects only copies what is under it. The mouse can still be over it. */
+    l->unseen = (uint8_t)(l->passthrough && !l->fullscreen && !l->effects && !l->keep && !l->bare);
     depth_of(l->base, pass);
     sources(s, l->base, n, l, -1);
     p = l->base->file[0];
@@ -623,14 +639,8 @@ static void image(Scene *s, Node *n, Recipe *r)
                 sources(s, l->paint, n, l, -1);
         }
     }
-    if ((l->passthrough || l->paint) && l->effects && blend > 0 && blend < 100) { /* its result goes on by its blend mode */
-        memset(r, 0, sizeof *r);
-        r->shader = "genericimage3";
-        recipe_option(r, "BLENDMODE", (int32_t)blend);
-        r->blend = BLEND_NORMAL;
-        l->blend_out = material(s, r);
-        sources(s, l->blend_out, n, l, -1);
-    }
+    if (l->solid || ((l->passthrough || l->paint) && l->effects))
+        blends_out(s, n, l, r, blend);
     anchored(s, n, l);
     n->layer = l;
 }
@@ -684,8 +694,10 @@ static void node(Scene *s, Node *n, Recipe *r)
             l->sheet_at = -1;
             l->keep = n->wanted;
             l->direct = 1;
-            if (text_open(s, n, l, r))
+            if (text_open(s, n, l, r)) {
                 n->layer = l;
+                blends_out(s, n, l, r, number(value(s, in(n->o, "colorBlendMode")), 0));
+            }
         }
         return;
     }
@@ -817,9 +829,9 @@ static int under(const Scene *s, int32_t n, int32_t top)
     return 0;
 }
 
-/* The drawing order: the file's, except that the children of a composition layer (passthrough) with effects come
-   just before it. They are drawn into a clear picture, which is what its effects work on; a group turn says
-   where they start. */
+/* The drawing order: the file's, except that the children of a composition layer (passthrough) with effects, or one that
+   starts empty, come just before it. They are drawn into a picture of their own (group_start); a group turn says where
+   they start. */
 void turns(Scene *s)
 {
     uint32_t n = 0, i, k;
@@ -831,7 +843,7 @@ void turns(Scene *s)
     for (i = 0; i < s->nodes; i++) {
         const Layer *l = s->node[i].layer;
         uint32_t at = 0, last;
-        if (!l || !l->passthrough || l->fullscreen || !l->effects)
+        if (!l || !l->passthrough || l->fullscreen || !(l->effects || l->bare))
             continue;
         while (at < n && (t[at].group || t[at].node != (int32_t)i))
             at++;
@@ -916,7 +928,7 @@ static int mentions(Ref r, const char *what) /* in one of the file's texts */
    (text_draw). */
 static int sets_text(Ref r)
 {
-    static const char *const kWord[] = { "text", "pointsize", "maxwidth" }, *const kBefore[] = { ".", "'", "`", "\\\"" }, *const kAfter[] = { "", "'", "`", "\\\"" };
+    static const char *const kWord[] = { "text", "pointsize", "maxwidth", "horizontalalign", "verticalalign", "padding", "limitwidth", "limitrows", "maxrows", "limituseellipsis", "spacing", "blockalign" }, *const kBefore[] = { ".", "'", "`", "\\\"" }, *const kAfter[] = { "", "'", "`", "\\\"" };
     char w[24];
     uint32_t i, k;
     for (i = 0; i < sizeof kWord / sizeof *kWord; i++)
@@ -1229,7 +1241,7 @@ void pointer_scene(Scene *s, double at[2])
 static void places(Scene *s)
 {
     const General *g = &s->general;
-    double fit, cx, cy, sx, sy, fov, k;
+    double fit, cx, cy, sx, sy, fov, far, k;
     uint32_t i;
     float *m = s->proj;
     s->stamp++;
@@ -1259,8 +1271,10 @@ static void places(Scene *s)
     for (i = 0; i < 3; i++)
         s->persp[i * 4 + 3] = (float)(s->ahead[i] * fov);
     s->persp[15] = (float)(1 - k * fov);
-    for (i = 0; i < 4; i++) /* (z + w) / 2, with z the plain -1..1 depth */
-        s->persp[i * 4 + 2] = (float)(((i < 3 ? s->ahead[i] / 2000.0 : -k / 2000) + s->persp[i * 4 + 3]) / 2);
+    /* It sees from 5 in front of it to 15000, or 1000 behind depth 0 if that is farther (0x140177830). 1 is near here, 0 far. */
+    far = 1 / fov + 1000 > 15000 ? 1 / fov + 1000 : 15000;
+    for (i = 0; i < 4; i++)
+        s->persp[i * 4 + 2] = (float)(((i == 3 ? far * fov : 0) - s->persp[i * 4 + 3]) * 5 / (far - 5));
 }
 
 void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_t h)

@@ -41,7 +41,7 @@ cl /nologo /O1 /W3 tools\pack.c /Fobuild\ /Fe:build\pack.exe >nul || exit /b 1
 build\pack.exe build\scenes.bin src\native\base.pkg src\scene\base_random.bin || exit /b 1
 rem The free fonts scenes use, with their licences: unpacked only when a scene asks for one.
 set FONTS=
-for %%f in (8bitOperatorPlus8-Regular.ttf Monofur-PK7og.ttf PermanentMarker-Regular.ttf PoiretOne-Regular.ttf Segment7Standard.otf LICENSES.txt monof_tt-be11.txt) do call set FONTS=%%FONTS%% src\scene\fonts\%%f
+for %%f in (8bitOperatorPlus8-Regular.ttf Monofur-PK7og.ttf PermanentMarker-Regular.ttf PoiretOne-Regular.ttf Segment7Standard.otf livewall-round.ttf livewall-segment.ttf LICENSES.txt monof_tt-be11.txt) do call set FONTS=%%FONTS%% src\scene\fonts\%%f
 build\pack.exe build\fonts.bin %FONTS% || exit /b 1
 
 rem File details (product name and version), shown in Explorer and required for code signing.

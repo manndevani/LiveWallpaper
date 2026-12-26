@@ -192,8 +192,10 @@ typedef struct Layer {
     uint32_t effects, buffers;
     float w, h, ax, ay;
     uint8_t keep, passthrough, fullscreen, solid, shape;
+    uint8_t unseen;          /* nothing to draw: only a place for the mouse */
     uint8_t bare;            /* passthrough, but told not to start from what is under it */
     uint8_t direct;          /* its last effect pass may be drawn straight onto the scene */
+    uint8_t adds;            /* a solid layer or a text whose colour blend mode is "add" (31): drawn so, without a picture */
     Pic *composite;
     Kept kept;
 } Layer;
@@ -202,7 +204,7 @@ typedef struct {
     Ref o;
     char *name;
     int32_t id, parent;
-    float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom, intensity, fov;
+    float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom, intensity, fov, sort;
     int8_t edge[2];
     uint8_t camera, perspective, wanted, may_show, shown, dead;
     uint32_t stamp;          /* m and shown were worked out for this one (place_of) */
@@ -216,7 +218,7 @@ typedef struct {
 
 typedef struct {             /* scene.json's "general", as far as it is used here */
     float shake, shake_speed, shake_rough, shake_amount, zoom, fov, clear[3], ambient[3], skylight[3];
-    float parallax, parallax_amount, parallax_mouse, parallax_delay, bloom, hdr;
+    float parallax, parallax_amount, parallax_mouse, parallax_delay, bloom, hdr, sorted;
     float fov3, near_, far_; /* the 3D camera's */
     float hdr_strength, hdr_threshold, hdr_feather, hdr_scatter, hdr_steps, tint[3];
 } General;
@@ -242,7 +244,8 @@ typedef struct { float vp[16]; uint32_t x, y, w, h; } Caster; /* what a light se
 
 typedef struct Block { struct Block *next; size_t used, size; } Block;
 typedef struct { int32_t node; uint8_t group; } Turn;
-typedef struct { int32_t node; Pic *behind; } Group;
+typedef struct { float order, away; uint32_t turn; } Later; /* what is seen through, in a scene that sorts it */
+typedef struct { int32_t node; uint8_t alpha; Pic *behind; } Group; /* alpha: scene_alpha outside it */
 
 struct Scene {
     SceneHost host;
@@ -271,12 +274,13 @@ struct Scene {
     Path *path;
     Lights *lights;
     int mirrors;             /* something in it reads the mirrored picture */
-    Pic *depth, *mirror, *shadow;
+    Pic *depth, *mirror, *mirror_depth, *shadow;
     Material *caster;        /* draws into the shadow picture */
     Node *node;
     int32_t *parents_first, *cameras, *order; /* order: the layers as they are drawn, when scripts may change that */
     uint32_t nodes, node_cap, camera_count, ordered, turns, stamp, fit_stamp;
     Turn *turn;
+    Later *later;
     Scripts *scripts;
     Fonts *fonts;
     int new_texts;           /* a script may give a layer another text */
@@ -312,7 +316,8 @@ struct Scene {
     float pointer[2], pointer_last[2], para_size[2], para[2], proj[16], persp[16], margin[2];
     int para_on, screen_hdr;
     Pic out, *screen, *behind, *last, screen_size;
-    int copied, last_used;
+    int copied, last_used, scene_alpha; /* scene_alpha: what drawing on `screen` does to its alpha (GFX_ALPHA...) */
+    int finished;            /* the layer being drawn has effects: in a group, the larger alpha stays */
     Group group[8];
     uint32_t groups;
     /* drawings (layers.c) */
@@ -357,6 +362,7 @@ Text *text_open(Scene *s, Node *n, Layer *l, Recipe *r); /* NULL: it couldn't be
 void text_set(Text *t, const char *utf8, size_t n);
 void text_size(Text *t, double points);
 void text_width(Text *t, double most);
+void text_look(Text *t, uint32_t what, const double v[3]);
 void text_draw(Scene *s, Layer *l);    /* makes its picture again if it changed */
 void text_settings(Scene *s, Text *t, int32_t prop, Ref v); /* this setting is v now */
 const Material *text_back(const Text *t, float color[3], float *brightness, float inner[2]); /* what draws its background, or NULL; inner: its size */
@@ -479,6 +485,7 @@ const float *model_box(const Model *m); /* its lowest and its highest corner, or
 int model_mirrored(const Model *m);
 int model_casts(const Model *m);
 const Material *model_piece(const Model *m, uint32_t i, const GfxMesh **mesh, const GfxMesh **bare); /* NULL: there are no more */
+Ref model_values(const Model *m, uint32_t i); /* the values in the file of that piece's material */
 
 /* ---- lights (light.c) ---- */
 int lights_open(Scene *s);
@@ -522,7 +529,6 @@ typedef struct {             /* one drawing: a system's particles in one space, 
     const void *system;
     uint32_t def, group, view, now, at, seg, cut, first;
     int32_t space;
-    double size;
 } Flock;
 Parts *parts_open(Scene *s, Node *n, Recipe *r);
 void parts_close(Parts *p);

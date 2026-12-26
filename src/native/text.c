@@ -28,11 +28,14 @@ typedef struct Font {
     int32_t size;            /* the one the face has now */
     double asc, desc, gap;   /* in ems */
 } Font;
+enum { OTHERS = 7 };
 typedef struct Name { struct Name *next; const char *name; Font *font; } Name; /* scenes have several names for one font */
 struct Fonts {
     FT_Library lib;
     Font *first;
     Name *names;
+    Font *other[OTHERS];     /* for letters a text's own font hasn't (font_with) */
+    uint32_t others;         /* how many of them were looked for */
     uint8_t *px;             /* the picture being drawn, for all layers */
     size_t px_cap;
 };
@@ -43,9 +46,10 @@ typedef struct {
     double step, right;            /* how far the pen moves, where the ink ends */
     uint8_t *ink;
 } Glyph;
-typedef struct { uint32_t at, n, para_end; double width; } Row;
+typedef struct { uint32_t at, n, para_end; double width, gap; } Row; /* gap: more at each blank, for a line filled to the limit */
 
 struct Text {
+    Scene *s;
     Font *font;
     Pic *pic;
     Material *back;
@@ -57,12 +61,12 @@ struct Text {
     float points, most, back_color[3], back_brightness;
     double glyph_points, glyph_fine, drawn_points, drawn_most;
     size_t ink, work;
-    double pad[2], outline, blur, shadow, off[2], opacity;
+    double pad[2], space[2] /* more between letters and between rows */, outline, blur, shadow, off[2], opacity;
     float outline_color[3], shadow_color[3];
     double max_width;
-    uint32_t max_rows;
+    uint32_t max_rows, rows_said; /* rows_said: "maxrows", which counts while rows_on */
     int32_t prop;
-    uint8_t field, limit, dots, left, right, top, bottom, changed, fixed; /* fixed: nothing changes it */
+    uint8_t field, limit, dots, fill, left, right, top, bottom, changed, rows_on, fixed; /* fixed: nothing changes it */
     float inner[2], vars[4][4];
 };
 
@@ -203,6 +207,7 @@ void fonts_rest(Scene *s)
     nat_free(s->fonts->px);
     s->fonts->px = NULL;
     s->fonts->px_cap = 0;
+    s->fonts->others = 0;
     for (i = 0; i < s->nodes; i++)
         if (s->node[i].layer && s->node[i].layer->text && s->node[i].layer->text->fixed)
             glyphs_forget(s->node[i].layer->text);
@@ -230,11 +235,41 @@ static int too_large(const FT_Outline *o) /* counted before it is drawn */
     return (double)(b.xMax - b.xMin) * (double)(b.yMax - b.yMin) > MOST_INK * 4096.0; /* in 1/64 pixels each way */
 }
 
+static int blank(uint32_t c)
+{
+    return (c >= 9 && c <= 13) || c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F ||
+           c == 0x3000 || c == 0xFEFF;
+}
+
+/* The font a letter comes from: the text's own, or the first of these that has it (Wallpaper Engine's list, 0x1405D4FE0,
+   less its own emoji font). Each is opened when the one before it hasn't the letter. */
+static Font *font_with(Text *t, uint32_t code)
+{
+    static const char *const kOther[OTHERS] = { "arial.ttf", "seguiemj.ttf", "arialuni.ttf", "segoeui.ttf", "seguisym.ttf", "msyh.ttc", "malgun.ttf" };
+    Scene *s = t->s;
+    Fonts *f = s->fonts;
+    uint32_t i;
+    if (blank(code) || code < 32 || FT_Get_Char_Index(t->font->face, code))
+        return t->font;
+    for (i = 0; i < OTHERS; i++) {
+        if (i == f->others) {
+            Bytes b = { 0 };
+            if (s->host.font)
+                b = s->host.font(s->host.with, kOther[i], strlen(kOther[i]));
+            f->other[f->others++] = b.p && b.n <= 0x7FFFFFFF ? font_from(s, kOther[i], b, 0) : NULL;
+        }
+        if (f->other[i] && f->other[i]->face && FT_Get_Char_Index(f->other[i]->face, code))
+            return f->other[i];
+    }
+    return t->font;
+}
+
 /* One letter at the size of now. fine: how much larger than the layer it is drawn, for a distance field (else 1). The
    pen moves by whole pixels of the layer, as Wallpaper Engine moves it. */
 static const Glyph *glyph_part(Text *t, uint32_t code, uint32_t part)
 {
-    FT_Face face = t->font->face;
+    Font *from;
+    FT_Face face;
     FT_GlyphSlot g;
     FT_BBox box = { 0 };
     Glyph *o;
@@ -251,14 +286,17 @@ static const Glyph *glyph_part(Text *t, uint32_t code, uint32_t part)
     memset(o, 0, sizeof *o);
     o->code = code;
     o->part = part;
-    if (t->font->size != size) {
+    from = font_with(t, code);
+    face = from->face;
+    if (from->size != size) {
         FT_Set_Char_Size(face, 0, size, 300, 300);
-        t->font->size = size;
+        from->size = size;
     }
     if (t->work > MOST_WORK) /* thousands of huge letters: the rest stays empty */
         return o;
     t->work += 4096;
-    if (FT_Load_Glyph(face, FT_Get_Char_Index(face, code), t->field ? FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_LINEAR_DESIGN : FT_LOAD_COLOR))
+    if (FT_Load_Glyph(face, FT_Get_Char_Index(face, code), t->field ? FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_LINEAR_DESIGN :
+                      from == t->font ? FT_LOAD_COLOR : FT_LOAD_DEFAULT) /* an emoji's lines: only how solid a letter is gets drawn, not its colors */)
         return o;
     g = face->glyph;
     /* For a distance field from the font's own units, so it doesn't change with how fine the letters are drawn. */
@@ -287,21 +325,15 @@ static const Glyph *glyph_part(Text *t, uint32_t code, uint32_t part)
     o->w = (int32_t)g->bitmap.width;
     o->h = (int32_t)g->bitmap.rows;
     for (y = 0; y < g->bitmap.rows; y++) {
-        const uint8_t *from = g->bitmap.buffer + (ptrdiff_t)y * g->bitmap.pitch;
+        const uint8_t *in_row = g->bitmap.buffer + (ptrdiff_t)y * g->bitmap.pitch;
         uint8_t *to = o->ink + (size_t)y * g->bitmap.width;
         for (x = 0; x < g->bitmap.width; x++)
-            to[x] = g->bitmap.pixel_mode == FT_PIXEL_MODE_MONO ? (from[x >> 3] >> (7 - (x & 7)) & 1) * 255 : g->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA ? from[x * 4 + 3] : from[x];
+            to[x] = g->bitmap.pixel_mode == FT_PIXEL_MODE_MONO ? (in_row[x >> 3] >> (7 - (x & 7)) & 1) * 255 : g->bitmap.pixel_mode == FT_PIXEL_MODE_BGRA ? in_row[x * 4 + 3] : in_row[x];
     }
     return o;
 }
 
 static const Glyph *glyph(Text *t, uint32_t code) { return glyph_part(t, code, 0); }
-
-static int blank(uint32_t c)
-{
-    return (c >= 9 && c <= 13) || c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F ||
-           c == 0x3000 || c == 0xFEFF;
-}
 
 static int wide(uint32_t c) /* Chinese, Japanese, Korean: a line may break between any two of these */
 {
@@ -323,7 +355,7 @@ static void pen(Text *t, Pen *p, uint32_t c)
         p->right = p->x + g->right;
         p->ink = 1;
     }
-    p->x += g->step;
+    p->x += g->step + t->space[0];
 }
 static double pen_width(const Pen *p) { return p->ink ? most(0, p->right) : p->x; }
 
@@ -346,12 +378,13 @@ static uint32_t cut_blanks(const Text *t, uint32_t at, uint32_t end)
     return end;
 }
 
-static void row(Text *t, uint32_t at, uint32_t end, uint32_t para_end)
+static void row(Text *t, uint32_t at, uint32_t end, uint32_t para_end, int wrapped)
 {
     if (!room((void **)&t->row, &t->row_cap, t->rows + 1, sizeof *t->row))
         return;
     t->row[t->rows].at = at;
     t->row[t->rows].n = end - at;
+    t->row[t->rows].gap = wrapped;
     t->row[t->rows++].para_end = para_end;
 }
 
@@ -369,7 +402,7 @@ static void paragraph(Text *t, uint32_t from, uint32_t end, double width)
             pen(t, &p, c);
             if (i > start && !blank(c) && pen_width(&p) > width) {
                 uint32_t cut = may > (int64_t)start ? (uint32_t)may : i;
-                row(t, start, cut_blanks(t, start, cut), end);
+                row(t, start, cut_blanks(t, start, cut), end, 1);
                 start = cut;
                 while (start < end && blank(t->letter[start]))
                     start++;
@@ -383,7 +416,7 @@ static void paragraph(Text *t, uint32_t from, uint32_t end, double width)
             may = (int64_t)i + 1;
     }
     if (start < end || t->rows == before)
-        row(t, start, end, end);
+        row(t, start, end, end, 0);
 }
 
 static void rows(Text *t)
@@ -413,11 +446,23 @@ static void rows(Text *t)
             k++;
         }
         r->n = t->dots ? cut_blanks(t, r->at, r->at + k) - r->at : k;
+        r->gap = 0;
         t->rows = t->max_rows;
         t->dot = t->dots ? t->rows - 1 : t->rows;
     }
-    for (i = 0; i < t->rows; i++)
-        t->row[i].width = width_of(t, t->row[i].at, t->row[i].n, i == t->dot);
+    for (i = 0; i < t->rows; i++) {
+        Row *r = &t->row[i];
+        uint32_t k, blanks = 0;
+        r->width = width_of(t, r->at, r->n, i == t->dot);
+        for (k = 0; k < r->n; k++)
+            blanks += blank(t->letter[r->at + k]) != 0;
+        if (t->fill && r->gap != 0 && blanks) { /* "blockalign": what is left of a wrapped line goes evenly to its blanks */
+            r->gap = (width - r->width) / blanks;
+            r->width = width;
+        } else {
+            r->gap = 0;
+        }
+    }
 }
 
 /* ---- the picture ---- */
@@ -570,12 +615,12 @@ void text_draw(Scene *s, Layer *l)
     }
     asc = f->asc * px;
     desc = f->desc * px;
-    step = near_whole((f->asc + f->desc + f->gap) * px);
+    step = near_whole((f->asc + f->desc + f->gap) * px) + t->space[1];
     rows(t);
     for (i = 0; i < t->rows; i++)
         widest = most(widest, t->row[i].width);
     w = most(1, up(widest + 2 * t->pad[0]));
-    h = most(1, up((t->rows - 1.0) * step + asc + desc + 2 * t->pad[1]));
+    h = most(1, up((t->rows - 1.0) * step + t->space[1] + asc + desc + 2 * t->pad[1])); /* the last row has its space too */
     margin = t->field ? MARGIN * px / EM : 0;
     tw = w + 2 * margin;
     th = h + 2 * margin;
@@ -617,7 +662,7 @@ void text_draw(Scene *s, Layer *l)
                 continue;
             if (g->ink)
                 put_glyph(at->px, (int32_t)cw, (int32_t)ch, g, whole + g->left, near_whole((margin + y) * k) - g->top);
-            x += g->step;
+            x += g->step + t->space[0] + (j < r->n && blank(t->letter[r->at + j]) ? r->gap : 0);
         }
     }
     if (t->field) {
@@ -692,6 +737,48 @@ static void text_value(Scene *s, Text *t, Ref v) /* a number or a yes counts as 
     nat_free(p);
 }
 
+static void rows_most(Text *t) { t->max_rows = t->rows_on ? t->rows_said : 0; }
+
+/* What a script may change of how a text looks; the names are in TEXT_LOOK (host.js), in this order. Sides: -1, 0 or 1. */
+enum { LOOK_ACROSS, LOOK_DOWN, LOOK_PADDING, LOOK_LIMIT, LOOK_ROWS_ON, LOOK_ROWS, LOOK_DOTS, LOOK_BACK, LOOK_BACK_BRIGHT, LOOK_OUTLINE, LOOK_SHADOW, LOOK_SHADOW_ALPHA, LOOK_SPACE, LOOK_FILL };
+void text_look(Text *t, uint32_t what, const double v[3])
+{
+    uint32_t i;
+    float *color = what == LOOK_BACK ? t->back_color : what == LOOK_OUTLINE ? t->outline_color : what == LOOK_SHADOW ? t->shadow_color : NULL;
+    for (i = 0; color && i < 3; i++)
+        color[i] = (float)v[i];
+    if (what == LOOK_ACROSS) {
+        t->left = v[0] < 0;
+        t->right = v[0] > 0;
+    } else if (what == LOOK_DOWN) {
+        t->top = v[0] < 0;
+        t->bottom = v[0] > 0;
+    } else if (what == LOOK_PADDING) {
+        t->pad[0] = most(0, least(v[0], 512));
+        t->pad[1] = most(0, least(v[1], 512));
+    } else if (what == LOOK_LIMIT) {
+        t->limit = v[0] != 0;
+    } else if (what == LOOK_ROWS_ON) {
+        t->rows_on = v[0] != 0;
+    } else if (what == LOOK_ROWS) {
+        t->rows_said = (uint32_t)most(1, least(near_whole(v[0]), 1e6));
+    } else if (what == LOOK_DOTS) {
+        t->dots = v[0] != 0;
+    } else if (what == LOOK_BACK_BRIGHT) {
+        t->back_brightness = (float)v[0];
+    } else if (what == LOOK_SHADOW_ALPHA) {
+        t->opacity = v[0];
+    }
+    if (what == LOOK_FILL)
+        t->fill = v[0] != 0;
+    if (what == LOOK_SPACE) {
+        t->space[0] = v[0];
+        t->space[1] = v[1];
+    }
+    rows_most(t);
+    t->changed = 1;
+}
+
 void text_settings(Scene *s, Text *t, int32_t prop, Ref v)
 {
     if (t->prop == prop)
@@ -713,6 +800,7 @@ Text *text_open(Scene *s, Node *n, Layer *l, Recipe *r)
     if (!t)
         return NULL;
     l->text = t; /* let go of with the layer */
+    t->s = s;
     a = text_of(s, value(s, in(o, "font")));
     t->font = font_named(s, a ? a : "");
     if (!t->font || !t->font->face) {
@@ -738,9 +826,16 @@ Text *text_open(Scene *s, Node *n, Layer *l, Recipe *r)
         v[1] = v[0];
     for (i = 0; i < 2; i++)
         t->pad[i] = most(0, least(v[i], 512));
+    v[0] = v[1] = 0;
+    numbers(value(s, in(o, "spacing")), v, 2);
+    t->space[0] = v[0];
+    t->space[1] = v[1];
     t->limit = (uint8_t)on(s, o, "limitwidth");
     t->dots = (uint8_t)on(s, o, "limituseellipsis");
-    t->max_rows = on(s, o, "limitrows") ? (uint32_t)most(1, least(near_whole(amount(s, o, "maxrows", 1)), 1e6)) : 0;
+    t->fill = (uint8_t)on(s, o, "blockalign");
+    t->rows_on = (uint8_t)on(s, o, "limitrows");
+    t->rows_said = (uint32_t)most(1, least(near_whole(amount(s, o, "maxrows", 1)), 1e6));
+    rows_most(t);
     a = text_of(s, value(s, in(o, "horizontalalign")));
     t->left = a && text_is(a, "left");
     t->right = a && text_is(a, "right");

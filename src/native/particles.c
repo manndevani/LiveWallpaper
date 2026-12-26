@@ -18,7 +18,7 @@
 typedef struct { int32_t kin; double off[3]; } Place; /* a point, or one that moves with a particle */
 
 typedef struct { /* what stays known of a particle that others follow or take values from, also after it died */
-    double pos[3], vel[3], rot[3], av[3], col[3], size, a;
+    double pos[3], moved[3], vel[3], rot[3], av[3], col[3], size, a; /* moved: in the last step */
     uint32_t refs;
     int32_t next;
     uint8_t alive;
@@ -34,7 +34,7 @@ typedef struct { /* the space of one scaled or turned child system: its matrix, 
 typedef struct {
     double pos[3], vel[3], rot[3], av[3], prev[3], age, life, size0, size, a0, a, col0[3], col[3];
     float rnd, frame;
-    int32_t kin, parent, space, slot;
+    int32_t kin, parent, space, slot, ride; /* ride: the particle whose movement it takes part in */
     uint16_t trail_at, trail_n;
 } Particle;
 
@@ -68,12 +68,16 @@ typedef struct Def { /* a particle system, and the particles of all its instance
     Child *child;
     uint32_t emitters, births, rules, views, children;
     double maxcount, starttime, sequence;
-    uint8_t loading, ok, listed, world, hascolor, random_frame, inherits, needs_prev, cp_there, cp_pointer;
+    double own_rgb[3], own[3]; /* the system's own colour, and as hue, strength and brightness */
+    uint8_t loading, ok, listed, world, perspective, hascolor, random_frame, inherits, needs_prev, cp_there, cp_pointer;
     double cp_at[8][3];
     /* playing */
     Particle *p;
     uint32_t n, cap, frame, instances, in_spaces;
-    double cp[8][3], cp_before[8][3], cp_moved[8][3];
+    /* Where its particles live: in the layer's space, or in the scene's when they are in "world space" (each is born through
+       the layer's place then: `through`) or a particle there started the system (loose: the layer doesn't count at all). */
+    uint8_t loose, through;
+    double cps[2][8][3], (*cp)[3], cp_before[8][3], cp_moved[8][3]; /* cps: where they are born, and where they live */
     uint8_t cp_known, cp_set;
     uint32_t segments;       /* a trail's; 0: none */
     double every, trail_t;   /* all particles of a system note their place at the same moments: the time since the last */
@@ -108,9 +112,10 @@ struct Parts {
     int32_t kin_free, space_free;
     uint32_t rnd;
     double seed, t, sim_t, layer_t;
-    int played, placed;
+    int played, placed, begun;
     float m[16], back[16];
     double pointer[3];
+    Changes first;           /* as the scene file has them: for the head start */
     Changes tied, seen, ch;  /* as the scene has them now, as they were, and in use: the colour as 0 to 1 */
     uint8_t color_set, color_255, cp_set, angle_set;
     uint8_t paused;          /* by a script: the root's emitters stand still */
@@ -654,6 +659,51 @@ static void view(Scene *s, const Node *node, Def *d, Ref o, Ref file, Ref pass, 
     d->views++;
 }
 
+/* A system's own colour: what its file says, or its first start colour (the middle of a range, the first of a
+   list), or else what its first colour change starts with. */
+static void own_colour(Scene *s, Def *d, Ref said)
+{
+    static const double kWhite[3] = { 1, 1, 1 };
+    double *v = d->own_rgb;
+    uint32_t i;
+    int k, found = 0;
+    copy3(v, kWhite);
+    if (said.v && type_of(said) != JS_NULL) {
+        three(s, said, kWhite, v);
+        found = 1;
+    }
+    for (i = 0; i < d->births && !found; i++) {
+        const Rule *c = &d->birth[i];
+        found = 1;
+        if (c->kind == I_COLOR) {
+            for (k = 0; k < 3; k++)
+                v[k] = (c->min[k] + c->max[k]) / 510;
+        } else if (c->kind == I_HSV) {
+            from_hsv(v, (c->min[0] + c->max[0]) / 2, (c->min[1] + c->max[1]) / 2, (c->min[2] + c->max[2]) / 2);
+        } else if (c->kind == I_LIST && c->colors) {
+            copy3(v, c->color[0]);
+        } else {
+            found = 0;
+        }
+    }
+    for (i = 0; i < d->rules && !found; i++)
+        if (d->rule[i].kind == O_COLOR) {
+            copy3(v, d->rule[i].min);
+            found = 1;
+        }
+    to_hsv(d->own, v);
+}
+
+/* A set colour counts only when it isn't the system's own. */
+static int recoloured(const Parts *q, const Def *d)
+{
+    int i;
+    for (i = 0; q->color_set && i < 3; i++)
+        if (away(q->ch.color[i] - d->own_rgb[i]) >= 0.0035)
+            return 1;
+    return 0;
+}
+
 static Def *def_open(Parts *q, const Node *node, const char *path, int depth, Recipe *r)
 {
     static const char *const kTypes[] = { "static", "eventfollow", "eventspawn", "eventdeath", NULL };
@@ -677,12 +727,14 @@ static Def *def_open(Parts *q, const Node *node, const char *path, int depth, Re
     t = text_of(s, value(s, in(file, "animationmode")));
     d->random_frame = t && text_is(t, "randomframe");
     d->world = whole_of(one(s, in(file, "flags"), 0)) & 1;
+    d->perspective = whole_of(one(s, in(file, "flags"), 0)) >> 2 & 1;
     d->hascolor = type_of(value(s, in(file, "hascolor"))) == JS_TRUE;
     d->emitter = rules(s, in(file, "emitter"), E_SPHERE, E_LAYER, &d->emitters);
     d->birth = rules(s, in(file, "initializer"), I_LIFE, I_INHERIT, &d->births);
     d->rule = rules(s, in(file, "operator"), O_MOVE, O_INHERIT, &d->rules);
     if (!d->emitter || !d->birth || !d->rule)
         return NULL;
+    own_colour(s, d, in(file, "colorn"));
     for (i = 0; i < d->births; i++)
         d->inherits |= d->birth[i].kind == I_INHERIT;
     for (i = 0; i < d->rules; i++) {
@@ -759,17 +811,20 @@ static Def *def_open(Parts *q, const Node *node, const char *path, int depth, Re
 }
 
 /* The systems in the order they are worked out and drawn: each, then its children. */
-static void order(Parts *q, Def *d)
+static void order(Parts *q, Def *d, int loose)
 {
     uint32_t i;
     if (d->listed)
         return;
     d->listed = 1;
+    d->loose = (uint8_t)loose;
+    d->through = d->world && !loose;
+    d->cp = d->cps[d->through];
     q->list[q->lists++] = d;
     if (d->emitters > q->stride)
         q->stride = d->emitters;
     for (i = 0; i < d->children; i++)
-        order(q, d->child[i].def);
+        order(q, d->child[i].def, loose || (d->world && d->child[i].type != STATIC));
 }
 
 static int set(Ref r) { return r.v && type_of(r) != JS_NULL; }
@@ -867,12 +922,23 @@ static void kin_drop(Parts *q, int32_t i)
     q->kin_free = i;
 }
 
+/* A direction or speed, turned and stretched by m. */
+static void along(double *o, const float *m, const double *v)
+{
+    double t[3];
+    int i;
+    for (i = 0; i < 3; i++)
+        t[i] = (double)m[i] * v[0] + (double)m[4 + i] * v[1] + (double)m[8 + i] * v[2];
+    copy3(o, t);
+}
+
 static void kin_update(Parts *q, const Particle *p)
 {
     Kin *k;
     if (p->kin < 0)
         return;
     k = &q->kin[p->kin];
+    sub(k->moved, p->pos, k->pos);
     copy3(k->pos, p->pos);
     copy3(k->vel, p->vel);
     copy3(k->rot, p->rot);
@@ -880,6 +946,12 @@ static void kin_update(Parts *q, const Particle *p)
     copy3(k->col, p->col);
     k->size = p->size;
     k->a = p->a;
+}
+
+static void kin_begin(Parts *q, const Particle *p)
+{
+    kin_update(q, p);
+    copy3(q->kin[p->kin].moved, kZero);
 }
 
 static int32_t space_hold(Parts *q, int32_t i)
@@ -926,6 +998,23 @@ static void where(const Parts *q, const Place *p, double *o)
         add(o, q->kin[p->kin].pos, 1);
 }
 
+/* From a space of its own to the layer's. */
+static void space_matrix(const Parts *q, int32_t i, float *o)
+{
+    float t[16];
+    double at[3];
+    int k;
+    memcpy(o, kIdentity, sizeof t);
+    for (; i >= 0; i = q->space[i].up) {
+        memcpy(t, kIdentity, sizeof t);
+        where(q, &q->space[i].home, at);
+        for (k = 0; k < 3; k++)
+            t[12 + k] = (float)at[k];
+        mul4(t, t, q->space[i].m);
+        mul4(o, t, o);
+    }
+}
+
 static const Place kNowhere = { -1, { 0, 0, 0 } };
 static void add_child(Parts *q, const Child *c, Place base, int32_t follow, int32_t parent, int32_t space);
 
@@ -962,8 +1051,8 @@ static void add_statics(Parts *q, const Def *d, Place at, int32_t space)
             add_child(q, &d->child[i], at, -1, -1, space);
 }
 
-/* A plain child moves by its origin. A scaled or turned one keeps its particles in a space of its own, so that sizes and
-   movement scale too; in world space its matrix only counts where particles are born. */
+/* A plain child moves by its origin, and its particles along with the one it follows. A scaled or turned one keeps them
+   in a space of its own, so that sizes and movement scale too; in world space its matrix only counts where they are born. */
 static void add_child(Parts *q, const Child *c, Place base, int32_t follow, int32_t parent, int32_t space)
 {
     Place at = base;
@@ -996,10 +1085,13 @@ static void instance_end(Parts *q, Instance *n)
 
 static void particle_end(Parts *q, Def *d, Particle *p)
 {
-    if (p->kin >= 0)
+    if (p->kin >= 0) {
         q->kin[p->kin].alive = 0;
+        copy3(q->kin[p->kin].moved, kZero);
+    }
     kin_drop(q, p->kin);
     kin_drop(q, p->parent);
+    kin_drop(q, p->ride);
     space_drop(q, p->space);
     d->in_spaces -= p->space >= 0;
     if (p->slot >= 0 && room((void **)&d->spare, &d->spare_cap, d->spares + 1, sizeof *d->spare))
@@ -1008,10 +1100,14 @@ static void particle_end(Parts *q, Def *d, Particle *p)
 
 /* ---- control points ---- */
 
-static void control_point(const Parts *q, const Def *d, int i, double *o)
+static void control_point(const Parts *q, const Def *d, int i, double *o) /* in the layer's space */
 {
-    if (d->cp_set >> i & 1)
+    if (d->cp_set >> i & 1 && d->through)
+        point(o, q->back, d->cp_moved[i]);
+    else if (d->cp_set >> i & 1)
         copy3(o, d->cp_moved[i]);
+    else if (d->cp_there & d->cp_pointer & 1 << i && d->loose)
+        point(o, q->m, q->pointer);
     else if (d->cp_there & d->cp_pointer & 1 << i)
         copy3(o, q->pointer);
     else if (d == q->list[0] && q->cp_set >> i & 1)
@@ -1054,19 +1150,23 @@ static double loudness(const Parts *q, const Rule *c)
 
 /* ---- values passed between them ---- */
 
-static void inherit(const Parts *q, const Rule *c, Particle *p, int birth)
+static void inherit(const Parts *q, const Def *d, const Rule *c, Particle *p, int birth)
 {
     const Kin *k = p->parent >= 0 ? &q->kin[p->parent] : NULL;
     double *col = birth ? p->col0 : p->col, *a = birth ? &p->a0 : &p->a, *size = birth ? &p->size0 : &p->size;
+    double vel[3];
     int i, how = c->how[0];
     if (!k)
         return;
+    copy3(vel, k->vel);
+    if (d->through && !birth)
+        along(vel, q->m, vel);
     for (i = 0; i < 3; i++)
         switch (how) {
         case 0: case 4: col[i] = k->col[i]; break;
         case 1: case 5: col[i] *= k->col[i]; break;
-        case 6: p->vel[i] = k->vel[i]; break;
-        case 7: p->vel[i] += k->vel[i]; break;
+        case 6: p->vel[i] = vel[i]; break;
+        case 7: p->vel[i] += vel[i]; break;
         case 10: p->rot[i] = k->rot[i]; break;
         case 11: p->rot[i] += k->rot[i]; break;
         case 12: p->av[i] = k->av[i]; break;
@@ -1100,7 +1200,7 @@ static void remap_read(const Parts *q, const Def *d, const Particle *p, int what
     case V_POINT: copy3(v, cp); return;
     case V_DELTA: sub(v, cp, p->pos); return;
     case V_DIRECTION: sub(e, cp, p->pos); unit(v, e, kZero); return;
-    case V_ORIGIN: v[0] = q->placed ? q->m[12] : 0; v[1] = q->placed ? q->m[13] : 0; v[2] = q->placed ? q->m[14] : 0; return;
+    case V_ORIGIN: v[0] = q->m[12]; v[1] = q->m[13]; v[2] = q->m[14]; return;
     case V_FRACTION: x = p->age / p->life; break;
     case V_LIFE: x = p->life; break;
     case V_SIZE: x = birth ? p->size0 : p->size; break;
@@ -1219,6 +1319,8 @@ static void remap(Parts *q, Def *d, const Rule *c, Particle *p, double w, int bi
         cur[i] += (o - cur[i]) * w;
     }
     remap_write(d, p, to, c, birth, cur);
+    if (birth && d->through && to == V_POINT) /* kept where the system lives */
+        point(d->cp_moved[c->cp[2]], q->m, d->cp_moved[c->cp[2]]);
 }
 
 /* ---- birth ---- */
@@ -1247,7 +1349,7 @@ static void around(Parts *q, const Def *d, Rule *c, Particle *p)
     int i;
     if (!c->begun) {
         c->at = 0;
-        c->step = 1 / most(c->more[0], 1e-4);
+        c->step = 1 / most(c->more[0] * (c->flags & 1 ? q->ch.count : 1), 1e-4);
         c->begun = 1;
     }
     unit(a, c->axis, kZ);
@@ -1267,9 +1369,9 @@ static void around(Parts *q, const Def *d, Rule *c, Particle *p)
     sz = chance(q);
     sx = chance(q);
     sy = chance(q);
-    sx = c->min[0] + sx * c->max[0];
-    sy = c->min[1] + sy * c->max[1];
-    sz = c->min[2] + sz * c->max[2];
+    sx = lerp(c->min[0], c->max[0], sx);
+    sy = lerp(c->min[1], c->max[1], sy);
+    sz = lerp(c->min[2], c->max[2], sz);
     for (i = 0; i < 3; i++) {
         double out = s * u[i] + k * w[i];
         p->pos[i] = cp[i] + a[i] * h + out * r;
@@ -1278,14 +1380,14 @@ static void around(Parts *q, const Def *d, Rule *c, Particle *p)
     sequence_on(c, 0);
 }
 
-static void between(const Def *d, Rule *c, Particle *p)
+static void between(const Parts *q, const Def *d, Rule *c, Particle *p)
 {
     const double *A = d->cp[c->cp[0]], *B = d->cp[c->cp[1]];
     double n[3], v[3], l, h, at, bulge, arc, k = c->more[2];
     int i;
     if (!c->begun) {
         c->at = 0;
-        c->step = 1 / most(c->more[0] - 1, 1e-4);
+        c->step = 1 / most(c->more[0] * (c->flags & 0x10 ? q->ch.count : 1) - 1, 1e-4);
         c->begun = 1;
     }
     sub(n, B, A);
@@ -1322,14 +1424,12 @@ static void born(Parts *q, Def *d, Rule *c, Particle *p, const double *tint)
         copy3(lo, c->min);
         copy3(hi, c->max);
         r = chance(q);
-        if (tint) { /* a set colour moves the range by its distance from the range's middle */
+        if (tint) { /* a set colour moves the range by its distance from the system's own colour */
             for (i = 0; i < 3; i++) {
-                v[i] = (lo[i] + hi[i]) / 510;
                 lo[i] /= 255;
                 hi[i] /= 255;
             }
-            to_hsv(by, v);
-            sub(by, tint, by);
+            sub(by, tint, d->own);
             retint(lo, by, tint[0]);
             retint(hi, by, tint[0]);
             for (i = 0; i < 3; i++) {
@@ -1364,6 +1464,10 @@ static void born(Parts *q, Def *d, Rule *c, Particle *p, const double *tint)
             break;
         i = (int)(chance(q) * c->colors);
         copy3(v, c->color[i]);
+        if (tint) {
+            sub(by, tint, d->own);
+            retint(v, by, tint[0]);
+        }
         for (i = 0; i < 3; i++)
             p->col0[i] *= v[i];
         break;
@@ -1377,7 +1481,7 @@ static void born(Parts *q, Def *d, Rule *c, Particle *p, const double *tint)
         break;
     case I_SPIN:
         for (i = 0; i < 3; i++)
-            p->av[i] = ranged(c->min[i], c->max[i], chance(q), c->exponent);
+            p->av[i] = ranged(c->min[i], c->max[i], chance(q), c->exponent) * q->ch.speed;
         break;
     case I_GUST: /* forward, turned by an angle that drifts with the time */
         r = c->phase[0] + chance(q) * (c->phase[1] - c->phase[0]) * loudness(q, c);
@@ -1395,9 +1499,9 @@ static void born(Parts *q, Def *d, Rule *c, Particle *p, const double *tint)
         p->pos[1] += s * r;
         break;
     case I_AROUND: around(q, d, c, p); break;
-    case I_BETWEEN: between(d, c, p); break;
+    case I_BETWEEN: between(q, d, c, p); break;
     case I_REMAP: remap(q, d, c, p, 1, 1); break;
-    case I_INHERIT: inherit(q, c, p, 1); break;
+    case I_INHERIT: inherit(q, d, c, p, 1); break;
     }
 }
 
@@ -1463,12 +1567,10 @@ static int image_spawn(Parts *q, const Instance *n, uint32_t e, const Rule *c, P
         for (i = 0; i < 3; i++)
             l[i] += c->min[i] + chance(q) * (c->max[i] - c->min[i]);
     point(p->pos, im->m, l);
-    if (q->placed)
-        point(p->pos, q->back, p->pos);
+    point(p->pos, q->back, p->pos);
     if (c->flags & 0x40000 && im->dt > 0) { /* they take the moving layer's speed along */
         point(was, im->before, l);
-        if (q->placed)
-            point(was, q->back, was);
+        point(was, q->back, was);
         speed = lerp(c->speed[0], c->speed[1], chance(q));
         for (i = 0; i < 3; i++)
             p->vel[i] = (p->pos[i] - was[i]) / im->dt * speed;
@@ -1520,6 +1622,37 @@ static void start(Parts *q, const Def *d, const Instance *n, const Rule *c, Part
     }
 }
 
+static void placed(const float *m, Particle *p, double *out)
+{
+    point(p->pos, m, p->pos);
+    along(p->vel, m, p->vel);
+    along(out, m, out);
+}
+
+/* A particle in world space is born through its system's place and the layer's; after that they may move on without it.
+   out: how the emitter threw it, which gets the turn but keeps its speed. */
+static void settle(const Parts *q, const Def *d, const Instance *n, Particle *p, double *out)
+{
+    double home[3], l, speed = len(out);
+    int i;
+    if (n->m) {
+        placed(n->m, p, out);
+        where(q, &n->home, home);
+        add(p->pos, home, 1);
+    }
+    if (p->space >= 0) {
+        float m[16];
+        space_matrix(q, p->space, m);
+        placed(m, p, out);
+        p->space = -1;
+    }
+    if (d->through)
+        placed(q->m, p, out);
+    l = len(out);
+    for (i = 0; l > 0 && i < 3; i++)
+        out[i] *= speed / l;
+}
+
 /* 0: the system is full. */
 static int spawn(Parts *q, uint32_t which, uint32_t e)
 {
@@ -1528,8 +1661,8 @@ static int spawn(Parts *q, uint32_t which, uint32_t e)
     const Rule *c = &d->emitter[e];
     const Changes *ch = &q->ch;
     Particle one_, *p = &one_;
-    double tint[3], hsv[3], bright;
-    int tinted = 0, i;
+    double tint[3], hsv[3], bright, out[3] = { 0, 0, 0 };
+    int tinted = 0, i, set_ = recoloured(q, d);
     uint32_t k;
     if (d->n >= d->maxcount * ch->count || d->n >= MOST_PARTICLES || !room((void **)&d->p, &d->cap, d->n + 1, sizeof *d->p))
         return 0;
@@ -1539,6 +1672,7 @@ static int spawn(Parts *q, uint32_t which, uint32_t e)
     p->col0[0] = p->col0[1] = p->col0[2] = 1;
     p->kin = p->slot = -1;
     p->parent = n.parent;
+    p->ride = d->world ? -1 : n.at.kin;
     p->space = n.space;
     p->rnd = (float)chance(q);
     if (c->kind == E_LAYER) {
@@ -1547,27 +1681,25 @@ static int spawn(Parts *q, uint32_t which, uint32_t e)
     } else {
         start(q, d, &n, c, p);
     }
-    if (n.m) { /* a scaled or turned child in world space: the place and the way it starts; the speed stays */
-        double home[3], v[3], l, speed = len(p->vel);
-        where(q, &n.home, home);
-        point(p->pos, n.m, p->pos);
-        add(p->pos, home, 1);
-        for (i = 0; i < 3; i++)
-            v[i] = (double)n.m[i] * p->vel[0] + (double)n.m[4 + i] * p->vel[1] + (double)n.m[8 + i] * p->vel[2];
-        l = len(v);
-        for (i = 0; speed > 0 && i < 3; i++)
-            p->vel[i] = v[i] / (l > 0 ? l : 1) * speed;
-    }
+    if (c->kind != E_LAYER)
+        copy3(out, p->vel);
     to_hsv(hsv, ch->color);
+    d->cp = d->cps[0];
     for (k = 0; k < d->births; k++)
-        born(q, d, &d->birth[k], p, q->color_set ? hsv : NULL);
+        born(q, d, &d->birth[k], p, set_ ? hsv : NULL);
+    d->cp = d->cps[d->through];
+    if (d->world) {
+        sub(p->vel, p->vel, out);
+        settle(q, d, &n, p, out);
+        add(p->vel, out, 1);
+    }
     p->life *= ch->lifetime;
     p->size0 *= ch->size;
     p->a0 *= ch->alpha;
-    bright = q->s->host.ultra && q->s->general.hdr != 0 ? ch->brightness : 1; /* counts only in HDR scenes */
+    bright = q->s->host.ultra && q->s->general.hdr != 0 && q->s->general.bloom != 0 ? ch->brightness : 1; /* counts only in HDR scenes */
     for (i = 0; i < 3; i++) {
         p->vel[i] *= ch->speed;
-        p->col0[i] *= (q->color_set && !d->hascolor ? ch->color[i] : 1) * bright;
+        p->col0[i] *= (set_ && !d->hascolor ? ch->color[i] : 1) * bright;
         if (tinted)
             p->col0[i] *= tint[i];
     }
@@ -1585,6 +1717,7 @@ static int spawn(Parts *q, uint32_t which, uint32_t e)
         }
     }
     kin_hold(q, p->parent);
+    kin_hold(q, p->ride);
     space_hold(q, p->space);
     d->in_spaces += p->space >= 0;
     for (k = 0; k < d->children; k++) {
@@ -1595,7 +1728,7 @@ static int spawn(Parts *q, uint32_t which, uint32_t e)
         if (p->kin < 0 && (x->type == FOLLOW || x->def->inherits)) {
             if ((p->kin = kin_new(q)) < 0)
                 continue;
-            kin_update(q, p);
+            kin_begin(q, p);
         }
         if (x->type == FOLLOW)
             at.kin = p->kin;
@@ -1706,7 +1839,7 @@ static void turbulence(const Parts *q, Def *d, const Rule *c, double dt2)
     const double *mask = c->axis, sc = c->scale[0], loud = d->n ? loudness(q, c) : 1, drift = q->t * c->time[0];
     Particle *p, *end = d->p + d->n;
     EACH(p) {
-        double r = p->rnd, speed = (c->speed[0] + r * (c->speed[1] - c->speed[0])) * (loud * (c->blended ? weight(c, p->age / p->life) : 1)) * dt2;
+        double r = p->rnd, speed = (c->speed[0] + r * (c->speed[1] - c->speed[0])) * q->ch.speed * (loud * (c->blended ? weight(c, p->age / p->life) : 1)) * dt2;
         double ph = r * (c->phase[1] - c->phase[0]) + drift, x = (p->pos[0] + ph) * sc, y = (p->pos[1] + ph) * sc, z = (p->pos[2] + ph) * sc;
         if (mask[0])
             p->vel[0] += simplex3(x, y, z) * mask[0] * speed;
@@ -1732,7 +1865,7 @@ static void vortex(const Parts *q, Def *d, const Rule *c, double dt2)
         l = len(v);
         if (!(l > 0))
             continue;
-        speed = lerp(c->speed[0], c->speed[1], ramp(l, c->dist[0], c->dist[1])) * loud * (c->blended ? weight(c, p->age / p->life) : 1) * dt2 / l;
+        speed = lerp(c->speed[0], c->speed[1], ramp(l, c->dist[0], c->dist[1])) * q->ch.speed * loud * (c->blended ? weight(c, p->age / p->life) : 1) * dt2 / l;
         cross(t, v, axis);
         add(p->vel, t, speed);
     }
@@ -1757,7 +1890,7 @@ static void vortex2(const Parts *q, Def *d, const Rule *c, double dt, double dt2
             t = part((away(R - r) - c->more[2]) / c->more[3]);
         else
             t = c->dist[0] != c->dist[1] ? part((r - c->dist[0]) / (c->dist[1] - c->dist[0])) : 0;
-        speed = lerp(c->speed[0], c->speed[1], t) * loud * dt2;
+        speed = lerp(c->speed[0], c->speed[1], t) * q->ch.speed * loud * dt2;
         for (i = 0; i < 3; i++)
             w[i] = p->pos[i] + p->vel[i] * dt - cp[i] - h * a[i];
         l = len(w);
@@ -1772,7 +1905,7 @@ static void vortex2(const Parts *q, Def *d, const Rule *c, double dt, double dt2
 }
 
 /* Pulls towards a point, harder the closer; flag 2: never past it; flag 1: what passes close to it dies. */
-static void attract(Def *d, const Rule *c, double dt2)
+static void attract(const Parts *q, Def *d, const Rule *c, double dt2)
 {
     const double *cp = d->cp[c->cp[0]], th = c->dist[0];
     Particle *p, *end = d->p + d->n;
@@ -1782,7 +1915,7 @@ static void attract(Def *d, const Rule *c, double dt2)
         if (v[0] < th && v[0] > -th && v[1] < th && v[1] > -th) { /* far outside on one side alone: no need for the distance */
             l = len(v);
             if (l > 1e-6 && l < th) {
-                s = (1 - l / th) * c->scale[0] * dt2 * (c->blended ? weight(c, p->age / p->life) : 1);
+                s = (1 - l / th) * c->scale[0] * q->ch.speed * dt2 * (c->blended ? weight(c, p->age / p->life) : 1);
                 if (c->flags & 2 && l < s)
                     s = l;
                 add(p->vel, v, -1 / l * s);
@@ -1869,7 +2002,7 @@ static void collisions(const Parts *q, Def *d, const Rule *c)
         add(o, cp, 1);
     if (c->kind == O_BOUNDS) /* the scene's rectangle, seen from the layer's own space */
         for (k = 0; k < 4; k++) {
-            const float *m = q->placed ? q->m : kIdentity;
+            const float *m = d->world || d->loose ? kIdentity : q->m;
             int axis = k & 1, way = k < 2 ? 1 : -1;
             for (i = 0; i < 3; i++)
                 v[i] = (double)way * m[i * 4 + axis];
@@ -1913,6 +2046,8 @@ static void collisions(const Parts *q, Def *d, const Rule *c)
     }
 }
 
+/* The layer's "speed" is in every force as well, not only in the way they start; a swing goes faster with it, not wider
+   (what the program registers for it, 0x1401DB91C to 0x1401E3D98, and measured). */
 static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
 {
     Particle *p, *end = d->p + d->n;
@@ -1921,7 +2056,7 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
     int i;
     switch (c->kind) {
     case O_MOVE: { /* gravity first, the move with the new speed, then drag */
-        double keep_ = 1 - least(c->more[0] * dt2, 0.9999999), gx = c->axis[0] * dt, gy = c->axis[1] * dt, gz = c->axis[2] * dt;
+        double keep_ = 1 - least(c->more[0] * dt2, 0.9999999), k = dt * q->ch.speed, gx = c->axis[0] * k, gy = c->axis[1] * k, gz = c->axis[2] * k;
         EACH(p) {
             double x = p->vel[0] + gx, y = p->vel[1] + gy, z = p->vel[2] + gz;
             p->pos[0] += x * dt;
@@ -1937,7 +2072,7 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
         a = least(1, c->more[0] * dt);
         EACH(p)
             for (i = 0; i < 3; i++) {
-                p->av[i] += c->axis[i] * dt;
+                p->av[i] += c->axis[i] * q->ch.speed * dt;
                 p->av[i] -= p->av[i] * a;
                 p->rot[i] += p->av[i] * dt;
             }
@@ -1956,21 +2091,31 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
                 p->a *= in_ ? a : b;
         }
         break;
-    case O_SIZE:
+    case O_SIZE: /* the layer's size and colour count again in each step that changes them (measured; its see-through doesn't) */
         EACH(p)
-            p->size *= lerp(c->min[0], c->max[0], ramp(p->age / p->life, c->time[0], c->time[1]));
+            p->size *= q->ch.size * lerp(c->min[0], c->max[0], ramp(p->age / p->life, c->time[0], c->time[1]));
         break;
     case O_ALPHA:
         EACH(p)
             p->a *= lerp(c->min[0], c->max[0], ramp(p->age / p->life, c->time[0], c->time[1]));
         break;
-    case O_COLOR:
+    case O_COLOR: {
+        double from[3], to[3], tint[3], by[3];
+        copy3(from, c->min);
+        copy3(to, c->max);
+        if (recoloured(q, d)) { /* moved as the start colours are */
+            to_hsv(tint, q->ch.color);
+            sub(by, tint, d->own);
+            retint(from, by, tint[0]);
+            retint(to, by, tint[0]);
+        }
         EACH(p) {
             f = ramp(p->age / p->life, c->time[0], c->time[1]);
             for (i = 0; i < 3; i++)
-                p->col[i] *= lerp(c->min[i], c->max[i], f);
+                p->col[i] *= lerp(from[i], to[i], f);
         }
         break;
+    }
     case O_SWING_ALPHA:
         EACH(p) {
             a = swing(c, p);
@@ -1985,7 +2130,7 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
         break;
     case O_SWING: /* moves by how much a sine changed since the last step */
         EACH(p) {
-            double r = p->rnd, fr = lerp(c->freq[0], c->freq[1], r), ph = lerp(c->phase[0], c->phase[1], r) + p->age, py = ph + TAU * r;
+            double r = p->rnd, fr = lerp(c->freq[0], c->freq[1], r) * q->ch.speed, ph = lerp(c->phase[0], c->phase[1], r) + p->age, py = ph + TAU * r;
             a = lerp(c->scale[0], c->scale[1], r) * (c->blended ? weight(c, p->age / p->life) : 1);
             if (c->axis[0] || c->axis[2]) {
                 b = a * (sine(ph * fr) - sine((ph - dt) * fr));
@@ -1999,7 +2144,7 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
     case O_TURBULENCE: turbulence(q, d, c, dt2); break;
     case O_VORTEX: vortex(q, d, c, dt2); break;
     case O_VORTEX2: vortex2(q, d, c, dt, dt2); break;
-    case O_ATTRACT: attract(d, c, dt2); break;
+    case O_ATTRACT: attract(q, d, c, dt2); break;
     case O_CAP:
         EACH(p)
             if ((l = len(p->vel)) > c->speed[0]) {
@@ -2056,7 +2201,7 @@ static void change(Parts *q, Def *d, Rule *c, double dt, double dt2)
         break;
     case O_INHERIT:
         EACH(p)
-            inherit(q, c, p, 0);
+            inherit(q, d, c, p, 0);
         break;
     }
 }
@@ -2093,12 +2238,21 @@ static void dies(Parts *q, Def *d, Particle *p)
         if (p->kin < 0 && x->def->inherits) {
             if ((p->kin = kin_new(q)) < 0)
                 continue;
-            kin_update(q, p);
+            kin_begin(q, p);
         }
         copy3(at.off, p->pos);
         add_child(q, x, at, -1, p->kin, p->space);
     }
     particle_end(q, d, p);
+}
+
+/* A particle and its trail, moved along with the particle its system follows. */
+static void carry(Def *d, Particle *p, const double *by)
+{
+    uint32_t i;
+    add(p->pos, by, 1);
+    for (i = 0; p->slot >= 0 && i < p->trail_n; i++)
+        add(d->trail[(size_t)p->slot * d->segments + (p->trail_at + i) % d->segments], by, 1);
 }
 
 static void update(Parts *q, Def *d, double dt)
@@ -2123,6 +2277,9 @@ static void update(Parts *q, Def *d, double dt)
         n++;
     }
     d->n = n;
+    for (i = 0; i < n; i++)
+        if (d->p[i].ride >= 0)
+            carry(d, &d->p[i], q->kin[d->p[i].ride].moved);
     for (k = 0; k < d->rules; k++)
         change(q, d, &d->rule[k], dt, dt2);
     now = d->segments && (d->trail_t += dt) >= d->every;
@@ -2142,11 +2299,13 @@ static void step(Parts *q, double dt)
     q->t += dt;
     for (i = 0; i < q->lists; i++) {
         Def *d = q->list[i];
-        memcpy(d->cp_before, d->cp, sizeof d->cp);
+        memcpy(d->cp_before, d->cp, sizeof d->cp_before);
         for (k = 0; k < 8; k++)
-            control_point(q, d, (int)k, d->cp[k]);
+            control_point(q, d, (int)k, d->cps[0][k]);
+        for (k = 0; d->through && k < 8; k++)
+            point(d->cps[1][k], q->m, d->cps[0][k]);
         if (!d->cp_known)
-            memcpy(d->cp_before, d->cp, sizeof d->cp);
+            memcpy(d->cp_before, d->cp, sizeof d->cp_before);
         d->cp_known = 1;
     }
     for (i = 0; i < q->insts; i++) /* those made meanwhile take their turn too */
@@ -2199,7 +2358,6 @@ Parts *parts_open(Scene *s, Node *n, Recipe *r)
 {
     Parts *q = keep(s, sizeof *q);
     char *path = text_of(s, value(s, in(n->o, "particle")));
-    Changes first = { 0 };
     Ref list = in(n->o, "dependencies");
     Def *d, *root;
     uint32_t i, k, count = 0;
@@ -2210,16 +2368,16 @@ Parts *parts_open(Scene *s, Node *n, Recipe *r)
     root = def_open(q, n, path, 0, r);
     if (!root || s->failed)
         return NULL;
+    n->perspective |= root->perspective; /* for all of the layer, its children too (Wallpaper Engine, 0x14025A2AE) */
     for (d = q->defs; d; d = d->next)
         count++;
     q->list = keep(s, count * sizeof *q->list);
     if (!q->list)
         return NULL;
     q->stride = 1;
-    order(q, root);
+    order(q, root, 0);
     q->seed = n->id ? n->id : 1;
-    changes(q, in(n->o, "instanceoverride"), &first);
-    q->ch = first;
+    changes(q, in(n->o, "instanceoverride"), &q->first);
     for (i = 0; i < root->emitters; i++)
         if (root->emitter[i].kind == E_LAYER && !q->image) {
             q->image = keep(s, root->emitters * sizeof *q->image);
@@ -2236,7 +2394,6 @@ Parts *parts_open(Scene *s, Node *n, Recipe *r)
             continue;
         q->image[(int)at].node = node_of(s, number(in(o, "id"), -1e9));
     }
-    restart(q);
     memset(&q->seen, 0xFF, sizeof q->seen);
     changes_now(q);
     return q;
@@ -2267,18 +2424,23 @@ void parts_close(Parts *q)
 void parts_step(Parts *q, const float *m, const double *pointer)
 {
     double now = q->s->time, speed, a = m[0], b = m[1], c = m[4], d = m[5], det = a * d - b * c;
+    if (!q->placed || memcmp(q->m, m, sizeof q->m)) {
+        memcpy(q->m, m, sizeof q->m);
+        invert4(q->back, m);
+    }
+    q->placed = 1;
+    if (!q->begun) { /* the head start, once it is known where the layer is */
+        q->begun = 1;
+        q->ch = q->first;
+        restart(q);
+        memset(&q->seen, 0xFF, sizeof q->seen);
+    }
     changes_now(q);
     /* The mouse on the layer's own flat plane. */
     det = det != 0 ? det : 1;
     q->pointer[0] = (d * pointer[0] - c * pointer[1] - (d * m[12] - c * m[13])) / det;
     q->pointer[1] = (a * pointer[1] - b * pointer[0] - (a * m[13] - b * m[12])) / det;
     q->pointer[2] = 0;
-    if (!q->placed || memcmp(q->m, m, sizeof q->m)) {
-        memcpy(q->m, m, sizeof q->m);
-        if (q->images)
-            invert4(q->back, m);
-    }
-    q->placed = 1;
     speed = q->ch.rate > 0.01 ? least(q->ch.rate, 100) : q->ch.rate == q->ch.rate ? 0.01 : 1; /* the layer's "rate" is how fast its time runs */
     q->sim_t = !q->played || now < q->layer_t ? now * speed : q->sim_t + (now - q->layer_t) * speed;
     q->layer_t = now;
@@ -2359,22 +2521,6 @@ void parts_clear(Parts *q)
 
 /* ---- drawing ---- */
 
-static void space_matrix(const Parts *q, int32_t i, float *o)
-{
-    float t[16];
-    double at[3];
-    int k;
-    memcpy(o, kIdentity, sizeof t);
-    for (; i >= 0; i = q->space[i].up) {
-        memcpy(t, kIdentity, sizeof t);
-        where(q, &q->space[i].home, at);
-        for (k = 0; k < 3; k++)
-            t[12 + k] = (float)at[k];
-        mul4(t, t, q->space[i].m);
-        mul4(o, t, o);
-    }
-}
-
 static uint32_t quads_in(const Def *d, const View *v, int all, int32_t space, uint32_t *particles)
 {
     uint32_t i, n = 0, quads = 0;
@@ -2427,19 +2573,16 @@ int parts_next(Parts *q, Flock *f)
             }
             if (f->quads) {
                 const Pic *t = v->mat->file[0];
-                double k2 = nat_sqrt(nat_sqrt((double)q->m[0] * q->m[0] + (double)q->m[1] * q->m[1] + (double)q->m[2] * q->m[2]) *
-                                     nat_sqrt((double)q->m[4] * q->m[4] + (double)q->m[5] * q->m[5] + (double)q->m[6] * q->m[6]));
                 int trail = v->trail;
                 f->mat = v->mat;
                 f->facing = &v->facing;
                 f->system = d;
                 f->corners = v->rope ? GFX_ROPE : GFX_SPRITES;
-                f->size = d->world && space < 0 && k2 > 0 ? 1 / k2 : 1; /* in world space the places scale with the layer, the sizes don't */
-                memcpy(f->model, q->m, sizeof f->model);
+                memcpy(f->model, d->world || d->loose ? kIdentity : q->m, sizeof f->model);
                 if (space >= 0) {
                     float t2[16];
                     space_matrix(q, space, t2);
-                    mul4(f->model, q->m, t2);
+                    mul4(f->model, f->model, t2);
                 }
                 memset(f->trail, 0, sizeof f->trail);
                 memset(f->sheet, 0, sizeof f->sheet);
@@ -2484,7 +2627,7 @@ static float *sprites(const Def *d, Flock *f, float *out, uint32_t quads)
             v[13 + k] = (float)p->vel[k];
         }
         v[5] = (float)p->rot[2];
-        v[6] = (float)(p->size * f->size);
+        v[6] = (float)p->size;
         v[7] = (float)p->rot[0];
         v[8] = (float)p->rot[1];
         v[12] = (float)part(p->a);
@@ -2515,10 +2658,10 @@ static float *segment(Flock *f, const View *w, float *out, uint32_t *quads, cons
         v[16 + i] = (float)b->p->col[i];
         v[22 + i] = (float)a->p->col[i];
     }
-    v[3] = (float)(a->p->size * f->size);
+    v[3] = (float)a->p->size;
     v[7] = (float)length;
     v[11] = (float)at;
-    v[15] = (float)(b->p->size * f->size);
+    v[15] = (float)b->p->size;
     v[19] = (float)part(b->p->a);
     v[25] = (float)part(a->p->a);
     for (; *quads && f->cut < w->pieces; f->cut++, --*quads)

@@ -542,6 +542,16 @@ NATIVE(text_points)
     return JS_UNDEFINED;
 }
 
+NATIVE(text_looks)
+{
+    Node *n = node_at(c, v[0]);
+    const double to[3] = { num(c, v[2]), num(c, v[3]), num(c, v[4]) };
+    UNUSED;
+    if (n && n->layer && n->layer->text)
+        text_look(n->layer->text, (uint32_t)num(c, v[1]), to);
+    return JS_UNDEFINED;
+}
+
 NATIVE(text_most)
 {
     Node *n = node_at(c, v[0]);
@@ -564,6 +574,8 @@ NATIVE(layer)
     Scripts *q = of(c);
     Node *n = node_at(c, v[0]);
     Layer *l = n ? n->layer : NULL;
+    const Material *m;
+    const GfxMesh *mesh, *bare;
     JSValue o, a, e, p;
     uint32_t i, k;
     UNUSED;
@@ -576,6 +588,15 @@ NATIVE(layer)
         for (i = 0; box && i < 6; i++)
             d[i] = box[i];
         JS_SetPropertyStr(c, o, "model", box ? array(c, d, 6) : JS_NULL);
+        a = JS_NewArray(c);
+        for (i = 0; (m = model_piece(n->model, i, &mesh, &bare)) != NULL; i++) {
+            Ref r = model_values(n->model, i);
+            e = JS_NewArray(c);
+            JS_SetPropertyUint32(c, e, 0, JS_NewInt32(c, mat_new(q, m)));
+            JS_SetPropertyUint32(c, e, 1, type_of(r) == JS_OBJECT ? to_js(q, r.j, r.v, 0) : JS_NewObject(c));
+            JS_SetPropertyUint32(c, a, i, e);
+        }
+        JS_SetPropertyStr(c, o, "materials", a);
         return o;
     }
     if (n->parts) {
@@ -866,7 +887,7 @@ static const JSCFunctionListEntry kNative[] = { JS_CFUNC_DEF("put", 2, put), JS_
     JS_CFUNC_DEF("noise", 2, noise), JS_CFUNC_DEF("loud", 2, loud),
     JS_CFUNC_DEF("hears", 0, hears), JS_CFUNC_DEF("pointer", 0, pointer), JS_CFUNC_DEF("onLayer", 1, on_layer), JS_CFUNC_DEF("world", 1, world), JS_CFUNC_DEF("parent", 2, parent),
     JS_CFUNC_DEF("remove", 1, leave), JS_CFUNC_DEF("make", 1, make), JS_CFUNC_DEF("order", 1, order), JS_CFUNC_DEF("size", 1, size),
-    JS_CFUNC_DEF("sheet", 2, sheet), JS_CFUNC_DEF("text", 2, text), JS_CFUNC_DEF("textSize", 2, text_points), JS_CFUNC_DEF("textWidth", 2, text_most),
+    JS_CFUNC_DEF("sheet", 2, sheet), JS_CFUNC_DEF("text", 2, text), JS_CFUNC_DEF("textSize", 2, text_points), JS_CFUNC_DEF("textWidth", 2, text_most), JS_CFUNC_DEF("textLook", 5, text_looks),
     JS_CFUNC_DEF("layer", 1, layer), JS_CFUNC_DEF("clock", 6, clock_of), JS_CFUNC_DEF("material", 1, material_of), JS_CFUNC_DEF("partsSet", 3, parts_was_set),
     JS_CFUNC_DEF("partsColor", 1, parts_tint), JS_CFUNC_DEF("partsPoint", 2, parts_where), JS_CFUNC_DEF("partsEmit", 2, parts_more),
     JS_CFUNC_DEF("partsReset", 1, parts_over), JS_CFUNC_DEF("partsClear", 1, parts_none), JS_CFUNC_DEF("anim", 3, anim), JS_CFUNC_DEF("animNow", 1, anim_now),

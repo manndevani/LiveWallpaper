@@ -85,6 +85,10 @@ function arr(v, n) {
   if (typeof v === 'string') { const a = v.trim().split(/\s+/).map(Number); while (a.length < n) a.push(0); return a.slice(0, n); }
   return ['x', 'y', 'z', 'w'].slice(0, n).map(k => +v[k] || 0);
 }
+// What a script gives for a place, a size or a colour: Wallpaper Engine takes a number or an object with x, y and z, and leaves
+// the value as it was for anything else (a text such as "1 0 0", a list, true). Likewise only a number for a number and
+// only true or false for a switch.
+const given = (v, n) => typeof v === 'number' || (v && typeof v === 'object' && typeof v.x === 'number') ? arr(v, n) : null;
 const toVec = a => a.length === 2 ? new Vec2(a[0], a[1]) : a.length === 3 ? new Vec3(a[0], a[1], a[2]) : new Vec4(a[0], a[1], a[2], a[3]);
 
 // ---- the modules a script can import -----------------------------------------------------------
@@ -323,17 +327,17 @@ const input = {
 function layerApi(n) {
   if (n.api) return n.api;
   const api = {};
-  const v3 = key => ({ get: () => new Vec3(n[key][0], n[key][1], n[key][2]), set: v => { const a = arr(v, 3); if (a) n[key] = a; }, enumerable: true });
+  const v3 = key => ({ get: () => new Vec3(n[key][0], n[key][1], n[key][2]), set: v => { const a = given(v, 3); if (a) n[key] = a; }, enumerable: true });
   Object.defineProperties(api, {
     __node: { value: n },
     name: { get: () => n.name, enumerable: true },
     origin: v3('origin'), scale: v3('scale'),
-    angles: { get: () => new Vec3(n.angles[0] * DEG, n.angles[1] * DEG, n.angles[2] * DEG), set: v => { const a = arr(v, 3); if (a) n.angles = a.map(x => x / DEG); }, enumerable: true },
-    visible: { get: () => n.own, set: v => { n.own = !!v; }, enumerable: true },
-    alpha: { get: () => n.alpha, set: v => { n.alpha = +v; }, enumerable: true },
-    brightness: { get: () => n.brightness, set: v => { n.brightness = +v; }, enumerable: true },
-    intensity: { get: () => n.intensity, set: v => { n.intensity = +v; }, enumerable: true },   // lights
-    volume: { get: () => n.volume != null ? n.volume : num(n.o.volume, 1), set: v => { n.volume = +v; }, enumerable: true },   // sound layers
+    angles: { get: () => new Vec3(n.angles[0] * DEG, n.angles[1] * DEG, n.angles[2] * DEG), set: v => { const a = given(v, 3); if (a) n.angles = a.map(x => x / DEG); }, enumerable: true },
+    visible: { get: () => n.own, set: v => { if (typeof v === 'boolean') n.own = v; }, enumerable: true },
+    alpha: { get: () => n.alpha, set: v => { if (typeof v === 'number') n.alpha = v; }, enumerable: true },
+    brightness: { get: () => n.brightness, set: v => { if (typeof v === 'number') n.brightness = v; }, enumerable: true },
+    intensity: { get: () => n.intensity, set: v => { if (typeof v === 'number') n.intensity = v; }, enumerable: true },   // lights
+    volume: { get: () => n.volume != null ? n.volume : num(n.o.volume, 1), set: v => { if (typeof v === 'number') n.volume = v; }, enumerable: true },   // sound layers
     color: v3('color'),
     text: { get: () => n.text == null ? undefined : n.text, set: v => { if (n.text != null) n.text = String(v); }, enumerable: true },
     // text layers: the size in points (ITextLayer.pointsize); the text is drawn again when it changes
@@ -345,9 +349,10 @@ function layerApi(n) {
     size: { get: () => { const s = n.L && n.L.size; return s ? new Vec2(s[0], s[1]) : new Vec2(0, 0); }, enumerable: true },
     solid: { get: () => !!n.solid, set: v => { n.solid = !!v; }, enumerable: true },
     alignment: { get: () => n.alignment, set: v => { n.alignment = v; }, enumerable: true },
-    parallaxDepth: { get: () => new Vec2(n.depth[0], n.depth[1]), set: v => { const a = arr(v, 2); if (a) n.depth = a; }, enumerable: true },
+    parallaxDepth: { get: () => new Vec2(n.depth[0], n.depth[1]), set: v => { const a = given(v, 2); if (a) n.depth = a; }, enumerable: true },
     instance: { get: () => n.L && n.L.particle ? particleInstanceApi(n.L.particle) : (n.instance = n.instance || {}), enumerable: true },
   });
+  textLook(n, api);
   Object.assign(api, {
     getParent: () => n.parent && !n.parent.dead ? layerApi(n.parent) : null,
     // The layer's place in the scene as a Mat4 (column-major, m[12..14] the position): 3358993827's media
@@ -444,11 +449,11 @@ const INSTANCE_NUMBERS = ['alpha', 'brightness', 'size', 'count', 'speed', 'life
 function particleInstanceApi(sys) {
   if (sys.api) return sys.api;
   const api = {}, io = sys.io;
-  for (const k of INSTANCE_NUMBERS) Object.defineProperty(api, k, { get: () => io[k], set: v => { io[k] = +v; }, enumerable: true });
-  Object.defineProperty(api, 'colorn', { get: () => new Vec3(io.color[0], io.color[1], io.color[2]), set: v => { const a = arr(v, 3); if (a) { io.color = a; io.colorSet = true; } }, enumerable: true });
+  for (const k of INSTANCE_NUMBERS) Object.defineProperty(api, k, { get: () => io[k], set: v => { if (typeof v === 'number') io[k] = v; }, enumerable: true });
+  Object.defineProperty(api, 'colorn', { get: () => new Vec3(io.color[0], io.color[1], io.color[2]), set: v => { const a = given(v, 3); if (a) { io.color = a; io.colorSet = true; } }, enumerable: true });
   for (let i = 0; i < 8; i++) {
-    Object.defineProperty(api, 'controlpoint' + i, { get: () => { const c = sys.controlPoint(sys.def, i); return new Vec3(c[0], c[1], c[2]); }, set: v => { const a = arr(v, 3); if (a) io.cp[i] = a; }, enumerable: true });
-    Object.defineProperty(api, 'controlpointangle' + i, { get: () => { const a = io.cpAngle[i] || [0, 0, 0]; return new Vec3(a[0], a[1], a[2]); }, set: v => { const a = arr(v, 3); if (a) io.cpAngle[i] = a; }, enumerable: true });
+    Object.defineProperty(api, 'controlpoint' + i, { get: () => { const c = sys.controlPoint(sys.def, i); return new Vec3(c[0], c[1], c[2]); }, set: v => { const a = given(v, 3); if (a) io.cp[i] = a; }, enumerable: true });
+    Object.defineProperty(api, 'controlpointangle' + i, { get: () => { const a = io.cpAngle[i] || [0, 0, 0]; return new Vec3(a[0], a[1], a[2]); }, set: v => { const a = given(v, 3); if (a) io.cpAngle[i] = a; }, enumerable: true });
   }
   return (sys.api = api);
 }
@@ -467,7 +472,7 @@ function effectApi(fx) {
   if (fx.api) return fx.api;
   const mats = fx.passes.filter(p => p.mat);
   fx.api = {
-    get visible() { return fx.visible; }, set visible(v) { fx.visible = !!v; },
+    get visible() { return fx.visible; }, set visible(v) { if (typeof v === 'boolean') fx.visible = v; },
     get name() { return fx.name || ''; },
     getMaterialCount: () => mats.length,
     getMaterial: i => mats[i] ? materialApi(mats[i].mat) : null,
@@ -595,6 +600,9 @@ function findScripts() {
           add(v, n.name + '.effect' + i + '.' + k, { kind: 'constant', node: n, index: i, pass: j, key: k });
       });
     });
+    // A 3D model's materials carry scripts in their own files (3662790108's grid fades so).
+    for (const m of (n.L && n.L.model && n.L.model.materials) || [])
+      for (const [k, v] of Object.entries(m.values)) add(v, n.name + '.material.' + k, { kind: 'constant', node: n, mat: m.mat, key: k });
   }
   // Anything else with a script is reported, not run.
   const known = new Set(out.map(b => b.src));
@@ -602,6 +610,12 @@ function findScripts() {
   return out;
 }
 function effectOf(b) { return (b.node.L && b.node.L.effects || []).find(f => f.index === b.index) || null; }
+// The material a script's value belongs to: an effect's, or a 3D model's.
+function materialOf(b) {
+  if (b.mat) return b.mat;
+  const fx = effectOf(b), p = fx && fx.passes[b.pass];
+  return p && p.mat || null;
+}
 function getValue(b) {
   switch (b.kind) {
     case 'layer': return layerApi(b.node)[b.key];
@@ -621,8 +635,8 @@ function setValue(b, v) {
     case 'layer': layerApi(b.node)[b.key] = v; break;
     case 'override': { const p = b.node.L && b.node.L.particle; if (p) particleInstanceApi(p)[b.key] = v; break; }
     case 'general': sceneApi[b.key] = v; break;
-    case 'animlayer': { const l = animationLayerOf(b.node, b.index); if (l) l.visible = !!v; break; }
-    case 'effect': { const fx = effectOf(b); if (fx) fx.visible = !!v; break; }
+    case 'animlayer': { const l = animationLayerOf(b.node, b.index); if (l && typeof v === 'boolean') l.visible = v; break; }
+    case 'effect': { const fx = effectOf(b); if (fx && typeof v === 'boolean') fx.visible = v; break; }
     case 'constant': {
       // A number setting that gets something else keeps its value: 3078285611's hair script returns
       // scriptProperties + 1 (the text "[object Object]1"); as NaN it blanked the whole layer, while
@@ -631,9 +645,10 @@ function setValue(b, v) {
         scriptError(b, 'update', 'returned ' + String(v).slice(0, 40) + ', not a number; the value stays ' + b.cur);
         break;
       }
+      if (b.cur && typeof b.cur === 'object' && !given(v, 2)) break;
       b.cur = v;
-      const fx = effectOf(b), p = fx && fx.passes[b.pass];
-      if (p && p.mat) setMaterialValue(p.mat, b.key, v);
+      const mat = materialOf(b);
+      if (mat) setMaterialValue(mat, b.key, v);
       break;
     }
   }
@@ -655,7 +670,7 @@ function animationLayerApi(l) {
     get name() { return l.name; }, set name(v) { l.name = String(v); },
     get rate() { return l.rate; }, set rate(v) { setLayerRate(l, num(v, 1)); },
     get blend() { return l.blend; }, set blend(v) { l.blend = num(v, 1); },
-    get visible() { return l.visible; }, set visible(v) { l.visible = !!v; },
+    get visible() { return l.visible; }, set visible(v) { if (typeof v === 'boolean') l.visible = v; },
     get additive() { return l.additive; }, set additive(v) { l.additive = !!v; },
     play() { if (l.paused != null) { const s = l.paused; l.paused = null; moveTo(s); } },
     pause() { if (l.paused == null) l.paused = seconds(); },
@@ -701,10 +716,9 @@ function thisObjectOf(b) {
   if (b.kind === 'override') return b.node.L && b.node.L.particle ? withAnimation(particleInstanceApi(b.node.L.particle)) : {};
   if (b.kind === 'general') return sceneApi;
   if (b.kind === 'animlayer') { const l = animationLayerOf(b.node, b.index); return l ? animationLayerApi(l) : {}; }
-  const fx = effectOf(b);
-  if (b.kind === 'effect') return fx ? effectApi(fx) : {};
-  const p = fx && fx.passes[b.pass];
-  return p && p.mat ? withAnimation(materialApi(p.mat)) : {};
+  if (b.kind === 'effect') { const fx = effectOf(b); return fx ? effectApi(fx) : {}; }
+  const mat = materialOf(b);
+  return mat ? withAnimation(materialApi(mat)) : {};
 }
 
 // Called once the scene is loaded: run each module's top level, then init(), then the settings.
@@ -960,12 +974,15 @@ addEventListener('pointerup', e => {
   for (const n of press) if (over.includes(n)) sendCursor(n, 'cursorClick');
   scripts.press = null;
 });
-addEventListener('pointermove', () => {
-  if (!scripts.cursor) return;                             // no script asks where the mouse is
+// Every frame, also when the mouse rests: a layer can move or appear under it. Only cursorMove needs a mouse that moved
+// (Wallpaper Engine, 0x14017CD10).
+addEventListener('pointerframe', e => {
+  if (!scripts.cursor || !scripts.started) return;         // no script asks where the mouse is
   const over = nodesUnderPointer(), was = scripts.hover || [];
   for (const n of was) if (!over.includes(n)) sendCursor(n, 'cursorLeave');
   for (const n of over) if (!was.includes(n)) sendCursor(n, 'cursorEnter');
   scripts.hover = over;
+  if (!e.moved) return;
   for (const n of over) sendCursor(n, 'cursorMove');
   for (const n of scripts.press || []) if (!over.includes(n)) sendCursor(n, 'cursorMove');
 });

@@ -9,6 +9,7 @@
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
  *     path=<file>      the mouse led along: lines of time, x, y and (if given) 1 or 0 for its button; for a time alone a
  *                      picture is kept (<out>-1.png, ...)
+ *     real=1           no faster than the clock on the wall, for scenes with a clock or a script that counts real time
  *     sound=<file>     what the PC plays: rows of 129 floats, a time and the 128 bands spectrum.c made then
  *     song=<file>      what another app plays: lines of time, kind (scene.h's SONG_*) and the change; for the cover its file, or -
  * The scene is played from 0 to the time asked for in steps of 1/30 second. */
@@ -356,8 +357,10 @@ int main(int argc, char **argv)
             scene_button(s, t >= click && t < click + hold);
         scene_videos(s, t + 1 / 30.0 <= end + 1e-6 && !option(argc, argv, "every") ? VIDEOS_WAIT : VIDEOS_LIVE); /* every: decode each of a video's frames */
         scene_frame(s, t, 1 / 30.0, out, w, h);
-        if (++frames % 8 == 0)
+        if (++frames % 8 == 0 || option(argc, argv, "real"))
             ID3D11DeviceContext_Flush(ctx);
+        if (option(argc, argv, "real") && ms() - start < t * 1000)
+            Sleep((DWORD)(t * 1000 - (ms() - start)));
     }
     o = option(argc, argv, "jump");
     if (o) { /* as after the PC slept: the time goes on by so much, the scene moves on by a quarter of a second */
