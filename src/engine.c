@@ -46,7 +46,7 @@ static struct {
     HWND old;   /* the last window, still showing its last frame while the next card is made ready */
     IDXGISwapChain1 *old_sc; /* keeps that frame there */
     BOOL trial, too_slow;    /* a new scene is timed behind the old wallpaper's last frame (trial_frame) */
-    LONGLONG trial_from, trial_at;
+    LONGLONG trial_from, trial_at, trial_good, trial_last;
     UINT trial_n;
     BOOL polling;            /* in poll(), or something else it may not interrupt */
     HWND icons; /* icon layer we stay directly under (24H2+) */
@@ -348,13 +348,22 @@ static void fade_over(LONGLONG now)
 #define TRIAL_S 0.7
 #define TRIAL_PCT 75
 #define TRIAL_SOON_S 0.25 /* one that shows fewer than TRIAL_SOON_PCT by then has no chance */
-#define TRIAL_SOON_PCT 40
+#define TRIAL_SOON_PCT 60
+#define TRIAL_GOOD_S 0.4  /* and one whose frames all came in time for so long, from the start too, keeps up */
 
 static void trial_frame(LONGLONG now)
 {
     double s, pct;
     if (!e.trial_from) {
-        e.trial_from = now;
+        e.trial_from = e.trial_good = e.trial_last = now;
+        return;
+    }
+    if (now - e.trial_last > e.interval * 3 / 2)
+        e.trial_good = now;
+    e.trial_last = now;
+    if ((double)(now - e.trial_good) >= TRIAL_GOOD_S * (double)e.qpf) {
+        e.trial = FALSE;
+        scene_is_fine(cfg.current);
         return;
     }
     if (!e.trial_at) {

@@ -2,6 +2,7 @@
  * gfx_d3d11.c on Windows, gfx_gles.c on Linux. Row 0 is the top of every picture. */
 #pragma once
 #include "native.h"
+#include "work.h"
 
 typedef struct Gfx Gfx;
 typedef struct GfxTex GfxTex;
@@ -35,6 +36,11 @@ enum { GFX_QUAD, GFX_SPRITES, GFX_ROPE, GFX_MESH };
 enum { GFX_SPRITE_FLOATS = 17, GFX_ROPE_FLOATS = 26 };
 GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why);
 void gfx_program_free(GfxProg *p);
+/* While w is given, programs are made by its threads: gfx_program always gives one, to be drawn with only after
+   gfx_together(g, NULL), which waits for them all. 0: one of them can't be made (which and why is not said).
+   OpenGL's belong to one thread: there nothing changes. */
+int gfx_together(Gfx *g, Work *w);
+int gfx_anywhere(Gfx *g); /* gfx_texture without `how` may be called on any thread */
 
 /* A figure's mesh. Its corners hold only the parts the program reads, one after the other (figure.c). */
 enum { MESH_PARTS = 8 };

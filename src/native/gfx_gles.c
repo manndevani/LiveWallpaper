@@ -546,6 +546,9 @@ no:
     return 0;
 }
 
+int gfx_together(Gfx *g, Work *w) { (void)g; (void)w; return 1; }
+int gfx_anywhere(Gfx *g) { (void)g; return 0; }
+
 int gfx_keep(Gfx *g, Str *file)
 {
     int fresh = g->fresh;

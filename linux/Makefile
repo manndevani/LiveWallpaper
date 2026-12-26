@@ -68,7 +68,7 @@ $(BUILD)/livewall: $(OBJ)
 	strip $@
 
 $(BUILD)/livewall-scene: $(SCENE_OBJ)
-	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -ldl -lm
+	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -ldl -lm -lpthread
 	objcopy --only-keep-debug $@ $(BUILD)/livewall-scene.debug
 	strip $@
 

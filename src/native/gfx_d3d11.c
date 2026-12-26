@@ -30,11 +30,27 @@ struct GfxProg {
     uint16_t units[2];     /* textures each half reads */
     uint8_t corners;       /* GFX_QUAD, GFX_SPRITES, GFX_ROPE or GFX_MESH */
     UINT stride;           /* a mesh's corner in bytes */
+    struct Made *half[2];  /* until gfx_together: what it is made from, */
+    D3D11_INPUT_ELEMENT_DESC *in; /* what its corners hold, */
+    UINT ins;
+    GfxProg *next;         /* and the next that waits */
 };
 
 struct GfxMesh { ID3D11Buffer *corners, *order; uint32_t count; uint8_t wide; };
 
-typedef struct Made { struct Made *next; uint64_t key; uint32_t n; ID3DBlob *blob; const uint8_t *p; int fresh; } Made;
+/* A compiled shader. text: its source, while a thread is to make it (Work); shader: made there too. */
+typedef struct Made {
+    Job job;
+    struct Made *next;
+    Gfx *g;
+    uint64_t key;
+    uint32_t n;
+    int half, fresh;
+    ID3DBlob *blob;
+    const uint8_t *p;
+    Str text;
+    ID3D11DeviceChild *shader;
+} Made;
 
 struct Gfx {
     ID3D11Device *dev;
@@ -59,6 +75,9 @@ struct Gfx {
     uint8_t level;         /* which kLevel the card can do */
     Bytes kept;
     Made *made;
+    SRWLOCK loading;       /* of the compiler */
+    Work *work;            /* gfx_together */
+    GfxProg *waiting;
 };
 
 /* ---- textures ---- */
@@ -278,20 +297,12 @@ void gfx_kept(Gfx *g, Bytes file)
         g->kept.n = 0;
 }
 
-int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why)
+/* Finds a shader in the kept file or compiles it. Only m changes, so threads can do this side by side. */
+static int make(Gfx *g, Made *m, const Str *hlsl, Str *why)
 {
-    uint64_t key = key_of(hlsl, half);
     size_t at = 8;
     ID3DBlob *said = NULL;
-    Made *m;
-    for (m = g->made; m; m = m->next)
-        if (m->key == key)
-            goto have;
-    m = nat_alloc(sizeof *m);
-    if (!m)
-        return 0;
-    m->key = key;
-    while (g->kept.n >= 12 && at <= g->kept.n - 12) {
+    while (!m->p && g->kept.n >= 12 && at <= g->kept.n - 12) {
         uint64_t k;
         uint32_t len;
         memcpy(&k, g->kept.p + at, 8);
@@ -299,27 +310,92 @@ int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t 
         at += 12;
         if (len > g->kept.n - at)
             break;
-        if (k == key) {
+        if (k == m->key) {
             m->p = g->kept.p + at;
             m->n = len;
         }
         at += len;
     }
     if (!m->p) {
+        AcquireSRWLockExclusive(&g->loading);
         if (!g->compile && (g->compiler = LoadLibraryExW(L"d3dcompiler_47.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)) != NULL)
             g->compile = (pD3DCompile)(void *)GetProcAddress(g->compiler, "D3DCompile");
-        if (!g->compile || FAILED(g->compile(hlsl->p, hlsl->n, NULL, NULL, NULL, "wl_entry", kLevel[g->level].target[half != 0],
+        ReleaseSRWLockExclusive(&g->loading);
+        if (!g->compile || FAILED(g->compile(hlsl->p, hlsl->n, NULL, NULL, NULL, "wl_entry", kLevel[g->level].target[m->half != 0],
                                              D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &m->blob, &said))) {
             if (said && why)
                 str_z(why, ID3D10Blob_GetBufferPointer(said));
             FREE(said);
-            nat_free(m);
             return 0;
         }
         FREE(said);
         m->p = ID3D10Blob_GetBufferPointer(m->blob);
         m->n = (uint32_t)ID3D10Blob_GetBufferSize(m->blob);
         m->fresh = 1;
+    }
+    return 1;
+}
+
+static void make_there(Job *j)
+{
+    Made *m = (Made *)j;
+    Gfx *g = m->g;
+    HRESULT hr = E_FAIL;
+    if (make(g, m, &m->text, NULL))
+        hr = m->half ? ID3D11Device_CreatePixelShader(g->dev, m->p, m->n, NULL, (ID3D11PixelShader **)&m->shader)
+                     : ID3D11Device_CreateVertexShader(g->dev, m->p, m->n, NULL, (ID3D11VertexShader **)&m->shader);
+    if (FAILED(hr))
+        m->shader = NULL;
+}
+
+/* The shader, handed to the threads the first time. */
+static Made *made_there(Gfx *g, const Str *hlsl, int half)
+{
+    uint64_t key = key_of(hlsl, half);
+    Made *m;
+    for (m = g->made; m; m = m->next)
+        if (m->key == key)
+            break;
+    if (!m) {
+        m = nat_alloc(sizeof *m);
+        if (!m)
+            return NULL;
+        m->key = key;
+        m->half = half;
+        m->next = g->made;
+        g->made = m;
+    }
+    if (!m->job.state) { /* new, or only compiled so far */
+        m->g = g;
+        str_add(&m->text, hlsl->p, hlsl->n);
+        if (m->text.bad)
+            return NULL;
+        m->job.run = make_there;
+        work_add(g->work, &m->job);
+    }
+    return m;
+}
+
+int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why)
+{
+    uint64_t key = key_of(hlsl, half);
+    Made *m;
+    for (m = g->made; m; m = m->next)
+        if (m->key == key) {
+            if (g->work && m->job.state)
+                work_wait(g->work, &m->job);
+            if (!m->p)
+                return 0;
+            goto have;
+        }
+    m = nat_alloc(sizeof *m);
+    if (!m)
+        return 0;
+    m->key = key;
+    m->half = half;
+    if (!make(g, m, hlsl, why)) {
+        nat_free(m);
+        return 0;
     }
     m->next = g->made;
     g->made = m;
@@ -335,11 +411,15 @@ int gfx_keep(Gfx *g, Str *file)
     str_add(file, kLevel[g->level].mark, 8);
     while (g->made) {
         Made *m = g->made;
-        str_add(file, (const char *)&m->key, 8);
-        str_add(file, (const char *)&m->n, 4);
-        str_add(file, (const char *)m->p, m->n);
-        fresh |= m->fresh;
+        if (m->p) {
+            str_add(file, (const char *)&m->key, 8);
+            str_add(file, (const char *)&m->n, 4);
+            str_add(file, (const char *)m->p, m->n);
+            fresh |= m->fresh;
+        }
         g->made = m->next;
+        str_free(&m->text);
+        FREE(m->shader);
         FREE(m->blob);
         nat_free(m);
     }
@@ -393,8 +473,16 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
         return NULL;
     p->g = g;
     p->corners = (uint8_t)corners;
-    if (s->vs.input_count > 16 || !gfx_compiled(g, &s->vs.hlsl, 0, &code[0], &n[0], why) || !gfx_compiled(g, &s->fs.hlsl, 1, &code[1], &n[1], why))
+    if (s->vs.input_count > 16)
         goto no;
+    if (g->work) {
+        p->half[0] = made_there(g, &s->vs.hlsl, 0);
+        p->half[1] = made_there(g, &s->fs.hlsl, 1);
+        if (!p->half[0] || !p->half[1])
+            goto no;
+    } else if (!gfx_compiled(g, &s->vs.hlsl, 0, &code[0], &n[0], why) || !gfx_compiled(g, &s->fs.hlsl, 1, &code[1], &n[1], why)) {
+        goto no;
+    }
     if (corners == GFX_MESH)
         p->stride = mesh_lay(s, part);
     for (i = 0; i < s->vs.input_count; i++) {
@@ -417,7 +505,13 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
             in[i].Format = v->type == SV_FLOAT ? DXGI_FORMAT_R32G32B32A32_FLOAT : kWhole[v->type != SV_INT][(v->cols - 1) & 3];
         }
     }
-    if (FAILED(ID3D11Device_CreateVertexShader(g->dev, code[0], n[0], NULL, &p->vs)) ||
+    if (g->work) {
+        p->in = nat_alloc(sizeof in);
+        if (!p->in)
+            goto no;
+        memcpy(p->in, in, sizeof in);
+        p->ins = i;
+    } else if (FAILED(ID3D11Device_CreateVertexShader(g->dev, code[0], n[0], NULL, &p->vs)) ||
         FAILED(ID3D11Device_CreatePixelShader(g->dev, code[1], n[1], NULL, &p->ps)) ||
         (i && FAILED(ID3D11Device_CreateInputLayout(g->dev, in, i, code[0], n[0], &p->layout))))
         goto no;
@@ -435,10 +529,55 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
             p->last[half][h->const_size] = 1; /* nothing sent yet */
         }
     }
+    if (g->work) {
+        p->next = g->waiting;
+        g->waiting = p;
+    }
     return p;
 no:
     gfx_program_free(p);
     return NULL;
+}
+
+int gfx_anywhere(Gfx *g) { return !(ID3D11Device_GetCreationFlags(g->dev) & D3D11_CREATE_DEVICE_SINGLETHREADED); }
+
+int gfx_together(Gfx *g, Work *w)
+{
+    int half, ok = 1;
+    Made *m, **at;
+    while (g->waiting) {
+        GfxProg *p = g->waiting;
+        for (half = 0; half < 2; half++) {
+            m = p->half[half];
+            work_wait(g->work, &m->job);
+            ok &= m->shader != NULL;
+            if (m->shader && !half)
+                ok &= SUCCEEDED(ID3D11DeviceChild_QueryInterface(m->shader, &IID_ID3D11VertexShader, (void **)&p->vs));
+            else if (m->shader)
+                ok &= SUCCEEDED(ID3D11DeviceChild_QueryInterface(m->shader, &IID_ID3D11PixelShader, (void **)&p->ps));
+        }
+        m = p->half[0];
+        ok = ok && (!p->ins || SUCCEEDED(ID3D11Device_CreateInputLayout(g->dev, p->in, p->ins, m->p, m->n, &p->layout)));
+        nat_free(p->in);
+        p->in = NULL;
+        g->waiting = p->next;
+    }
+    for (at = &g->made; *at && !w;) {
+        m = *at;
+        if (m->job.state)
+            work_wait(g->work, &m->job);
+        m->job.state = 0;
+        str_free(&m->text);
+        FREE(m->shader); /* the programs have their own hold on it */
+        if (m->p) {
+            at = &m->next;
+        } else {
+            *at = m->next;
+            nat_free(m);
+        }
+    }
+    g->work = w && gfx_anywhere(g) ? w : NULL;
+    return ok;
 }
 
 GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide)
@@ -476,6 +615,7 @@ void gfx_program_free(GfxProg *p)
     FREE(p->vs);
     FREE(p->ps);
     FREE(p->layout);
+    nat_free(p->in);
     for (half = 0; half < 2; half++) {
         FREE(p->values[half]);
         nat_free(p->last[half]);

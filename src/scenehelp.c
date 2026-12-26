@@ -81,9 +81,10 @@ static HRESULT make_device(void)
     RELEASE(fac);
     if (!ad)
         return FAILED(hr) ? hr : DXGI_ERROR_NOT_FOUND;
-    /* One thread, here and in the driver: a wallpaper's frames are small, and each thread costs memory. */
+    /* One thread draws, here and in the driver: a wallpaper's frames are small, and each thread costs memory. Several
+       make shaders and textures while the scene opens (work.h). */
     hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL,
-                           D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+                           D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
                            levels, sizeof levels / sizeof levels[0], D3D11_SDK_VERSION, &dev, NULL, &ctx);
     RELEASE(ad);
     return hr;
@@ -429,6 +430,7 @@ int scenehelp_run(const WCHAR *args)
     sh = (SceneShare *)MapViewOfFile(share, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SceneShare));
     if (!sh)
         return 1;
+    sh->when[SCENE_UP] = GetTickCount();
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     if (!libc_load())
         AddVectoredExceptionHandler(1, libc_missed);
@@ -442,13 +444,14 @@ int scenehelp_run(const WCHAR *args)
         hr = make_device();
     if (FAILED(hr))
         return fail(SCENE_AT_DEVICE, hr);
+    sh->when[SCENE_CARD] = GetTickCount();
     ultra = sh->ultra;
     if (load())
         return 1;
 #ifdef LW_TEST_SCENE
     sh->load_ms = (LONG)(GetTickCount() - ready);
 #endif
-    ready = GetTickCount();
+    ready = sh->when[SCENE_LOADED] = GetTickCount();
     InterlockedExchange(&sh->state, SCENE_READY);
 
     for (;;) {
@@ -515,6 +518,8 @@ int scenehelp_run(const WCHAR *args)
             sh->hears = scene_hears(scene);
             sh->asks = scene_asks(scene);
             give_stored();
+            if (!sh->when[SCENE_DREW])
+                sh->when[SCENE_DREW] = GetTickCount();
             InterlockedExchange(&sh->drawn, want);
             if (!settled && GetTickCount() - ready > SETTLE_MS) {
                 say(sh->notes, scene_notes(scene));

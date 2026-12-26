@@ -30,6 +30,8 @@ static const WCHAR kSceneFonts[][12] = {L"arial.ttf",   L"calibri.ttf", L"cambri
                                         L"micross.ttf", L"segoeui.ttf", L"verdana.ttf", L"framd.ttf",   L"cour.ttf"};
 #define SCENE_FONTS (sizeof kSceneFonts / sizeof kSceneFonts[0])
 
+enum { SCENE_UP, SCENE_CARD, SCENE_LOADED, SCENE_DREW, SCENE_WHENS }; /* running, graphics card ready, scene loaded, first frame drawn */
+
 typedef struct {
     /* written by the engine (the helper only reads these) */
     LUID adapter;          /* the graphics card to draw on: the engine's */
@@ -59,6 +61,7 @@ typedef struct {
     volatile LONG quit;
 
     /* written by the helper */
+    DWORD when[SCENE_WHENS]; /* GetTickCount at each step of its start, for the log */
     volatile LONG state;   /* SCENE_* */
     HRESULT error;
     LONG error_at;         /* SCENE_AT_* */

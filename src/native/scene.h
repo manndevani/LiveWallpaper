@@ -94,6 +94,7 @@ typedef struct {             /* a video that is a texture: its clock runs with t
     uint32_t ended;          /* how often it came to its end */
 } Video;
 
+typedef struct PicJob PicJob;
 typedef struct {
     GfxTex *tex, **pages;   /* pages: a sprite sheet on several pictures; tex is the one its frame is on */
     uint32_t page_count, w, h, still, frame_count;
@@ -102,6 +103,7 @@ typedef struct {
     TexFrame *frames;
     int format, flags, mips;
     Bytes later;            /* its file, copied: nothing that shows needs it yet (picture_later) */
+    PicJob *job;            /* it is being opened (material.c) */
     uint8_t how, target, held, in_use, unused; /* unused: frames since it was last drawn into */
     uint32_t notes, by;     /* the drawing of these notes that filled it (layers.c) */
     char *name;
@@ -287,6 +289,10 @@ struct Scene {
     /* pictures and programs */
     Pic **pic;
     uint32_t pics, pic_cap, stills;
+    Work *work;             /* while the scene opens: its threads */
+    PicJob *opening, *opening_last; /* the pictures these open, oldest first, */
+    size_t opening_held, opening_room; /* and the memory they take and may take */
+    int one_by_one;         /* something there went wrong */
     Program *programs;
     uint32_t program_count;
     Material *copy, *tinted, *under, *bloom[4], *hdr[5];
@@ -326,6 +332,7 @@ struct Scene {
 };
 
 void picture_now(Scene *s, Pic *p); /* one that was left for later is needed */
+int pictures_ready(Scene *s); /* waits for those being opened. 0: open the scene without `work` */
 int32_t node_make(Scene *s, const char *json, size_t n); /* a layer a script asks for; -1: it couldn't be */
 void parents_first(Scene *s);
 void turns(Scene *s);

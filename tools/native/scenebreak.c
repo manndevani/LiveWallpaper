@@ -2,7 +2,7 @@
  * here by a stand-in that draws nothing but checks what it is asked. First the scene as it is, then damaged copies of
  * it, each made from its own number so a crash can be repeated. Built with the address checker by scenes.ps1; also
  * runs on Linux:
- *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,model,light,video,particles,text,script,layers,song,noise,scene}.c
+ *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,model,light,video,work,particles,text,script,layers,song,noise,scene}.c
  *     with FreeType and QuickJS, set up as in linux/Makefile. FONTS=<folder>: Windows' fonts, damaged now and then too.
  *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ... */
 #define _CRT_SECURE_NO_WARNINGS
@@ -15,9 +15,15 @@
 #include "../../src/native/gfx.h"
 #include "../../src/native/clip.h"
 
+#ifdef _MSC_VER /* pictures are opened by several threads (work.c) */
+#include <intrin.h>
+#define COUNT(n) _InterlockedExchangeAdd(&g_blocks, n)
+#else
+#define COUNT(n) __atomic_fetch_add(&g_blocks, n, __ATOMIC_RELAXED)
+#endif
 static long g_blocks, g_tex, g_draws, g_wrong;
-void *nat_alloc(size_t n) { g_blocks++; return calloc(1, n ? n : 1); }
-void nat_free(void *p) { if (p) g_blocks--; free(p); }
+void *nat_alloc(size_t n) { COUNT(1); return calloc(1, n ? n : 1); }
+void nat_free(void *p) { if (p) COUNT(-1); free(p); }
 
 struct Gfx { int none; };
 struct GfxTex { uint32_t w, h; int format, how, alive; };
@@ -79,6 +85,8 @@ GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
 }
 void gfx_program_free(GfxProg *p) { if (p) { g_tex--; free(p); } }
 void gfx_kept(Gfx *g, Bytes f) { (void)g; (void)f; }
+int gfx_together(Gfx *g, Work *w) { (void)g; (void)w; return 1; }
+int gfx_anywhere(Gfx *g) { (void)g; return 0; }
 int gfx_keep(Gfx *g, Str *f) { (void)g; (void)f; return 0; }
 GfxMesh *gfx_mesh(Gfx *g, const void *corners, uint32_t bytes, const void *order, uint32_t count, int wide)
 {

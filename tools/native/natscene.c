@@ -7,7 +7,8 @@
  *     gpu=high         the stronger graphics card               live=<seconds>   then plays on at 30 a second and measures
  *     click=<seconds>  its button, pressed then (hold=<seconds>: for so long)
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
- *     path=<file>      the mouse led along: lines of time, x and y; for a time alone a picture is kept (<out>-1.png, ...)
+ *     path=<file>      the mouse led along: lines of time, x, y and (if given) 1 or 0 for its button; for a time alone a
+ *                      picture is kept (<out>-1.png, ...)
  *     sound=<file>     what the PC plays: rows of 129 floats, a time and the 128 bands spectrum.c made then
  *     song=<file>      what another app plays: lines of time, kind (scene.h's SONG_*) and the change; for the cover its file, or -
  * The scene is played from 0 to the time asked for in steps of 1/30 second. */
@@ -178,7 +179,7 @@ int main(int argc, char **argv)
     D3D_FEATURE_LEVEL level;
     double hold = 0.1, click = -1, led_t = 0;
     float led_x = 0, led_y = 0;
-    int led_n = 0, shots = 0;
+    int led_n = 0, led_b = 0, shots = 0;
     FILE *led = NULL, *heard = NULL;
     float row[1 + SOUND_IN];
     int row_n = 0;
@@ -195,7 +196,7 @@ int main(int argc, char **argv)
     w = (UINT)atoi(argv[5]);
     h = (UINT)atoi(argv[6]);
     end = atof(argv[7]);
-    CK(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+    CK(CoInitializeEx(NULL, COINIT_MULTITHREADED));
     CK(CreateDXGIFactory1(&IID_IDXGIFactory6, (void **)&f6));
     o = option(argc, argv, "gpu");
     CK(IDXGIFactory6_EnumAdapterByGpuPreference(f6, 0, o && *o == 'h' ? DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE : DXGI_GPU_PREFERENCE_MINIMUM_POWER,
@@ -205,8 +206,7 @@ int main(int argc, char **argv)
     o = option(argc, argv, "level"); /* 10.1 or 10: as an older card */
     level = !o ? D3D_FEATURE_LEVEL_11_0 : strchr(o, '.') ? D3D_FEATURE_LEVEL_10_1 : D3D_FEATURE_LEVEL_10_0;
     CK(D3D11CreateDevice((IDXGIAdapter *)card, D3D_DRIVER_TYPE_UNKNOWN, NULL,
-                         (option(argc, argv, "debug") ? D3D11_CREATE_DEVICE_DEBUG : 0) | D3D11_CREATE_DEVICE_SINGLETHREADED |
-                             D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+                         (option(argc, argv, "debug") ? D3D11_CREATE_DEVICE_DEBUG : 0) | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
                          &level, 1, D3D11_SDK_VERSION, &dev, NULL, &ctx));
     CK(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&wic));
     snprintf(path, sizeof path, "%s\\project.json", argv[1]);
@@ -324,15 +324,17 @@ int main(int argc, char **argv)
             }
         }
         for (; led; led_n = 0) { /* what of the path came before this frame */
-            if (!led_n && (!fgets(line, sizeof line, led) || (led_n = sscanf(line, "%lf %f %f", &led_t, &led_x, &led_y)) < 1)) {
+            if (!led_n && (!fgets(line, sizeof line, led) || (led_n = sscanf(line, "%lf %f %f %d", &led_t, &led_x, &led_y, &led_b)) < 1)) {
                 fclose(led);
                 led = NULL;
                 break;
             }
             if (led_t > t)
                 break;
-            if (led_n == 3) {
+            if (led_n >= 3) {
                 scene_pointer(s, led_x, led_y);
+                if (led_n == 4)
+                    scene_button(s, led_b);
             } else { /* the screen still shows the frame before */
                 snprintf(name, sizeof name, "%s-%d.png", argv[4], ++shots);
                 save(inside->t, name, w, h);

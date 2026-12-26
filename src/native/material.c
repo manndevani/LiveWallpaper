@@ -102,11 +102,28 @@ have:
     return p;
 }
 
-static GfxTex *whole_file(Scene *s, const TexMip *mips, uint32_t n, int nomip, uint32_t *w, uint32_t *h, int *levels)
+/* A picture of a file, opened: in memory, or already on the graphics card. */
+typedef struct {
+    uint8_t *mine[15];       /* what was made for it here */
+    const uint8_t *px[15];
+    uint32_t w, h, n;        /* n: sizes, each half the one before; 0: it can't be opened */
+    int format, how, levels; /* levels: with those the graphics card makes */
+    GfxTex *tex;
+} Page;
+
+static void page_free(Page *o)
 {
-    uint8_t *px[15] = { 0 };
+    uint32_t i;
+    for (i = 0; i < 15; i++) {
+        nat_free(o->mine[i]);
+        o->mine[i] = NULL;
+    }
+}
+
+/* Each size is a whole PNG or JPEG. */
+static void whole_file(Gfx *g, const TexMip *mips, uint32_t n, int nomip, Page *o)
+{
     uint32_t i, x = 0, y = 0;
-    GfxTex *t = NULL;
     if (nomip)
         n = 1;
     for (i = 0; i < n && i < 15; i++) {
@@ -116,50 +133,57 @@ static GfxTex *whole_file(Scene *s, const TexMip *mips, uint32_t n, int nomip, u
             b.p = open;
             b.n = mips[i].unpacked;
         }
-        px[i] = !mips[i].unpacked || b.p == open ? gfx_decode(s->g, b, 16384, &x, &y) : NULL;
+        o->px[i] = o->mine[i] = !mips[i].unpacked || b.p == open ? gfx_decode(g, b, 16384, &x, &y) : NULL;
         nat_free(open);
         if (!i) {
-            *w = x;
-            *h = y;
+            o->w = x;
+            o->h = y;
         }
-        if (!px[i] || x != (*w >> i ? *w >> i : 1) || y != (*h >> i ? *h >> i : 1)) {
-            nat_free(px[i]);
-            px[i] = NULL;
+        if (!o->px[i] || x != (o->w >> i ? o->w >> i : 1) || y != (o->h >> i ? o->h >> i : 1))
             break;
-        }
     }
-    if (i) {
-        t = gfx_texture(s->g, *w, *h, TEX_RGBA8, (const uint8_t *const *)px, i, !nomip && n == 1 ? GFX_MAKE_MIPS : 0);
-        *levels = nomip ? 1 : n == 1 ? 2 : (int)i;
-    }
-    for (i = 0; i < 15; i++)
-        nat_free(px[i]);
-    return t;
+    o->n = i;
+    o->format = TEX_RGBA8;
+    o->how = !nomip && n == 1 ? GFX_MAKE_MIPS : 0;
+    o->levels = nomip ? 1 : n == 1 ? 2 : (int)i;
 }
 
-static GfxTex *raw_pixels(Scene *s, const Tex *f, const TexMip *mips, uint32_t n, int *levels)
+static void raw_pixels(const Tex *f, const TexMip *mips, uint32_t n, Page *o)
 {
-    const uint8_t *px[15] = { 0 };
-    uint8_t *open[15] = { 0 };
     uint32_t i, w = mips[0].w, h = mips[0].h;
-    GfxTex *t = NULL;
     for (i = 0; i < n && i < 15; i++) {
         if (mips[i].w != (w >> i ? w >> i : 1) || mips[i].h != (h >> i ? h >> i : 1))
             break;
-        px[i] = mips[i].raw.p;
+        o->px[i] = mips[i].raw.p;
         if (!mips[i].unpacked)
             continue;
-        open[i] = nat_alloc(mips[i].unpacked);
-        if (!open[i] || !tex_unpack(&mips[i], open[i]))
+        o->px[i] = o->mine[i] = nat_alloc(mips[i].unpacked);
+        if (!o->px[i] || !tex_unpack(&mips[i], o->mine[i]))
             break;
-        px[i] = open[i];
     }
-    if (i && f->format < GFX_R16F) /* a file can say any number; ours from there on have no length check */
-        t = gfx_texture(s->g, w, h, f->format, px, i, 0);
-    *levels = (int)i;
-    for (i = 0; i < 15; i++)
-        nat_free(open[i]);
-    return t;
+    o->w = w;
+    o->h = h;
+    o->n = f->format < GFX_R16F ? i : 0; /* a file can say any number; ours from there on have no length check */
+    o->format = f->format;
+    o->levels = (int)i;
+}
+
+static void page_open(Gfx *g, const Tex *t, uint32_t i, Page *o)
+{
+    const TexMip *m = &t->mips[t->first[i]];
+    uint32_t n = t->first[i + 1] - t->first[i];
+    if (n && t->file != -1)
+        whole_file(g, m, n, 0, o);
+    else if (n)
+        raw_pixels(t, m, n, o);
+}
+
+static GfxTex *page_put(Gfx *g, Page *o) /* onto the graphics card */
+{
+    if (o->n && !o->tex)
+        o->tex = gfx_texture(g, o->w, o->h, o->format, o->px, o->n, o->how);
+    page_free(o);
+    return o->tex;
 }
 
 /* What the file says of a picture whose first page is w x h. */
@@ -200,11 +224,27 @@ static int sheet_of(Scene *s, Pic *p, const Tex *t)
     return 1;
 }
 
+static uint32_t pages_of(const Tex *t) { return t->frame_count ? t->images : 1; } /* a texture made from a GIF holds several pictures of frames */
+
+static void page_give(Pic *p, const Tex *t, uint32_t i, const Page *o)
+{
+    if (p->pages) {
+        p->pages[p->page_count++] = o->tex;
+        p->sizes[i][0] = (float)o->w;
+        p->sizes[i][1] = (float)o->h;
+    }
+    if (!i) {
+        p->tex = o->tex;
+        about_file(p, t, o->w, o->h);
+        p->mips = o->levels;
+    }
+}
+
 static int tex_file(Scene *s, Pic *p, Bytes file)
 {
     Tex t;
-    uint32_t i, w = 0, h = 0, pages;
-    int levels = 1, ok = 0;
+    uint32_t i, pages;
+    int ok = 0;
     if (!tex_open(&t, file)) {
         cannot(s, "a damaged or unknown texture", p->name);
         return 0;
@@ -219,31 +259,17 @@ static int tex_file(Scene *s, Pic *p, Bytes file)
             cannot(s, "a video that can't be played", p->name);
         goto done;
     }
-    pages = t.frame_count ? t.images : 1; /* a texture made from a GIF holds several pictures of frames */
+    pages = pages_of(&t);
     if (!sheet_of(s, p, &t))
         goto done;
     for (i = 0; i < pages; i++) {
-        const TexMip *m = &t.mips[t.first[i]];
-        uint32_t n = t.first[i + 1] - t.first[i];
-        GfxTex *g = !n ? NULL : t.file != -1 ? whole_file(s, m, n, 0, &w, &h, &levels) : raw_pixels(s, &t, m, n, &levels);
-        if (!g) {
+        Page o = { 0 };
+        page_open(s->g, &t, i, &o);
+        if (!page_put(s->g, &o)) {
             cannot(s, "a texture that couldn't be made", p->name);
             goto done;
         }
-        if (t.file == -1) {
-            w = m->w;
-            h = m->h;
-        }
-        if (p->pages) {
-            p->pages[p->page_count++] = g;
-            p->sizes[i][0] = (float)w;
-            p->sizes[i][1] = (float)h;
-        }
-        if (!i) {
-            p->tex = g;
-            about_file(p, &t, w, h);
-            p->mips = levels;
-        }
+        page_give(p, &t, i, &o);
     }
     p->still = p->page_count > 1 ? 0 : ++s->stills;
     ok = 1;
@@ -252,30 +278,147 @@ done:
     return ok;
 }
 
+/* While a scene opens, its pictures are opened by several threads (work.h). What their files say of them is known at
+   once; the picture itself comes with picture_finish. If a file turns out to say something else, or can't be opened,
+   the whole scene is opened again one after the other (scene_open), so that never makes a difference. */
+typedef struct {
+    Job job;
+    PicJob *of;
+    uint32_t i;
+    size_t held;             /* about how much memory it takes until it is on the graphics card */
+    Page page;
+} PageJob;
+struct PicJob {
+    PicJob *next;
+    Gfx *g;
+    Pic *p;
+    Bytes file;
+    int mine;                /* `file` is a copy, to be freed */
+    Tex t;
+    uint32_t pages, put;     /* put: the first so many are on the graphics card */
+    PageJob page[1];         /* `pages` of them */
+};
+
+static void open_there(Job *j)
+{
+    PageJob *a = (PageJob *)j;
+    page_open(a->of->g, &a->of->t, a->i, &a->page);
+    if (!a->page.how && gfx_anywhere(a->of->g))
+        page_put(a->of->g, &a->page);
+}
+
+static void page_finish(Scene *s, PicJob *q) /* its next page */
+{
+    PageJob *j = &q->page[q->put++];
+    Page *o = &j->page;
+    const TexMip *m = &q->t.mips[q->t.first[j->i]];
+    work_wait(s->work, &j->job);
+    if (!page_put(s->g, o) || o->w != m->w || o->h != m->h || (!j->i && o->levels != q->p->mips))
+        s->one_by_one = 1;
+    page_give(q->p, &q->t, j->i, o);
+    s->opening_held -= j->held;
+}
+
+static void picture_finish(Scene *s, Pic *p)
+{
+    PicJob *q = p->job, **at = &s->opening;
+    if (!q)
+        return;
+    while (q->put < q->pages)
+        page_finish(s, q);
+    while (*at != q)
+        at = &(*at)->next;
+    *at = q->next;
+    p->job = NULL;
+    tex_close(&q->t);
+    if (q->mine)
+        nat_free((void *)q->file.p);
+    nat_free(q);
+}
+
+int pictures_ready(Scene *s)
+{
+    while (s->opening)
+        picture_finish(s, s->opening->p);
+    return !s->one_by_one;
+}
+
+/* What its file says of a picture, before that is opened. 0: it doesn't say enough. */
+static int foretold(Scene *s, Pic *p, const Tex *t)
+{
+    uint32_t i, pages = pages_of(t);
+    if (t->video || t->flags & 0x40 || !t->images || pages > t->images)
+        return 0;
+    for (i = 0; i < pages; i++)
+        if (t->first[i] >= t->first[i + 1] || !t->mips[t->first[i]].w || !t->mips[t->first[i]].h)
+            return 0;
+    if (!sheet_of(s, p, t))
+        return 0;
+    about_file(p, t, t->mips->w, t->mips->h);
+    for (i = 0; i < pages && p->sizes; i++) {
+        p->sizes[i][0] = (float)t->mips[t->first[i]].w;
+        p->sizes[i][1] = (float)t->mips[t->first[i]].h;
+    }
+    p->mips = t->file != -1 && t->first[1] == 1 ? 2 : (int)t->first[1];
+    return 1;
+}
+
+/* 1: its file is being opened. mine: `file` is a copy, which is freed then. */
+static int picture_there(Scene *s, Pic *p, Bytes file, int mine)
+{
+    Tex t;
+    PicJob *q;
+    uint32_t i, k;
+    if (!s->work || !tex_open(&t, file))
+        return 0;
+    q = foretold(s, p, &t) ? nat_alloc(sizeof *q + pages_of(&t) * sizeof *q->page) : NULL;
+    if (!q) {
+        tex_close(&t);
+        return 0;
+    }
+    q->g = s->g;
+    q->p = p;
+    q->file = file;
+    q->mine = mine;
+    q->t = t;
+    q->pages = pages_of(&t);
+    p->still = q->pages > 1 ? 0 : ++s->stills;
+    p->job = q;
+    if (s->opening)
+        s->opening_last->next = q;
+    else
+        s->opening = q;
+    s->opening_last = q;
+    for (i = 0; i < q->pages; i++) {
+        PageJob *j = &q->page[i];
+        j->job.run = open_there;
+        j->of = q;
+        j->i = i;
+        for (k = t.first[i]; k < t.first[i + 1]; k++)
+            j->held += t.file != -1 ? (size_t)t.mips[k].w * t.mips[k].h * 4 : t.mips[k].unpacked;
+        while (s->opening_held && s->opening_held + j->held > s->opening_room) /* what waits longest goes first */
+            if (s->opening == q)
+                page_finish(s, q);
+            else
+                picture_finish(s, s->opening->p);
+        s->opening_held += j->held;
+        work_add(s->work, &j->job);
+    }
+    return 1;
+}
+
 /* A picture only hidden layers use (the scene's other eyes, say, when the user chose these): what is known without
    opening it, and a copy of its file, packed as it is. It goes to the graphics card when something shows it. */
 static int picture_later(Scene *s, Pic *p, Bytes file)
 {
     Tex t;
-    const TexMip *m;
-    uint32_t i;
     uint8_t *copy = NULL;
     if (!tex_open(&t, file))
         return 0;
-    m = t.mips;
-    for (i = 0; i < t.images && t.first[i] < t.first[i + 1]; i++)
-        ;
-    if (!t.video && !(t.flags & 0x40) && i == t.images && (t.file == -1 || (m->w && m->h)) && sheet_of(s, p, &t) && (copy = nat_alloc(file.n)) != NULL) {
+    if (foretold(s, p, &t) && (copy = nat_alloc(file.n)) != NULL) {
         memcpy(copy, file.p, file.n);
         p->later.p = copy;
         p->later.n = file.n;
-        about_file(p, &t, m->w, m->h);
-        for (i = 0; i < t.images && t.frame_count; i++) {
-            m = &t.mips[t.first[i]];
-            p->sizes[i][0] = (float)m->w;
-            p->sizes[i][1] = (float)m->h;
-        }
-        p->mips = t.file != -1 && t.first[1] == 1 ? 2 : (int)t.first[1];
     }
     tex_close(&t);
     return copy != NULL;
@@ -286,8 +429,9 @@ void picture_now(Scene *s, Pic *p)
     Bytes file = p->later;
     p->later.p = NULL;
     p->later.n = 0;
-    if (file.p)
-        tex_file(s, p, file);
+    if (!file.p || picture_there(s, p, file, 1))
+        return;
+    tex_file(s, p, file);
     nat_free((void *)file.p);
 }
 
@@ -296,9 +440,10 @@ static int loose_file(Scene *s, Pic *p)
 {
     static const char kEnds[3][6] = { ".png", ".jpg", ".jpeg" };
     char path[300];
-    uint32_t i, w, h;
+    uint32_t i;
     for (i = 0; i < 3; i++) {
         TexMip m = { 0 };
+        Page o = { 0 };
         Ref j;
         int nomip;
         text_join(path, sizeof path, "materials/", p->name, kEnds[i]);
@@ -309,10 +454,12 @@ static int loose_file(Scene *s, Pic *p)
         j = scene_json(s, path);
         nomip = truth(in(j, "nomip"), 0);
         p->flags = (truth(in(j, "nointerpolation"), 0) ? TEX_NEAREST : 0) | (truth(in(j, "clampuvs"), 0) ? TEX_CLAMP : 0);
-        p->tex = whole_file(s, &m, 1, nomip, &w, &h, &p->mips);
+        whole_file(s->g, &m, 1, nomip, &o);
+        p->tex = page_put(s->g, &o);
         if (!p->tex)
             return 0;
-        sized(p, w, h);
+        p->mips = o.levels;
+        sized(p, o.w, o.h);
         p->how = (uint8_t)((p->flags & TEX_NEAREST ? GFX_POINT : GFX_ANISO) | (p->flags & TEX_CLAMP ? GFX_CLAMP : 0));
         p->still = ++s->stills;
         return 1;
@@ -371,14 +518,14 @@ static Pic *picture(Scene *s, const char *name)
         if (s->pic[i]->name && text_is(s->pic[i]->name, name)) {
             if (!s->waits)
                 picture_now(s, s->pic[i]);
-            return s->pic[i]->tex || s->pic[i]->later.p ? s->pic[i] : NULL;
+            return s->pic[i]->tex || s->pic[i]->job || s->pic[i]->later.p ? s->pic[i] : NULL;
         }
     p = new_pic(s);
     if (!p || !(p->name = keep_text(s, name, strlen(name))))
         return NULL;
     text_join(path, sizeof path, "materials/", name, ".tex");
     b = scene_file(s, path);
-    if (b.p && s->waits && picture_later(s, p, b))
+    if (b.p && (s->waits ? picture_later(s, p, b) : picture_there(s, p, b, 0)))
         return p;
     if (b.p ? !tex_file(s, p, b) : !loose_file(s, p) && !own_picture(s, p)) {
         pic_free(s, p);

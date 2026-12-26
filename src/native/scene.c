@@ -937,7 +937,20 @@ static int has_scripts(Ref r)
     return 0;
 }
 
-Scene *scene_open(const SceneHost *h)
+/* Ends what several threads do for a scene that opens. 0: something went wrong there. */
+static int together_end(Scene *s)
+{
+    int ok;
+    if (!s->work)
+        return 1;
+    ok = pictures_ready(s);
+    ok &= gfx_together(s->g, NULL);
+    work_close(s->work);
+    s->work = NULL;
+    return ok;
+}
+
+static Scene *open_scene(const SceneHost *h, int together, int *again)
 {
     Scene *s = nat_alloc(sizeof *s);
     Recipe *r = nat_alloc(sizeof *r);
@@ -956,6 +969,11 @@ Scene *scene_open(const SceneHost *h)
     s->day = h->day;
     if (!values_open(s))
         goto no;
+    s->work = together ? work_open() : NULL;
+    if (s->work) {
+        s->opening_room = work_room();
+        gfx_together(s->g, s->work);
+    }
     root.j = &s->project;
     root.v = s->project.n > 1 ? 1 : 0;
     file = text_of(s, in(root, "file"));
@@ -1003,6 +1021,10 @@ Scene *scene_open(const SceneHost *h)
         if (s->failed)
             goto no;
     }
+    if (!together_end(s)) {
+        *again = 1;
+        goto no;
+    }
     fonts_rest(s);
     materials_loaded(s);
     values_close(s);
@@ -1010,8 +1032,17 @@ Scene *scene_open(const SceneHost *h)
     return s;
 no:
     nat_free(r);
+    if (s && !together_end(s))
+        *again = 1;
     scene_close(s);
     return NULL;
+}
+
+Scene *scene_open(const SceneHost *h)
+{
+    int again = 0;
+    Scene *s = open_scene(h, 1, &again);
+    return s || !again ? s : open_scene(h, 0, &again);
 }
 
 void scene_close(Scene *s)

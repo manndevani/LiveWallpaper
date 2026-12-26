@@ -745,6 +745,15 @@ static void ask(const FrameInfo *f)
     SetEvent(sc.kick);
 }
 
+static void tell_start(void)
+{
+    DWORD at[SCENE_WHENS], i;
+    for (i = 0; i < SCENE_WHENS; i++)
+        at[i] = sc.sh->when[i] - sc.opened;
+    log_line(L"scene: %s, first picture %u ms after opening (helper runs at %u, graphics card ready %u, loaded %u, drawn %u)", sc.path,
+             GetTickCount() - sc.opened, at[SCENE_UP], at[SCENE_CARD], at[SCENE_LOADED], at[SCENE_DREW]);
+}
+
 static BOOL take(LONG key, DWORD ms) { return IDXGIKeyedMutex_AcquireSync(sc.km, key, ms) == S_OK; }
 
 static BOOL s_draw(const FrameInfo *f, BOOL force)
@@ -787,7 +796,7 @@ static BOOL s_draw(const FrameInfo *f, BOOL force)
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 0, 1, &none);
         IDXGIKeyedMutex_ReleaseSync(sc.km, 0);
         if (!sc.have)
-            log_line(L"scene: %s, first picture %u ms after opening", sc.path, GetTickCount() - sc.opened);
+            tell_start();
         sc.have = TRUE;
         sc.redraw = FALSE;
     }
