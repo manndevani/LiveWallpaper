@@ -3,6 +3,7 @@
  * read the system's own folders and use the graphics card, but not your files,
  * the network, other programs or new processes. */
 #include "helper.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -71,8 +72,16 @@ static const struct { const char *path; uint64_t rights; } kAllowed[] = {
     {"/usr", RO}, {"/lib", RO}, {"/lib32", RO}, {"/lib64", RO}, {"/bin", RO}, {"/sbin", RO},
     {"/etc", RO}, {"/opt", RO}, {"/snap", RO}, {"/nix", RO}, {"/gnu", RO}, {"/var/lib/flatpak", RO},
     {"/run/opengl-driver", RO}, {"/run/opengl-driver-32", RO}, /* NixOS's graphics drivers */
-    {"/sys", RO}, {"/dev", DEV},
+    {"/sys", RO},
     {"/proc/self", RO}, {"/proc/cpuinfo", RF}, {"/proc/meminfo", RF}, {"/proc/stat", RF},
+};
+
+/* Of /dev everything but these: the microphone and the sound card, keys and mice, and on an ordinary PC the webcam
+   (on ARM, /dev/video* are the video decoders). */
+static const char *const kKept[] = {"snd", "input", "hidraw",
+#if defined(__x86_64__)
+                                    "video", "media",
+#endif
 };
 
 /* System calls a decoder never needs and an attacker would: starting
@@ -103,6 +112,28 @@ static const int kDenied[] = {
 
 static char g_sandbox[160]; /* what the sandbox holds, for the engine's log */
 
+static void allow(int rules, int fd, uint64_t rights)
+{
+    struct landlock_path_beneath_attr pb = {.allowed_access = rights, .parent_fd = fd};
+    struct stat st;
+    if (fd < 0) return; /* not on this system */
+    if (!fstat(fd, &st) && !S_ISDIR(st.st_mode)) pb.allowed_access &= ~LANDLOCK_ACCESS_FS_READ_DIR; /* a file can't have folder rights */
+    syscall(SYS_landlock_add_rule, rules, LANDLOCK_RULE_PATH_BENEATH, &pb, 0);
+    close(fd);
+}
+
+static void allow_devices(int rules, uint64_t rights)
+{
+    DIR *d = opendir("/dev");
+    for (struct dirent *e; d && (e = readdir(d)); ) {
+        bool kept = e->d_name[0] == '.';
+        for (size_t i = 0; i < sizeof kKept / sizeof *kKept; i++) kept |= !strncmp(e->d_name, kKept[i], strlen(kKept[i]));
+        if (!kept) allow(rules, openat(dirfd(d), e->d_name, O_PATH | O_CLOEXEC | O_NOFOLLOW), rights);
+    }
+    if (d) closedir(d);
+    allow(rules, open("/dev", O_PATH | O_CLOEXEC), LANDLOCK_ACCESS_FS_READ_DIR); /* its list of names */
+}
+
 static bool landlock(void)
 {
     int abi = (int)syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
@@ -121,15 +152,9 @@ static bool landlock(void)
     int rfd = (int)syscall(SYS_landlock_create_ruleset, &rs, size, 0);
     if (rfd < 0) return false;
     for (size_t i = 0; i < sizeof kAllowed / sizeof *kAllowed; i++) {
-        int pfd = open(kAllowed[i].path, O_PATH | O_CLOEXEC);
-        if (pfd < 0) continue; /* not on this system */
-        struct landlock_path_beneath_attr pb = {.allowed_access = kAllowed[i].rights & rs.handled_access_fs, .parent_fd = pfd};
-        /* A file can't have folder rights. */
-        struct stat st;
-        if (!fstat(pfd, &st) && !S_ISDIR(st.st_mode)) pb.allowed_access &= RF | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_EXECUTE;
-        syscall(SYS_landlock_add_rule, rfd, LANDLOCK_RULE_PATH_BENEATH, &pb, 0);
-        close(pfd);
+        allow(rfd, open(kAllowed[i].path, O_PATH | O_CLOEXEC), kAllowed[i].rights & rs.handled_access_fs);
     }
+    allow_devices(rfd, DEV & rs.handled_access_fs);
     bool ok = syscall(SYS_landlock_restrict_self, rfd, 0) == 0;
     close(rfd);
     if (ok) snprintf(g_sandbox + strlen(g_sandbox), sizeof g_sandbox - strlen(g_sandbox), "files (Landlock %d%s%s), ", abi,
@@ -190,6 +215,10 @@ static void lock_in(void)
     if (!calls) strncat(g_sandbox, "; system calls NOT locked", sizeof g_sandbox - strlen(g_sandbox) - 1);
 }
 
+/* What src/native asks of the program around it. */
+void *nat_alloc(size_t n) { return calloc(1, n ? n : 1); }
+void nat_free(void *p) { free(p); }
+
 /* ---- talking to the engine ------------------------------------------------ */
 
 void helper_send(const DecMsg *m, const int *fds, int nfds)
@@ -224,6 +253,12 @@ void helper_say(int type, const char *fmt, ...)
     va_end(ap);
     helper_send(&m, NULL, 0);
 }
+int voice_out(int fd) /* src/native/voice.h */
+{
+    helper_send(&(DecMsg){.type = DEC_SOUND}, &fd, 1);
+    return 1;
+}
+
 /* ---- frame buffers ---------------------------------------------------------- */
 
 HelperFrames g_frames;
@@ -396,6 +431,10 @@ void helper_enter(const char *name)
         char *argv[] = {"/bin/true", NULL};
         execv(argv[0], argv);
         helper_say(DEC_LOG, "escape test: run a program: %s", strerror(errno));
+        fd = open("/dev/snd/controlC0", O_RDONLY);
+        helper_say(DEC_LOG, "escape test: open the sound card: %s", fd >= 0 ? "ALLOWED" : strerror(errno));
+        fd = open("/dev/null", O_RDWR);
+        helper_say(DEC_LOG, "allowed: /dev/null: %s", fd >= 0 ? "yes" : strerror(errno));
         int k = kill(getppid(), 0);
         helper_say(DEC_LOG, "escape test: signal the engine: %s", k == 0 ? "ALLOWED" : strerror(errno));
     }

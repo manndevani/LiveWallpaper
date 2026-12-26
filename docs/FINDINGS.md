@@ -2010,3 +2010,11 @@ Rules read in its program (`wallpaper64.exe`) and checked against its pictures w
 - **What livewall does now (Windows):** when fewer than nine in ten frames come in time for 5 seconds in a row and the PC has a faster card, that card draws the scene; `scenes.ini`, part `[fast]`, remembers it for these files, settings and this livewall.exe. The next start goes there at once; another wallpaper goes back to the power-saving card.
 - **Why nine in ten (it was four in five for some hours):** at 60 frames a second 3491889918 shows 42 to 50 on the Intel UHD, around the old limit of 48, so it stayed there and moved only by luck. On the RTX A3000 it shows 56 to 60, above the new limit of 54.
 - **Open:** on a PC with only a slow card such a scene still lags.
+
+## A wallpaper's own sound (2026-12-26)
+
+- **Sound works from inside the app container with no capabilities:** Media Foundation's source reader decodes from memory and WASAPI plays it in shared mode. No new permission was needed.
+- **Cost on Windows, one measurement each in a test copy:** scene 3491889918 5.0 MB in memory without its music, 6.6 with it, processor 31 and 47 ms a second; a small video 6.1 and 6.7 MB, processor 47 and 39 ms (within the spread).
+- **On Linux libmpv holds its lock while it waits for room in the pipe** (`ao=pcm`), so asking it to pause took up to 1.5 s. A thread of ours between two pipes pauses at once; mpv only decodes.
+- **30 of the 62 Steam scenes here have sounds in their scene file.** Two of them (3195212886, 3662790108) are silent because their authors set the volume to 0. 3491532281 is silent too, not explained (its volumes come from scripts, its files are ogg).
+- **Linux: a helper could open every device its user can**, `/dev/snd` (microphone) and `/dev/input` among them, because Landlock let in all of `/dev` for the graphics drivers. Now `/dev/snd`, `/dev/input`, `hidraw*` and, on PCs, `video*` and `media*` stay closed. WSL has none of these devices, so only that the rest still works is proven.

@@ -42,6 +42,8 @@ typedef struct {
     volatile LONG tex_gen; /* goes up when tex changes */
     UINT64 tex;            /* the shared texture (NT handle in the helper) */
     LONG ultra;            /* [scene] ultra */
+    LONG aloud;            /* the user wants to hear its sound layers */
+    volatile LONG playing; /* 0: a pause; its sounds stop too */
     double run_to;         /* previews: the first frame is the one at this many seconds */
     double time;           /* the engine's clock, seconds */
     float mouse[2];        /* where the mouse was last on the desktop, 0..1 */

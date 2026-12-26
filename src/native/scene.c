@@ -663,7 +663,6 @@ static void shape(Scene *s, Node *n, Recipe *r)
 
 static void node(Scene *s, Node *n, Recipe *r)
 {
-    /* a sound: nothing to do, as a wallpaper never makes one here (the browser player is mute) */
     static const char *const kKind[] = { "sound", "light", "model" };
     int may = n->shown || n->may_show;
     Layer *l;
@@ -692,6 +691,8 @@ static void node(Scene *s, Node *n, Recipe *r)
         Ref v = in(n->o, kKind[i]);
         if (!v.v || type_of(v) == JS_NULL || !truth(v, 0))
             continue;
+        if (i == 0 && !noise_open(s, n))
+            s->failed = 1;
         if (may && i == 1 && ((t = text_of(s, value(s, v))) == NULL || !light_open(s, n, t)))
             cannot(s, "a light of an unknown kind", t);
         else if (may && i == 2)
@@ -947,6 +948,7 @@ Scene *scene_open(const SceneHost *h)
     s->g = h->gfx;
     s->pointer[0] = s->pointer[1] = 0.5f;
     s->camera_zoom = 1;
+    s->hushed = 1;
     s->w = h->w ? h->w : 1920;
     s->h = h->h ? h->h : 1080;
     s->day = h->day;
@@ -1013,6 +1015,7 @@ void scene_close(Scene *s)
     if (!s)
         return;
     scripts_close(s);
+    noise_close(s);
     for (i = 0; s->node && i < s->nodes; i++)
         parts_close(s->node[i].parts);
     materials_loaded(s);
@@ -1239,6 +1242,7 @@ void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_
     sound_step(s, dt);
     videos_step(s, dt);
     values_step(s, dt);
+    noise_step(s);
     if (s->scripts) {
         s->stamp++;
         scripts_frame(s);

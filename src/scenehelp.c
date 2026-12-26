@@ -244,6 +244,7 @@ static int load(void)
     host.h = sh->h;
     host.day = time_of_day();
     host.media = sh->media != 0;
+    host.aloud = sh->aloud != 0;
     host.stored = sh->stored[0] ? sh->stored : NULL;
     host.store = store;
     host.font = font;
@@ -419,7 +420,7 @@ static void give_back(void)
 int scenehelp_run(const WCHAR *args)
 {
     HANDLE share = next_handle(&args), waits[2];
-    LONG tex_gen = 0, settings_gen = 0, ultra;
+    LONG tex_gen = 0, settings_gen = 0, playing = 0, ultra;
     BOOL settled = FALSE, idle = FALSE;
     DWORD ready, r;
     HRESULT hr;
@@ -461,6 +462,10 @@ int scenehelp_run(const WCHAR *args)
         if (r != WAIT_OBJECT_0 || sh->quit)
             break; /* the engine is gone or done with us */
         give_shaders();
+        if (sh->playing != playing) {
+            playing = sh->playing;
+            scene_hush(scene, !playing);
+        }
         if (sh->tex_gen != tex_gen) {
             tex_gen = sh->tex_gen;
             hr = open_texture();

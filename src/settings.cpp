@@ -85,7 +85,7 @@ enum {
     ID_ROT = 190, ID_RBACK, ID_RON, ID_REVERY, ID_RCLEAR, /* the "Change wallpaper" panel */
     ID_RORDER = 196,  /* + 0 in order, 1 shuffle */
     ID_SCENES = 200, ID_SBACK, ID_SULTRA, ID_SSOUND, ID_SMEDIA, ID_SREPORT, /* the "Scenes" panel: switches for every scene */
-    ID_RULES = 210, ID_RUBACK, ID_WEB_SOUND, /* the "Playback rules" panel: when and how the wallpaper plays */
+    ID_RULES = 210, ID_RUBACK, ID_WEB_SOUND, ID_OWN_SOUND, /* the "Playback rules" panel: when and how the wallpaper plays */
     ID_APPSET = 220, ID_APBACK,              /* the "App settings" panel: livewall itself (the gear) */
     ID_BREATH = 240,  /* + Breath */
     ID_CLOCK = 250, ID_CLBACK, ID_CLSIZE, ID_CLMAP, ID_CLRESET, /* the "Clock" panel */
@@ -287,8 +287,8 @@ struct State {
     Props *props;        /* loaded for props_for, on the heap (it is large) */
     WCHAR props_for[MAX_PATH];
     bool props_has;      /* that page has settings to show */
-    WCHAR song_for[MAX_PATH]; /* the scene that song is about */
-    bool song;           /* it can show what another app is playing */
+    WCHAR has_for[MAX_PATH]; /* the scene that `has` is about */
+    int has;             /* SCENE_HAS_* */
     bool props_stale;    /* read them again (the window came back to the front) */
     HWND edit;           /* text box for a text setting, while typing */
     int edit_row;
@@ -1979,14 +1979,14 @@ bool props_ready(const WCHAR *page)
     return s.props_has;
 }
 
-/* Whether this scene can show the song that is playing. */
-bool scene_song(const WCHAR *scene)
+/* Whether this scene can show the song that is playing (SCENE_HAS_SONG), or has sounds of its own. */
+bool scene_has(const WCHAR *scene, int what)
 {
-    if (!str_ieq(s.song_for, scene)) {
-        s.song = import_scene_song(scene) != 0;
-        str_copy(s.song_for, scene, MAX_PATH);
+    if (!str_ieq(s.has_for, scene)) {
+        s.has = import_scene_has(scene);
+        str_copy(s.has_for, scene, MAX_PATH);
     }
-    return s.song;
+    return (s.has & what) != 0;
 }
 
 float prop_height(const Prop &p) { return p.type == PROP_SLIDER ? 44.0f : p.type == PROP_LABEL ? 26.0f : 32.0f; }
@@ -3048,13 +3048,20 @@ void draw_desktop(float x, float y, float w)
     wsprintfW(v, L"%u%%", cfg.brightness);
     slider(x, y, w, L"Brightness", v, (cfg.brightness - 20) / 80.0f, ID_BRIGHT, 1);
     y += 44;
+    { /* only where there may be a sound to hear */
+        Kind k = kind_of(desk_wall());
+        if (k == KIND_VIDEO || k == KIND_WEB || (k == KIND_SCENE && scene_has(desk_wall(), SCENE_HAS_SOUND))) {
+            toggle(x, y, w, L"Play its sound", cfg.own_sound != 0, ID_OWN_SOUND);
+            y += 32;
+        }
+    }
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 10;
 
     /* Before the author's settings, which can be many: showing the song and reacting to sound start here.
        The song's switch is here itself for a scene that has a place for it, as without it the place is empty. */
     if (kind_of(desk_wall()) == KIND_SCENE) {
-        if (scene_song(desk_wall())) {
+        if (scene_has(desk_wall(), SCENE_HAS_SONG)) {
             toggle(x, y, w, L"Show what's playing", cfg.scene_media != 0, ID_SMEDIA);
             y += 32;
         }
@@ -4433,6 +4440,9 @@ void activate(int id)
     } else if (id == ID_APBACK) {
         s.appset = false;
         invalidate();
+    } else if (id == ID_OWN_SOUND) {
+        cfg.own_sound = !cfg.own_sound;
+        apply(false);
     } else if (id == ID_WEB_SOUND) {
         cfg.scene_sound = !cfg.scene_sound;
         apply(false);

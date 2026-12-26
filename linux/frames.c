@@ -1,5 +1,6 @@
 /* frames.c - see frames.h. */
 #include "frames.h"
+#include "sound.h"
 #include <GLES2/gl2ext.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -248,6 +249,7 @@ bool frames_service(Frames *f, FramesOther other, void *with)
             else if (m.type == DEC_ERROR) { lw_log("can't show it: %s", m.text); ok = false; }
             else if (m.type == DEC_BUFFER || m.type == DEC_SHM) ok = buffers(f, &m, fds, nfds);
             else if (m.type == DEC_FRAME) frame(f, &m);
+            else if (m.type == DEC_SOUND) { if (f->aloud && nfds == 1) sound_play(fds[0]); }
             else if (other) ok = other(with, &m, fds, nfds);
         }
         for (int k = 0; k < nfds; k++) close(fds[k]); /* an imported or mapped buffer keeps its own reference */

@@ -47,8 +47,9 @@ FT           := '-DFT_CONFIG_OPTIONS_H=<ftoption_lw.h>' '-DFT_CONFIG_MODULES_H=<
                 '-DFT_CONFIG_STANDARD_LIBRARY_H=<ftstdlib_lw.h>' -I../tools/freetype -I../third_party/freetype/include
 THIRD_OBJ    := $(QUICKJS:%=$(BUILD)/quickjs/%.o) $(FREETYPE:%=$(BUILD)/freetype/%.o)
 APART        := -ffunction-sections -fdata-sections # so the linker can leave out what nothing uses
-NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c %/clip_mf.c,$(wildcard ../src/native/*.c)))
+NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c %/clip_mf.c %/voice_mf.c,$(wildcard ../src/native/*.c)))
 SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(THIRD_OBJ) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
+OBJ          += $(BUILD)/native/voice_mpv.o $(BUILD)/native/mpv_lib.o # a video's own sound
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
@@ -62,7 +63,7 @@ ifneq ($(HAVE_SET),yes)
 endif
 
 $(BUILD)/livewall: $(OBJ)
-	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LDLIBS)
+	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(OBJ) $(LDLIBS)
 	objcopy --only-keep-debug $@ $(BUILD)/livewall.debug  # for reading crash reports: addr2line -f -e livewall.debug 0x...
 	strip $@
 
@@ -144,7 +145,7 @@ $(BUILD)/player.o: $(BUILD)/player.S
 	$(CC) -c -o $@ $<
 
 $(BUILD)/%.o: %.c lw.h helper.h frames.h ../src/clockface.h $(GEN) | $(BUILD)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(APART) -c -o $@ $<
 
 $(BUILD)/%.o: $(BUILD)/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<

@@ -8,4 +8,5 @@
 
 bool sound_start(void); /* false: libpulse isn't installed */
 void sound_stop(void);
+void sound_play(int pipe); /* a wallpaper's own sound: samples (float, stereo, 48000 a second) until its other end closes */
 bool sound_read(float out[SPECTRUM_VALUES]); /* the newest values, if new since the last call */

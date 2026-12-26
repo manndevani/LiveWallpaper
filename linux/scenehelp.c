@@ -32,6 +32,7 @@
 #define STEP (1.0 / 30.0) /* previews play up to their moment in these steps, as the browser player does */
 #define LONGEST_STEP 0.25 /* after a hiccup the scene moves on by this at most, as there */
 #define SETTLE_S 5        /* playing: what only loading needed goes back to the system after this */
+#define HUSH_MS 250       /* no frame asked for in this time: a pause, and its sounds stop */
 #define IDLE_MS 2000      /* paused: memory goes back after this */
 #define TEXT_MOST (1 << 20) /* project.json's settings part and what the user chose are far smaller */
 #define SOUND 128
@@ -45,8 +46,6 @@
 
 extern const uint8_t scene_base[], scene_base_end[], scene_random[], scene_random_end[]; /* scenebase.S */
 
-void *nat_alloc(size_t n) { return calloc(1, n ? n : 1); }
-void nat_free(void *p) { free(p); }
 
 void lw_log(const char *fmt, ...)
 {
@@ -285,7 +284,7 @@ static bool load(const DecMsg *m, const int *fds, int nfds)
     g = gfx_open_gles();
     if (!g) { helper_say(DEC_ERROR, "no OpenGL ES 3 for the scene helper"); return false; }
     SceneHost host = {.find = find, .with = &f, .gfx = g, .settings = (const char *)settings.p, .ultra = m->value != 0, .strict = 1,
-                      .w = m->w > 0 ? (uint32_t)m->w : 0, .h = m->h > 0 ? (uint32_t)m->h : 0, .day = day_now(), .media = m->index != 0,
+                      .w = m->w > 0 ? (uint32_t)m->w : 0, .h = m->h > 0 ? (uint32_t)m->h : 0, .day = day_now(), .media = m->index != 0, .aloud = m->count != 0,
                       .stored = (const char *)before.p, .store = store, .font = font,
                       .random = {scene_random, (size_t)(scene_random_end - scene_random)}};
     gfx_kept(g, kept);
@@ -371,7 +370,7 @@ static void stack_room(void)
 int main(int argc, char **argv)
 {
     static Said s, ask; /* ask: the frame wanted now, or the last one */
-    bool want = false, settled = false, idle = false, loaded = false;
+    bool want = false, settled = false, idle = false, loaded = false, hushed = true;
     int fds[HELPER_FDS], nfds, w = 0, h = 0;
     double ready = 0;
 
@@ -384,7 +383,8 @@ int main(int argc, char **argv)
     for (;;) {
         if (loaded && !laters) {
             struct pollfd pf = {HELPER_SOCK, POLLIN, 0};
-            int r = poll(&pf, 1, want || idle ? -1 : IDLE_MS);
+            int r = poll(&pf, 1, want || idle ? -1 : hushed ? IDLE_MS : HUSH_MS);
+            if (!r && !hushed) { scene_hush(scene, 1); hushed = true; continue; }
             if (!r) { scene_rest(scene); store_give(true); malloc_trim(0); idle = true; continue; } /* paused */
         }
         if (!hear(&s, fds, &nfds)) break;
@@ -438,6 +438,7 @@ int main(int argc, char **argv)
         int i = helper_free();
         if (!want || !out[0] || i < 0) continue;
         want = idle = false;
+        if (hushed) { scene_hush(scene, 0); hushed = false; }
         if (!draw(&ask, i)) return 0;
         if (!settled && now_s() - ready > SETTLE_S) { say_notes(); malloc_trim(0); settled = true; }
     }

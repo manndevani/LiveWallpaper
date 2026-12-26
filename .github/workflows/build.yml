@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # needed to create releases on tags
+  contents: read
 
 jobs:
   windows:
@@ -208,6 +208,8 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [windows, linux, android]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # creates the release; no other job may write
     steps:
       - uses: actions/download-artifact@v4
         with:

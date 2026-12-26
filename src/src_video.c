@@ -93,6 +93,7 @@ static BOOL v_open(const WCHAR *path, SourceInfo *info)
         sh->fit = source_fit;
         sh->speed = source_speed;
         sh->fps_cap = source_fps;
+        sh->aloud = source_aloud;
         if (parked_at > 0) { /* back from a park: carry on where it stopped */
             sh->seek_to = parked_at;
             sh->seek_gen = 1;

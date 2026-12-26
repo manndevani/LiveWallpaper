@@ -334,6 +334,26 @@ NATIVE(has)
 /* What only the browser player can do for scripts: how long a sound lasts. */
 NATIVE(beyond) { UNUSED; (void)v; cannot(of(c)->s, "a script that asks whether a sound has ended", NULL); return JS_UNDEFINED; }
 
+/* A sound layer: whether it plays, after doing this to it. */
+NATIVE(noise)
+{
+    int32_t at = -1, what = NOISE_ASK;
+    UNUSED;
+    JS_ToInt32(c, &at, v[0]);
+    JS_ToInt32(c, &what, v[1]);
+    return JS_NewBool(c, noise_tell(of(c)->s, at, what));
+}
+NATIVE(loud)
+{
+    int32_t at = -1;
+    double d = 0;
+    UNUSED;
+    JS_ToInt32(c, &at, v[0]);
+    JS_ToFloat64(c, &d, v[1]);
+    noise_volume(of(c)->s, at, d);
+    return JS_UNDEFINED;
+}
+
 NATIVE(asks) { UNUSED; (void)v; of(c)->s->asks |= of(c)->s->host.media; return JS_UNDEFINED; } /* it follows the playing song */
 
 /* ---- layers ---- */
@@ -805,6 +825,7 @@ NATIVE(store)
 
 static const JSCFunctionListEntry kNative[] = { JS_CFUNC_DEF("put", 2, put), JS_CFUNC_DEF("get", 1, get), JS_CFUNC_DEF("file", 1, file),
     JS_CFUNC_DEF("has", 1, has), JS_CFUNC_DEF("beyond", 0, beyond), JS_CFUNC_DEF("asks", 0, asks),
+    JS_CFUNC_DEF("noise", 2, noise), JS_CFUNC_DEF("loud", 2, loud),
     JS_CFUNC_DEF("hears", 0, hears), JS_CFUNC_DEF("pointer", 0, pointer), JS_CFUNC_DEF("world", 1, world), JS_CFUNC_DEF("parent", 2, parent),
     JS_CFUNC_DEF("remove", 1, leave), JS_CFUNC_DEF("make", 1, make), JS_CFUNC_DEF("order", 1, order), JS_CFUNC_DEF("size", 1, size),
     JS_CFUNC_DEF("sheet", 2, sheet), JS_CFUNC_DEF("text", 2, text), JS_CFUNC_DEF("textSize", 2, text_points), JS_CFUNC_DEF("textWidth", 2, text_most),
@@ -989,6 +1010,7 @@ int scripts_open(Scene *s, Ref root)
     JS_SetPropertyStr(c, n, "chosen", s->chosen.n > 1 && s->chosen.t[1].type == JS_OBJECT ? to_js(q, &s->chosen, 1, 0) : JS_NewObject(c));
     JS_SetPropertyStr(c, n, "stored", JS_NewString(c, s->host.stored ? s->host.stored : "{}"));
     JS_SetPropertyStr(c, n, "sound", sound(q));
+    JS_SetPropertyStr(c, n, "aloud", JS_NewBool(c, s->host.aloud));
     JS_SetPropertyStr(c, n, "media", JS_NewBool(c, s->host.media));
     JS_SetStripInfo(q->rt, JS_STRIP_SOURCE); /* else each of our functions keeps its text, and that of those in it */
     text = nat_alloc(code.n + 1); /* JS_Eval wants a 0 after the last letter */

@@ -498,6 +498,17 @@ static void signal_pages(int sig)
 
 /* Stops or starts the page to match what is wanted. One that isn't on the
    screens yet goes on until it is, so there is a picture to stop at. */
+/* Silent unless the user wants to hear it, and then on one screen only: the same page twice sounds twice. */
+static void mute_update(void)
+{
+    bool aloud = W.cfg.own_sound && playing();
+    for (int i = 0; i < SCREEN_MAX; i++) {
+        if (!W.views[i].monitor || !W.views[i].view) continue;
+        webkit_web_view_set_is_muted(W.views[i].view, !aloud);
+        aloud = false;
+    }
+}
+
 static void pause_update(void)
 {
     bool all_shown = true;
@@ -508,6 +519,7 @@ static void pause_update(void)
         for (int i = 0; i < SCREEN_MAX; i++) W.views[i].pinged = 0; /* a stopped page can't answer */
         signal_pages(stop ? SIGSTOP : SIGCONT);
     }
+    mute_update();
     sound_update();
     media_update();
 }
@@ -759,7 +771,7 @@ static WebKitWebView *new_view(void)
     WebKitWebView *v = g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", W.ctx, "user-content-manager", W.scripts,
                                     "settings", W.settings, "website-policies", pol, NULL);
     g_object_unref(pol);
-    webkit_web_view_set_is_muted(v, TRUE); /* a wallpaper should never make a sound */
+    webkit_web_view_set_is_muted(v, TRUE); /* until mute_update() */
     webkit_web_view_set_background_color(v, &(GdkRGBA){0, 0, 0, 1}); /* no white flash */
     g_signal_connect(v, "load-changed", G_CALLBACK(on_load), NULL);
     g_signal_connect(v, "load-failed", G_CALLBACK(on_load_failed), NULL);
@@ -929,6 +941,7 @@ static gboolean on_engine(gint fd, GIOCondition c, gpointer u)
         config_load(&W.cfg);
         for (int i = 0; i < SCREEN_MAX; i++) if (W.views[i].monitor) apply_brightness(&W.views[i]);
         send_props();
+        mute_update();
         sound_update();
         media_update();
         if (W.scene && ultra != W.cfg.scene_ultra)

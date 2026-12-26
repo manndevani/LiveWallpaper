@@ -75,6 +75,7 @@ static struct {
     UINT fps;      /* frame cap for the page's requestAnimationFrame; 0 = none */
     BOOL scene;    /* w.file is a scene's project.json: the scene player shows it */
     BOOL ultra;    /* [scene] ultra, handed to the player */
+    BOOL aloud;    /* [wallpaper] sound: the user wants to hear the page or scene */
     BOOL sound;    /* [scene] sound: the user lets scenes hear what the PC plays */
     BOOL hears;    /* the scene uses sound (its report says so) */
     BOOL listening; /* audiocap is running and feeding the player */
@@ -208,6 +209,8 @@ HANDLER(on_hears, ICoreWebView2ExecuteScriptCompletedHandler, kScriptDone, HRESU
 #define REPORT_MS 250
 #define REPORT_GIVE_UP (120 * 1000 / REPORT_MS)
 #define CAPTURE_TIMER 3 /* a snapshot that takes longer than this gives up */
+/* Else a page may only make a sound after a click. Always there: every page on one profile needs the same switches. */
+#define AUTOPLAY L"--autoplay-policy=no-user-gesture-required"
 #define AUDIO_TIMER 4   /* hands the newest sound spectrum to the player or page */
 #define MOUSE_TIMER 5   /* passes the mouse on to the page (mouse_tick) */
 #define AUDIO_MS 15     /* how often it looks: there is new sound some 30 times a second (spectrum.c), and a timer set to
@@ -230,6 +233,7 @@ static void mouse_update(void);
 /* The PC's sound goes to the player only while it can make a difference:
    the user allowed it, the scene uses it, and it is on screen. Stopping hands
    the player silence, so nothing stays raised. */
+static void mute_update(void);
 static void sound_update(void)
 {
     BOOL want = w.sound && w.hears && !w.paused && w.wv && !w.cap_out;
@@ -1015,7 +1019,6 @@ static void configure(void)
     ICoreWebView2Settings *st = NULL;
     ICoreWebView2_3 *wv3 = NULL;
     ICoreWebView2_4 *wv4 = NULL;
-    ICoreWebView2_8 *wv8 = NULL;
     EventRegistrationToken tok;
 
     if (SUCCEEDED(ICoreWebView2Controller_QueryInterface(w.ctl, &kCtl2, (void **)&c2))) {
@@ -1035,10 +1038,7 @@ static void configure(void)
         ICoreWebView2Settings_put_IsZoomControlEnabled(st, FALSE);
         RELEASE(st);
     }
-    if (SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv8, (void **)&wv8))) {
-        ICoreWebView2_8_put_IsMuted(wv8, TRUE); /* a wallpaper should never make a sound */
-        RELEASE(wv8);
-    }
+    mute_update();
     ICoreWebView2_add_NavigationCompleted(w.wv, &on_nav, &tok);
     ICoreWebView2_add_NewWindowRequested(w.wv, &on_popup, &tok);
     ICoreWebView2_add_NavigationStarting(w.wv, &on_go, &tok);
@@ -1107,12 +1107,23 @@ static void configure(void)
 
 /* Pausing: the view is hidden (which stops drawing and timers) and its
    page process suspended; it uses less memory while suspended. */
+/* Silent unless the user wants to hear it, and while paused. */
+static void mute_update(void)
+{
+    ICoreWebView2_8 *wv8 = NULL;
+    if (w.wv && SUCCEEDED(ICoreWebView2_QueryInterface(w.wv, &kWv8, (void **)&wv8))) {
+        ICoreWebView2_8_put_IsMuted(wv8, !w.aloud || w.paused || w.cap_out != NULL);
+        RELEASE(wv8);
+    }
+}
+
 static void set_paused(BOOL paused)
 {
     ICoreWebView2_3 *wv3 = NULL;
     if (paused == w.paused || !w.ctl || !w.wv)
         return;
     w.paused = paused;
+    mute_update();
     sound_update();
     media_update();
     mouse_update();
@@ -1136,9 +1147,11 @@ static void scene_settings(BOOL tell)
     static Config c;
     BOOL ultra;
     config_load(&c);
+    w.aloud = c.own_sound != 0;
     w.sound = c.scene_sound != 0; /* web pages have the same two switches */
     w.media = c.scene_media != 0;
     if (tell) {
+        mute_update();
         sound_update();
         media_update();
     }
@@ -1454,14 +1467,14 @@ static int run(void)
        nothing listens on, including the PC itself (<-loopback>). The page's
        own files don't use the network. */
     if (w.online) {
-        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", NULL);
+        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", AUTOPLAY);
     } else {
         /* A snapshot's window is off the screen: without the last switch the
            browser sees it as covered and stops drawing. */
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                                w.cap_out ? L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> "
+                                w.cap_out ? L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> " AUTOPLAY L" "
                                             L"--disable-features=CalculateNativeWinOcclusion"
-                                          : L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback>");
+                                          : L"--proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback> " AUTOPLAY);
         offline_profile(data);
     }
 

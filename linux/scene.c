@@ -65,7 +65,7 @@ typedef struct {
 static struct {
     Copy copy[SCREEN_MAX];
     char path[PATH_LEN], pkg[PATH_LEN], *settings;
-    bool open, ultra, media, shown, listening, deaf, again;
+    bool open, ultra, media, aloud, shown, listening, deaf, again;
     bool shot;               /* for one picture: what its scripts keep isn't written */
     char *stored;            /* what its scripts keep (JSON), or NULL */
     size_t stored_n;
@@ -370,9 +370,11 @@ static bool copy_start(Copy *c, int w, int h)
     int pkg = own_file(S.pkg), fds[HELPER_FDS] = {own_file(S.path), text_file(S.settings), text_file(S.stored ? S.stored : "{}"), -1};
     *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s(), .clicked = now_s()};
     if (kept_file(S.path, "shaders", file, sizeof file)) fds[3] = open(file, O_RDONLY | O_CLOEXEC);
+    c->f.aloud = S.aloud;
+    for (int i = 0; i < SCREEN_MAX; i++) if (&S.copy[i] != c && S.copy[i].w) c->f.aloud = false; /* once is enough */
     snprintf(prog, sizeof prog, "%s", sibling(PROGRAM));
     char *argv[] = {prog, LW_VERSION, NULL};
-    DecMsg open = {.type = SCN_OPEN, .value = S.ultra, .index = S.media, .w = w, .h = h}, size = {.type = DEC_SIZE, .w = w, .h = h};
+    DecMsg open = {.type = SCN_OPEN, .value = S.ultra, .index = S.media, .count = c->f.aloud, .w = w, .h = h}, size = {.type = DEC_SIZE, .w = w, .h = h};
     bool ok = pkg >= 0 && fds[0] >= 0 && fds[1] >= 0 && fds[2] >= 0 && frames_start(&c->f, "scene helper", argv, pkg) &&
               frames_send(&c->f, &open, NULL, 0, fds, fds[3] >= 0 ? 4 : 3) && frames_send(&c->f, &size, NULL, 0, NULL, 0);
     if (pkg >= 0) close(pkg);
@@ -398,6 +400,7 @@ bool scene_open(const Config *c, const char *path)
     }
     S.ultra = c->scene_ultra;
     S.media = c->scene_media;
+    S.aloud = c->own_sound;
     stored_read();
     S.open = true;
     lw_log("playing %s", path);
@@ -616,7 +619,7 @@ void scene_again(const Config *c)
     S.deaf = false;
     if (!c->scene_sound) listen(false);
     S.ultra = c->scene_ultra;
-    if (S.media != c->scene_media) S.again = true; /* a scene asks for it while it opens; scene_service says so */
+    if (S.media != c->scene_media || S.aloud != c->own_sound) S.again = true; /* a scene asks for it while it opens; scene_service says so */
     if (other) { free(S.settings); S.settings = now; } else free(now);
     for (int i = 0; i < SCREEN_MAX; i++) {
         Copy *p = &S.copy[i];

@@ -331,7 +331,7 @@ static BOOL has_text(const BYTE *b, DWORD n, const char *what)
     return FALSE;
 }
 
-BOOL import_scene_song(const WCHAR *project_json)
+int import_scene_has(const WCHAR *project_json)
 {
     /* The events of scripts.js (MEDIA_CALLBACKS): a scene that shows the song handles one. */
     static const char *const events[] = {"mediaStatusChanged", "mediaPlaybackChanged", "mediaPropertiesChanged",
@@ -342,15 +342,15 @@ BOOL import_scene_song(const WCHAR *project_json)
     BYTE *scene = NULL;
     int len, i;
     DWORD n = 0;
-    BOOL song = FALSE;
+    int has = 0;
 
     if (!read_small(project_json, &text, &len))
-        return FALSE;
+        return 0;
     file[0] = 0;
     j_get(text, len, "file", file, MAX_PATH);
     mem_free(text);
     if (!safe_relative(file))
-        return FALSE;
+        return 0;
     str_copy(dir, project_json, MAX_PATH);
     dir[path_file(dir) - dir] = 0;
     join(path, dir, file);
@@ -362,10 +362,13 @@ BOOL import_scene_song(const WCHAR *project_json)
         pkg_beside(path);
         scene = pkg_file(path, name, &n);
     }
-    for (i = 0; scene && !song && i < (int)(sizeof events / sizeof events[0]); i++)
-        song = has_text(scene, n, events[i]);
+    for (i = 0; scene && !has && i < (int)(sizeof events / sizeof events[0]); i++)
+        if (has_text(scene, n, events[i]))
+            has = SCENE_HAS_SONG;
+    if (scene && has_text(scene, n, "\"sounds/"))
+        has |= SCENE_HAS_SOUND;
     mem_free(scene);
-    return song;
+    return has;
 }
 
 static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *why, int max)

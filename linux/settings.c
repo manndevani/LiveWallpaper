@@ -94,6 +94,7 @@ static struct {
     GtkWidget *covered, *battery, *apps_v, *fps, *fit_box, *fit, *quality_box, *quality, *scenes_row, *scenes_v, *web_box, *web_net, *web_sound, *web_song;
     GtkWidget *apps_list, *apps_add, *rot_on, *rot_every, *rot_order, *rot_count, *rot_clear, *rot_hint;
     int drawn_fps, draw_w, draw_h; /* what the engine draws, while it is shown here */
+    GtkWidget *own;  /* the switch for the wallpaper's own sound */
     GtkWidget *song; /* the same switch as media, on the main panel for scenes with a place for the song */
     GtkWidget *ultra, *sound, *media, *autostart, *updates, *update_v;
     GtkWidget *lock_title, *lock_same;
@@ -1944,6 +1945,9 @@ static void build_desktop(void)
     gtk_widget_set_no_show_all(gtk_widget_get_parent(S.speed), TRUE);
     add(p, S.breath_box);
     S.bright = slider(p, "Brightness", 20, 100, 1, &S.bright_v, G_CALLBACK(on_slide), NULL);
+    S.own = toggle(p, "Play its sound", G_CALLBACK(on_switch), AT(own_sound));
+    gtk_widget_show_all(gtk_widget_get_parent(S.own));
+    gtk_widget_set_no_show_all(gtk_widget_get_parent(S.own), TRUE);
     line(p);
 
     /* Before the author's settings, which can be many: showing the song and reacting to sound start here. */
@@ -2917,16 +2921,16 @@ static GtkWidget *build_foot(void)
 
 /* ---- everything follows config.ini ----------------------------------------- */
 
-/* Whether this scene can show the song that is playing. */
-static bool scene_song(const char *scene)
+/* Whether this scene can show the song that is playing (SCENE_HAS_SONG), or has sounds of its own. */
+static bool scene_has(const char *scene, int what)
 {
     static char of[PATH_LEN];
-    static bool song;
+    static int has;
     if (strcmp(of, scene)) {
-        song = import_scene_song(scene);
+        has = import_scene_has(scene);
         snprintf(of, sizeof of, "%s", scene);
     }
-    return song;
+    return (has & what) != 0;
 }
 
 static void set_switch(GtkWidget *s, bool on) { gtk_switch_set_active(GTK_SWITCH(s), on); }
@@ -2987,7 +2991,7 @@ static void refresh(void)
     set_shown(S.fit_box, k == KIND_MEDIA);
     set_shown(S.quality_box, k == KIND_SHADER || k == KIND_CUSTOM_SHADER);
     set_shown(S.scenes_row, k == KIND_SCENE);
-    if (k == KIND_SCENE) set_shown(gtk_widget_get_parent(S.song), scene_song(desk_wall())); /* its whole row */
+    if (k == KIND_SCENE) set_shown(gtk_widget_get_parent(S.song), scene_has(desk_wall(), SCENE_HAS_SONG)); /* its whole row */
     set_shown(S.web_box, k == KIND_WEB);
     set_switch(S.web_net, c->web_internet);
     set_switch(S.web_sound, c->scene_sound);
@@ -2995,6 +2999,9 @@ static void refresh(void)
     set_switch(S.sound, c->scene_sound);
     set_switch(S.media, c->scene_media);
     set_switch(S.song, c->scene_media);
+    set_switch(S.own, c->own_sound);
+    set_shown(gtk_widget_get_parent(S.own), /* only where there may be a sound to hear */
+              k == KIND_WEB || (k == KIND_MEDIA && media_kind(desk_wall()) == MEDIA_VIDEO) || (k == KIND_SCENE && scene_has(desk_wall(), SCENE_HAS_SOUND)));
     set_switch(S.web_song, c->scene_media);
     snprintf(t, sizeof t, "%s%s%s", c->scene_ultra ? ", Ultra" : "", c->scene_sound ? ", sound" : "", c->scene_media ? ", playing" : "");
     if (t[0]) t[2] = g_ascii_toupper(t[2]); /* as on Windows: "Ultra, sound, playing" */

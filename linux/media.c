@@ -19,7 +19,7 @@ static struct {
 
 static void send_msg(const DecMsg *m) { frames_send(&F, m, NULL, 0, NULL, 0); }
 
-bool media_open(const char *path, Fit fit)
+bool media_open(const char *path, Fit fit, bool aloud)
 {
     media_close();
     int file = open(path, O_RDONLY | O_CLOEXEC);
@@ -28,12 +28,21 @@ bool media_open(const char *path, Fit fit)
     bool ok = frames_start(&F, "video helper", argv, file);
     close(file);
     if (!ok) return false;
+    media_aloud(aloud);
     F.want = 0; /* the last seek asked for: frames from before it are not wanted */
     S.fit = fit;
     S.picture = media_kind(path) == MEDIA_PICTURE;
     S.sent_w = S.sent_h = 0;
     lw_log("playing %s", path);
     return true;
+}
+
+void media_aloud(bool on)
+{
+    DecMsg m = {.type = DEC_ALOUD, .value = on};
+    if (F.sock < 0 || F.aloud == on) return;
+    F.aloud = on;
+    send_msg(&m);
 }
 
 int media_fd(void) { return F.sock; }

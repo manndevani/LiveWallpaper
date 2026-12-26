@@ -763,6 +763,7 @@ static void load_source(BOOL fallback)
     source_ultra = cfg.scene_ultra;
     source_sound = cfg.scene_sound;
     source_media = cfg.scene_media;
+    source_aloud = cfg.own_sound;
     source_w = (UINT)(e.has_area ? e.area.right - e.area.left : GetSystemMetrics(SM_CXVIRTUALSCREEN));
     source_h = (UINT)(e.has_area ? e.area.bottom - e.area.top : GetSystemMetrics(SM_CYVIRTUALSCREEN));
 
@@ -1399,7 +1400,7 @@ static void reload(void)
     BOOL low = cfg.low_power, net = cfg.web_internet;
     UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
-    BOOL moved, rot_was_on = cfg.rot_on, media = cfg.scene_media;
+    BOOL moved, rot_was_on = cfg.rot_on, media = cfg.scene_media, aloud = cfg.own_sound;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
@@ -1427,6 +1428,7 @@ static void reload(void)
     source_ultra = cfg.scene_ultra;
     source_sound = cfg.scene_sound;
     source_media = cfg.scene_media;
+    source_aloud = cfg.own_sound;
     if (!e.screen[0])
         clock_config(&cfg);
     if (media && !cfg.scene_media) /* a scene that was in the browser player for the song's name can leave it */
@@ -1447,7 +1449,8 @@ static void reload(void)
     } else if (low != cfg.low_power && !e.still) {
         e.losses = 0; /* resets on the one say nothing about the other */
         rebuild();    /* move to the other GPU */
-    } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN)) {
+    } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN) ||
+               (aloud != cfg.own_sound && (e.src == &src_video || e.src == &src_scene))) { /* their helpers are told at the start */
         load_source(FALSE);
     } else {
         update_interval();

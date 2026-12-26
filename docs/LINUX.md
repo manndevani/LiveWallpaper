@@ -18,7 +18,7 @@ The same seven animated wallpapers as on Windows, plus your own videos, GIFs, pi
    - Ubuntu, Debian, Mint: `sudo apt install libmpv2`
    - Fedora: `sudo dnf install mpv-libs`
    - Arch: `sudo pacman -S mpv`
-3. For web pages and Wallpaper Engine scenes, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene` and `livewall-playing` in the same folder as `livewall`. Simpler scenes are drawn by `livewall-scene` with less memory; the others use WebKitGTK:
+3. For web pages, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene` and `livewall-playing` in the same folder as `livewall`. Wallpaper Engine scenes are drawn by `livewall-scene`; WebKitGTK is only the backup for one it can't show:
    - Ubuntu, Debian, Mint: `sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0`
    - Fedora: `sudo dnf install webkit2gtk4.1 gtk-layer-shell`
    - Arch: `sudo pacman -S webkit2gtk-4.1 gtk-layer-shell`
@@ -128,12 +128,13 @@ Settings are kept in `~/.config/livewall/config.ini`, and problems are written t
 | `livewall -web-internet on`, `off` | Let web pages use the internet (off to start with; scenes never can) |
 | `livewall -react-to-sound on`, `off` | Let pages and scenes move with the sound your PC plays (off to start with; needs PulseAudio's or PipeWire's libpulse) |
 | `livewall -show-playing on`, `off` | Let scenes show the song another app plays: its name, artist and cover (off to start with). livewall asks your players only while such a scene is on screen, and nothing leaves your PC |
+| `livewall -sound on`, `off` | Play the sound of a video, web page or scene that has one (off to start with; videos and scenes need PulseAudio's or PipeWire's libpulse) |
 | `livewall -check <file>` | Can this shader be shown? Says why not, with the line |
 | `livewall -ultra on`, `off` | Ultra glow, for scenes made for it (uses more graphics power) |
 
 Add `-screen <name>` to `-page` for a screen with its own wallpaper.
 
-- A page sees the mouse over the desktop, plays no sound, and can't open windows, download files or leave its own page.
+- A page sees the mouse over the desktop, is silent unless you turn on `-sound`, and can't open windows, download files or leave its own page.
 - It can read only the files in its own folder and the ones you pick for its settings.
 - It stops completely while you can't see it, and starts again if it stops responding.
 - It runs in WebKit's sandbox if `bubblewrap` and `xdg-dbus-proxy` are installed and your system lets ordinary programs use them. Ubuntu 24.04 and newer may not. livewall then says so when you set the page, and the page runs without that extra protection: only use pages you trust.

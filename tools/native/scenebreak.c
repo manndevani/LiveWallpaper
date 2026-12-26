@@ -2,7 +2,7 @@
  * here by a stand-in that draws nothing but checks what it is asked. First the scene as it is, then damaged copies of
  * it, each made from its own number so a crash can be repeated. Built with the address checker by scenes.ps1; also
  * runs on Linux:
- *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,model,light,video,particles,text,script,layers,scene}.c
+ *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,model,light,video,particles,text,script,layers,song,noise,scene}.c
  *     with FreeType and QuickJS, set up as in linux/Makefile. FONTS=<folder>: Windows' fonts, damaged now and then too.
  *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ...
  *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for partcheck.js here
@@ -13,6 +13,9 @@
 #include <string.h>
 #include <time.h>
 #include "../../src/native/scene.h"
+#include "../../src/native/voice.h"
+#include "../../src/native/gfx.h"
+#include "../../src/native/clip.h"
 
 static long g_blocks, g_tex, g_draws, g_wrong;
 void *nat_alloc(size_t n) { g_blocks++; return calloc(1, n ? n : 1); }
@@ -60,7 +63,7 @@ void gfx_copy(Gfx *g, GfxTex *to, GfxTex *from)
     if (to == from || to->w != from->w || to->h != from->h || to->format != from->format)
         wrong("copying between unlike pictures");
 }
-uint8_t *gfx_decode(Gfx *g, Bytes f, uint32_t *w, uint32_t *h) { (void)g; (void)f; *w = 8; *h = 4; return nat_alloc(8 * 4 * 4); }
+uint8_t *gfx_decode(Gfx *g, Bytes f, uint32_t most, uint32_t *w, uint32_t *h) { (void)g; (void)f; (void)most; *w = 8; *h = 4; return nat_alloc(8 * 4 * 4); }
 GfxProg *gfx_program(Gfx *g, const Shader *s, int corners, Str *why)
 {
     GfxProg *p = calloc(1, sizeof *p);
@@ -154,6 +157,36 @@ void gfx_put(Gfx *g, const GfxDraw *d)
         if (d->prog->size[i])
             sum = (uint8_t)(sum + d->values[i][0] + d->values[i][d->prog->size[i] - 1]);
 }
+
+/* Sounds: a stand-in that reads all of a file, and ends after a while. */
+struct Voice { Bytes file; int on, loop, left; float volume; };
+static int g_voices, g_voices_most;
+Voice *voice_open(Bytes file, const char *ext, int loop, double speed)
+{
+    Voice *v = calloc(1, sizeof *v);
+    volatile uint8_t sum = 0;
+    size_t i;
+    if (!v)
+        return NULL;
+    for (i = 0; i < file.n; i += 997)
+        sum ^= file.p[i];
+    if (file.n)
+        sum ^= file.p[file.n - 1];
+    if (strlen(ext) > 7 || !(speed > 0))
+        wrong("a sound's kind or speed");
+    v->file = file;
+    v->loop = loop;
+    v->left = (int)(file.n % 90);
+    if (++g_voices > g_voices_most)
+        g_voices_most = g_voices;
+    return v;
+}
+void voice_play(Voice *v, int on) { if (v) v->on = on; }
+void voice_volume(Voice *v, float volume) { if (v) v->volume = volume; }
+void voice_speed(Voice *v, double speed) { (void)v; (void)speed; }
+void voice_seek(Voice *v, double t) { (void)t; if (v) v->left = (int)(v->file.n % 90); }
+int voice_ended(Voice *v) { return !v || (!v->loop && v->on && v->left-- <= 0); }
+void voice_close(Voice *v) { if (v) g_voices--; free(v); }
 
 /* A video that is its file's first and last byte. */
 Clip *clip_open(Clips **all, Gfx *g, Bytes mp4, GfxTex **tex, uint32_t *w, uint32_t *h, double *length)
@@ -474,6 +507,7 @@ static void play(Bytes random, const char *path, Bytes pkg)
     h.h = 360;
     h.day = 0.4;
     h.media = rnd(2);
+    h.aloud = rnd(4) != 0;
     h.store = store;
     if (g_damaged && rnd(2))
         stored[rnd(sizeof stored - 1)] = (char)(' ' + rnd(95));
@@ -491,6 +525,7 @@ static void play(Bytes random, const char *path, Bytes pkg)
             scene_clock(s, 0.4 + i / 20.0);
             if (i == 8)
                 scene_set(s, set);
+            scene_hush(s, i % 4 == 3);
             scene_frame(s, i / 30.0 + (i == 13 ? 1e6 : 0), 1 / 30.0, out[o], out[o]->w, out[o]->h);
         }
         (void)scene_cannot(s);
@@ -585,7 +620,7 @@ int main(int argc, char **argv)
             }
             free(p);
         }
-        printf(", damaged copies %u to %u survived, scripts kept %zu bytes\n", n, k - 1, g_stored);
+        printf(", damaged copies %u to %u survived, scripts kept %zu bytes, %d sounds at once, %d left open\n", n, k - 1, g_stored, g_voices_most, g_voices);
         free((void *)pkg.p);
     }
     pkg_close(&g_base);

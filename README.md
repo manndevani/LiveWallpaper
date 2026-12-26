@@ -18,10 +18,12 @@
 
 ## Why livewall
 
-- 🪶 **Small.** One 950 KB file. No admin rights, no account.
-- 🧠 **Light.** The built-in wallpapers use about 3 MB of memory. Videos, web pages and scenes use more ([numbers](#how-much-memory-it-uses)).
+- 🪶 **Small.** One 2.4 MB file. No admin rights, no account.
+- 🧠 **Light.** The built-in wallpapers use about 3 MB of memory, and Steam scenes 3 to 33 MB. Web pages use more ([numbers](#how-much-memory-it-uses)).
 - 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
 - 🎨 **Plays Wallpaper Engine scenes.** Bring your Steam Workshop scenes along: 48 of the 62 we tested look the same as in Wallpaper Engine, and Wallpaper Engine doesn't need to be installed ([see below](#wallpaper-engine-scenes)).
+- 🎞️ **Smooth.** Up to 60 frames a second, or fewer if you want to save power.
+- 🔊 **Sound if you want it.** Wallpapers are silent until you turn on **Play its sound**.
 - 🆓 **Free forever.** MIT licence. No ads, no tracking.
 
 ## Get started
@@ -73,11 +75,12 @@ These are web pages, so they use more memory than the built-in ones. They work o
 
 livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, with its own scene player.
 
-- **How close it gets:** we compared 62 Workshop scenes frame by frame with Wallpaper Engine itself. 43 look the same, 5 more differ only as much as Wallpaper Engine differs from itself between two runs, and 14 still differ in some way ([every result](docs/SCENE_RESULTS.md)).
-- **What plays:** pictures and effects, particles, puppet animation with moving arms and legs, 3D models, text and clocks, scene scripts, the mouse, music on your PC, and each scene's own settings, shown in Settings under *From the author*.
+- **How close it gets:** we compared 62 Workshop scenes frame by frame with Wallpaper Engine itself (December 2026). 43 look the same, 5 more differ only as much as Wallpaper Engine differs from itself between two runs, and 14 still differ in some way ([every result](docs/SCENE_RESULTS.md)).
+- **What plays:** pictures and effects, particles, puppet animation with moving arms and legs, 3D models, text and clocks, scene scripts, videos, the mouse, and each scene's own settings, shown in Settings under *From the author*. If you turn it on, also the scene's own sounds and music, movement to the music on your PC, and the name and cover of the song that is playing.
 - **No Wallpaper Engine needed:** scenes are built partly from files that come with Wallpaper Engine. livewall has its own versions of all of them and never reads Wallpaper Engine's folder, so a scene plays the same with or without Wallpaper Engine. A few particle pictures and fonts are livewall's own, which makes a few scenes look a little different ([details](docs/BASE_FILES.md)).
 - **How to add them:** if you have Wallpaper Engine on Steam, the wallpapers you subscribed to are already in Settings under **Steam**, and new ones show up there by themselves. You can also drag a wallpaper's folder, or its `.zip`, `.rar` or `.7z`, onto Settings, or drop Steam's whole Workshop folder to bring them all in. *Choose a folder…* on the Add tile does the same without dragging. Wallpaper Engine's videos, GIFs, pictures and web pages work too, and so do Lively wallpapers. Application wallpapers are programs, so livewall doesn't run them.
-- **Cost:** a scene runs in Microsoft Edge's built-in browser, so it uses more memory than livewall's own wallpapers ([numbers](#how-much-memory-it-uses)).
+- **How it runs:** in a player of our own, locked away from your files and the internet. All 62 scenes play in it. If it can't show a scene, livewall uses Microsoft Edge's built-in browser for that one, which needs much more memory (on Linux: WebKitGTK).
+- **Heavy scenes:** some need a strong graphics card. On a Windows PC with two, livewall moves a scene that is too slow for the power-saving one to the faster one by itself. With only a slow card, such a scene can stutter.
 
 **Community wallpapers:** the **Community** tab has free wallpapers shared in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
 
@@ -87,10 +90,12 @@ livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, wi
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, brightness, and the settings its author made, such as colours or a picture of your own. **Playback rules** holds when it pauses, frame rate and fit, and **Change wallpaper**, which moves on by itself. The gear holds livewall's own settings. You can also give each monitor its own wallpaper.
+Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, brightness, sound if it has any, and the settings its author made, such as colours or a picture of your own. **Playback rules** holds when it pauses, frame rate and fit, and **Change wallpaper**, which moves on by itself. The gear holds livewall's own settings. You can also give each monitor its own wallpaper.
 
 - **Web pages and the mouse:** a web page wallpaper sees the mouse move over the desktop and a left click on an empty part of it or an icon, as in Wallpaper Engine. Clicks on windows stay with the windows, and the desktop still drags and selects as usual.
 
+- **Sound:** **Play its sound**, under Brightness, lets videos, web pages and scenes be heard. It is off to start with, and the switch shows only for wallpapers that can have sound. The sound stops when the wallpaper pauses.
+- **Frame rate:** 60 frames a second to start with. **Playback rules** lets you pick a lower one.
 - **Smooth changes:** a new wallpaper fades in over half a second, whether you pick it or **Change wallpaper** moves on. A video waits a moment for its first frame, showing the old wallpaper's last frame until then. Pictures are shown by Windows itself, and web pages and scenes have a window of their own, so changes to and from these are instant.
 - **Smart pausing:** it stops when nobody can see it (a window or game covers the screen, an app you listed under **Pause for apps** is in use, the PC is locked) and, if you want, on battery.
 - **Lock screen:** Settings → **Lock screen** plays a wallpaper when your PC sits idle. Press **Ctrl+Alt+L** to lock with it playing. Windows' own sign-in screen asks for your password; livewall never sees it.
@@ -122,16 +127,16 @@ Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, 
 | Built-in animated | about 3 MB | about 60 MB |
 | Video (1080p to 4K) | 12–25 MB | 150–300 MB |
 | Web page | 45–95 MB once settled, depending on the page | about 85 MB |
-| Wallpaper Engine scene | 60–140 MB, after up to 390 MB in its first minute | 250–560 MB, and up to 128 MB more since pictures that stand still are kept |
+| Wallpaper Engine scene | 3–33 MB once settled | 150–975 MB, depending on the size of its pictures |
 
-Paused, it gives its memory back to Windows. The bottom of the Settings window shows what the wallpaper uses right now.
+Measured on Windows at 1920×1080 with an NVIDIA card; the scenes are 15 of the 62. Paused, it gives its memory back to Windows. The bottom of the Settings window shows what the wallpaper uses right now.
 
 <details>
 <summary><b>Charts</b></summary>
 
-<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 60 to 140 MB once settled" width="760"></p>
+<p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 3 to 33 MB once settled" width="760"></p>
 
-<p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 250 to 560 MB" width="760"></p>
+<p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 150 to 975 MB" width="760"></p>
 
 </details>
 
@@ -141,15 +146,15 @@ Paused, it gives its memory back to Windows. The bottom of the Settings window s
 
 **Does it work on my graphics card?** Yes, on AMD, Intel and NVIDIA cards from about 2008 onward. It has been tested on Intel + NVIDIA so far; reports from AMD users are welcome.
 
-**Is there sound?** No. Every wallpaper is muted. Some scenes and web pages can move with the music playing on your PC, but only if you turn on **React to sound on this PC** (in *Scene options* for a scene, in *Playback rules* for a web page); the sound never leaves your PC.
+**Is there sound?** Yes, if you want it. Every wallpaper starts silent; turn on **Play its sound** in Settings to hear a video, web page or scene that has sound. The lock screen stays silent. Some scenes and web pages can also move with the music playing on your PC, but only if you turn on **React to sound on this PC** (in *Scene options* for a scene, in *Playback rules* for a web page); the sound never leaves your PC.
 
-**Is it safe?** livewall never runs a program that comes with a wallpaper. Videos are opened in a locked-down helper. Web pages and scenes run inside Microsoft Edge's browser sandbox (on Linux: WebKit's, where the system allows it), offline unless you allow a web page to go online. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
+**Is it safe?** livewall never runs a program that comes with a wallpaper. Videos, pictures and Wallpaper Engine scenes are opened in a locked-down helper that can't read your files or go online. Web pages run inside Microsoft Edge's browser sandbox (on Linux: WebKit's, where the system allows it), offline unless you allow one to go online. We test the scene player with thousands of files broken on purpose. No program is ever perfectly safe, and nobody outside the project has reviewed livewall yet: if you find a problem, please tell us. See [how livewall keeps your PC safe and light](docs/SAFETY.md).
 
 **What goes online?** Only two things: once a day it asks GitHub for the newest version number (you can turn this off, or ask right away with **Updates › Check now** under the gear in Settings), and the **Community** tab downloads the gallery list and the wallpapers you pick. Web pages go online only if you allow it. Scenes and web pages can read the sound playing on your PC, and the song title, only if you turn that on. A web page that you let go online never gets the song title. Crash and scene reports stay on your PC until you choose **Report it** and press Submit on GitHub yourself; they contain no file or folder names.
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux also `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 
-**Does it run on Linux?** Yes, as a beta (it has been tried on far fewer computers than the Windows version), on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window, and web pages and Wallpaper Engine scenes too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). Android is [being tested](#help-test-the-android-app) and macOS is planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
+**Does it run on Linux?** Yes, as a beta (it has been tried on far fewer computers than the Windows version), on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window and Wallpaper Engine scenes, and web pages too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). Android is [being tested](#help-test-the-android-app) and macOS is planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
 
 ## Help test the Android app
 
@@ -215,7 +220,7 @@ livewall is an independent project. Wallpaper Engine, Lively Wallpaper and Steam
 <details>
 <summary>Third-party notices</summary>
 
-livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Its scenes draw text with FreeType 2.15.0, part of which is in `third_party/freetype` and in `src/scene/freetype.wasm`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT). Scenes' scripts are run by Fabrice Bellard's [QuickJS](https://bellard.org/quickjs/), copyright © 2017-2021 Fabrice Bellard and Charlie Gordon, under the MIT licence: see [third_party/quickjs/LICENSE](third_party/quickjs/LICENSE). On Linux, scenes read PNG and JPEG pictures with Sean Barrett's `stb_image.h` (public domain or MIT, stated in [the file](src/native/stb_image.h)). The Wave wallpaper is adapted from [Shader Lab](https://github.com/fedesanchez0/shader-lab), copyright © 2026 Fede Sánchez, under the MIT licence: see [third_party/shader-lab/LICENSE.txt](third_party/shader-lab/LICENSE.txt).
+livewall includes Microsoft's `WebView2.h` header under its own BSD-style licence: see [third_party/webview2/LICENSE.txt](third_party/webview2/LICENSE.txt). Scenes' text is drawn with FreeType 2.15.0, part of which is in `third_party/freetype` and in `src/scene/freetype.wasm`. Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License: see [third_party/freetype/FTL.TXT](third_party/freetype/FTL.TXT). Scenes' scripts are run by Fabrice Bellard's [QuickJS](https://bellard.org/quickjs/), copyright © 2017-2021 Fabrice Bellard and Charlie Gordon, under the MIT licence: see [third_party/quickjs/LICENSE](third_party/quickjs/LICENSE). On Linux, scenes read PNG and JPEG pictures with Sean Barrett's `stb_image.h` (public domain or MIT, stated in [the file](src/native/stb_image.h)). The Wave wallpaper is adapted from [Shader Lab](https://github.com/fedesanchez0/shader-lab), copyright © 2026 Fede Sánchez, under the MIT licence: see [third_party/shader-lab/LICENSE.txt](third_party/shader-lab/LICENSE.txt).
 
 </details>
 

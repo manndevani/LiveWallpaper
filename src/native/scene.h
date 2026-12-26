@@ -16,6 +16,7 @@ typedef struct {
     uint32_t w, h;         /* the size of the first frame, for scripts that ask while the scene opens */
     double day;            /* the time of day then, 0 to 1 */
     int media;             /* the user lets scenes show the playing song */
+    int aloud;             /* its sound layers are heard (noise.c), once scene_hush says so */
     const char *stored;    /* what the scene's scripts kept the last time ("store"), or NULL */
     void (*store)(void *with, const char *text, size_t n); /* they have something to keep, or NULL */
     FindFile font;         /* one of Windows' fonts by its file ("arial.ttf"), or the nearest there is; asked while the scene opens; the bytes
@@ -25,6 +26,7 @@ typedef struct {
 Scene *scene_open(const SceneHost *h);  /* NULL: no scene there, or no memory. The files must stay until this returns; project.json until scene_close.
                                           And the scene's files too when it has videos: */
 enum { KEEP_SCENE = 1, KEEP_ALL = 3 }; /* its own package: a video is read as it plays; livewall's too: its scripts make layers */
+void scene_hush(Scene *s, int quiet); /* a pause: its sounds stop, and go on where they were */
 void scene_rest(Scene *s); /* no frames are wanted for a while */
 int scene_keeps_files(const Scene *s); /* what `find` gave that is still read when the scene is open */
 /* Its videos: in step with the frames, as time passes; exactly (tests, where frames come faster than that); or standing still
@@ -173,6 +175,7 @@ typedef struct Fonts Fonts;
 typedef struct Scripts Scripts; /* (script.c) */
 typedef struct Model Model;   /* a 3D one (model.c) */
 typedef struct Path Path;     /* the 3D camera's */
+typedef struct Noise Noise;   /* a sound layer (noise.c) */
 typedef struct Light Light;   /* (light.c) */
 typedef struct Lights Lights;
 
@@ -287,6 +290,9 @@ struct Scene {
     double time, dt, day, mouse[2]; /* mouse: where it is in the scene */
     Sound sound;
     int hears;               /* something in it moves with the sound */
+    Noise *noise;
+    int hushed;              /* nothing is heard for now */
+    uint32_t dice;           /* for sounds at random */
     int asks;                /* something in it shows the playing song (song.c) */
     uint8_t song_again;      /* kinds told again after a pause, as bits */
     uint64_t song_had[SONG_KINDS]; /* a sum of the last of each */
@@ -345,6 +351,14 @@ const float *text_vars(const Text *t);  /* g_RenderVar0 to 3, or NULL */
 void text_close(Text *t);
 void fonts_rest(Scene *s);  /* the scene is open: what no text needs again is let go of */
 void fonts_close(Scene *s);
+
+/* ---- sound layers (noise.c) ---- */
+enum { NOISE_ASK, NOISE_PLAY, NOISE_PAUSE, NOISE_STOP };
+int noise_open(Scene *s, Node *n);     /* 0: no memory */
+int noise_tell(Scene *s, int32_t node, int what); /* whether it plays now */
+void noise_volume(Scene *s, int32_t node, double v); /* a script's choice */
+void noise_step(Scene *s);
+void noise_close(Scene *s);
 
 void sound_step(Scene *s, double dt);
 const float *sound_bands(const Scene *s, int side, int n);

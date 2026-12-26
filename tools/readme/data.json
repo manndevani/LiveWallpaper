@@ -1,7 +1,7 @@
 {
   "memory": {
     "title": "Memory while a wallpaper plays",
-    "note": "Task Manager memory, 1920×1080, NVIDIA. Scenes once settled (first minute: up to 390 MB). Paused: 0.3–1.2 MB.",
+    "note": "Memory in use, 1920×1080, NVIDIA, once settled. Paused: 0.3–1.9 MB.",
     "unit": "MB",
     "rows": [
       ["Still picture", 0.5],
@@ -10,7 +10,7 @@
       ["Video, 1080p", 12],
       ["Video, 4K", 25],
       ["Web page", 95],
-      ["Wallpaper Engine scene", 60, 140]
+      ["Wallpaper Engine scene", 3, 33]
     ]
   },
   "graphics": {
@@ -23,7 +23,7 @@
       ["Video, 1080p", 146],
       ["Video, 4K", 302],
       ["Web page", 83],
-      ["Wallpaper Engine scene", 250, 560]
+      ["Wallpaper Engine scene", 150, 975]
     ]
   }
 }

@@ -6,6 +6,7 @@
 #include "config.h"
 #include "gfx.h"
 #include "decoder.h"
+#include "native/voice.h"
 #include <d3d11_1.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -265,6 +266,27 @@ static HRESULT make_manager(void)
     if (SUCCEEDED(hr))
         hr = IMFDXGIDeviceManager_ResetDevice(mgr, (IUnknown *)dev, token);
     return hr;
+}
+
+/* Its sound, when the user wants to hear it: read on its own, beside the pictures of player 1, and started again
+   with them on each loop. The media engine plays its own. */
+static Voice *voice;
+
+static void open_voice(void)
+{
+    HANDLE m = CreateFileMappingW((HANDLE)(ULONG_PTR)sh->file, NULL, PAGE_READONLY, 0, 0, NULL);
+    char ext[8];
+    Bytes b;
+    int i;
+    b.p = m ? (const uint8_t *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0) : NULL;
+    b.n = (size_t)fs.size;
+    if (m)
+        CloseHandle(m);
+    for (i = 0; i < 7 && sh->ext[i]; i++)
+        ext[i] = (char)sh->ext[i];
+    ext[i] = 0;
+    if (b.p)
+        voice = voice_open(b, ext, FALSE, sh->speed);
 }
 
 static HRESULT open_file_stream(void)
@@ -953,7 +975,7 @@ static HRESULT me_open(void)
     RELEASE(attr);
     if (FAILED(hr))
         return hr;
-    IMFMediaEngine_SetMuted(eng, TRUE);
+    IMFMediaEngine_SetMuted(eng, !sh->aloud);
     IMFMediaEngine_SetLoop(eng, TRUE);
 
     fs.pos = 0;
@@ -1146,7 +1168,7 @@ int decoder_run(const WCHAR *args)
     BOOL seeking = FALSE, want = FALSE, pending = FALSE;
     int drawn;
     LARGE_INTEGER now;
-    LONGLONG open_at = 0, play_since = 0; /* open_at: when the frame cap lets the next frame be drawn */
+    LONGLONG raw_at = 0, open_at = 0, play_since = 0; /* open_at: when the frame cap lets the next frame be drawn */
     BOOL trimmed = FALSE;
     HRESULT hr;
 
@@ -1185,6 +1207,8 @@ int decoder_run(const WCHAR *args)
         if (FAILED(hr))
             return fail(DECODE_AT_SOURCE, hr);
     }
+    if (reader && sh->aloud)
+        open_voice();
     p_report();
     InterlockedExchange(&sh->state, DECODE_READY);
 
@@ -1247,6 +1271,8 @@ int decoder_run(const WCHAR *args)
             playing = sh->playing;
             speed = sh->speed;
             p_play(playing, speed, now.QuadPart);
+            voice_speed(voice, speed);
+            voice_play(voice, playing);
         }
         if (sh->seek_gen != seek_gen && p_can_seek()) {
             seek_gen = sh->seek_gen;
@@ -1256,6 +1282,7 @@ int decoder_run(const WCHAR *args)
                 break;
             }
             seeking = TRUE;
+            voice_seek(voice, sh->seek_to);
         }
         if (seeking && !p_seeking()) {
             seeking = FALSE;
@@ -1277,8 +1304,12 @@ int decoder_run(const WCHAR *args)
         /* Ask for frames even while jumping and before there is a texture:
            with B-frames the media engine only finishes a jump while it is
            asked (it never did in the preview before). */
-        if (p_tick(now.QuadPart) && !seeking)
+        if (p_tick(now.QuadPart) && !seeking) {
             pending = TRUE;
+            if (voice && rp.shown_raw < raw_at) /* from the start again */
+                voice_seek(voice, (double)(rp.shown_raw - rp.start) / HNS);
+            raw_at = rp.shown_raw;
+        }
         if (tex && !seeking) {
             /* The frame cap: with a 60 fps video and the cap at 30, every
                other frame. A quarter of a frame early is fine, for timer jitter. */

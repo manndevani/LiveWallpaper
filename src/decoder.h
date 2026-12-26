@@ -32,6 +32,7 @@ typedef struct {
     LONG playing;
     float speed;
     UINT fps_cap;
+    LONG aloud;           /* the user wants to hear it */
     volatile LONG redraw_gen; /* goes up when the fit changed: draw the frame again */
     double seek_to;       /* applied when seek_gen goes up */
     volatile LONG seek_gen;

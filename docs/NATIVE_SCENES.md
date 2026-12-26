@@ -116,6 +116,8 @@ Compared with Wallpaper Engine 2.9.0.74 itself; the rules are in FINDINGS.md ("S
 
 **Not checked:** the line of light with the real mouse on the desktop; real music with the new sound bands on Linux; lit and reflecting layers and jointed figures with colour, opacity or brightness (they keep the old order: not measured); a real Linux PC; 4K; hours of play; `collisionmodel` and `colormode`, which no installed Workshop scene uses.
 
+**A scene's own sounds** came after part 11 (2026-12-26): `noise.c` and `voice.h`, on Windows and Linux, off to start with. Checks in STATUS.md, numbers in FINDINGS.md.
+
 ### Part 11 (2026-12-26): the playing song, done on Windows and Linux, not released
 
 All 62 installed scenes now play in C with *Show what's playing* on too: the twelve listed in part 10 showed the song in the browser player only.

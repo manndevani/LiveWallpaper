@@ -39,10 +39,22 @@ A live wallpaper runs all day, opens files that other people made, and sits next
 - **New (2026-12-16): on Linux too.** Videos, GIFs and pictures are decoded by a separate helper, which locks itself in before it reads anything:
   - it gets only the one file livewall opened for it, and can't open your files: your home folder, `/tmp`, other drives and mounted network shares are closed to it (the kernel's Landlock). It can still read the system's own folders, which hold the decoder and graphics driver;
   - it can't use the internet or your desktop's own connections, start programs or new processes, or touch other programs (Linux system call filtering; driver calls are left alone, so it doesn't break hardware decoding as stricter filters have in other programs);
+  - it can't open the microphone, the camera, the keyboard or the mouse (2026-12-26; not yet checked on a real Linux PC);
   - it may use at most 1.5 GB of memory, and it ends when livewall does.
   - A test build has the helper try what code taken over by a crafted file would try: reading and listing the home folder, writing to `/tmp`, an internet connection, a desktop connection, starting a process or a program and signalling livewall were all refused.
   - Where the graphics driver can share frames (Intel and AMD drivers on a normal Linux PC), the frames stay on the graphics card. Where it can't, each frame goes through shared memory, which costs more: on a test setup, about 10% more of one processor core for a 1920×1080 video at 30 frames a second (FINDINGS.md). Not yet checked on a real Linux PC.
   - Needs Linux 5.13 or newer for the file lock (Landlock); on an older kernel the rest still holds and the log says so.
+
+### Wallpaper Engine scenes (2026-12-26)
+
+**The risk.** A scene is a package of pictures, drawing code and small scripts that somebody else made.
+
+**What livewall does.**
+- livewall's own scene player runs in the same locked-down helper as videos: no internet, none of your files, no other programs, limited memory. It gets the scene's own files and nothing else.
+- A scene's scripts get only what a wallpaper needs. They have a limit on memory and time, and what they save goes back to livewall, at most 32 KB.
+- If the helper stops or hangs, the browser player shows the scene instead, always offline.
+- Its sounds are decoded in the helper too, and only if you turn on *Play its sound*.
+- We damage copies of scenes on purpose, thousands so far, and check that nothing crashes or reads memory it shouldn't. Not done: a review by somebody outside the project.
 
 ### Shaders
 
@@ -88,7 +100,7 @@ Releases are built from the public source code by GitHub Actions. The exe is not
 - The page stays offline unless you turn on *Let it use the internet* for it. Offline, it can load only the files in its own folder: requests to websites, to other computers on your network and to your own PC are all refused, including live connections (WebSockets) and video-call connections (WebRTC), which could otherwise reveal your internet address (checked with a test page on 2026-11-30).
 - The page runs in Microsoft Edge's browser engine (WebView2), in its own helper process. The browser keeps the page in the same sandbox as a website: it can't read your files or start programs. The browser engine is updated by Microsoft, not by livewall.
 - The page sees only its own folder (served as `https://wallpaper.livewall/`), not the rest of your PC.
-- It can't take itself to another website, open pop-up windows or download files: livewall stops all three (checked with test pages; nothing reached the Downloads folder). Right-click menus, dev tools and sound are off.
+- It can't take itself to another website, open pop-up windows or download files: livewall stops all three (checked with test pages; nothing reached the Downloads folder). Right-click menus and dev tools are off, and it is silent unless you turn on *Play its sound*.
 - When the desktop is covered, the page is hidden and suspended, so it stops running.
 
 - **On Linux (2026-12-22)** the same rules hold, with WebKitGTK in its own program (`livewall-web`). The page is offline unless allowed: a filter refuses every request, and behind it the browser is given a dead proxy. It reads only its own folder (links out of it are refused) and files picked for its settings. WebKit's sandbox is used where the system allows it (bubblewrap); where it doesn't, `-set` says so and the page has only the browser engine's own limits.

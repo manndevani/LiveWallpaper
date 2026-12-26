@@ -159,6 +159,7 @@ bool config_load(Config *c)
             else if (!strcmp(k, "fit")) c->fit = (Fit)clampi(n, 0, 2);
             else if (!strcmp(k, "speed")) c->speed = clampi(n, 10, 400);
             else if (!strcmp(k, "brightness")) c->brightness = clampi(n, 10, 100);
+            else if (!strcmp(k, "sound")) c->own_sound = n != 0;
             else if (!strcmp(k, "breathing")) c->breath = clampi(n, 0, BREATHS - 1);
         } else if (!strcmp(section, "engine")) {
             if (!strcmp(k, "fps")) c->fps = clampi(n, 1, 240);
@@ -245,8 +246,8 @@ void config_save(const Config *c)
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "[wallpaper]\ncurrent=%s\nfit=%d\nspeed=%d\nbrightness=%d\nbreathing=%d\n\n",
-            c->current, (int)c->fit, c->speed, c->brightness, c->breath);
+    fprintf(f, "[wallpaper]\ncurrent=%s\nfit=%d\nspeed=%d\nbrightness=%d\nbreathing=%d\nsound=%d\n\n",
+            c->current, (int)c->fit, c->speed, c->brightness, c->breath, c->own_sound);
     fprintf(f, "[engine]\nfps=%d\nresolution=%d\npause_when_covered=%d\npause_on_battery=%d\nautostart=%d\n\n",
             c->fps, c->resolution, c->pause_covered, c->pause_battery, c->autostart);
     if (c->lock[0]) fprintf(f, "[lockscreen]\nwallpaper=%s\n\n", c->lock);

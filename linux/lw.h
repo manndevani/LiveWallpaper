@@ -70,6 +70,7 @@ typedef struct {
     /* [web] and [scene], as on Windows. sound: pages and scenes may move with
        the sound this PC plays. media: scenes may show what another app is playing. pages: the [page.…] sections as text (page_next). */
     bool web_internet, scene_ultra, scene_sound, scene_media;
+    bool own_sound; /* [wallpaper] sound, as on Windows: a video, scene or web page plays the sound that comes with it */
     char pages[32768];
 } Config;
 
@@ -178,7 +179,8 @@ void fade_draw(int i, float opacity);
 void fade_stop(void);
 
 /* media.c - videos, GIFs and pictures, decoded by the helper (decoder.c). */
-bool media_open(const char *path, Fit fit);
+bool media_open(const char *path, Fit fit, bool aloud);
+void media_aloud(bool on);              /* its own sound is heard */
 int  media_fd(void);                    /* poll() this while a file is open; -1 if none */
 void media_service(void);               /* call when media_fd() is readable */
 void media_draw(int fbo, int w, int h, bool flip_y);
@@ -308,7 +310,9 @@ typedef enum { IMPORT_NONE, IMPORT_OK, IMPORT_UNSUPPORTED, IMPORT_BROKEN } Impor
 ImportResult import_resolve(const char *path, char *out, size_t cap, char *why, size_t whycap);
 bool import_title(const char *file, char *out, size_t cap); /* the package's title, if file came from one */
 bool import_preview(const char *file, char *out, size_t cap); /* the picture a page's or scene's package shows itself with */
-bool import_scene_song(const char *project_json); /* whether the scene can show what another app is playing; reads its scene file */
+enum { SCENE_HAS_SONG = 1, SCENE_HAS_SOUND = 2 };
+int  import_scene_has(const char *project_json); /* whether the scene can show what another app is playing, and has sounds of its own;
+                                                     reads its scene file */
 bool import_workshop_id(const char *project_json, char *out, size_t cap); /* its number on Steam's Workshop */
 int import_workshop_dirs(char (*out)[PATH_LEN], int cap); /* where Steam keeps Wallpaper Engine's Workshop wallpapers: one for each drive that has any */
 bool import_workshop_dir(char *out, size_t cap); /* the first of them */

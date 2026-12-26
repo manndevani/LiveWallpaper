@@ -227,7 +227,7 @@ static void open_wallpaper(void)
         E.shader = shader_load(E.cfg.current);
         if (!E.shader) lw_log("could not show %s", E.cfg.current);
     } else if (E.kind == KIND_MEDIA) {
-        if (!media_open(E.cfg.current, E.cfg.fit)) lw_log("could not show %s", E.cfg.current);
+        if (!media_open(E.cfg.current, E.cfg.fit, E.cfg.own_sound)) lw_log("could not show %s", E.cfg.current);
     } else if (own_scene()) {
         scene_sizes();
     } else if (E.page) {
@@ -606,7 +606,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                         (E.page && E.kind == KIND_SCENE && old_media && !E.cfg.scene_media && !scene_in_page(&E.cfg, E.cfg.current))) open_wallpaper();
                     else if (E.page) page_reload();
                     else if (E.kind == KIND_SCENE) scene_again(&E.cfg);
-                    if (E.kind == KIND_MEDIA) media_pause(E.paused);
+                    if (E.kind == KIND_MEDIA) { media_aloud(E.cfg.own_sound); media_pause(E.paused); }
                     timer_on = -1; /* re-arm with the new fps */
                     next_poll = 0;
                     if (own_scene()) scene_sizes(); /* refresh() may have moved the surface */
@@ -722,7 +722,7 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
 
     bool ok = false;
     if (k == KIND_MEDIA) {
-        if (media_open(id, FIT_COVER)) {
+        if (media_open(id, FIT_COVER, false)) {
             bool seeked = at <= 0.0;
             double until = now_s() + 10.0;
             while (now_s() < until && !ok) {
@@ -987,6 +987,7 @@ static void usage(void)
          "  livewall -page reset         put them all back\n"
          "                               (add -screen <name> for a screen with its own wallpaper)\n"
          "  livewall -web-internet on|off   let web pages use the internet (off: they can't)\n"
+         "  livewall -sound on|off          play the sound that comes with a video, scene or web page\n"
          "  livewall -react-to-sound on|off let pages and scenes move with the sound this PC plays\n"
          "  livewall -show-playing on|off   let scenes show the song another app plays\n"
          "  livewall -ultra on|off       Ultra glow for scenes made for it (uses more graphics power)\n"
@@ -1222,7 +1223,7 @@ int main(int argc, char **argv)
        moment), so it never loses a change the engine makes at the same time. */
     static const char *writers[] = {"set", "lock-set", "speed", "breathing", "brightness", "fps", "resolution", "fit",
                                     "autostart", "change", "pause-apps", "updates", "page", "web-internet",
-                                    "react-to-sound", "show-playing", "ultra", "clock"};
+                                    "react-to-sound", "show-playing", "sound", "ultra", "clock"};
     for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
         if (!strcmp(cmd, writers[i])) { config_lock(); break; }
     if (!strcmp(cmd, "help") || !strcmp(cmd, "h") || !strcmp(cmd, "version")) { usage(); return 0; }
@@ -1272,10 +1273,10 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "clock")) { config_load(&c); return clock_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "pause-apps")) { config_load(&c); return pause_apps_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "page")) { config_load(&c); return page_cmd(&c, argc, argv); }
-    if ((!strcmp(cmd, "web-internet") || !strcmp(cmd, "react-to-sound") || !strcmp(cmd, "show-playing") || !strcmp(cmd, "ultra")) && argc > 2) {
+    if ((!strcmp(cmd, "web-internet") || !strcmp(cmd, "react-to-sound") || !strcmp(cmd, "show-playing") || !strcmp(cmd, "sound") || !strcmp(cmd, "ultra")) && argc > 2) {
         config_load(&c);
         *(!strcmp(cmd, "web-internet") ? &c.web_internet : !strcmp(cmd, "ultra") ? &c.scene_ultra :
-          !strcmp(cmd, "show-playing") ? &c.scene_media : &c.scene_sound) = !strcmp(argv[2], "on");
+          !strcmp(cmd, "sound") ? &c.own_sound : !strcmp(cmd, "show-playing") ? &c.scene_media : &c.scene_sound) = !strcmp(argv[2], "on");
         return set_and_reload(&c);
     }
     if (!strcmp(cmd, "updates") && argc > 2) {

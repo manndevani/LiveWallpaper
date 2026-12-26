@@ -3,55 +3,11 @@
  * off by more than can be seen. The video's bytes are read from memory: it opens no file. */
 #include "clip.h"
 #ifdef NAT_GLES
+#include "mpv_lib.h"
 #include <EGL/egl.h>
-#include <dlfcn.h>
-#include <mpv/client.h>
-#include <mpv/render_gl.h>
-#include <mpv/stream_cb.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-
-static struct {
-    void *lib;
-    __typeof__(mpv_create) *create;
-    __typeof__(mpv_initialize) *initialize;
-    __typeof__(mpv_set_option_string) *option;
-    __typeof__(mpv_set_property_async) *set;
-    __typeof__(mpv_get_property) *get;
-    __typeof__(mpv_command) *command;
-    __typeof__(mpv_command_async) *later;
-    __typeof__(mpv_wait_event) *event;
-    __typeof__(mpv_terminate_destroy) *destroy;
-    __typeof__(mpv_stream_cb_add_ro) *stream;
-    __typeof__(mpv_render_context_create) *render_create;
-    __typeof__(mpv_render_context_update) *render_update;
-    __typeof__(mpv_render_context_render) *render;
-    __typeof__(mpv_render_context_free) *render_free;
-} M;
-
-static int load(void)
-{
-    static const char *const kLib[] = { "libmpv.so.2", "libmpv.so.1", "libmpv.so" };
-    static const struct { const char *name; void **to; } kSym[] = {
-        { "mpv_create", (void **)&M.create }, { "mpv_initialize", (void **)&M.initialize }, { "mpv_set_option_string", (void **)&M.option },
-        { "mpv_set_property_async", (void **)&M.set }, { "mpv_get_property", (void **)&M.get }, { "mpv_command", (void **)&M.command },
-        { "mpv_command_async", (void **)&M.later }, { "mpv_wait_event", (void **)&M.event }, { "mpv_terminate_destroy", (void **)&M.destroy },
-        { "mpv_stream_cb_add_ro", (void **)&M.stream }, { "mpv_render_context_create", (void **)&M.render_create },
-        { "mpv_render_context_update", (void **)&M.render_update }, { "mpv_render_context_render", (void **)&M.render },
-        { "mpv_render_context_free", (void **)&M.render_free } };
-    uint32_t i;
-    if (M.lib)
-        return M.render_free != NULL;
-    for (i = 0; !M.lib && i < sizeof kLib / sizeof *kLib; i++)
-        M.lib = dlopen(kLib[i], RTLD_NOW | RTLD_LOCAL);
-    for (i = 0; M.lib && i < sizeof kSym / sizeof *kSym; i++)
-        if (!(*kSym[i].to = dlsym(M.lib, kSym[i].name))) {
-            M.render_free = NULL;
-            return 0;
-        }
-    return M.lib != NULL;
-}
 
 struct Clips { Clip *first; };
 struct Clip {
@@ -75,43 +31,6 @@ static double now(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec + t.tv_nsec * 1e-9;
-}
-
-/* ---- the file, from memory ---- */
-
-typedef struct { Bytes b; uint64_t at; } Reader;
-static int64_t reads(void *p, char *to, uint64_t n)
-{
-    Reader *r = p;
-    uint64_t left = r->b.n - r->at;
-    n = n < left ? n : left;
-    memcpy(to, r->b.p + r->at, n);
-    r->at += n;
-    return (int64_t)n;
-}
-static int64_t seeks(void *p, int64_t to)
-{
-    Reader *r = p;
-    if (to < 0 || (uint64_t)to > r->b.n)
-        return MPV_ERROR_GENERIC;
-    r->at = (uint64_t)to;
-    return to;
-}
-static int64_t size(void *p) { return (int64_t)((Reader *)p)->b.n; }
-static void closes(void *p) { nat_free(p); }
-static int opens(void *with, char *uri, mpv_stream_cb_info *i)
-{
-    Reader *r = nat_alloc(sizeof *r);
-    (void)uri;
-    if (!r)
-        return MPV_ERROR_LOADING_FAILED;
-    r->b = ((Clip *)with)->file;
-    i->cookie = r;
-    i->read_fn = reads;
-    i->seek_fn = seeks;
-    i->size_fn = size;
-    i->close_fn = closes;
-    return 0;
 }
 
 static void *proc(void *with, const char *name)
@@ -250,7 +169,7 @@ static int start(Clip *c)
         return 0;
     for (i = 0; i < sizeof kOption / sizeof *kOption; i++)
         M.option(c->m, kOption[i][0], kOption[i][1]);
-    if (M.initialize(c->m) < 0 || M.stream(c->m, "livewall", c, opens) < 0)
+    if (M.initialize(c->m) < 0 || M.stream(c->m, "livewall", &c->file, mpv_from_memory) < 0)
         return 0;
     gfx_lend(c->g, NULL);
     ok = M.render_create(&c->r, c->m, p) >= 0;
@@ -281,7 +200,7 @@ static int start(Clip *c)
 Clip *clip_open(Clips **all, Gfx *g, Bytes mp4, GfxTex **tex, uint32_t *w, uint32_t *h, double *length)
 {
     Clip *c;
-    if (!load() || (!*all && !(*all = nat_alloc(sizeof **all))) || !(c = nat_alloc(sizeof *c)))
+    if (!mpv_lib() || (!*all && !(*all = nat_alloc(sizeof **all))) || !(c = nat_alloc(sizeof *c)))
         return NULL;
     c->all = *all;
     c->g = g;

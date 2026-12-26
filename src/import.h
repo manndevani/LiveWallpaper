@@ -32,9 +32,10 @@ BOOL import_title(const WCHAR *file, WCHAR *out, int cap);
    them). FALSE when it has none (made by hand, or not from the Workshop). */
 BOOL import_workshop_id(const WCHAR *project_json, WCHAR *out, int cap);
 
-/* Whether a scene (its project.json) can show what another app is playing: its
-   scene file has a script for that. Reads the scene file: callers should cache. */
-BOOL import_scene_song(const WCHAR *project_json);
+/* What a scene (its project.json) has in it, from its scene file: a script that
+   shows what another app is playing, and sounds of its own. Callers should cache. */
+enum { SCENE_HAS_SONG = 1, SCENE_HAS_SOUND = 2 };
+int import_scene_has(const WCHAR *project_json);
 
 /* Steam's folders of subscribed Wallpaper Engine items: one for each drive Steam
    keeps games on that has any. out: cap folders of MAX_PATH. Returns how many. */

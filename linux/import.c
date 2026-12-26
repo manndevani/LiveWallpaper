@@ -117,7 +117,7 @@ static char *pkg_file(const char *pkg, const char *name, size_t *len)
     return out;
 }
 
-bool import_scene_song(const char *project_json)
+int import_scene_has(const char *project_json)
 {
     /* The events of scripts.js (MEDIA_CALLBACKS): a scene that shows the song handles one. */
     static const char *const events[] = {"mediaStatusChanged", "mediaPlaybackChanged", "mediaPropertiesChanged",
@@ -127,10 +127,10 @@ bool import_scene_song(const char *project_json)
     char *text = json_file(project_json, &len);
     if (text) j_get(text, len, "file", file, sizeof file);
     free(text);
-    if (!safe_relative(file)) return false;
+    if (!safe_relative(file)) return 0;
     snprintf(dir, sizeof dir, "%s", project_json);
     char *slash = strrchr(dir, '/');
-    if (!slash) return false;
+    if (!slash) return 0;
     *slash = 0;
     char *scene = NULL;
     if (member(path, sizeof path, dir, file)) {
@@ -140,10 +140,11 @@ bool import_scene_song(const char *project_json)
         pkg_beside(pkg, sizeof pkg, file);
         if (member(path, sizeof path, dir, pkg)) scene = pkg_file(path, file, &n);
     }
-    bool song = false;
-    for (size_t i = 0; scene && !song && i < sizeof events / sizeof *events; i++) song = memmem(scene, n, events[i], strlen(events[i]));
+    int has = 0;
+    for (size_t i = 0; scene && !has && i < sizeof events / sizeof *events; i++) has = memmem(scene, n, events[i], strlen(events[i])) ? SCENE_HAS_SONG : 0;
+    if (scene && memmem(scene, n, "\"sounds/", 8)) has |= SCENE_HAS_SOUND;
     free(scene);
-    return song;
+    return has;
 }
 
 static ImportResult from_wallpaper_engine(const char *dir, char *out, size_t cap, char *why, size_t wcap)

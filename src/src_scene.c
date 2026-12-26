@@ -542,6 +542,7 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
         sc.sh->kept = (UINT64)(ULONG_PTR)files[2];
         sc.sh->ultra = source_ultra;
         sc.sh->media = source_media;
+        sc.sh->aloud = source_aloud;
         /* At sign-in there is no window yet, and after a change of screens it still has the old size. */
         sc.sh->w = source_w ? source_w : gfx.ww ? gfx.ww : (UINT)GetSystemMetrics(SM_CXSCREEN);
         sc.sh->h = source_h ? source_h : gfx.wh ? gfx.wh : (UINT)GetSystemMetrics(SM_CYSCREEN);
@@ -589,6 +590,10 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
 static void s_play(BOOL on)
 {
     sc.playing = on;
+    if (sc.sh) {
+        sc.sh->playing = on;
+        SetEvent(sc.kick);
+    }
     listen_update();
     song_update();
     if (!on && sc.sh) { /* a pause can last, and end with the PC being turned off */

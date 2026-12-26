@@ -4,8 +4,11 @@
 #include "lw.h"
 #include "sound.h"
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define RATE 48000
@@ -17,8 +20,10 @@
 typedef struct { int format; uint32_t rate; uint8_t channels; } PaSpec;
 typedef struct { uint32_t maxlength, tlength, prebuf, minreq, fragsize; } PaAttr;
 #define PA_SAMPLE_FLOAT32LE 5
+#define PA_STREAM_PLAYBACK 1
 #define PA_STREAM_RECORD 2
 static void *(*pa_new)(const char *, const char *, int, const char *, const char *, const PaSpec *, const void *, const PaAttr *, int *);
+static int (*pa_write)(void *, const void *, size_t, int *);
 static int (*pa_read)(void *, void *, size_t, int *);
 static void (*pa_free)(void *);
 
@@ -72,7 +77,7 @@ static void *listen_thread(void *arg)
     return NULL;
 }
 
-bool sound_start(void)
+static bool load(void)
 {
     if (!pa_new) {
         void *lib = dlopen("libpulse-simple.so.0", RTLD_NOW | RTLD_LOCAL);
@@ -80,8 +85,15 @@ bool sound_start(void)
         pa_read = (int (*)(void *, void *, size_t, int *))dlsym(lib, "pa_simple_read");
         pa_free = (void (*)(void *))dlsym(lib, "pa_simple_free");
         pa_new = (void *(*)(const char *, const char *, int, const char *, const char *, const PaSpec *, const void *, const PaAttr *, int *))dlsym(lib, "pa_simple_new");
-        if (!pa_new || !pa_read || !pa_free) { pa_new = NULL; return false; }
+        pa_write = (int (*)(void *, const void *, size_t, int *))dlsym(lib, "pa_simple_write");
+        if (!pa_new || !pa_read || !pa_write || !pa_free) { pa_new = NULL; return false; }
     }
+    return true;
+}
+
+bool sound_start(void)
+{
+    if (!load()) return false;
     pthread_mutex_lock(&g.lock);
     bool make = !g.running;
     g.want = g.running = true;
@@ -108,4 +120,65 @@ bool sound_read(float out[SPECTRUM_VALUES])
     g.fresh = false;
     pthread_mutex_unlock(&g.lock);
     return fresh;
+}
+
+/* ---- the wallpaper's own sound, from a helper --------------------------- */
+
+#define PLAY_MOST 32        /* sounds at once */
+#define REST_MS 1000        /* nothing came for this long: a pause, and the sound server is let go */
+
+static pthread_mutex_t g_plays = PTHREAD_MUTEX_INITIALIZER;
+static int g_playing;
+
+static void *play_thread(void *arg)
+{
+    static const PaSpec spec = {PA_SAMPLE_FLOAT32LE, RATE, 2};
+    static const PaAttr attr = {~0U, FRAMES * 2 * sizeof(float) * 10, ~0U, ~0U, ~0U}; /* 100 ms ahead */
+    int fd = (int)(intptr_t)arg;
+    float buf[FRAMES * 2];
+    void *s = NULL;
+    for (;;) {
+        struct pollfd pf = {fd, POLLIN, 0};
+        int r = poll(&pf, 1, s ? REST_MS : -1);
+        if (!r) { pa_free(s); s = NULL; continue; }
+        if (!s && !(s = pa_new(NULL, "livewall", PA_STREAM_PLAYBACK, NULL, "wallpaper", &spec, NULL, &attr, NULL))) {
+            if (pf.revents & POLLHUP) break;
+            sleep(RETRY_S);
+            continue;
+        }
+        size_t n = 0;
+        ssize_t k = 0;
+        while (n < sizeof buf && (k = read(fd, (char *)buf + n, sizeof buf - n)) > 0) n += (size_t)k;
+        if (n && pa_write(s, buf, n - n % (2 * sizeof(float)), NULL) < 0) { pa_free(s); s = NULL; }
+        if (k <= 0) break;
+    }
+    if (s) pa_free(s);
+    close(fd);
+    pthread_mutex_lock(&g_plays);
+    g_playing--;
+    pthread_mutex_unlock(&g_plays);
+    return NULL;
+}
+
+void sound_play(int pipe)
+{
+    struct stat st;
+    pthread_attr_t small;
+    pthread_t t;
+    if (fstat(pipe, &st) || !S_ISFIFO(st.st_mode) || !load()) return; /* only a pipe ends when the helper does */
+    pthread_mutex_lock(&g_plays);
+    bool room = g_playing < PLAY_MOST;
+    if (room) g_playing++;
+    pthread_mutex_unlock(&g_plays);
+    int fd = room ? fcntl(pipe, F_DUPFD_CLOEXEC, 0) : -1; /* the caller closes its own */
+    if (!room) return;
+    pthread_attr_init(&small);
+    pthread_attr_setstacksize(&small, 256 << 10);
+    if (fd < 0 || pthread_create(&t, &small, play_thread, (void *)(intptr_t)fd)) {
+        if (fd >= 0) close(fd);
+        pthread_mutex_lock(&g_plays);
+        g_playing--;
+        pthread_mutex_unlock(&g_plays);
+    } else pthread_detach(t);
+    pthread_attr_destroy(&small);
 }

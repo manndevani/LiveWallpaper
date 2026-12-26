@@ -54,6 +54,7 @@ class Node {
   get text() { return this._text; } set text(v) { if (v !== this._text) { this._text = v; if (v != null) N.text(this.at, v); } }
   get pointsize() { return this._points; } set pointsize(v) { this._points = v; N.textSize(this.at, v); }
   get maxwidth() { return this._maxwidth; } set maxwidth(v) { this._maxwidth = v; N.textWidth(this.at, v); }
+  get volume() { return this._volume; } set volume(v) { this._volume = v; N.loud(this.at, v); }
   get parent() { return this._parent; } set parent(p) { this._parent = p; N.parent(this.at, p ? p.at : -1); }
   get dead() { return this._dead; } set dead(v) { this._dead = v; if (v) N.remove(this.at); }
   get L() { return this._L === undefined ? this._L = layerOf(this) : this._L; }
@@ -63,20 +64,22 @@ function adopt(o, at) {
   const n = new Node(at), made = makeNode(o);
   for (const k in made) if (k !== 'L') { if ('_' + k in EMPTY) n['_' + k] = made[k]; else n[k] = made[k]; }
   n._maxwidth = num(o.maxwidth, 0);
-  n.sound = soundOf(o);
+  n.sound = soundOf(o, at);
   return n;
 }
 const EMPTY = { _origin: 0, _scale: 0, _angles: 0, _color: 0, _depth: 0, _alpha: 0, _brightness: 0, _own: 0, _zoom: 0, _intensity: 0, _fov: 0, _text: 0, _maxwidth: 0, _parent: 0, _dead: 0 };
 
-// A layer's sound: livewall is mute, but scripts see whether it plays (sounds.js). How long its files last is not
-// known here, so a script that asks whether a sound played once has ended goes to the browser player.
-function soundOf(o) {
+// A layer's sound (noise.c). While the user doesn't want to hear it scripts still see whether it plays; how long its files
+// last is not known then, so a script that asks whether a sound played once has ended goes to the browser player.
+function soundOf(o, at) {
   if (!o.sound || o.particle || o.text != null || ![].concat(o.sound).some(f => typeof f === 'string' && N.has(f))) return null;
+  if (N.aloud) return { do: what => N.noise(at, what), get playing() { return N.noise(at, 0); } };
   const once = val(o.playbackmode) === 'single';
   let on = !bool(o.startsilent, false);
   return { get playing() { if (on && once) N.beyond(1); return on; }, set playing(v) { on = v; } };
 }
-const soundPlay = s => { s.playing = true; }, soundPause = s => { s.playing = false; }, soundStop = soundPause;
+const soundDo = (what, on) => s => { if (s.do) s.do(what); else s.playing = on; };
+const soundPlay = soundDo(1, true), soundPause = soundDo(2, false), soundStop = soundDo(3, false);
 
 // A material's values: C has them, under the shader's names; one the shader doesn't have is only remembered.
 class Fixed {

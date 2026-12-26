@@ -12,6 +12,7 @@ typedef struct {
     bool ready, fresh;   /* a frame is here; and it is a new one (the caller takes this back) */
     int value;           /* the newest frame's */
     int gen, w, h, shown; /* the buffers' generation and size; the buffer held now (-1: none) */
+    bool aloud;          /* the user wants to hear it: its sound is played, else refused */
     int lines;           /* it has written to the log */
     bool shm;
     GLuint tex[HELPER_BUFFERS]; /* dma-bufs: one texture each; shared memory: tex[0] only */

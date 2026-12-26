@@ -117,6 +117,17 @@ static HRESULT STDMETHODCALLTYPE mem_region(IStream *t, ULARGE_INTEGER a, ULARGE
 static HRESULT STDMETHODCALLTYPE mem_clone(IStream *t, IStream **o) { (void)t; *o = NULL; return E_NOTIMPL; }
 static IStreamVtbl kMem = { mem_ask, mem_hold, mem_let_go, mem_read, mem_write, mem_seek, mem_size, mem_copy, mem_commit, mem_revert, mem_region, mem_region, mem_stat, mem_clone };
 
+struct IStream *memory_stream(Bytes b) /* also for sounds (voice_mf.c) */
+{
+    Mem *m = nat_alloc(sizeof *m);
+    if (!m)
+        return NULL;
+    m->s.lpVtbl = &kMem;
+    m->held = 1;
+    m->b = b;
+    return &m->s;
+}
+
 /* ---- what they share ---- */
 
 void clips_close(Clips *a)
@@ -573,25 +584,23 @@ void clips_rest(Clips *all, int every) { (void)all; (void)every; } /* they decod
 Clip *clip_open(Clips **all, Gfx *g, Bytes mp4, GfxTex **tex, uint32_t *w, uint32_t *h, double *length)
 {
     Clip *c;
-    Mem *m;
+    IStream *m;
     HRESULT hr;
     if (!*all && (*all = shared(g)) == NULL)
         return NULL;
     c = nat_alloc(sizeof *c);
-    m = nat_alloc(sizeof *m);
+    m = memory_stream(mp4);
     if (!c || !m) {
         nat_free(c);
-        nat_free(m);
+        if (m)
+            IStream_Release(m);
         return NULL;
     }
-    m->s.lpVtbl = &kMem;
-    m->held = 1;
-    m->b = mp4;
     c->all = *all;
-    hr = c->all->ps ? open(c, g, &m->s, 1) : E_FAIL;
+    hr = c->all->ps ? open(c, g, m, 1) : E_FAIL;
     if (FAILED(hr))
-        hr = open(c, g, &m->s, 0);
-    IStream_Release(&m->s);
+        hr = open(c, g, m, 0);
+    IStream_Release(m);
     if (FAILED(hr)) {
         clip_close(c);
         return NULL;

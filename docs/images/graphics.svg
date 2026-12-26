@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 284" width="760" height="284" role="img" aria-labelledby="t d">
   <title id="t">Graphics memory while a wallpaper plays</title>
-  <desc id="d">Shader (built-in): 61 MB; Small GIF: 62 MB; Video, 1080p: 146 MB; Video, 4K: 302 MB; Web page: 83 MB; Wallpaper Engine scene: 250 to 560 MB</desc>
+  <desc id="d">Shader (built-in): 61 MB; Small GIF: 62 MB; Video, 1080p: 146 MB; Video, 4K: 302 MB; Web page: 83 MB; Wallpaper Engine scene: 150 to 975 MB</desc>
 <style>
   .t { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
   .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
@@ -15,23 +15,23 @@
   <text class="t" x="0" y="22">Graphics memory while a wallpaper plays</text>
   <line class="axis" x1="200" y1="40" x2="200" y2="242"/>
   <text class="l" x="188" y="61" text-anchor="end">Shader (built-in)</text>
-  <path class="bar" d="M200,46 h45.01785714285714 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-45.01785714285714 z"/>
-  <text class="v" x="257.0178571428571" y="61">61 MB</text>
+  <path class="bar" d="M200,46 h24.15384615384616 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-24.15384615384616 z"/>
+  <text class="v" x="236.15384615384616" y="61">61 MB</text>
   <text class="l" x="188" y="95" text-anchor="end">Small GIF</text>
-  <path class="bar" d="M200,80 h45.821428571428555 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-45.821428571428555 z"/>
-  <text class="v" x="257.82142857142856" y="95">62 MB</text>
+  <path class="bar" d="M200,80 h24.615384615384613 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-24.615384615384613 z"/>
+  <text class="v" x="236.6153846153846" y="95">62 MB</text>
   <text class="l" x="188" y="129" text-anchor="end">Video, 1080p</text>
-  <path class="bar" d="M200,114 h113.32142857142856 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-113.32142857142856 z"/>
-  <text class="v" x="325.32142857142856" y="129">146 MB</text>
+  <path class="bar" d="M200,114 h63.38461538461536 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-63.38461538461536 z"/>
+  <text class="v" x="275.38461538461536" y="129">146 MB</text>
   <text class="l" x="188" y="163" text-anchor="end">Video, 4K</text>
-  <path class="bar" d="M200,148 h238.67857142857144 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-238.67857142857144 z"/>
-  <text class="v" x="450.67857142857144" y="163">302 MB</text>
+  <path class="bar" d="M200,148 h135.38461538461536 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-135.38461538461536 z"/>
+  <text class="v" x="347.38461538461536" y="163">302 MB</text>
   <text class="l" x="188" y="197" text-anchor="end">Web page</text>
-  <path class="bar" d="M200,182 h62.696428571428555 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-62.696428571428555 z"/>
-  <text class="v" x="274.69642857142856" y="197">83 MB</text>
+  <path class="bar" d="M200,182 h34.30769230769232 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-34.30769230769232 z"/>
+  <text class="v" x="246.30769230769232" y="197">83 MB</text>
   <text class="l" x="188" y="231" text-anchor="end">Wallpaper Engine scene</text>
-  <path class="bar2" d="M402.8928571428571,216 h243.1071428571429 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-243.1071428571429 z"/>
-  <path class="bar" d="M200,216 h200.8928571428571 v20 h-200.8928571428571 z"/>
-  <text class="v" x="658" y="231">250–560 MB</text>
+  <path class="bar2" d="M271.2307692307692,216 h374.7692307692308 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-374.7692307692308 z"/>
+  <path class="bar" d="M200,216 h69.23076923076923 v20 h-69.23076923076923 z"/>
+  <text class="v" x="658" y="231">150–975 MB</text>
   <text class="n" x="0" y="276">Task Manager's graphics memory, 1920×1080, NVIDIA. On graphics built into the processor, it is normal memory.</text>
 </svg>

@@ -51,6 +51,7 @@ typedef struct {
     UINT clock_x, clock_y;   /* its middle, thousandths of its screen; CLOCK_AUTO = the style's own place */
     WCHAR clock_screen[SCREEN_ID_MAX]; /* "" = the main screen */
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
+    BOOL own_sound;          /* a video, scene or web page plays the sound that comes with it */
     BOOL scene_ultra;        /* scenes made for Wallpaper Engine's Ultra get its glow (docs/SCENES.md) */
     BOOL scene_sound;        /* sound-reactive scenes hear what this PC plays (web.c, audio capture) */
     BOOL scene_media;        /* scenes may show what another app is playing (src_scene.c, web.c, nowplaying.c) */

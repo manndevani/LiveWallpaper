@@ -13,7 +13,8 @@
  * It draws a frame no bigger than needed: the video's own size, made smaller
  * (never larger) to just cover the largest area the engine draws (DEC_SIZE).
  * The engine fits it on each screen. */
-#include "lw.h"
+#include "helper.h"
+#include "../src/native/voice.h"
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include <dlfcn.h>
@@ -24,6 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -116,6 +119,30 @@ static bool make_buffers(void)
 
 /* ---- the helper ---------------------------------------------------------- */
 
+/* Its own sound, when the user wants to hear it: read beside the pictures, by another libmpv, so that the pictures
+   never wait for it. It starts where they are, again on each loop. */
+static Voice *voice;
+
+static void aloud(bool on, bool paused)
+{
+    struct stat st;
+    if (on == (voice != NULL)) return;
+    if (!on) { voice_close(voice); voice = NULL; return; } /* the file stays mapped: this happens rarely */
+    static Bytes file;
+    if (!file.p && !fstat(HELPER_FILE, &st) && st.st_size > 0) {
+        void *p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, HELPER_FILE, 0);
+        if (p != MAP_FAILED) file = (Bytes){p, (size_t)st.st_size};
+    }
+    if (file.p) voice = voice_open(file, "", false, 1);
+    voice_play(voice, !paused);
+}
+
+static void resound(mpv_handle *mpv)
+{
+    double at = 0;
+    if (voice && M.get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &at) >= 0) voice_seek(voice, at);
+}
+
 int decoder_run(void)
 {
     helper_enter("video helper");
@@ -161,7 +188,7 @@ int decoder_run(void)
        back to 0 on the PLAYBACK_RESTART after that. */
     int seeking = 0;
     int seek_id = 0;
-    bool drew = false, again = false, reconfig = false;
+    bool paused = false, drew = false, again = false, reconfig = false;
     for (;;) {
         struct pollfd pf[2] = {{HELPER_SOCK, POLLIN, 0}, {g_wake, POLLIN, 0}};
         if (poll(pf, 2, -1) < 0 && errno != EINTR) break;
@@ -171,13 +198,19 @@ int decoder_run(void)
             ssize_t r = recv(HELPER_SOCK, &m, sizeof m, MSG_DONTWAIT);
             if (r == 0) break;
             if (r == (ssize_t)sizeof m) {
-                if (m.type == DEC_PAUSE) M.set_property_string(mpv, "pause", m.value ? "yes" : "no");
+                if (m.type == DEC_PAUSE) {
+                    paused = m.value != 0;
+                    M.set_property_string(mpv, "pause", paused ? "yes" : "no");
+                    voice_play(voice, !paused);
+                }
                 else if (m.type == DEC_SEEK) {
                     char s[32];
                     snprintf(s, sizeof s, "%.3f", m.t);
                     const char *sk[] = {"seek", s, "absolute", NULL};
                     if (M.command(mpv, sk) >= 0) seeking = 1;
                     seek_id = m.value; /* even if it failed: frames carry the newest number the engine sent */
+                } else if (m.type == DEC_ALOUD) {
+                    aloud(m.value != 0, paused);
                 } else if (m.type == DEC_RELEASE) {
                     helper_release(&m);
                 } else if (m.type == DEC_SIZE && (m.w != B.want_w || m.h != B.want_h)) {
@@ -207,7 +240,8 @@ int decoder_run(void)
                 mpv_event_log_message *lm = e->data;
                 helper_say(DEC_LOG, "libmpv: [%s] %.150s", lm->prefix, lm->text);
             } else if (e->event_id == MPV_EVENT_SEEK && seeking) seeking = 2;
-            else if (e->event_id == MPV_EVENT_PLAYBACK_RESTART && seeking == 2) { seeking = 0; again = true; } /* the frame it stopped on is the one wanted */
+            else if (e->event_id == MPV_EVENT_PLAYBACK_RESTART && voice && !seeking) resound(mpv); /* from the start again */
+            else if (e->event_id == MPV_EVENT_PLAYBACK_RESTART && seeking == 2) { seeking = 0; again = true; resound(mpv); } /* the frame it stopped on is the one wanted */
         }
         if (reconfig) {
             int64_t w = 0, h = 0;

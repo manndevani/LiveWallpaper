@@ -38,13 +38,16 @@ enum {
                        The answer: the same text, with the font's file if there is one */
     SCN_SONG,       /* livewall-playing, and from the engine on to the scene helper: news of the playing song. value: its kind
                        (playing.h), with it as a file in memory; none with a cover: the song has none */
+    DEC_SOUND,      /* helper: the wallpaper's own sound, as a pipe of samples (sound.h, sound_play) */
     DEC_PAUSE = 16, /* engine: value 1 pause, 0 play */
     DEC_SEEK,       /* engine: to t seconds; value numbers the seeks, so frames from before it can be told apart */
     DEC_RELEASE,    /* engine: done with buffer index of generation gen */
     DEC_SIZE,       /* engine: the largest area drawn, w x h (the helper draws no bigger than needed) */
     DEC_NO_IMPORT,  /* engine: couldn't use the dma-buf; send shared memory instead */
+    DEC_ALOUD,      /* engine, to the video helper: value 1: the user wants to hear the video, 0: not any more */
     SCN_OPEN,       /* engine: project.json, the settings (SCN_SETTINGS), what its scripts kept (SCN_STORE) and, if there are
-                       any, the shaders kept; value: [scene] ultra, index: [scene] media, w x h: the size of the first frame */
+                       any, the shaders kept; value: [scene] ultra, index: [scene] media, w x h: the size of the first frame;
+                       count 1: its sounds are heard */
     SCN_SETTINGS,   /* engine: the user's settings, {"name": value}, as a file in memory */
     SCN_ULTRA,      /* engine: value */
     SCN_ASK,        /* engine: draw the frame at t seconds and send it as value; index 1: play up to it from the start;
