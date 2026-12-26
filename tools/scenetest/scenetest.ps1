@@ -5,9 +5,9 @@
 #   powershell -File tools\scenetest\scenetest.ps1 -Scenes <folder>[,<folder>...] -Out <folder>
 #     -Scenes   scene folders (each with project.json), or folders holding such folders
 #     -Out      where the pictures and results.csv / results.md go
-#     -Exe      livewall.exe with -scenetest (default: build\livewall.exe)
+#     -Player   the folder tools\native\scenes.ps1 built the scene player in (its -Out)
 #     -Wait     seconds Wallpaper Engine shows the scene before it is captured (default 8)
-#     -MoreOptions  more player options for a second livewall frame at the same time, scored too (MAE opt),
+#     -MoreOptions  more options of natscene.c for a second livewall frame at the same time, scored too (MAE opt),
 #               e.g. 'ultra=1'
 #
 # Per scene:
@@ -15,7 +15,7 @@
 #      captured, with the clock (ms since 1970) and the cursor's place on the window. Then it shows the
 #      scene a second time, and of the frames captured from 1 s before to 1 s after the same moment the
 #      one closest to the first run is kept (the floor).
-#   2. livewall draws it at the same size, with the same clock and cursor (livewall -scenetest).
+#   2. livewall draws it at the same size, with the same time of day and cursor (natscene.exe).
 #      Wallpaper Engine's scene time isn't known (its loading time varies), so it is found as the time
 #      with the smallest mean difference: 0.5 s steps over [Wait - 6, Wait + 0.5], then 0.05 s steps
 #      around the best.
@@ -27,15 +27,12 @@
 #   Verdict, on the lower of MAE and MAE 2: "same" if <= 2.5; "within floor" if <= the floor's MAE;
 #   otherwise "differs".
 #   4. For a scene that is not "same": diff.png (|WE - livewall| x 4, as grey) and the worst cells of an
-#      8 x 5 grid ("Worst": column,row=MAE, from the top left), and livewall drawn again with two other
-#      random seeds (seed=1, seed=2) at the same time ("Seeds": their lower MAE each). "Random" says
-#      whether one of them reaches the verdict "same" or "within floor": then the gap is random
-#      particles, not a drawing fault.
-param([string[]]$Scenes, [string]$Out, [string]$Exe = '', [int]$Wait = 8, [string]$MoreOptions = '', [int]$Width = 1280, [int]$Height = 720)
+#      8 x 5 grid ("Worst": column,row=MAE, from the top left).
+param([string[]]$Scenes, [string]$Out, [Parameter(Mandatory)][string]$Player, [int]$Wait = 8, [string]$MoreOptions = '', [int]$Width = 1280, [int]$Height = 720)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $Exe) { $Exe = Join-Path $here '..\..\build\livewall.exe' }
-$Exe = (Resolve-Path $Exe).Path
+$Player = (Resolve-Path $Player).Path
+$random = (Resolve-Path (Join-Path $here '..\..\src\scene\base_random.bin')).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
@@ -112,8 +109,8 @@ $list = $list | Where-Object { (Get-Content -Raw -Encoding UTF8 (Join-Path $_ 'p
 
 $inv = [Globalization.CultureInfo]::InvariantCulture
 function Render([string]$dir, [double]$t, [string]$options, [string]$png) {
-  $cmd = '-scenetest "{0}" "{1}" {2} {3} {4} "{5}"' -f (Join-Path $dir 'project.json'), $png, $script:drawW, $script:drawH, $t.ToString('0.###', $inv), $options
-  $p = Start-Process $Exe -ArgumentList $cmd -PassThru
+  $cmd = '"{0}" "{1}\base.pkg" "{2}" "{3}" {4} {5} {6} {7}' -f $dir, $Player, $random, $png, $script:drawW, $script:drawH, $t.ToString('0.###', $inv), $options
+  $p = Start-Process "$Player\natscene.exe" -ArgumentList $cmd -PassThru -WindowStyle Hidden
   if (-not $p.WaitForExit(90000)) { $p.Kill(); return $false }
   return ($p.ExitCode -eq 0) -and (Test-Path $png)
 }
@@ -141,7 +138,7 @@ foreach ($dir in $list) {
   $h = Open-WallpaperEngine $dir $Wait
   if ($h -eq [IntPtr]::Zero) { Write-Host '   Wallpaper Engine showed no window'; continue }
   $ptr = [WeWin]::Cursor($h)
-  $clock = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $day = (Get-Date).TimeOfDay.TotalDays
   $size = [WeWin]::Capture($h, "$o\we_1.png")
   Close-WallpaperEngine $h
   # Run 2, for the floor: frames from 1 s before to 1 s after the same moment, keeping the closest to
@@ -163,7 +160,7 @@ foreach ($dir in $list) {
   # Wallpaper Engine sizes its window a frame larger than asked and draws over all of it (1280 x 720
   # gives 1296 x 759), so livewall draws at the size of the picture Wallpaper Engine made.
   $script:drawW, $script:drawH = $size.Split("x") | ForEach-Object { [int]$_ }
-  $options = 'clock={0}&ptr={1},{2}' -f $clock, $ptr[0].ToString('0.####', $inv), $ptr[1].ToString('0.####', $inv)
+  $options = 'day={0} ptr={1},{2}' -f $day.ToString('0.######', $inv), $ptr[0].ToString('0.####', $inv), $ptr[1].ToString('0.####', $inv)
 
   # 2. livewall, at the time with the smallest MAE
   $best = $null; $bestT = 0
@@ -182,23 +179,15 @@ foreach ($dir in $list) {
   if (-not $best) { Write-Host '   livewall drew nothing'; $rows += [pscustomobject]@{ Scene = $name; Title = $title; Verdict = 'livewall failed' }; continue }
   $mae2 = ([SceneMetrics]::Compare("$o\we_2.png", "$o\lw.png")).Mae
   $maeOpt = $null
-  if ($MoreOptions -and (Render $dir $bestT ($options + '&' + $MoreOptions) "$o\lw_opt.png")) {
+  if ($MoreOptions -and (Render $dir $bestT ($options + ' ' + $MoreOptions) "$o\lw_opt.png")) {
     $maeOpt = [Math]::Round([Math]::Min(([SceneMetrics]::Compare("$o\we_1.png", "$o\lw_opt.png")).Mae, ([SceneMetrics]::Compare("$o\we_2.png", "$o\lw_opt.png")).Mae), 3)
   }
   $low = [Math]::Min($best.Mae, $mae2)
   $verdict = if ($low -le 2.5) { 'same' } elseif ($low -le $floor.Mae) { 'within floor' } else { 'differs' }
-  # 4. Where the gap is, and whether another random seed closes it
-  $worst = $null; $seeds = $null; $random = $null
+  # 4. Where the gap is
+  $worst = $null
   if ($verdict -ne 'same') {
     $worst = ([SceneMetrics]::DiffMap("$o\we_1.png", "$o\lw.png", "$o\diff.png", 8, 5) | Select-Object -First 3) -join ' '
-    $seedMae = foreach ($sd in 1, 2) {
-      if (Render $dir $bestT ($options + '&seed=' + $sd) "$o\lw_seed.png") {
-        [Math]::Round([Math]::Min(([SceneMetrics]::Compare("$o\we_1.png", "$o\lw_seed.png")).Mae, ([SceneMetrics]::Compare("$o\we_2.png", "$o\lw_seed.png")).Mae), 3)
-      }
-    }
-    Remove-Item "$o\lw_seed.png" -ErrorAction SilentlyContinue
-    $seeds = $seedMae -join ' '
-    $random = [bool]($seedMae | Where-Object { $_ -le [Math]::Max(2.5, $floor.Mae) })
   }
   $row = [pscustomobject]@{
     Scene = $name; Title = $title; Time = $bestT
@@ -206,18 +195,18 @@ foreach ($dir in $list) {
     SSIM = [Math]::Round($best.Ssim, 4); Over10 = [Math]::Round($best.Over10, 4)
     FloorMAE = [Math]::Round($floor.Mae, 3); FloorSSIM = [Math]::Round($floor.Ssim, 4)
     Ratio = if ($floor.Mae -gt 0) { [Math]::Round($low / $floor.Mae, 2) } else { $null }; Verdict = $verdict
-    MAEOpt = $maeOpt; Worst = $worst; Seeds = $seeds; Random = $random; Options = $options
+    MAEOpt = $maeOpt; Worst = $worst; Options = $options
   }
   $rows += $row
   Write-Host ('   t={0} MAE {1} RMSE {2} PSNR {3} dB SSIM {4} Over10 {5:P1} | MAE 2 {9} | floor MAE {6} SSIM {7} -> {8}{10}' -f $row.Time, $row.MAE, $row.RMSE, $row.PSNR, $row.SSIM, $row.Over10, $row.FloorMAE, $row.FloorSSIM, $verdict, $row.MAE2, $(if ($MoreOptions) { " | MAE opt $maeOpt" } else { '' }))
-  if ($worst) { Write-Host ('   worst cells {0} | other seeds {1} -> {2}' -f $worst, $seeds, $(if ($random) { 'random particles' } else { 'same in every seed: look at it' })) }
+  if ($worst) { Write-Host "   worst cells $worst" }
   $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Out 'results.csv')
 }
 
 # Summary table
-$md = @('| Scene | Title | t (s) | MAE | MAE 2 | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | Lower MAE / floor | Verdict | MAE opt | Worst cells | Other seeds | Random |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+$md = @('| Scene | Title | t (s) | MAE | MAE 2 | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | Lower MAE / floor | Verdict | MAE opt | Worst cells |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
 foreach ($r in ($rows | Sort-Object MAE)) {
-  $md += '| {0} | {1} | {2} | {3} | {12} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} | {13} | {14} | {15} | {16} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict, $r.MAE2, $r.MAEOpt, $r.Worst, $r.Seeds, $r.Random
+  $md += '| {0} | {1} | {2} | {3} | {12} | {4} | {5} | {6} | {7:P1} | {8} | {9} | {10} | {11} | {13} | {14} |' -f $r.Scene, $r.Title, $r.Time, $r.MAE, $r.RMSE, $r.PSNR, $r.SSIM, $r.Over10, $r.FloorMAE, $r.FloorSSIM, $r.Ratio, $r.Verdict, $r.MAE2, $r.MAEOpt, $r.Worst
 }
 $md | Set-Content -Encoding UTF8 (Join-Path $Out 'results.md')
 $md

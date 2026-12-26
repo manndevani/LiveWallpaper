@@ -15,9 +15,9 @@ extern "C" {
 #define PAUSE_APP_NAME 64
 #define ROT_MAX 32 /* wallpapers in the rotation */
 
-/* KIND_WEB pages and KIND_SCENE scenes (a Wallpaper Engine project's
-   project.json; the scene player, docs/SCENES.md) are shown by a helper
-   process (web.h), never by a Source. */
+/* A KIND_WEB page is shown by a helper process with a window of its own
+   (web.h), never by a Source. A KIND_SCENE is a Wallpaper Engine project's
+   project.json (src_scene.c). Both come with a preview picture and settings. */
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE, KIND_WEB, KIND_SCENE, KIND_MODEL, KIND_UNKNOWN } Kind;
 #define KIND_IN_HELPER(k) ((k) == KIND_WEB || (k) == KIND_SCENE)
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;

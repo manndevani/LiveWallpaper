@@ -17,7 +17,7 @@
 static const char kNames[] =
     "#define HLSL 1\n"
     "#define HLSL_SM40 1\n"
-    "#define SHADERVERSION 82\n" /* 2.9's, as in the browser player */
+    "#define SHADERVERSION 82\n" /* 2.9's */
     "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n"
     "#define ivec2 int2\n#define ivec3 int3\n#define ivec4 int4\n"
     "#define uvec2 uint2\n#define uvec3 uint3\n#define uvec4 uint4\n"

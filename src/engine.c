@@ -870,7 +870,7 @@ static void load_source(BOOL fallback)
         gfx_fade_free();
         return;
     }
-    if (!fallback && kind_in_page(k, id) && go_web()) {
+    if (!fallback && k == KIND_WEB && go_web()) {
         gfx_fade_free();
         return;
     }
@@ -898,16 +898,10 @@ static void load_source(BOOL fallback)
         gfx_fade_put(px, pw, ph);
     mem_free(px);
 
-    if (!fallback && k != KIND_UNKNOWN && !kind_in_page(k, id)) {
+    if (!fallback && k != KIND_UNKNOWN && k != KIND_WEB) {
         s = source_for(k);
-        if (!s->open(id, &e.info)) {
+        if (!s->open(id, &e.info))
             s = NULL;
-            if (kind_in_page(k, id) && go_web()) { /* a scene the C player couldn't start */
-                gfx_fade_free();
-                old_drop();
-                return;
-            }
-        }
     }
     if (!s) {
         log_line(L"could not show %s; showing %s instead", id, g_builtins[0].name);
@@ -1466,7 +1460,7 @@ static void poll(void)
         if (gfx.dev && ID3D11Device_GetDeviceRemovedReason(gfx.dev) != S_OK) {
             e.lost = TRUE; /* the graphics card was reset: start over below */
         } else if (e.src == &src_scene) {
-            load_source(FALSE); /* in the browser player, or again in C (src_scene.c) */
+            load_source(FALSE); /* once more, or a built-in in its place (src_scene.c) */
         } else {
             log_line(L"playback of %s failed", cfg.current);
             load_source(TRUE);
@@ -1516,7 +1510,7 @@ static void reload(void)
     BOOL low = cfg.low_power, net = cfg.web_internet;
     UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
-    BOOL moved, rot_was_on = cfg.rot_on, media = cfg.scene_media, aloud = cfg.own_sound;
+    BOOL moved, rot_was_on = cfg.rot_on, aloud = cfg.own_sound;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
@@ -1547,11 +1541,7 @@ static void reload(void)
     source_aloud = cfg.own_sound;
     if (!e.screen[0])
         clock_config(&cfg);
-    if (media && !cfg.scene_media) /* a scene that was in the browser player for the song's name can leave it */
-        media = kind_of(cfg.current) == KIND_SCENE && !scene_in_page(cfg.current);
-    else
-        media = FALSE;
-    if (e.web && str_ieq(prev, cfg.current) && !moved && !media && net == cfg.web_internet && fps == cfg.fps) {
+    if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
         HWND h = web_window();
         if (bright != cfg.brightness && h)
             PostMessageW(h, e.wm_web_bright, cfg.brightness, 0);

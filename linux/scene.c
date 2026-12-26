@@ -7,9 +7,8 @@
  * and every tick shows the frames asked for a tick ago and asks for the next,
  * so nobody waits and the scene keeps to the frame cap and the pauses.
  *
- * A scene the C player can't show (all of) yet is shown by the browser player
- * instead (page.c). Finding that out takes a moment, so it is remembered, for
- * these files, these settings, this graphics card and this livewall.
+ * What of a scene can't be shown is left out, and the log says so. One whose
+ * helper crashes or hangs is opened once more, then given up.
  *
  * The helper has no files of its own: this side finds the fonts it asks for, and
  * keeps what the scene's scripts want to find again the next time. */
@@ -45,8 +44,10 @@
 #define CLICK_S 0.1          /* a press lasts at least this long for the scene, or one between two frames would be missed */
 #define FIND_S 10            /* looking for a font may take this long */
 #ifndef STUCK_S
-#define STUCK_S 60.0         /* no sign of life for so long: the browser player takes over */
+#define STUCK_S 60.0         /* no sign of life for so long: it counts as failed */
 #endif
+#define TRIES 2              /* a scene that fails is opened this often */
+#define TRIES_S 600.0        /* unless the time before was longer ago */
 
 typedef struct {
     Frames f;
@@ -71,7 +72,6 @@ static struct {
     size_t stored_n;
     bool stored_new;         /* not written yet */
     double stored_at;        /* when it was last written */
-    char cannot[200];        /* why the browser player has to show it; "": it needn't */
     bool failed;
     double asked;            /* when a frame was last asked for */
     float heard[SPECTRUM_VALUES];
@@ -80,7 +80,7 @@ static struct {
     bool watching, blind;    /* blind: it can't be told */
 } S;
 
-static char page_for[PATH_LEN]; /* shown by the browser player until another scene is chosen */
+static struct { char path[PATH_LEN]; double at; int n; } bad; /* the scene that failed last, when, and how often in a row */
 
 static double now_s(void)
 {
@@ -205,47 +205,6 @@ static bool package_of(const char *path, char *out, size_t cap)
     return found;
 }
 
-/* What the answer "the C player can't show it" depends on. */
-static void page_stamp(const Config *c, const char *path, char out[20])
-{
-    char pkg[PATH_LEN] = "", *said = props_page_json(c, path, NULL);
-    const char *files[] = {self_exe(), path, pkg}; /* the programs come together, so ours stands for the helper's */
-    uint64_t h = hash(HASH0, g_card, strlen(g_card));
-    package_of(path, pkg, sizeof pkg);
-    for (int i = 0; i < 3; i++) {
-        struct stat st;
-        if (stat(files[i], &st)) continue;
-        h = hash(h, (char *)&st.st_mtim, sizeof st.st_mtim);
-        h = hash(h, (char *)&st.st_size, sizeof st.st_size);
-    }
-    if (said) h = hash(h, said, strlen(said));
-    free(said);
-    snprintf(out, 20, "%016llx", (unsigned long long)h);
-}
-
-bool scene_in_page(const Config *c, const char *path)
-{
-    char file[PATH_LEN + 64], had[20] = "", now[20];
-    if (!strcmp(page_for, path)) return true;
-    page_for[0] = 0; /* another one was shown since: try it in C again */
-    if (!kept_file(path, "page", file, sizeof file)) return false;
-    int fd = open(file, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
-    ssize_t n = read(fd, had, sizeof had - 1);
-    close(fd);
-    page_stamp(c, path, now);
-    return n > 0 && !strcmp(had, now);
-}
-
-static void use_page(const Config *c, const char *path, bool remember)
-{
-    char now[20];
-    snprintf(page_for, sizeof page_for, "%s", path);
-    if (!remember) return;
-    page_stamp(c, path, now);
-    keep(path, "page", now, strlen(now));
-}
-
 /* ---- the helpers ------------------------------------------------------------- */
 
 static int text_file(const char *s) /* a text as a file in memory, for a helper to read */
@@ -367,14 +326,14 @@ static void font_find(Copy *c, const char *name)
 static bool copy_start(Copy *c, int w, int h)
 {
     char file[PATH_LEN + 64], prog[PATH_LEN + 32];
-    int pkg = own_file(S.pkg), fds[HELPER_FDS] = {own_file(S.path), text_file(S.settings), text_file(S.stored ? S.stored : "{}"), -1};
+    int pkg = S.pkg[0] ? own_file(S.pkg) : scenefold_pack(S.path), fds[HELPER_FDS] = {own_file(S.path), text_file(S.settings), text_file(S.stored ? S.stored : "{}"), -1};
     *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s(), .clicked = now_s()};
     if (kept_file(S.path, "shaders", file, sizeof file)) fds[3] = open(file, O_RDONLY | O_CLOEXEC);
     c->f.aloud = S.aloud;
     for (int i = 0; i < SCREEN_MAX; i++) if (&S.copy[i] != c && S.copy[i].w) c->f.aloud = false; /* once is enough */
     snprintf(prog, sizeof prog, "%s", sibling(PROGRAM));
     char *argv[] = {prog, LW_VERSION, NULL};
-    DecMsg open = {.type = SCN_OPEN, .value = S.ultra, .index = S.media, .count = c->f.aloud, .w = w, .h = h}, size = {.type = DEC_SIZE, .w = w, .h = h};
+    DecMsg open = {.type = SCN_OPEN, .t = !strcmp(bad.path, S.path) ? bad.n : 0, .value = S.ultra, .index = S.media, .count = c->f.aloud, .w = w, .h = h}, size = {.type = DEC_SIZE, .w = w, .h = h};
     bool ok = pkg >= 0 && fds[0] >= 0 && fds[1] >= 0 && fds[2] >= 0 && frames_start(&c->f, "scene helper", argv, pkg) &&
               frames_send(&c->f, &open, NULL, 0, fds, fds[3] >= 0 ? 4 : 3) && frames_send(&c->f, &size, NULL, 0, NULL, 0);
     if (pkg >= 0) close(pkg);
@@ -393,9 +352,11 @@ static void copy_close(Copy *c)
 bool scene_open(const Config *c, const char *path)
 {
     scene_close();
+    if (!strcmp(bad.path, path) && bad.n >= TRIES) { bad.n = 0; return false; } /* choosing it once more tries again */
     snprintf(S.path, sizeof S.path, "%s", path);
-    if (!package_of(path, S.pkg, sizeof S.pkg) || !(S.settings = props_page_json(c, path, NULL))) {
-        use_page(c, path, false); /* loose files, say: the browser player reads those */
+    if (!package_of(path, S.pkg, sizeof S.pkg)) S.pkg[0] = 0; /* loose files (scenefold.c) */
+    if (!(S.settings = props_page_json(c, path, NULL))) {
+        lw_log("scene: %s can't be opened: its settings can't be read", path);
         return false;
     }
     S.ultra = c->scene_ultra;
@@ -403,7 +364,7 @@ bool scene_open(const Config *c, const char *path)
     S.aloud = c->own_sound;
     stored_read();
     S.open = true;
-    lw_log("playing %s", path);
+    lw_log("scene: opening %s", path); /* "Report it" takes what follows (settings.c) */
     return true;
 }
 
@@ -588,14 +549,13 @@ static bool on_message(void *with, const DecMsg *m, const int *fds, int nfds)
     else if (m->type == SCN_SHADERS && nfds > 0 && !c->kept) { c->kept = true; keep_shaders(fds[0]); }
     else if (m->type == SCN_STORE && nfds > 0) stored_take(fds[0]);
     else if (m->type == SCN_FONT) font_find(c, m->text);
-    else if (m->type == SCN_CANNOT) { snprintf(S.cannot, sizeof S.cannot, "%s", m->text[0] ? m->text : "something"); return false; }
+    else if (m->type == SCN_CANNOT) lw_log("scene: %s is shown without: %.180s", S.path, m->text);
     else if (m->type == SCN_AGAIN) { S.again = true; return false; }
     return true;
 }
 
-SceneEvent scene_service(const Config *cfg)
+SceneEvent scene_service(void)
 {
-    char path[PATH_LEN];
     for (int i = 0; i < SCREEN_MAX && !S.failed && !S.again; i++) {
         Copy *c = &S.copy[i];
         if (!c->w) continue;
@@ -604,10 +564,12 @@ SceneEvent scene_service(const Config *cfg)
     }
     if (S.again) { S.again = false; return SCENE_ENDED; }
     if (!S.failed) return SCENE_PLAYS;
-    memcpy(path, S.path, sizeof path);
-    if (S.cannot[0]) lw_log("scene: %s needs the browser player: %.150s", path, S.cannot);
-    else lw_log("scene: showing %s with the browser player", path);
-    use_page(cfg, path, S.cannot[0] != 0);
+    /* A crash of a graphics driver can be a one-off, so it is opened again; the second time scene_open says no. */
+    if (strcmp(bad.path, S.path) || now_s() - bad.at > TRIES_S) bad.n = 0;
+    snprintf(bad.path, sizeof bad.path, "%s", S.path);
+    bad.at = now_s();
+    lw_log(++bad.n < TRIES ? "scene: %s stopped; trying once more" : "scene: %s stopped again; it is given up", S.path);
+    S.failed = false; /* said once */
     return SCENE_ENDED;
 }
 
@@ -635,14 +597,14 @@ bool scene_snapshot(const Config *cfg, const char *path, double at, int w, int h
 {
     double load = now_s() + 60, until = load + 120;
     bool sent = false, ok = false;
-    if (scene_in_page(cfg, path) || !scene_open(cfg, path)) return false;
+    if (!scene_open(cfg, path)) return false;
     S.shot = true;
     scene_want(w, h);
     Copy *c = copy_of(w, h);
     while (c && now_s() < (sent ? until : load)) {
         struct pollfd pf[SCREEN_MAX];
         poll(pf, (nfds_t)scene_fds(pf), 100);
-        if (scene_service(cfg) != SCENE_PLAYS) break;
+        if (scene_service() != SCENE_PLAYS) break;
         if (c->ready && !sent) {
             DecMsg m = {.type = SCN_ASK, .t = at, .x = 0.5f, .y = 0.5f, .value = 1, .index = 1};
             sent = frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0);

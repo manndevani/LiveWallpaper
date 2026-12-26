@@ -24,15 +24,6 @@ extern "C" {
 
 int web_run(const WCHAR *args); /* the helper: "<brightness> <area> <internet> <file>", area "-" or "x,y,w,h[,1]", internet 0 or 1 */
 
-/* -snapshot and -check: shows the page or scene in a window off the screen
-   and saves its frame at `at` seconds to out (PNG). Returns an exit code. */
-int web_snapshot(const WCHAR *file, const WCHAR *out, double at, UINT width, UINT height);
-
-/* The same for a scene, with more of the player's options added to its
-   address (e.g. "clock=<ms since 1970>&ptr=<x>,<y>"), for comparing with
-   Wallpaper Engine: livewall -scenetest (main.c). */
-int web_snapshot_with(const WCHAR *file, const WCHAR *out, double at, UINT width, UINT height, const WCHAR *options);
-
 /* Is the WebView2 runtime installed? (Settings asks before adding a web page.) */
 BOOL web_runtime_present(void);
 

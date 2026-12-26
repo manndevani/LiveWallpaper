@@ -1,10 +1,10 @@
-// basepack.js <out.pkg>: writes livewall's own scene files (src/scene/base.js) as one package the C player can read
-// (src/native/pkg.c), so both players use the same shaders, materials and pictures. With them go what runs the scenes'
-// scripts there (livewall/scripts.js: host.js around the browser player's own two files) and the stand-ins for fonts.
+// basepack.js <out.pkg>: writes livewall's own scene files (src/scene/base.js) as one package the scene player reads
+// (src/native/pkg.c). With them go what runs the scenes' scripts
+// (livewall/scripts.js: host.js around src/scene/values.js and scripts.js) and the stand-ins for fonts.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const read = name => fs.readFileSync(path.join(__dirname, '../../src', name), 'utf8').replace(/\r\n/g, '\n');
 const [files, fonts] = vm.runInNewContext(read('scene/base.js') + '\n;[BASE_FILES, BASE_FONTS]', { TextEncoder, TextDecoder });
-// Lines that are only a comment are left out, as in the browser player's (tools/pack.c).
+// Lines that are only a comment are left out.
 const bare = text => text.split('\n').filter(l => l.trim() && !/^\s*\/\//.test(l)).join('\n');
 files['livewall/scripts.js'] = '(function (N) {\n' + ['scene/values.js', 'native/host.js', 'scene/scripts.js'].map(f => bare(read(f))).join('\n') +
   '\nreturn { start, clock, frame, settings, said, song };\n})';

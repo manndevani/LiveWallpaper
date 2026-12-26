@@ -2,6 +2,8 @@
 
 Started 2026-12-25 (the user's decision, after the trial in FINDINGS.md, "A Steam scene played in C"). This page says how the scene player moves from the browser to C, in which order, and how far it is.
 
+**Finished 2026-12-26:** the browser player is gone (part 12, at the end). What follows was written on the way there; the "browser player" in it and in the code's comments is the one that was removed (last in commit 3a331c4).
+
 ## Why
 
 Today a scene plays in a browser helper: 7 programs, 36 to 61 MB of memory, 138 MB of card memory and about 100 ms of processor time a second for one simple scene. The same scene in C: one program, 18 MB, 83 MB, 14 ms, and the same picture. The user's rule: every millisecond, frame, megabyte and percent counts, as long as the wallpaper keeps its original look.
@@ -69,8 +71,9 @@ Each part ends with something that can be checked, and each can be the last one:
 | 7 Jointed figures | done 2026-12-25, not released, on Windows and Linux: 24 of the 61 scenes play in C (`figure.c`; meshes in `gfx_d3d11.c` and `gfx_gles.c`). Bones, layered animations, limbs that reach for a point, blend shapes, settings that change an animation while it plays. All 62 figures of the 61 scenes compared by their numbers with `tools\native\figcheck.js`. Live: 3 to 4 MB in memory instead of 105 to 122, a fifth to two fifths of the processor time. Numbers in FINDINGS.md. Still open: see below |
 | 8 Scripts and text | done 2026-12-26, not released, on Windows and Linux: **51 of the 62 scenes play in C** (with 24 before; the plan counted 61, one more turned up in the last check). `script.c` runs the browser player's own rules (`src/scene/scripts.js`, `values.js`) in QuickJS with `host.js` around them; `text.c` draws text with FreeType. Both are built in from `third_party/`. 28 flat scenes compared with the browser player at 4 s: 27 at most 2 of 255 apart (19 exactly the same), the last differs at the edges of shadowed letters. Numbers in FINDINGS.md. Still open: see below |
 | 9 3D scenes, lights and videos | done 2026-12-26, not released, on Windows and Linux: **all 62 scenes on this PC open in C on Windows**; the 11 this part adds were drawn on Linux too. `light.c` (four kinds of light, their shadows, fog), `model.c` (3D models, reflections, the 3D camera), `video.c` with `clip_mf.c` (Windows' decoder) and `clip_mpv.c` (mpv), and layers a script makes while the scene plays. Compared with the browser player at 1280x720: at most 0.01% of the picture more than 3 of 255 apart, where both show the same video frame. Numbers in FINDINGS.md. Still open: see below |
-| 10 Against Wallpaper Engine | done 2026-12-26, not released, on Windows and Linux: drawing order, sound bands, ropes, facing, glitter, rain. See below. The browser player stays as the backup until the user decides |
+| 10 Against Wallpaper Engine | done 2026-12-26, not released, on Windows and Linux: drawing order, sound bands, ropes, facing, glitter, rain. See below. The browser player stayed as the backup until part 12 |
 | 11 The playing song | done 2026-12-26, not released, on Windows and Linux. See below |
+| 12 Without the browser | done 2026-12-26, not released, on Windows and Linux. See below |
 
 **Part 9, not checked or not there:** a real Linux PC, and Linux live on a desktop (memory and speed there); scenes with videos for more than a few minutes; four of the 11 scenes were measured live, the others only drawn; a video with sound (videos in scenes are silent, as before); a video Windows' decoder refuses and mpv plays goes to the browser player on Windows only; more than 200 layers made by a script (then the scene goes to the browser player); 3662790108 needs 41 ms a frame on the Intel chip, so about 25 frames a second at most, there; two error messages of its scripts were not compared with the browser player's; Wallpaper Engine itself again.
 
@@ -141,4 +144,21 @@ All 62 installed scenes now play in C with *Show what's playing* on too: the twe
 
 **Then:** what Wallpaper Engine 2.9 (10 December 2026) added and neither player has: paths that layers, text and particles follow; state machines, blended animations and root motion for figures; ambient occlusion, soft shadows and light beams in 3D; new blend modes; soft particles; more script commands. The update of 20 December (2.9.74) replaced programs only.
 
-**The browser player is not removed without the user's yes.** It is still needed: several things the C player refuses are played there.
+### Part 12 (2026-12-26): without the browser, done on Windows and Linux, not released
+
+The user agreed on one condition: nothing that works today may stop working. So the C player first learned what only the browser player showed, both were compared on it, and then the browser player was removed.
+
+- **Scenes that are a plain folder** without a package (Wallpaper Engine's own samples) are read into a package in memory (`scenefold.c`).
+- **Older graphics cards:** Direct3D feature levels 10.1 and 10.0, as the browser player had.
+- **Rare extras are left out, not a reason to give up:** the rest of the scene plays and the log names them: a camera's own shots, colour tables, limbs that stretch, more than 16 blend shapes at once, particles that bounce off a 3D model. The browser player showed none of these either.
+- **A helper that stops** is started once more; then Aurora shows.
+
+**Checked before the removal:** Wallpaper Engine's 14 sample scenes with both players on Windows: the same (one shows a clock, so differs by the time); all 14 drawn on Linux too. 17 damaged copies: 16 the same, one better in C. Feature levels 10.1 and 10.0, asked for on the RTX A3000: one scene the same at both, three more at 10.1. The helper stopped by hand twice: back after the first, Aurora after the second.
+
+**Checked after it:** on Windows four scenes, a live web page, the Settings window and the text of *Report it*; on Linux two scenes, a damaged one and a web page; damaged copies of four scenes under the memory checker.
+
+**What it saves:** livewall.exe 2.42 → 2.19 MB, `livewall-web` 1.9 → 0.13 MB, about 120 MB of the browser's files on the disk (removed when the new version installs itself), and one set of rules instead of two.
+
+**Known limits:** Windows "N" editions without Microsoft's Media Feature Pack don't show a video inside a scene (the browser brought its own decoder). A script that asks whether a sound has ended while *Play its sound* is off is told that it still plays, because how long the file lasts isn't known then. None of the 62 scenes asks.
+
+**Not checked:** a real old graphics card; a Windows N edition; giving up live on Linux; the Linux Settings window after the change; `tools\scenetest` against Wallpaper Engine itself.

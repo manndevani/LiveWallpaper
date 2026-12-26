@@ -1,6 +1,5 @@
-/* The C library FreeType gets: in the browser player (WebAssembly) and in the scene player in C (src/native/text.c).
-   setjmp is used only to stop checking a broken character map. In WebAssembly that check traps, and the player falls
-   back to the browser's text. On Windows it is made from two calls of the system, as livewall has no C runtime. */
+/* The C library FreeType gets in the scene player (src/native/text.c).
+   setjmp is used only to stop checking a broken character map. On Windows it is made from two calls of the system, as livewall has no C runtime. */
 #ifndef FTSTDLIB_LW_H_
 #define FTSTDLIB_LW_H_
 #include <stddef.h>
@@ -58,10 +57,6 @@ __declspec(dllimport) void __cdecl RtlRestoreContext(void *registers, void *none
 #define ft_jmp_buf lw_jmp_buf
 #define ft_setjmp(b) ((b).back = 0, RtlCaptureContext((void *)&(b)), (b).back)
 #define ft_longjmp(b, v) ((b).back = (v), RtlRestoreContext((void *)&(b), 0))
-#elif defined(__wasm__)
-#define ft_jmp_buf int
-#define ft_longjmp(b, v) __builtin_trap()
-#define ft_setjmp(b) 0
 #else
 #include <setjmp.h>
 #define ft_jmp_buf jmp_buf

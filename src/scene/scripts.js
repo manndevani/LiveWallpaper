@@ -1,6 +1,6 @@
 'use strict';
-// SceneScript for the scene player (player.js, which loads after this file and whose state this one
-// uses at run time: scene, nodes, world, time, screen, pointerScene, val, vec, num, missing, report).
+// SceneScript for the scene player. What this file uses at run time (scene, nodes, world, time, screen,
+// pointerScene, val, vec, num, missing, report) is in values.js and src/native/host.js, or comes from C (script.c).
 //
 // Written from Wallpaper Engine's public SceneScript docs (docs.wallpaperengine.io, scene > SceneScript,
 // and its type definitions file). A script is bound to one value of the scene (a layer's origin, an
@@ -8,7 +8,7 @@
 // runs once, update(value) every frame and returns the new value, applyUserProperties(changed) gets
 // the scene's settings, and the cursor* functions get clicks on its layer.
 //
-// Scripts run in the page, like web page wallpapers: offline and sandboxed by the browser. Nothing a
+// Scripts run in the sandboxed scene helper, with no files and no network. Nothing a
 // script asks for can start a program (engine.openUserShortcut does nothing).
 
 const DEG = 180 / Math.PI;

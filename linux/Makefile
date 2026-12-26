@@ -2,7 +2,7 @@
 # development files for wayland-client, wayland-egl, wayland-protocols, egl,
 # glesv2, x11, and libxrandr, libmpv and libdbus-1 (headers only: they are
 # loaded at runtime).
-# livewall-web (web pages and scenes) also needs webkit2gtk-4.1 and
+# livewall-web (web pages) also needs webkit2gtk-4.1 and
 # gtk-layer-shell; livewall-settings (the Settings window) needs gtk+-3.0;
 # livewall-playing (the playing song, for scenes) needs glib-2.0 (gio).
 # What can't be built is left out, and said.
@@ -23,7 +23,7 @@ LDLIBS  := $(shell pkg-config --libs $(PKGS)) -ldl -lm
 WL_PROTOCOLS := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 SCANNER      := $(shell pkg-config --variable=wayland_scanner wayland-scanner 2>/dev/null || echo wayland-scanner)
 
-WEB_PKGS     := webkit2gtk-4.1 gtk-layer-shell-0 gtk+-wayland-3.0 gtk+-x11-3.0 wayland-client fontconfig
+WEB_PKGS     := webkit2gtk-4.1 gtk-layer-shell-0 gtk+-wayland-3.0 gtk+-x11-3.0 wayland-client
 HAVE_WEB     := $(shell pkg-config --exists $(WEB_PKGS) && echo yes)
 SET_PKGS     := gtk+-3.0 x11
 SONG_PKGS    := gio-2.0
@@ -34,9 +34,9 @@ GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
        $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c \
        $(BUILD)/xdg-output-client-protocol.h $(BUILD)/xdg-output-protocol.c
-SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c egl.c frames.c gl.c helper.c import.c json.c kwin.c media.c page.c png.c props.c scene.c tray.c wayland.c x11.c
+SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c egl.c frames.c gl.c helper.c import.c json.c kwin.c media.c page.c png.c props.c scene.c scenefold.c tray.c wayland.c x11.c
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/clockface.o $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-output-protocol.o
-WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/player.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
+WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
 
 # livewall-scene: the scene player in C (../src/native) with OpenGL ES, and what it is built with that others wrote:
 # QuickJS (the scenes' scripts) and FreeType (their text), the same parts and the same setup as in ../build.bat.
@@ -56,7 +56,7 @@ SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/conf
 
 all: $(BUILD)/livewall $(BUILD)/livewall-scene $(if $(HAVE_SONG),$(BUILD)/livewall-playing) $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
 ifneq ($(HAVE_WEB),yes)
-	@echo "livewall-web (web pages and scenes) was not built: it needs the development files of webkit2gtk-4.1 and gtk-layer-shell"
+	@echo "livewall-web (web pages) was not built: it needs the development files of webkit2gtk-4.1 and gtk-layer-shell"
 endif
 ifneq ($(HAVE_SET),yes)
 	@echo "livewall-settings (the Settings window) was not built: it needs the development files of GTK 3"
@@ -139,10 +139,6 @@ $(BUILD)/spectrum.o: ../src/spectrum.c ../src/spectrum.h | $(BUILD)
 $(BUILD)/clock.o $(BUILD)/clocktext.o $(BUILD)/clockface.o: CFLAGS += -Os
 $(BUILD)/clockface.o: ../src/clockface.c ../src/clockface.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
-$(BUILD)/player.S: player.sh $(wildcard ../src/scene/*) | $(BUILD)
-	sh player.sh ../src/scene > $@
-$(BUILD)/player.o: $(BUILD)/player.S
-	$(CC) -c -o $@ $<
 
 $(BUILD)/%.o: %.c lw.h helper.h frames.h ../src/clockface.h $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) $(APART) -c -o $@ $<

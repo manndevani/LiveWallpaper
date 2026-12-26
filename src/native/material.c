@@ -852,18 +852,18 @@ void materials_loaded(Scene *s)
 
 /* ---- what the player itself puts into a shader's constants ---- */
 
-enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_ZERO, E_FX, E_FX_BACK, E_FX_SCREEN, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
-    E_SCREEN, E_POINTER, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
+enum { E_HALF_TEXEL = 2, E_TIME, E_FRAMETIME, E_BUTTON, E_FX, E_FX_BACK, E_FX_SCREEN, E_IDENTITY, E_MVP, E_MVP_BACK, E_MODEL, E_MODEL_BACK, E_NORMAL, E_VP, E_ONE,
+    E_SCREEN, E_POINTER, E_POINTER_LAST, E_PARALLAX, E_EYE, E_UP, E_RIGHT, E_TURN, E_MOVE, E_COLOR4, E_COLOR, E_ALPHA, E_AMBIENT, E_SKYLIGHT,
     E_MIPS, E_RESOLUTION, E_TEXEL4, E_LIGHT };
 static const struct { const char *name; int16_t what; } kEngine[] = {
-    { "g_Time", E_TIME }, { "g_Frametime", E_FRAMETIME }, { "g_PointerState", E_ZERO },
+    { "g_Time", E_TIME }, { "g_Frametime", E_FRAMETIME }, { "g_PointerState", E_BUTTON },
     /* From the effect picture's -1..1 space (y up) to the screen's: how effects find the mouse on the layer. */
     { "g_EffectTextureProjectionMatrix", E_FX }, { "g_EffectTextureProjectionMatrixInverse", E_FX_BACK },
-    { "g_EffectModelViewProjectionMatrixInverse", E_IDENTITY }, { "g_EffectModelViewProjectionMatrix", E_FX_SCREEN }, { "g_EffectModelMatrix", E_IDENTITY },
+    { "g_EffectModelViewProjectionMatrixInverse", E_IDENTITY }, { "g_EffectModelViewProjectionMatrix", E_FX_SCREEN }, { "g_EffectModelMatrix", E_MODEL },
     { "g_ModelViewProjectionMatrix", E_MVP }, { "g_ModelViewProjectionMatrixInverse", E_MVP_BACK },
     { "g_ModelMatrix", E_MODEL }, { "g_LayerModelMatrix", E_MODEL }, { "g_ModelViewMatrix", E_MODEL }, { "g_NormalModelMatrix", E_NORMAL }, { "g_ModelMatrixInverse", E_MODEL_BACK },
     { "g_ViewProjectionMatrix", E_VP }, { "g_TextureReductionScale", E_ONE }, { "g_Screen", E_SCREEN },
-    { "g_PointerPosition", E_POINTER }, { "g_PointerPositionLast", E_POINTER }, { "g_ParallaxPosition", E_PARALLAX }, { "g_EyePosition", E_EYE },
+    { "g_PointerPosition", E_POINTER }, { "g_PointerPositionLast", E_POINTER_LAST }, { "g_ParallaxPosition", E_PARALLAX }, { "g_EyePosition", E_EYE },
     { "g_ViewUp", E_UP }, { "g_OrientationUp", E_FACE_UP }, { "g_ViewRight", E_RIGHT }, { "g_OrientationRight", E_FACE_RIGHT }, { "g_OrientationForward", E_FACE_TO },
     { "g_Texture0Rotation", E_TURN }, { "g_Texture0Translation", E_MOVE }, { "g_TexelSize", E_TEXEL }, { "g_TexelSizeHalf", E_HALF_TEXEL },
     { "g_Color4", E_COLOR4 }, { "g_Color", E_COLOR }, { "g_Alpha", E_ALPHA }, { "g_LightAmbientColor", E_AMBIENT }, { "g_LightSkylightColor", E_SKYLIGHT },
@@ -953,6 +953,10 @@ static uint32_t engine(Scene *s, const Ctx *c, const Const *k, float *v, const f
     }
     case E_SCREEN: return THREE(s->w, s->h, (double)s->w / s->h);
     case E_POINTER: return TWO(s->pointer[0], s->pointer[1]);
+    /* As Wallpaper Engine keeps it: where the mouse was a frame ago (cursor ripple and fluids work with how far it moved),
+       and in the third value whether the left button is held. */
+    case E_POINTER_LAST: return TWO(s->pointer_last[0], s->pointer_last[1]);
+    case E_BUTTON: return FOUR(0, 0, s->button, 0);
     case E_PARALLAX: /* the mouse, y up, held inside the window */
         return s->para_on ? TWO(held(s->para[0] / s->para_size[0]), held(s->para[1] / s->para_size[1])) : TWO(held(s->pointer[0]), 1 - held(s->pointer[1]));
     case E_EYE:

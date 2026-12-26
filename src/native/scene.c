@@ -485,7 +485,7 @@ void effects(Scene *s, Node *n, Layer *l, Recipe *r)
         q->at = (int32_t)i;
         s->waits |= s->may_wait && q->shown == 0;
         if (!effect(s, n, l, q, (int32_t)l->effects, e, r))
-            q->passes = 0; /* said why; the browser player shows the scene */
+            q->passes = 0; /* said why; it is left out */
         s->waits = waits;
         l->effects++;
     }
@@ -565,14 +565,13 @@ static void image(Scene *s, Node *n, Recipe *r)
     l->sheet_at = -1;
     l->fullscreen = (uint8_t)truth(in(model, "fullscreen"), 0);
     l->passthrough = (uint8_t)(l->fullscreen || truth(in(model, "passthrough"), 0));
+    l->bare = (uint8_t)(l->passthrough && !l->fullscreen && !truth(value(s, in(o, "copybackground")), 1));
     l->solid = (uint8_t)truth(in(model, "solidlayer"), 0);
     l->keep = n->wanted;
     if (type_of(in(model, "puppet")) == JS_STRING && !l->passthrough) { /* those that show what is under them have none */
         l->figure = figure_open(s, text_of(s, in(model, "puppet")), in(o, "animationlayers"));
-        if (!l->figure) {
+        if (!l->figure) /* its picture is shown as it is */
             cannot(s, "a jointed figure that couldn't be read", n->name);
-            return;
-        }
     }
     layer_recipe(s, l, r, pass, inst);
     if (!r->shader)
@@ -592,7 +591,7 @@ static void image(Scene *s, Node *n, Recipe *r)
     }
     l->base = material(s, r);
     if (!l->base)
-        return; /* it is left out, as in the browser player */
+        return; /* it is left out */
     r->corners = GFX_QUAD;
     if (l->figure && !figure_mesh(s, l->figure, l->base->p)) {
         cannot(s, "a jointed figure's mesh", n->name);
@@ -974,8 +973,6 @@ Scene *scene_open(const SceneHost *h)
     if (s->makes)
         s->keeps_files = KEEP_ALL;
     s->new_texts = s->scripted && sets_text(s->scene);
-    if (h->strict && s->cannot.n)
-        goto done;
     ahead(s);
     if (!lights_open(s) || !layers_open(s))
         goto no;
@@ -983,7 +980,7 @@ Scene *scene_open(const SceneHost *h)
     find_wanted(s);
     /* Not when a script shows and hides layers as it plays: opening a large picture then would hold up a frame. */
     s->may_wait = !(s->scripted && mentions(s->scene, ".visible"));
-    for (i = 0; i < s->nodes && !s->failed && !(h->strict && s->cannot.n); i++) {
+    for (i = 0; i < s->nodes && !s->failed; i++) {
         s->waits = s->may_wait && !s->node[i].shown && !s->node[i].wanted;
         node(s, &s->node[i], r);
     }
@@ -997,14 +994,15 @@ Scene *scene_open(const SceneHost *h)
     turns(s);
     if (s->failed)
         goto no;
-    if (s->scripted && !(h->strict && s->cannot.n)) {
+    if (s->scripted) {
         s->stamp++;
-        if (!scripts_open(s, root))
+        if (!scripts_open(s, root)) {
             cannot(s, "scripts", scene_notes(s));
+            scripts_close(s);
+        }
         if (s->failed)
             goto no;
     }
-done:
     fonts_rest(s);
     materials_loaded(s);
     values_close(s);
@@ -1238,6 +1236,10 @@ void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_
 {
     if (!w || !h)
         return;
+    if (!s->drew) { /* the mouse didn't just arrive from somewhere */
+        s->pointer_last[0] = s->pointer[0];
+        s->pointer_last[1] = s->pointer[1];
+    }
     s->time = t;
     s->dt = dt;
     s->w = w;
@@ -1260,4 +1262,7 @@ void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_
     lights_frame(s);
     layers_draw(s, out);
     path_step(s, dt);
+    s->pointer_last[0] = s->pointer[0];
+    s->pointer_last[1] = s->pointer[1];
+    s->drew = 1;
 }

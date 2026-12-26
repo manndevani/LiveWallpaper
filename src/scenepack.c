@@ -12,9 +12,9 @@ typedef BOOL(WINAPI *DecompressFn)(DECOMPRESSOR_HANDLE, LPCVOID, SIZE_T, PVOID, 
 typedef BOOL(WINAPI *CloseDecompressorFn)(DECOMPRESSOR_HANDLE);
 
 /* The resource, decompressed. The caller frees it. */
-static BYTE *player_bytes(SIZE_T *size)
+static BYTE *pack_bytes(SIZE_T *size)
 {
-    HRSRC res = FindResourceW(NULL, L"PLAYER", MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    HRSRC res = FindResourceW(NULL, L"SCENES", MAKEINTRESOURCEW(10) /* RT_RCDATA */);
     HGLOBAL g = res ? LoadResource(NULL, res) : NULL;
     const void *src = g ? LockResource(g) : NULL;
     DWORD n = res ? SizeofResource(NULL, res) : 0;
@@ -45,29 +45,6 @@ static BYTE *player_bytes(SIZE_T *size)
         FreeLibrary(cab);
     return out;
 }
-
-/* Writes the file unless it already holds exactly these bytes. */
-static BOOL put_file(const WCHAR *path, const BYTE *data, DWORD n)
-{
-    char *had;
-    int len;
-    DWORD wrote = 0;
-    HANDLE f;
-    if (file_read(path, n, &had, &len)) {
-        BOOL same = (DWORD)len == n && !memcmp(had, data, n);
-        mem_free(had);
-        if (same)
-            return TRUE;
-    }
-    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return FALSE;
-    WriteFile(f, data, n, &wrote, NULL);
-    CloseHandle(f);
-    return wrote == n;
-}
-
-#define C_ONLY L"base.pkg" /* for the player in C; the page has the same files in base.js */
 
 /* One file of the block at *at: its name and its bytes. FALSE at the end, or if the block is damaged. */
 static BOOL next_file(const BYTE *all, SIZE_T size, SIZE_T *at, WCHAR *name, int cap, const BYTE **data, DWORD *n)
@@ -101,9 +78,9 @@ BOOL scene_base_open(SceneBase *b)
     SIZE_T size, at = 0;
     DWORD n;
     memset(b, 0, sizeof *b);
-    b->all = player_bytes(&size);
+    b->all = pack_bytes(&size);
     while (b->all && next_file(b->all, size, &at, name, 64, &data, &n)) {
-        if (str_ieq(name, C_ONLY)) {
+        if (str_ieq(name, L"base.pkg")) {
             b->base = data;
             b->base_size = n;
         } else if (str_ieq(name, L"base_random.bin")) {
@@ -116,29 +93,4 @@ BOOL scene_base_open(SceneBase *b)
     mem_free(b->all);
     b->all = NULL;
     return FALSE;
-}
-
-BOOL scene_player_unpack(const WCHAR *data, WCHAR *out)
-{
-    static WCHAR path[MAX_PATH];
-    SIZE_T size, at = 0;
-    BYTE *all = player_bytes(&size);
-    BOOL ok = all != NULL;
-    const BYTE *file;
-    DWORD n;
-    int dir;
-
-    str_copy(out, data, MAX_PATH);
-    str_cat(out, L"\\player", MAX_PATH);
-    CreateDirectoryW(out, NULL);
-    str_copy(path, out, MAX_PATH);
-    str_cat(path, L"\\", MAX_PATH);
-    dir = str_len(path);
-    while (ok && at < size)
-        ok = next_file(all, size, &at, path + dir, MAX_PATH - dir, &file, &n) &&
-             (str_ieq(path + dir, C_ONLY) || put_file(path, file, n));
-    if (!ok)
-        log_line(L"web: the scene player could not be unpacked into %s", out);
-    mem_free(all);
-    return ok;
 }

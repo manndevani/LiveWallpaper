@@ -76,14 +76,15 @@ static bool on_battery(void)
 typedef struct {
     Config cfg;
     Kind kind;
-    bool page;            /* a web page, or a scene for the browser player: page.c shows it */
+    bool page;            /* a web page: page.c shows it */
+    bool stand_in;        /* the wallpaper can't be shown: the first built-in is, in its place */
     Shader *shader;
     bool user_paused, paused;
     int app;              /* Pause for apps: the listed program in front, or -1 */
     double anim, last;
     char screen[SCREEN_ID]; /* a screen copy (-screen): the one screen it draws; "" for the engine */
     bool screen_gone;       /* the copy's screen has no wallpaper of its own any more */
-    bool page_shown;        /* a web page or scene is on the screens (page.c): ours aren't needed */
+    bool page_shown;        /* a web page is on the screens (page.c): ours aren't needed */
     double page_left;       /* when a page gave way to another kind of wallpaper */
     bool held;                 /* a video's frame waits for the frame cap */
     double open;               /* when the cap lets the next one be drawn */
@@ -96,8 +97,7 @@ static const Backend *B;
 
 static bool screen_mine(const char *id);
 
-/* A scene the engine shows itself, with the C player (scene.c). */
-static bool own_scene(void) { return E.kind == KIND_SCENE && !E.page; }
+static bool own_scene(void) { return E.kind == KIND_SCENE; }
 
 /* On X11 one surface covers every screen; a scene is drawn on each by itself. None: a surface is one screen. */
 static struct { int x, y, w, h; } area[SCREEN_MAX];
@@ -204,11 +204,12 @@ static void page_screens_update(void)
     if (k) page_screens(ids, k); /* none: every screen is unplugged, or about to have its own */
 }
 
+#define STAND_IN "builtin:aurora" /* the first built-in, for what can't be shown */
+
 static void open_wallpaper(void)
 {
     Kind kind = kind_of(E.cfg.current);
-    bool page = kind == KIND_WEB || (kind == KIND_SCENE && scene_in_page(&E.cfg, E.cfg.current));
-    fade_start(page);
+    fade_start(kind == KIND_WEB);
     eglMakeCurrent(g_egl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_egl_ctx); /* GL objects are shared by every surface */
     shader_free(E.shader);
     E.shader = NULL;
@@ -217,13 +218,17 @@ static void open_wallpaper(void)
     if (E.page) { page_leave(); E.page_left = now_s(); } /* it stays until the new one has drawn */
     E.kind = kind;
     owed = ~0u;
-    E.page = page || (kind == KIND_SCENE && !scene_open(&E.cfg, E.cfg.current));
+    E.page = kind == KIND_WEB;
+    E.stand_in = kind == KIND_SCENE && !scene_open(&E.cfg, E.cfg.current);
     if (E.page) fade_stop();
     if (!E.page && E.page_shown) {
         E.page_shown = false;
         B->refresh(); /* our own surfaces again */
     }
-    if (E.kind == KIND_SHADER || E.kind == KIND_CUSTOM_SHADER) {
+    if (E.stand_in) { /* as on Windows; scene.c said why */
+        E.kind = KIND_SHADER;
+        E.shader = shader_load(STAND_IN);
+    } else if (E.kind == KIND_SHADER || E.kind == KIND_CUSTOM_SHADER) {
         E.shader = shader_load(E.cfg.current);
         if (!E.shader) lw_log("could not show %s", E.cfg.current);
     } else if (E.kind == KIND_MEDIA) {
@@ -245,9 +250,9 @@ static void open_wallpaper(void)
 static bool can_draw(void)
 {
     if (E.page) return page_running();
-    if (E.kind == KIND_SCENE) return true; /* one that can't be shown goes to the page's helper */
+    if (E.kind == KIND_SCENE) return true; /* one that failed has given way to the built-in */
     if (E.kind == KIND_MEDIA) return media_ready() || media_fd() >= 0;
-    return E.shader != NULL;
+    return E.shader && !E.stand_in;
 }
 
 static void draw_on(unsigned which, double now)
@@ -302,7 +307,7 @@ static bool lock_bg;
 static void lock_builtin(void)
 {
     lw_log("the lock screen can't show %s; showing Aurora instead", E.cfg.current);
-    snprintf(E.cfg.current, sizeof E.cfg.current, "builtin:aurora");
+    snprintf(E.cfg.current, sizeof E.cfg.current, STAND_IN);
 }
 
 static void load_config(void)
@@ -541,7 +546,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             if (own_scene()) {
                 scene_sizes();
                 scene_poll();
-                if (scene_service(&E.cfg) == SCENE_ENDED) open_wallpaper(), timer_on = -1; /* it couldn't even start */
+                if (scene_service() == SCENE_ENDED) open_wallpaper(), timer_on = -1; /* it couldn't even start */
             }
             if (E.page) page_screens_update(); /* one was plugged in, or got its own wallpaper */
             else if (page_old() && now - E.page_left > FADE_WAIT_S) page_drop_old(); /* the new one never drew */
@@ -591,7 +596,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     Fit old_fit = E.cfg.fit;
                     bool old_rot = E.cfg.rot_on;
                     int old_every = E.cfg.rot_every, old_fps = E.cfg.fps;
-                    bool old_net = E.cfg.web_internet, old_media = E.cfg.scene_media;
+                    bool old_net = E.cfg.web_internet;
                     snprintf(old, sizeof old, "%s", E.cfg.current);
                     load_config();
                     tray_config();
@@ -602,8 +607,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     if (strcmp(old, E.cfg.current) || (!E.page && !can_draw()) || /* or try again: the file may be repaired */
                         (E.kind == KIND_MEDIA && old_fit != E.cfg.fit) ||
                         /* a page is given these when it starts, as on Windows */
-                        (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet)) ||
-                        (E.page && E.kind == KIND_SCENE && old_media && !E.cfg.scene_media && !scene_in_page(&E.cfg, E.cfg.current))) open_wallpaper();
+                        (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
                     else if (E.page) page_reload();
                     else if (E.kind == KIND_SCENE) scene_again(&E.cfg);
                     if (E.kind == KIND_MEDIA) { media_aloud(E.cfg.own_sound); media_pause(E.paused); }
@@ -632,7 +636,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 due += 1.0 / E.cfg.fps;
                 if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
                 if (own_scene()) { /* the frame asked for a tick ago, then the next */
-                    scene_said = scene_service(&E.cfg) == SCENE_ENDED;
+                    scene_said = scene_service() == SCENE_ENDED;
                     if (fade_on()) owed = ~0u;
                     draw_owed(now);
                     scene_ask(&E.cfg, E.anim, true);
@@ -658,7 +662,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                 draw_all(now);
             }
         }
-        for (int i = 0; i < scenes; i++) if (pf[8 + i].revents && !scene_said) scene_said = scene_service(&E.cfg) == SCENE_ENDED;
+        for (int i = 0; i < scenes; i++) if (pf[8 + i].revents && !scene_said) scene_said = scene_service() == SCENE_ENDED;
         if (scene_said) { open_wallpaper(); timer_on = -1; next_poll = 0; }
         else if (E.paused) draw_owed(now);
         if (pf[4].revents & (POLLIN | POLLHUP | POLLERR) && pf[4].fd == page_fd()) { /* not one that was closed just now */
@@ -707,7 +711,6 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
     if (k == KIND_UNKNOWN) { fprintf(stderr, "livewall: unknown wallpaper %s\n", id); return 1; }
     if (k == KIND_WEB) return snapshot_page(id, out, at, w, h);
     if (!egl_offscreen()) {
-        if (k == KIND_SCENE) return snapshot_page(id, out, at, w, h);
         fprintf(stderr, "livewall: no OpenGL ES available\n");
         return 1;
     }
@@ -742,7 +745,7 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
     } else if (k == KIND_SCENE) {
         config_load(&E.cfg); /* as the user set it up */
         ok = scene_snapshot(&E.cfg, id, at, w, h, (int)fbo);
-        if (!ok) return snapshot_page(id, out, at, w, h);
+        if (!ok) fprintf(stderr, "livewall: the scene can't be shown (see ~/.config/livewall/livewall.log)\n");
     } else {
         Shader *s = shader_load(id);
         if (s) {
@@ -941,7 +944,7 @@ static bool can_show(const char *id, const char *as_typed)
     char why[512];
     Kind k = kind_of(id);
     if (k == KIND_UNKNOWN) { fprintf(stderr, "livewall: don't know how to show %s\n", as_typed); return false; }
-    if (KIND_IN_PAGE(k) && !page_usable(why, sizeof why)) { fprintf(stderr, "livewall: %s\n", why); return false; }
+    if (k == KIND_WEB && !page_usable(why, sizeof why)) { fprintf(stderr, "livewall: %s\n", why); return false; }
     if (k == KIND_WEB) puts("This is a web page: it runs its own code while it is on. It can't use the internet unless you\n"
                             "allow it (livewall -web-internet on). Only use pages you trust.");
     return true;
@@ -981,7 +984,7 @@ static void usage(void)
          "  livewall -change every <minutes>|signin\n"
          "  livewall -change order|shuffle\n"
          "  livewall -change next        the next one now\n"
-         "\nWeb pages and scenes (they need WebKitGTK):\n"
+         "\nWeb pages (they need WebKitGTK) and scenes:\n"
          "  livewall -page               the settings the wallpaper comes with, and their values\n"
          "  livewall -page <setting> <value>      change one (-page <setting> default: put it back)\n"
          "  livewall -page reset         put them all back\n"

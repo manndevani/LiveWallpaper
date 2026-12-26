@@ -1,5 +1,7 @@
 # Plan: playing Wallpaper Engine scenes
 
+**History since 2026-12-26.** This is how the first player, a page in a browser, was made. Scenes are now played by the one in C ([NATIVE_SCENES.md](NATIVE_SCENES.md)); the page and its files were removed. The rules measured here still hold.
+
 Status (2026-12-11): steps 0 to 5 done in `src/scene/`, and step 6 done: livewall imports and plays scenes (see "Step 6 results"). Still open: the items under "Step 6 results" and "Accuracy".
 
 ## Why

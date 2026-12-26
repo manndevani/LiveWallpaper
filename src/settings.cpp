@@ -2812,8 +2812,8 @@ void draw_clock(float x, float y, float w)
     slider(x, y, w, L"Size", v, (cfg.clock_size - CLOCK_SIZE_MIN) / (float)(CLOCK_SIZE_MAX - CLOCK_SIZE_MIN), ID_CLSIZE, CLOCK_SLOT);
 }
 
-/* Switches that apply to every scene (config.ini [scene]); the web helper
-   reads them (web.c). Each says what it costs, so neither needs a question. */
+/* Switches that apply to every scene (config.ini [scene]); the engine
+   hands them to its helper (src_scene.c). Each says what it costs, so neither needs a question. */
 void draw_scenes(float x, float y, float w)
 {
     button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_SBACK, false);
@@ -3408,79 +3408,66 @@ void crash_report()
 
 /* ---- "Report it" for a scene that looks different from Wallpaper Engine -- */
 
-/* The scene player's last report for this wallpaper, from the log: the line
-   "web: showing <project.json>" and, from the same process, "web: the scene
-   player's report: <JSON>" (web.c). Folder names on this PC are cut out
-   (replaced by "…"). FALSE if there is none yet. */
+/* Where key is in the n bytes at b, or null. */
+static const char *bytes_find(const char *b, int n, const char *key, int kn)
+{
+    for (int k = 0; k + kn <= n; k++)
+        if (memcmp(b + k, key, kn) == 0)
+            return b + k;
+    return nullptr;
+}
+
+/* What the log says about this scene since it was last opened: "scene:
+   opening <project.json>" and the lines about scenes that the same process
+   wrote after it (src_scene.c). The scene's place on this PC is cut out
+   (replaced by "…"). FALSE if it hasn't been shown yet. */
 static BOOL scene_log_report(const WCHAR *wall, WCHAR *out, int cap)
 {
-    static WCHAR path[MAX_PATH], want[MAX_PATH + 32];
+    static WCHAR path[MAX_PATH], want[MAX_PATH + 32], line[1200];
     static char key[(MAX_PATH + 32) * 3];
-    static const char mark[] = "web: the scene player's report: ";
+    static const char mark[] = "scene: ";
     char pid[16], *text;
-    int len;
+    int len, wn = str_len(wall);
     out[0] = 0;
     app_dir(path);
     str_cat(path, L"\\livewall.log", MAX_PATH);
     if (!file_read(path, 1024 * 1024, &text, &len))
         return FALSE;
-    str_copy(want, L"web: showing ", MAX_PATH + 32);
+    str_copy(want, L"scene: opening ", MAX_PATH + 32);
     str_cat(want, wall, MAX_PATH + 32);
     int kn = WideCharToMultiByte(CP_UTF8, 0, want, -1, key, sizeof key, nullptr, nullptr) - 1, mn = sizeof mark - 1;
-    const char *rep = nullptr;
     pid[0] = 0;
-    for (int i = 0; i < len;) { /* line by line: the newest showing of this wallpaper wins */
-        int e = i;
-        while (e < len && text[e] != '\n')
+    for (int i = 0; i < len;) {
+        int e = i, pn = 0;
+        while (e < len && text[e] != '\n' && text[e] != '\r')
             e++;
-        const char *b = text + i, *br = b;
-        int n = e - i, pn = 0;
+        const char *b = text + i, *br = b, *found;
+        int n = e - i;
         char lp[16];
         while (br < b + n && *br != '[')
             br++;
         for (const char *q = br; q < b + n && *q != ']' && pn < 15; q++)
             lp[pn++] = *q;
         lp[pn] = 0;
-        for (int k = 0; k + kn <= n; k++)
-            if (memcmp(b + k, key, kn) == 0) {
-                memcpy(pid, lp, sizeof pid);
-                rep = nullptr;
-                break;
-            }
-        if (pid[0] && !rep && pn && memcmp(lp, pid, pn + 1) == 0)
-            for (int k = 0; k + mn <= n; k++)
-                if (memcmp(b + k, mark, mn) == 0) {
-                    rep = b + k + mn;
-                    break;
+        if (bytes_find(b, n, key, kn)) { /* the newest showing counts */
+            memcpy(pid, lp, sizeof pid);
+            out[0] = 0;
+        } else if (pid[0] && !memcmp(lp, pid, pn + 1) && (found = bytes_find(b, n, mark, mn)) != nullptr) {
+            found += mn;
+            int c = MultiByteToWideChar(CP_UTF8, 0, found, (int)(b + n - found), line, 1199);
+            line[c] = 0;
+            for (WCHAR *w = line; wn && w + wn <= line + c; w++)
+                if (CompareStringOrdinal(w, wn, wall, wn, TRUE) == CSTR_EQUAL) {
+                    WCHAR *t = w, *from = w + wn;
+                    *t++ = 0x2026;
+                    while ((*t++ = *from++) != 0) /* moves left: a forward copy is safe */
+                        ;
+                    c -= wn - 1;
                 }
-        i = e + 1;
-    }
-    if (rep) { /* "{\"layers\":6,...}" -> {"layers":6,...} */
-        int o = 0;
-        const char *q = rep;
-        if (*q == '"')
-            q++;
-        while (*q && *q != '\r' && *q != '\n' && o < cap - 2) {
-            if (q[0] == '\\' && q[1]) {
-                out[o++] = (WCHAR)(BYTE)q[1];
-                q += 2;
-                continue;
-            }
-            if (q[0] == '"' && (q[1] == '\r' || q[1] == '\n' || !q[1]))
-                break;
-            out[o++] = (WCHAR)(BYTE)*q++;
+            str_cat(out, line, cap);
+            str_cat(out, L"\n", cap);
         }
-        out[o] = 0;
-        for (WCHAR *w = out; *w; w++) /* C:\... up to the next quote: a folder on this PC */
-            if (((*w >= 'A' && *w <= 'Z') || (*w >= 'a' && *w <= 'z')) && w[1] == ':' && (w[2] == '\\' || w[2] == '/')) {
-                WCHAR *end = w;
-                while (*end && *end != '"')
-                    end++;
-                w[0] = 0x2026;
-                for (WCHAR *t = w + 1;; t++, end++) /* moves left: a forward copy is safe */
-                    if ((*t = *end) == 0)
-                        break;
-            }
+        i = e + 1;
     }
     mem_free(text);
     return out[0] != 0;
@@ -3488,7 +3475,7 @@ static BOOL scene_log_report(const WCHAR *wall, WCHAR *out, int cap)
 
 /* "Report it" beside a scene: opens a new GitHub issue filled in with what
    helps to find the difference (the scene, livewall's and Windows' versions,
-   the graphics cards, the screen size and the scene player's own report).
+   the graphics cards, the screen size and what the scene player said about it).
    Like the crash report, nothing is sent until the user reads it and presses
    Submit there. */
 void scene_report()
@@ -3667,47 +3654,24 @@ struct AddReport {
     WCHAR why[200];  /* the first reason */
     WCHAR what[MAX_PATH]; /* the package it was about */
     bool web_asked, web_ok; /* asked once per batch: add web pages? */
-    bool scene_asked, scene_ok; /* and scenes */
 };
 
 /* Measured on a 1080p desktop (docs/FINDINGS.md, 2026-11-23): what a web
    page wallpaper costs next to livewall's own kinds. */
 #define WEB_MEMORY_TEXT L"about 100 MB of memory, and more for a busy page,"
 #define NATIVE_MEMORY_TEXT L"about 3 MB (a video, about 14 MB)"
-/* Measured 2026-12-16 at 1920x1080 on four heavy Workshop scenes with the browser asked to keep its
-   memory low: 61 to 138 MB after two minutes, up to 390 MB before (docs/FINDINGS.md). */
-#define SCENE_MEMORY_TEXT L"about 60 to 140 MB of memory once it has settled (up to 390 MB in its first minute),"
-
 /* Web pages aren't made for livewall: they run in Microsoft Edge's
    built-in browser, which costs far more. Say so first, once per batch. */
 bool web_allowed(const WCHAR *path, AddReport &r)
 {
     if (!web_runtime_present()) {
         if (!r.skipped++) {
-            str_copy(r.why, kind_of(path) == KIND_SCENE
-                                ? L"it is a scene, and Microsoft Edge WebView2 Runtime (which draws scenes) "
-                                  L"isn't installed on this PC"
-                                : L"it is a web page, and Microsoft Edge WebView2 Runtime (which shows web pages) "
-                                  L"isn't installed on this PC",
+            str_copy(r.why, L"it is a web page, and Microsoft Edge WebView2 Runtime (which shows web pages) "
+                            L"isn't installed on this PC",
                      200);
             str_copy(r.what, path, MAX_PATH);
         }
         return false;
-    }
-    if (kind_of(path) == KIND_SCENE) { /* our own player draws it: no code of the scene's runs outside it */
-        if (!r.scene_asked) {
-            static WCHAR msg[1024];
-            r.scene_asked = true;
-            wsprintfW(msg,
-                      L"%s is a Wallpaper Engine scene.\n\n"
-                      L"livewall draws scenes with Microsoft Edge's built-in browser, which uses " SCENE_MEMORY_TEXT
-                      L" while it is on screen. livewall's own wallpapers use " NATIVE_MEMORY_TEXT L".\n\n"
-                      L"Most scenes look as they do in Wallpaper Engine; a few may differ. It stays offline.\n\n"
-                      L"You can see what the wallpaper uses at the bottom of this window. Add it anyway?",
-                      wall_name(path));
-            r.scene_ok = MessageBoxW(s.hwnd, msg, L"livewall", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES;
-        }
-        return r.scene_ok;
     }
     if (!r.web_asked) {
         static WCHAR msg[1024];
@@ -3764,7 +3728,7 @@ void add_one(const WCHAR *path, AddReport &r, bool search)
         mem_free(pat);
         return;
     }
-    if (KIND_IN_HELPER(kind_of(path)) && !web_allowed(path, r))
+    if (kind_of(path) == KIND_WEB && !web_allowed(path, r))
         return;
     if (kind_of(path) == KIND_MODEL && model_problem(path, why, 200)) { /* say it now, not after it was chosen */
         if (!r.skipped++) {
@@ -3823,7 +3787,7 @@ void steam_pick(int i)
         have = have || str_ieq(cfg.lib[k], path);
     if (!have) {
         memset(&r, 0, sizeof r);
-        if (KIND_IN_HELPER(kind_of(path)) && !web_allowed(path, r)) {
+        if (kind_of(path) == KIND_WEB && !web_allowed(path, r)) {
             if (r.skipped) {
                 static WCHAR msg[MAX_PATH + 300];
                 wsprintfW(msg, L"livewall can't show %s:\n%s.", wall_name(path), r.why);
@@ -4460,7 +4424,7 @@ void activate(int id)
         invalidate();
     } else if (id == ID_SULTRA) {
         cfg.scene_ultra = !cfg.scene_ultra;
-        apply(false); /* the scene picks it up without starting again (web.c) */
+        apply(false); /* the scene picks it up without starting again (src_scene.c) */
     } else if (id == ID_SSOUND) {
         cfg.scene_sound = !cfg.scene_sound;
         apply(false);

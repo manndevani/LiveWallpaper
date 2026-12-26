@@ -1,4 +1,4 @@
-// plain.js <scene folder> <new folder> [still]: a copy of a scene for comparing the two players: with "still" without its
+// plain.js <scene folder> <new folder> [still]: a copy of a scene to test the player with; with "still" without its
 // scripts and text. For testing only: the scenes belong to their makers.
 const fs = require('fs'), path = require('path');
 const [, , from, to, less] = process.argv;

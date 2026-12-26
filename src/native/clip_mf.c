@@ -177,7 +177,7 @@ static int shader(Clips *a, Gfx *g)
 
 static Clips *shared(Gfx *g)
 {
-    static const D3D_FEATURE_LEVEL kLevel[] = { D3D_FEATURE_LEVEL_11_0 };
+    static const D3D_FEATURE_LEVEL kLevel[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
     IDXGIDevice *same = NULL;
     IDXGIAdapter *card = NULL;
     ID3D10Multithread *mt = NULL;
@@ -197,10 +197,10 @@ static Clips *shared(Gfx *g)
     if (SUCCEEDED(hr))
         hr = IDXGIDevice_GetAdapter(same, &card);
     if (SUCCEEDED(hr)) {
-        hr = D3D11CreateDevice(card, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, kLevel, 1,
+        hr = D3D11CreateDevice(card, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, kLevel, 3,
                                D3D11_SDK_VERSION, &a->dev, NULL, &a->ctx);
         if (FAILED(hr))
-            hr = D3D11CreateDevice(card, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, kLevel, 1, D3D11_SDK_VERSION, &a->dev, NULL, &a->ctx);
+            hr = D3D11CreateDevice(card, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, kLevel, 3, D3D11_SDK_VERSION, &a->dev, NULL, &a->ctx);
     }
     FREE(card);
     FREE(same);

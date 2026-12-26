@@ -6,8 +6,7 @@
  * small. It draws a frame only when asked, so the engine's clock, frame cap and
  * pauses are the scene's too, and a paused scene costs nothing.
  *
- * What the C player can't show yet it says itself (SCN_CANNOT); the engine then
- * uses the browser player (livewall-web) and remembers that.
+ * What of a scene it can't show it leaves out and says (SCN_CANNOT), for the log.
  *
  * It can't open or write files. A font is asked of the engine when the scene
  * needs one (SCN_FONT), and what the scene's scripts keep is handed to it
@@ -29,8 +28,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define STEP (1.0 / 30.0) /* previews play up to their moment in these steps, as the browser player does */
-#define LONGEST_STEP 0.25 /* after a hiccup the scene moves on by this at most, as there */
+#define STEP (1.0 / 30.0) /* previews play up to their moment in these steps */
+#define LONGEST_STEP 0.25 /* after a hiccup the scene moves on by this at most */
 #define SETTLE_S 5        /* playing: what only loading needed goes back to the system after this */
 #define HUSH_MS 250       /* no frame asked for in this time: a pause, and its sounds stop */
 #define IDLE_MS 2000      /* paused: memory goes back after this */
@@ -224,16 +223,15 @@ static void store_give(bool now)
     stored.sent = now_s();
 }
 
-/* What the player can't show, if there is something: the browser player has to. */
-static bool say_cannot(void)
+/* What isn't shown, if there is something. */
+static void say_cannot(void)
 {
     const char *said = scene_cannot(scene);
-    if (!said[0]) return false;
+    if (!said[0]) return;
     DecMsg no = {.type = SCN_CANNOT};
     snprintf(no.text, sizeof no.text, "%s", said);
     for (char *c = no.text; *c; c++) if ((unsigned char)*c < ' ') *c = c[1] ? ';' : ' ';
     helper_send(&no, NULL, 0);
-    return true;
 }
 
 static void say_ready(void)
@@ -283,15 +281,16 @@ static bool load(const DecMsg *m, const int *fds, int nfds)
     }
     g = gfx_open_gles();
     if (!g) { helper_say(DEC_ERROR, "no OpenGL ES 3 for the scene helper"); return false; }
-    SceneHost host = {.find = find, .with = &f, .gfx = g, .settings = (const char *)settings.p, .ultra = m->value != 0, .strict = 1,
+    SceneHost host = {.find = find, .with = &f, .gfx = g, .settings = (const char *)settings.p, .ultra = m->value != 0, 
                       .w = m->w > 0 ? (uint32_t)m->w : 0, .h = m->h > 0 ? (uint32_t)m->h : 0, .day = day_now(), .media = m->index != 0, .aloud = m->count != 0,
                       .stored = (const char *)before.p, .store = store, .font = font,
                       .random = {scene_random, (size_t)(scene_random_end - scene_random)}};
     gfx_kept(g, kept);
     scene = scene_open(&host);
     if (!scene) { helper_say(DEC_ERROR, "the scene can't be opened"); return false; }
-    if (no_answer && scene_cannot(scene)[0]) { helper_say(DEC_ERROR, "a font didn't come in time"); return false; } /* not remembered */
-    if (say_cannot()) return false;
+    /* Fontconfig can be slow the first time; the second time (m->t) the scene goes on without that text. */
+    if (no_answer && !(m->t > 0) && scene_cannot(scene)[0]) { helper_say(DEC_ERROR, "a font didn't come in time"); return false; }
+    say_cannot();
     Str fresh = {0};
     if (gfx_keep(g, &fresh)) give(SCN_SHADERS, fresh.p, fresh.n);
     str_free(&fresh);
@@ -326,8 +325,7 @@ static void step(double to, double dt, GfxTex *into)
     scene_frame(scene, at, dt, into, (uint32_t)g_frames.w, (uint32_t)g_frames.h);
 }
 
-/* False: the scene now wants something this player can't show, and the engine knows. */
-static bool draw(const Said *s, int i)
+static void draw(const Said *s, int i)
 {
     double dt = frames ? s->m.t - last : 0;
     int heard = scene_hears(scene), asked = scene_asks(scene);
@@ -338,7 +336,7 @@ static bool draw(const Said *s, int i)
     if (heard) scene_sound(scene, s->sound);
     if (s->m.index) { /* a preview */
         int n = 0;
-        while (at + STEP <= s->m.t + 1e-6 && !scene_cannot(scene)[0]) {
+        while (at + STEP <= s->m.t + 1e-6) {
             scene_videos(scene, at + 2 * STEP <= s->m.t + 1e-6 ? VIDEOS_WAIT : VIDEOS_EXACT); /* only the last frame is seen */
             step(at + STEP, STEP, out[i]);
             if (++n % 8 == 0) { glFinish(); gfx_rest(g); }
@@ -348,14 +346,12 @@ static bool draw(const Said *s, int i)
     } else {
         step(at + dt, dt < LONGEST_STEP ? dt : LONGEST_STEP, out[i]);
     }
-    if (say_cannot()) return false;
     if ((!heard && scene_hears(scene)) || (!asked && scene_asks(scene))) say_ready();
     frames++;
     helper_done(i, s->m.value); /* finishes it */
     gfx_rest(g);
     if (g_frames.shm) gfx_forget(g);
     store_give(false);
-    return true;
 }
 
 /* The stack grows as it is used, up to a limit this program was started with: room enough for scripts. */
@@ -439,7 +435,7 @@ int main(int argc, char **argv)
         if (!want || !out[0] || i < 0) continue;
         want = idle = false;
         if (hushed) { scene_hush(scene, 0); hushed = false; }
-        if (!draw(&ask, i)) return 0;
+        draw(&ask, i);
         if (!settled && now_s() - ready > SETTLE_S) { say_notes(); malloc_trim(0); settled = true; }
     }
     return 0; /* ending the process frees the rest, faster than piece by piece */

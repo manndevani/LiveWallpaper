@@ -584,7 +584,7 @@ static Rule *rules(Scene *s, Ref list, int first, int last, uint32_t *n)
             if (kRules[k].kind >= first && kRules[k].kind <= last && text_is(kRules[k].name, name)) {
                 r[*n].kind = kRules[k].kind;
                 if (kRules[k].kind == O_MODEL)
-                    cannot(s, "particles that bounce off a 3D model", NULL);
+                    cannot(s, "particles that bounce off a 3D model: they pass through it", NULL);
                 rule(s, o, &r[(*n)++]);
                 break;
             }
@@ -2600,27 +2600,4 @@ void parts_corners(Flock *f, float *out, uint32_t quads)
         trails(d, f, out, quads);
     else
         rope(d, f, out, quads);
-}
-
-/* For comparing with the browser player: particle i of the system's list number `system`. 0: there is none. */
-int parts_look(const Parts *q, uint32_t system, uint32_t i, double out[21])
-{
-    const Particle *p;
-    if (system >= q->lists)
-        return -1;
-    if (i >= q->list[system]->n)
-        return 0;
-    p = &q->list[system]->p[i];
-    copy3(out, p->pos);
-    copy3(out + 3, p->vel);
-    copy3(out + 6, p->rot);
-    copy3(out + 9, p->av);
-    copy3(out + 12, p->col);
-    out[15] = p->size;
-    out[16] = p->a;
-    out[17] = p->age;
-    out[18] = p->life;
-    out[19] = p->frame;
-    out[20] = p->trail_n;
-    return 1;
 }

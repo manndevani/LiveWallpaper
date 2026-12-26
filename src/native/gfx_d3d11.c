@@ -56,6 +56,7 @@ struct Gfx {
     int blend, state, parted;
     GfxTex *tex[GFX_UNITS];
     ID3D11SamplerState *read[GFX_UNITS];
+    uint8_t level;         /* which kLevel the card can do */
     Bytes kept;
     Made *made;
 };
@@ -265,13 +266,15 @@ static uint64_t key_of(const Str *s, int half)
     return h ^ (uint64_t)s->n << 40;
 }
 
-/* The file of compiled shaders: this mark, then for each its key, its length and its bytes. */
-static const char kMark[8] = { 'l', 'w', 's', 'h', 'd', 'x', '0', '1' };
+/* The file of compiled shaders: a mark, then for each its key, its length and its bytes. The mark and the shaders are
+   for a level of graphics card: Direct3D 11, 10.1 (Intel's of 2011) or 10. */
+static const struct { char mark[9]; const char *target[2]; } kLevel[] = { { "lwshdx01", { "vs_5_0", "ps_5_0" } }, { "lwshdx41", { "vs_4_1", "ps_4_1" } },
+    { "lwshdx40", { "vs_4_0", "ps_4_0" } } };
 
 void gfx_kept(Gfx *g, Bytes file)
 {
     g->kept = file;
-    if (!file.p || file.n < 8 || memcmp(file.p, kMark, 8))
+    if (!file.p || file.n < 8 || memcmp(file.p, kLevel[g->level].mark, 8))
         g->kept.n = 0;
 }
 
@@ -305,7 +308,7 @@ int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t 
     if (!m->p) {
         if (!g->compile && (g->compiler = LoadLibraryExW(L"d3dcompiler_47.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)) != NULL)
             g->compile = (pD3DCompile)(void *)GetProcAddress(g->compiler, "D3DCompile");
-        if (!g->compile || FAILED(g->compile(hlsl->p, hlsl->n, NULL, NULL, NULL, "wl_entry", half ? "ps_5_0" : "vs_5_0",
+        if (!g->compile || FAILED(g->compile(hlsl->p, hlsl->n, NULL, NULL, NULL, "wl_entry", kLevel[g->level].target[half != 0],
                                              D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &m->blob, &said))) {
             if (said && why)
                 str_z(why, ID3D10Blob_GetBufferPointer(said));
@@ -329,7 +332,7 @@ have:
 int gfx_keep(Gfx *g, Str *file)
 {
     int fresh = 0;
-    str_add(file, kMark, 8);
+    str_add(file, kLevel[g->level].mark, 8);
     while (g->made) {
         Made *m = g->made;
         str_add(file, (const char *)&m->key, 8);
@@ -692,6 +695,8 @@ Gfx *gfx_open_d3d11(void *device, void *context, void *wic)
     g->dev = device;
     g->ctx = context;
     g->wic = wic;
+    i = (UINT)ID3D11Device_GetFeatureLevel(g->dev);
+    g->level = i >= D3D_FEATURE_LEVEL_11_0 ? 0 : i >= D3D_FEATURE_LEVEL_10_1 ? 1 : 2;
     for (i = 0; i < 9; i++) {
         D3D11_SAMPLER_DESC s = { 0 };
         s.Filter = i & GFX_POINT ? D3D11_FILTER_MIN_MAG_MIP_POINT : i & GFX_ANISO ? D3D11_FILTER_ANISOTROPIC : D3D11_FILTER_MIN_MAG_MIP_LINEAR;

@@ -1,6 +1,6 @@
-/* scene.h - playing a Wallpaper Engine scene in C (docs/NATIVE_SCENES.md, part 3). The browser player
- * (src/scene/player.js) is the reference: what is worked out here follows it, and its comments say where
- * each rule was measured. The first half is for the program around it, the rest is shared by the files here. */
+/* scene.h - playing a Wallpaper Engine scene in C (docs/NATIVE_SCENES.md, part 3). Comments
+ * here that point to src/scene/player.js, models.js, particles.js and the like mean the browser player this one was
+ * made from: removed on 2026-12-26, still in git (last in commit 3a331c4), with where each rule was measured. The first half is for the program around it, the rest is shared by the files here. */
 #pragma once
 #include "clip.h"
 
@@ -12,7 +12,6 @@ typedef struct {
     Gfx *gfx;
     const char *settings;  /* {"name": value, ...}: what the user chose, or NULL */
     int ultra;             /* HDR scenes in floating point */
-    int strict;            /* stop at the first thing scene_cannot would say */
     uint32_t w, h;         /* the size of the first frame, for scripts that ask while the scene opens */
     double day;            /* the time of day then, 0 to 1 */
     int media;             /* the user lets scenes show the playing song */
@@ -34,7 +33,7 @@ int scene_keeps_files(const Scene *s); /* what `find` gave that is still read wh
 enum { VIDEOS_LIVE, VIDEOS_EXACT, VIDEOS_WAIT };
 void scene_videos(Scene *s, int how);
 void scene_close(Scene *s);
-/* What the scene needs that isn't done here yet, a line each. Not empty: the browser player should show it. */
+/* What of the scene isn't shown, a line each: what isn't done here yet, or is missing or damaged. The rest plays. */
 const char *scene_cannot(const Scene *s);
 /* One frame at t seconds, dt after the one before, into `out` (a texture of w x h that can be drawn into). */
 void scene_frame(Scene *s, double t, double dt, GfxTex *out, uint32_t w, uint32_t h);
@@ -190,6 +189,7 @@ typedef struct Layer {
     uint32_t effects, buffers;
     float w, h, ax, ay;
     uint8_t keep, passthrough, fullscreen, solid, shape;
+    uint8_t bare;            /* passthrough, but told not to start from what is under it */
     uint8_t direct;          /* its last effect pass may be drawn straight onto the scene */
     Pic *composite;
     Kept kept;
@@ -279,7 +279,7 @@ struct Scene {
     int scripted, makes;     /* it has scripts; they make layers of their own */
     int32_t cam;             /* the camera layer that sets the view, or -1 */
     double fit, camera_zoom;
-    int button;
+    int button, drew;         /* a frame, already */
     /* loading only */
     struct Opened *opened;
     /* pictures and programs */
@@ -288,6 +288,7 @@ struct Scene {
     Program *programs;
     uint32_t program_count;
     Material *copy, *tinted, *under, *bloom[4], *hdr[5];
+    uint8_t no_bloom, no_hdr_bloom; /* a step of it is missing */
     /* this frame */
     double time, dt, day, mouse[2]; /* mouse: where it is in the scene */
     Sound sound;
@@ -300,7 +301,7 @@ struct Scene {
     uint64_t song_had[SONG_KINDS]; /* a sum of the last of each */
     Pic *cover[2];           /* this song's, and the one before */
     uint32_t w, h;
-    float pointer[2], para_size[2], para[2], proj[16], persp[16], margin[2];
+    float pointer[2], pointer_last[2], para_size[2], para[2], proj[16], persp[16], margin[2];
     int para_on, screen_hdr;
     Pic out, *screen, *behind, *last, screen_size;
     int copied, last_used;
@@ -527,4 +528,3 @@ void parts_pause(Parts *p, int on);
 void parts_burst(Parts *p, uint32_t n);
 void parts_again(Parts *p);  /* from its start */
 void parts_clear(Parts *p);
-int parts_look(const Parts *p, uint32_t system, uint32_t i, double out[21]);

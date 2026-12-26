@@ -1,92 +1,18 @@
-/* pack.c - a build tool (build.bat): joins the scene player's files into one
+/* pack.c - a build tool (build.bat): joins livewall's own scene files into one
  * block and compresses it with LZMS (Windows' Compression API), for
- * livewall.exe's resources. The web helper unpacks it (web.c, scene mode).
+ * livewall.exe's resources. The scene helper unpacks it (scenepack.c).
  *
  *   pack <out.bin> <file>...    each file is stored under its own name (no folder)
  *
  * The block before compressing, per file: name length (2 bytes), the name
- * (ASCII), size (4 bytes), the bytes. Little-endian.
- *
- * In .js files, lines that are only a // comment are emptied (their line break
- * stays, so line numbers in error reports still match the source). About a
- * fifth of the player is such comments. A "// [COMBO]" line stays: in the
- * shaders inside base.js it is a setting with its default, not a comment
- * (until 2026-12-25 it went too, and lighting and fog lost their defaults). */
+ * (ASCII), size (4 bytes), the bytes. Little-endian. */
 #include <windows.h>
 #include <compressapi.h>
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #pragma comment(lib, "cabinet.lib")
-
-/* Empties every line whose first characters after spaces are //, in place;
-   returns the new size. The shaders in the player's multi-line strings have
-   such lines too; only their [COMBO] ones mean something. */
-static long drop_comment_lines(unsigned char *p, long size)
-{
-    long r = 0, w = 0;
-    while (r < size) {
-        long s = r, e;
-        while (s < size && (p[s] == ' ' || p[s] == '\t'))
-            s++;
-        for (e = s; e < size && p[e] != '\n' && p[e] != '\r'; e++)
-            ;
-        if (!(e - s >= 2 && p[s] == '/' && p[s + 1] == '/') || (e - s >= 10 && !memcmp(p + s, "// [COMBO]", 10)))
-            while (r < e)
-                p[w++] = p[r++];
-        for (; r + 9 <= e; r++)
-            if (!memcmp(p + r, "[COMBO] {", 9)) { /* written another way: the build stops, rather than lose it */
-                fprintf(stderr, "pack: a [COMBO] line would be lost: %.*s\n", (int)(e - s), (const char *)p + s);
-                exit(1);
-            }
-        r = e;
-        if (r < size) { /* the line's own break */
-            int crlf = p[r] == '\r' && r + 1 < size && p[r + 1] == '\n';
-            p[w++] = p[r++];
-            if (crlf)
-                p[w++] = p[r++];
-        }
-    }
-    return w;
-}
-
-/* The player's files share one global scope, so a top-level function with the
-   same name in two files silently replaces the first (2026-12-14: a cover-colour
-   hsvToRgb returning 0..255 replaced the particles' one). Fails the build on that. */
-static char g_fn[4096][64];
-static int g_fn_file[4096], g_fn_count;
-
-static int check_functions(const unsigned char *p, long size, int file, const char *name)
-{
-    long r = 0;
-    while (r < size) {
-        long s = r, e;
-        for (e = s; e < size && p[e] != '\n'; e++)
-            ;
-        if (e - s > 6 && !memcmp(p + s, "async ", 6))
-            s += 6;
-        if (e - s > 9 && !memcmp(p + s, "function ", 9)) {
-            char fn[64];
-            int k = 0, j;
-            for (s += 9; s < e && k < 63 && (isalnum(p[s]) || p[s] == '_' || p[s] == '$'); s++)
-                fn[k++] = (char)p[s];
-            fn[k] = 0;
-            for (j = 0; j < g_fn_count; j++)
-                if (!strcmp(g_fn[j], fn) && g_fn_file[j] != file) {
-                    fprintf(stderr, "pack: function %s in %s is already defined in another player file\n", fn, name);
-                    return 0;
-                }
-            if (k && g_fn_count < 4096) {
-                strcpy(g_fn[g_fn_count], fn);
-                g_fn_file[g_fn_count++] = file;
-            }
-        }
-        r = e + 1;
-    }
-    return 1;
-}
 
 int main(int argc, char **argv)
 {
@@ -121,12 +47,6 @@ int main(int argc, char **argv)
         memcpy(raw + used + 2 + n, &size, 4);
         fread(raw + used + 6 + n, 1, (size_t)size, f);
         fclose(f);
-        if (n > 3 && !strcmp(name + n - 3, ".js")) {
-            if (!check_functions(raw + used + 6 + n, size, i, name))
-                return 1;
-            size = drop_comment_lines(raw + used + 6 + n, size);
-        }
-        memcpy(raw + used + 2 + n, &size, 4);
         used += 6 + n + (size_t)size;
     }
     if (!CreateCompressor(COMPRESS_ALGORITHM_LZMS, NULL, &c)) {

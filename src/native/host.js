@@ -1,5 +1,4 @@
-// host.js - what scripts.js and values.js (src/scene) find around them when the scene player in C runs them. In a page
-// player.js has all this. basepack.js puts the three into one function, which src/native/script.c calls with N, its own
+// host.js - what scripts.js and values.js (src/scene) find around them when the scene player runs them. basepack.js puts the three into one function, which src/native/script.c calls with N, its own
 // functions. A layer's numbers are kept here as the scripts wrote them and handed to C each time one is set.
 
 let time = 0, nodes = [], nextId = 1, scene = N.scene, now = 0, day = 0;
@@ -70,7 +69,7 @@ function adopt(o, at) {
 const EMPTY = { _origin: 0, _scale: 0, _angles: 0, _color: 0, _depth: 0, _alpha: 0, _brightness: 0, _own: 0, _zoom: 0, _intensity: 0, _fov: 0, _text: 0, _maxwidth: 0, _parent: 0, _dead: 0 };
 
 // A layer's sound (noise.c). While the user doesn't want to hear it scripts still see whether it plays; how long its files
-// last is not known then, so a script that asks whether a sound played once has ended goes to the browser player.
+// last is not known then, so to a script that asks, a sound played once has not ended.
 function soundOf(o, at) {
   if (!o.sound || o.particle || o.text != null || ![].concat(o.sound).some(f => typeof f === 'string' && N.has(f))) return null;
   if (N.aloud) return { do: what => N.noise(at, what), get playing() { return N.noise(at, 0); } };
@@ -168,7 +167,7 @@ function createNode(o) {
   // Lists of numbers as the scene files have them ("0 0 1").
   const at = N.make(JSON.stringify(o, (k, v) =>
     v && v.toConfigString ? v.toConfigString() : Array.isArray(v) && v.length && v.every(x => typeof x === 'number') ? v.join(' ') : v));
-  if (at < 0) return adopt(o, -1);            // C says why, and the browser player takes over
+  if (at < 0) return adopt(o, -1);            // C says why, and it is left out
   const n = adopt(o, at);
   if (o.parent != null) n._parent = nodes.find(p => p.id === o.parent) || null;
   for (const k of ['origin', 'scale', 'angles', 'color', 'depth', 'alpha', 'brightness', 'own', 'zoom', 'intensity', 'fov']) n[k] = n['_' + k];
@@ -253,7 +252,7 @@ function clock(t, ms, d, w, h, x, y) {
   return moved;
 }
 const fire = (type, e) => { for (const f of handlers[type] || []) f(e); };
-// A part that fails is reported and the others still run, as in the browser player.
+// A part that fails is reported and the others still run.
 function guarded(what, f, ...args) { try { f(...args); } catch (e) { scriptError(null, what, e); } }
 function frame(dt, t, ms, d, w, h, x, y, down) {
   const moved = clock(t, ms, d, w, h, x, y);

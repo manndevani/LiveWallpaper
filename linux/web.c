@@ -1,4 +1,4 @@
-/* web.c - livewall-web: shows web pages and Wallpaper Engine scenes behind the
+/* web.c - livewall-web: shows web pages behind the
  * windows with WebKitGTK. The Linux twin of Windows' src/web.c, with the same
  * rules and the same page scripts (src/page_js.h). A program of its own, so
  * livewall stays small and doesn't need WebKitGTK; started by page.c.
@@ -10,7 +10,7 @@
  * What a page can and can't do:
  *   - It sees the files in its own folder, served as lwpage://wallpaper/, and
  *     the files picked for its settings (lwfile://). Nothing else on the PC.
- *   - No internet unless [web] internet is on (never for a scene): every
+ *   - No internet unless [web] internet is on: every
  *     request is refused by a content filter, and the browser is given a proxy
  *     nothing listens on, so what the filter doesn't see has nowhere to go.
  *   - No sound, windows, dialogs, downloads, permissions, or leaving its page.
@@ -24,7 +24,6 @@
 #include "sound.h"
 #include "../src/page_js.h"
 #include <dirent.h>
-#include <fontconfig/fontconfig.h>
 #include <gdk/gdkwayland.h>
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
@@ -41,17 +40,14 @@
 
 #define ENGINE_FD 3
 #define PAGE "lwpage://wallpaper/"
-#define PLAYER "lwplayer://player/"
-#define FONTS "lwfonts://fonts/"
 #define FILES "lwfile://picked/"
 
 #define TICK_MS 1000
-#define REPORT_MS 250
-#define READY_WAIT_S 20       /* a page that hasn't loaded by then is shown as it is */
+#define READY_MS 250
 #define FADE_S 0.5            /* as every change of wallpaper (main.c) */
 #define PING_EVERY_S 10       /* is the page still answering? */
 #ifndef PING_WAIT_S
-#define PING_WAIT_S 30        /* a scene can be busy for a while */
+#define PING_WAIT_S 30        /* a page can be busy for a while */
 #endif
 #define AUDIO_MS 15           /* how often it looks: there is new sound some 30 times a second (spectrum.c) */
 #define SNAPSHOT_WAIT_S 150
@@ -66,14 +62,14 @@ typedef struct {
     struct wl_callback *frame; /* asked of the compositor; answered only while the window can be seen */
     double asked, loaded, fade_at;
     bool ready, shown, hears;
-    bool asks;                /* the scene has media callbacks (its report says so) */
+    bool asks;                /* the page has callbacks for the song (on_hears) */
     double pinged;            /* when it was asked something it hasn't answered yet; 0: answered */
 } View;
 
 static struct {
     char file[PATH_LEN], dir[PATH_LEN]; /* the page, and its folder */
     char root[PATH_LEN];      /* the folder with links followed: files must stay inside it */
-    bool scene, online;
+    bool online;
     Config cfg;
     WebKitWebContext *ctx;
     WebKitUserContentManager *scripts;
@@ -83,7 +79,7 @@ static struct {
     bool started;             /* the filter is in place: pages may load */
     bool paused, covered, stopped;
     guint sound_timer;
-    bool watching;            /* playing.c is telling the scene what is playing */
+    bool watching;            /* playing.c is telling the page what is playing */
     int exit_code;
     /* -snapshot */
     const char *shot;
@@ -187,15 +183,14 @@ static void answer_file(WebKitURISchemeRequest *req, const char *path, bool any_
     answer(req, G_INPUT_STREAM(in), st.st_size, 200, mime_of(path), NULL, any_origin);
 }
 
-/* lwpage://wallpaper/<path>: the page's own folder, links out of it refused.
-   A scene's files are read by the player, from another address. */
+/* lwpage://wallpaper/<path>: the page's own folder, links out of it refused. */
 static void serve_page(WebKitURISchemeRequest *req, gpointer u)
 {
     (void)u;
     char *rel = g_uri_unescape_string(webkit_uri_scheme_request_get_path(req), "/"), path[PATH_LEN], *real = NULL;
     size_t n = strlen(W.root);
     if (rel && path_any_case(W.root, rel + (*rel == '/'), path, sizeof path)) real = realpath(path, NULL);
-    if (real && !strncmp(real, W.root, n) && real[n] == '/') answer_file(req, real, W.scene);
+    if (real && !strncmp(real, W.root, n) && real[n] == '/') answer_file(req, real, false);
     else answer_none(req);
     free(real);
     g_free(rel);
@@ -212,48 +207,6 @@ static void serve_picked(WebKitURISchemeRequest *req, gpointer u)
     if (slash && props_picked_file(&W.cfg, W.file, key + 1, path, sizeof path)) answer_file(req, path, true);
     else answer_none(req);
     g_free(key);
-}
-
-/* lwplayer://player/<file>: the scene player, inside this program (player.S). */
-typedef struct { const char *name; const char *from, *to; } PlayerFile;
-extern const PlayerFile player_files[];
-static void serve_player(WebKitURISchemeRequest *req, gpointer u)
-{
-    (void)u;
-    const char *name = webkit_uri_scheme_request_get_path(req);
-    for (const PlayerFile *f = player_files; W.scene && f->name; f++)
-        if (!strcmp(name + (*name == '/'), f->name)) {
-            answer(req, g_memory_input_stream_new_from_data(f->from, f->to - f->from, NULL), f->to - f->from, 200, mime_of(f->name), NULL, false);
-            return;
-        }
-    answer_none(req);
-}
-
-/* lwfonts://fonts/arial.ttf: scenes name Windows' fonts by their files. The
-   font installed here that is closest to it (or it, where it is installed). */
-static void serve_font(WebKitURISchemeRequest *req, gpointer u)
-{
-    static const char *const t[][2] = {
-        {"arial.ttf", "Arial"}, {"calibri.ttf", "Calibri"}, {"cambria.ttc", "Cambria"}, {"comic.ttf", "Comic Sans MS"},
-        {"consola.ttf", "Consolas"}, {"cour.ttf", "Courier New"}, {"framd.ttf", "Franklin Gothic Medium"},
-        {"micross.ttf", "Microsoft Sans Serif"}, {"segoeui.ttf", "Segoe UI"}, {"verdana.ttf", "Verdana"},
-    };
-    const char *name = webkit_uri_scheme_request_get_path(req), *family = "sans-serif";
-    (void)u;
-    name += *name == '/';
-    for (size_t i = 0; i < G_N_ELEMENTS(t); i++) if (!strcasecmp(name, t[i][0])) family = t[i][1];
-    FcPattern *want = FcPatternCreate(), *got;
-    FcResult r;
-    FcChar8 *file = NULL;
-    FcPatternAddString(want, FC_FAMILY, (const FcChar8 *)family);
-    FcPatternAddBool(want, FC_SCALABLE, FcTrue);
-    FcConfigSubstitute(NULL, want, FcMatchPattern);
-    FcDefaultSubstitute(want);
-    got = W.scene ? FcFontMatch(NULL, want, &r) : NULL;
-    if (got && FcPatternGetString(got, FC_FILE, 0, &file) == FcResultMatch) answer_file(req, (const char *)file, true);
-    else answer_none(req);
-    if (got) FcPatternDestroy(got);
-    FcPatternDestroy(want);
 }
 
 /* ---- the scripts pages are given (page_js.h) --------------------------------- */
@@ -321,11 +274,9 @@ static void add_scripts(void)
         add_script(js);
         g_free(js);
     }
-    if (!W.scene) {
-        add_script(PAGE_JS_SOUND);
-        add_script(PAGE_JS_SONG);
-        add_script(PAGE_JS_MEDIA); /* before the file script, which goes on top of it */
-    }
+    add_script(PAGE_JS_SOUND);
+    add_script(PAGE_JS_SONG);
+    add_script(PAGE_JS_MEDIA); /* before the file script, which goes on top of it */
     add_properties(hz);
 }
 
@@ -358,7 +309,7 @@ static gboolean sound_tick(gpointer u)
     float v[SPECTRUM_VALUES];
     (void)u;
     if (!sound_read(v)) return TRUE;
-    GString *js = g_string_new(W.scene ? "window.livewallAudio&&livewallAudio([" : "window.__livewall_audio&&__livewall_audio([");
+    GString *js = g_string_new("window.__livewall_audio&&__livewall_audio([");
     for (int i = 0; i < SPECTRUM_VALUES; i++) g_string_append_printf(js, "%s%d", i ? "," : "", (int)(CLAMP(v[i], 0.0f, 1000.0f) * 1e6f));
     g_string_append(js, "].map(function(x){return x/1e6;}))"); /* whole numbers: the same in every language */
     for (int i = 0; i < SCREEN_MAX; i++) if (W.views[i].monitor && W.views[i].hears) run_js(W.views[i].view, js->str);
@@ -388,8 +339,7 @@ static void sound_update(void)
         W.sound_timer = 0;
         for (int i = 0; i < SCREEN_MAX; i++) /* silence, so nothing stays raised */
             if (W.views[i].monitor)
-                run_js(W.views[i].view, W.scene ? "window.livewallAudio&&livewallAudio([])"
-                                                : "window.__livewall_audio&&__livewall_audio(new Array(128).fill(0))");
+                run_js(W.views[i].view, "window.__livewall_audio&&__livewall_audio(new Array(128).fill(0))");
     }
 }
 
@@ -407,10 +357,10 @@ static void on_hears(GObject *o, GAsyncResult *r, gpointer u)
     g_free(s);
 }
 
-/* What another app is playing (playing.c), for a scene or page that shows it, while the
+/* What another app is playing (playing.c), for a page that shows it, while the
    user allows it and it is on screen, never for a page that may go online
    (the Windows version's media_update). */
-static void tell_scenes(const char *js)
+static void tell_pages(const char *js)
 {
     for (int i = 0; i < SCREEN_MAX; i++) if (W.views[i].monitor && W.views[i].asks) run_js(W.views[i].view, js);
 }
@@ -419,7 +369,7 @@ static void tell_song(int kind, const char *json)
 {
     char *js = g_strdup_printf("window.livewallMedia&&livewallMedia(%s)", json);
     (void)kind;
-    tell_scenes(js);
+    tell_pages(js);
     g_free(js);
 }
 
@@ -429,7 +379,7 @@ static void tell_cover(const unsigned char *file, size_t n)
     char *t = n ? g_base64_encode(file, n) : NULL;
     char *js = t ? g_strdup_printf("window.livewallMedia&&livewallMedia({kind:'thumbnail',hasThumbnail:true,data:'%s'})", t)
                  : g_strdup("window.livewallMedia&&livewallMedia({kind:'thumbnail',hasThumbnail:false})");
-    tell_scenes(js);
+    tell_pages(js);
     g_free(js);
     g_free(t);
 }
@@ -446,7 +396,7 @@ static void media_update(void)
         playing_start(tell_song, tell_cover);
     } else {
         playing_stop();
-        if (!W.cfg.scene_media) tell_scenes("window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");
+        if (!W.cfg.scene_media) tell_pages("window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");
     }
 }
 
@@ -595,7 +545,7 @@ static gboolean fade_tick(GtkWidget *w, GdkFrameClock *clock, gpointer u)
 }
 
 /* The window as it was drawn. (WebKit's own snapshot call leaves WebGL
-   black, and with it every scene.) */
+   black.) */
 static gboolean save_shot(gpointer u)
 {
     View *v = u;
@@ -614,35 +564,16 @@ static void view_ready(View *v)
     else gtk_widget_add_tick_callback(GTK_WIDGET(v->view), fade_tick, NULL, NULL);
 }
 
-static void on_report(GObject *o, GAsyncResult *r, gpointer u)
-{
-    char *s = js_result(o, r);
-    View *v = view_of(o);
-    (void)u;
-    if (v && !v->ready && s && *s == '{') {
-        lw_log("web: the scene player's report: %.900s", s);
-        v->hears = strstr(s, "\"audio\":true") != NULL;
-        v->asks = strstr(s, "\"media\":true") != NULL;
-        view_ready(v);
-        sound_update();
-        if (v->asks && !W.cfg.scene_media) run_js(v->view, "window.livewallMedia&&livewallMedia({kind:'status',enabled:false})");
-        else if (v->asks && W.watching) playing_tell(); /* another screen's scene was there first */
-        media_update();
-    }
-    g_free(s);
-}
-
-static gboolean report_tick(gpointer u)
+static gboolean ready_tick(gpointer u)
 {
     View *v = view_of(u);
     if (!v || v->ready) return FALSE;
     double since = now_s() - v->loaded;
-    if (W.scene) webkit_web_view_evaluate_javascript(v->view, PAGE_JS_SCENE_REPORT, -1, NULL, NULL, NULL, on_report, NULL);
-    if (W.shot ? !W.scene && since >= W.shot_at : !W.scene || since > READY_WAIT_S) view_ready(v);
+    if (!W.shot || since >= W.shot_at) view_ready(v);
     return TRUE;
 }
 
-static bool ours(const char *uri) { return uri && g_str_has_prefix(uri, W.scene ? PLAYER : PAGE); }
+static bool ours(const char *uri) { return uri && g_str_has_prefix(uri, PAGE); }
 
 static void on_load(WebKitWebView *wv, WebKitLoadEvent ev, gpointer u)
 {
@@ -660,9 +591,9 @@ static void on_load(WebKitWebView *wv, WebKitLoadEvent ev, gpointer u)
     if (ev != WEBKIT_LOAD_FINISHED) return;
     bool first = v->loaded == 0;
     v->loaded = now_s();
-    if (!W.scene) v->hears = false; /* a new page has to ask again */
+    v->hears = false; /* a new page has to ask again */
     apply_brightness(v);
-    if (first) g_timeout_add(REPORT_MS, report_tick, wv);
+    if (first) g_timeout_add(READY_MS, ready_tick, wv);
 }
 
 static gboolean on_load_failed(WebKitWebView *wv, WebKitLoadEvent ev, char *uri, GError *e, gpointer u)
@@ -735,7 +666,7 @@ static gboolean tick(gpointer u)
             v->pinged = now;
             webkit_web_view_evaluate_javascript(v->view, "1", -1, NULL, NULL, NULL, on_pong, NULL);
         }
-        if (!W.scene && ((W.cfg.scene_sound && !v->hears) || (W.cfg.scene_media && !W.online && !v->asks))) /* the sound or the song: asked for yet? */
+        if ((W.cfg.scene_sound && !v->hears) || (W.cfg.scene_media && !W.online && !v->asks)) /* the sound or the song: asked for yet? */
             webkit_web_view_evaluate_javascript(v->view, PAGE_JS_ASKED, -1, NULL, NULL, NULL, on_hears, NULL);
     }
     return TRUE;
@@ -746,19 +677,9 @@ static gboolean tick(gpointer u)
 static void load(View *v)
 {
     char *uri;
-    if (W.scene) {
-        uri = g_strdup_printf(PLAYER "player.html?scene=" PAGE "&fonts=" FONTS "&ultra=%d", W.cfg.scene_ultra);
-        if (W.shot) { /* play up to then and stop */
-            int ms = (int)(W.shot_at * 1000 + 0.5);
-            char *at = g_strdup_printf("%s&at=%d.%03d", uri, ms / 1000, ms % 1000);
-            g_free(uri);
-            uri = at;
-        }
-    } else {
-        char *name = g_uri_escape_string(strrchr(W.file, '/') + 1, NULL, FALSE);
-        uri = g_strconcat(PAGE, name, NULL);
-        g_free(name);
-    }
+    char *name = g_uri_escape_string(strrchr(W.file, '/') + 1, NULL, FALSE);
+    uri = g_strconcat(PAGE, name, NULL);
+    g_free(name);
     webkit_web_view_load_uri(v->view, uri);
     g_free(uri);
 }
@@ -937,16 +858,12 @@ static gboolean on_engine(gint fd, GIOCondition c, gpointer u)
         snprintf(W.wanted, sizeof W.wanted, "%.*s ", (int)sizeof W.wanted - 2, buf + 7);
         sync_views(NULL);
     } else if (!strcmp(buf, "reload")) {
-        bool ultra = W.cfg.scene_ultra;
         config_load(&W.cfg);
         for (int i = 0; i < SCREEN_MAX; i++) if (W.views[i].monitor) apply_brightness(&W.views[i]);
         send_props();
         mute_update();
         sound_update();
         media_update();
-        if (W.scene && ultra != W.cfg.scene_ultra)
-            for (int i = 0; i < SCREEN_MAX; i++)
-                if (W.views[i].monitor) run_js(W.views[i].view, W.cfg.scene_ultra ? "window.livewallUltra&&livewallUltra(true)" : "window.livewallUltra&&livewallUltra(false)");
     }
     return TRUE;
 }
@@ -989,7 +906,7 @@ static void got_filter(GObject *store, GAsyncResult *r, gpointer u)
 static void setup(void)
 {
     static const struct { const char *scheme; WebKitURISchemeRequestCallback serve; } kSchemes[] = {
-        {"lwpage", serve_page}, {"lwfile", serve_picked}, {"lwplayer", serve_player}, {"lwfonts", serve_font}};
+        {"lwpage", serve_page}, {"lwfile", serve_picked}};
     /* Pages that may go online keep their own cookies and storage apart, as on Windows. */
     const char *name = W.online ? "web-online" : "web";
     char *data = g_build_filename(g_get_user_data_dir(), "livewall", name, NULL);
@@ -1050,13 +967,13 @@ int main(int argc, char **argv)
     const char *cmd = argc > 1 ? argv[1] : "";
     if (!strcmp(cmd, "-check")) { /* the system has already found every library */
         if (!sandbox_works())
-            fprintf(stderr, "Note: this system doesn't let WebKit's sandbox start, so web pages and scenes run with less protection\n"
+            fprintf(stderr, "Note: this system doesn't let WebKit's sandbox start, so web pages run with less protection\n"
                             "(docs/LINUX.md, \"Web pages and scenes\"). Only use ones you trust.\n");
         return 0;
     }
     bool shot = !strcmp(cmd, "-snapshot") && argc > 5;
     if (!shot && (strcmp(cmd, "-show") || argc < 3)) {
-        fprintf(stderr, "livewall-web shows web pages and scenes for livewall, which starts it: livewall -set <page>\n");
+        fprintf(stderr, "livewall-web shows web pages for livewall, which starts it: livewall -set <page>\n");
         return 1;
     }
     if (!shot) prctl(PR_SET_PDEATHSIG, SIGTERM); /* ends with the engine, even if it crashes */
@@ -1072,8 +989,7 @@ int main(int argc, char **argv)
     free(root);
     playing_keep_bus();
     config_load(&W.cfg);
-    W.scene = kind_of(W.file) == KIND_SCENE;
-    W.online = W.cfg.web_internet && !W.scene; /* a scene never needs the internet */
+    W.online = W.cfg.web_internet;
     if (shot) {
         W.shot = argv[3];
         W.shot_at = g_ascii_strtod(argv[4], NULL);
@@ -1084,7 +1000,7 @@ int main(int argc, char **argv)
     }
     gdk_set_allowed_backends("wayland,x11");
     if (!gtk_init_check(&argc, &argv)) {
-        fprintf(stderr, "livewall: a web page or scene needs a desktop to draw it (run this in your desktop session)\n");
+        fprintf(stderr, "livewall: a web page needs a desktop to draw it (run this in your desktop session)\n");
         lw_log("web: no desktop to show the page on");
         return PAGE_EXIT_FAILED;
     }

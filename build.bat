@@ -35,12 +35,10 @@ rem /Zi /DEBUG: build\livewall.pdb, the symbols that turn a crash report's "live
 rem into a function and line (tools\crash.ps1). It is kept with each release, not shipped;
 rem /PDBALTPATH puts only its file name in the exe, not this folder. The code is the same.
 
-rem The scene player (src\scene), packed and compressed into one resource. Only the web
-rem helper unpacks it (web.c); the engine never loads it.
+rem livewall's own scene files, packed and compressed into one resource. Only the scene helper unpacks it
+rem (scenepack.c); the engine never loads it.
 cl /nologo /O1 /W3 tools\pack.c /Fobuild\ /Fe:build\pack.exe >nul || exit /b 1
-set PLAYER=
-for %%f in (src\native\base.pkg src\scene\*.html src\scene\*.js src\scene\*.wasm src\scene\*.bin) do call set "PLAYER=%%PLAYER%% %%f"
-build\pack.exe build\player.bin %PLAYER% || exit /b 1
+build\pack.exe build\scenes.bin src\native\base.pkg src\scene\base_random.bin || exit /b 1
 
 rem File details (product name and version), shown in Explorer and required for code signing.
 rc /nologo /Isrc /Ibuild /fo build\livewall.res src\livewall.rc || exit /b 1

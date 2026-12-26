@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "version.h"
 #include <shlobj.h>
+#include <shellapi.h>
 
 #ifdef LW_TEST_INSTALL /* test builds install into LW_INSTALL_DIR, under another name */
 #define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\livewall_test"
@@ -138,6 +139,31 @@ static void register_app(const WCHAR *exe, const WCHAR *dir, DWORD size)
     RegCloseKey(k);
 }
 
+/* Until 2026-12-26 a browser page could play Steam scenes: its files and that browser's own, about 120 MB, that nothing
+   reads any more. */
+static void drop_leftovers(void)
+{
+    static const WCHAR *const names[] = {L"player", L"web-snapshot"};
+    static WCHAR local[MAX_PATH], from[MAX_PATH + 1]; /* a list that ends with an empty name */
+    SHFILEOPSTRUCTW op;
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    UINT i;
+    if (kTestInstall || !n || n >= MAX_PATH - 40)
+        return;
+    str_cat(local, L"\\livewall", MAX_PATH);
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        memset(from, 0, sizeof from);
+        join(from, local, names[i]);
+        if (GetFileAttributesW(from) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_DELETE;
+        op.pFrom = from;
+        op.fFlags = FOF_NO_UI;
+        SHFileOperationW(&op);
+    }
+}
+
 static BOOL launch(const WCHAR *exe, const WCHAR *args)
 {
     static WCHAR cmd[MAX_PATH * 2 + 64];
@@ -206,6 +232,7 @@ BOOL install_handover(const WCHAR *args)
             return FALSE;
         }
         log_line(L"installed version %s in %s", L"" LW_VERSION_STR, dir);
+        drop_leftovers();
     }
     if (!GetFileAttributesExW(exe, GetFileExInfoStandard, &fa))
         fa.nFileSizeLow = 0;

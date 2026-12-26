@@ -149,7 +149,7 @@ int main(int argc, char **argv)
     Bytes pkg, base, kept = { 0 };
     Js project = { 0 };
     uint32_t w, h, frames = 0;
-    double click = -1;
+    double hold = 0.1, click = -1;
     double end, t = 0, start, loaded, played;
     GfxTex *out;
     GLenum bad;
@@ -236,6 +236,8 @@ int main(int argc, char **argv)
     o = option(argc, argv, "click");
     if (o)
         click = atof(o);
+    if (option(argc, argv, "hold"))
+        hold = atof(option(argc, argv, "hold"));
     o = option(argc, argv, "change");
     if (o)
         printf("  settings changed: %d\n", scene_set(s, map_file(o)));
@@ -250,8 +252,8 @@ int main(int argc, char **argv)
     start = clock_ms(CLOCK_MONOTONIC);
     while (t + 1 / 30.0 <= end + 1e-6) {
         t += 1 / 30.0;
-        if (click >= 0) /* down for a tenth of a second */
-            scene_button(s, t >= click && t < click + 0.1);
+        if (click >= 0) /* down for a tenth of a second, or for hold= seconds */
+            scene_button(s, t >= click && t < click + hold);
         scene_videos(s, t + 1 / 30.0 <= end + 1e-6 ? VIDEOS_WAIT : VIDEOS_EXACT);
         scene_frame(s, t, 1 / 30.0, out, w, h);
         if (++frames % 8 == 0)

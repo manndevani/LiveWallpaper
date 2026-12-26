@@ -18,7 +18,7 @@ The same seven animated wallpapers as on Windows, plus your own videos, GIFs, pi
    - Ubuntu, Debian, Mint: `sudo apt install libmpv2`
    - Fedora: `sudo dnf install mpv-libs`
    - Arch: `sudo pacman -S mpv`
-3. For web pages, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene` and `livewall-playing` in the same folder as `livewall`. Wallpaper Engine scenes are drawn by `livewall-scene`; WebKitGTK is only the backup for one it can't show:
+3. For web pages, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene` and `livewall-playing` in the same folder as `livewall`. Wallpaper Engine scenes are drawn by `livewall-scene` and don't need WebKitGTK:
    - Ubuntu, Debian, Mint: `sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0`
    - Fedora: `sudo dnf install webkit2gtk4.1 gtk-layer-shell`
    - Arch: `sudo pacman -S webkit2gtk-4.1 gtk-layer-shell`
@@ -189,7 +189,7 @@ Shadertoy shaders work almost unchanged on Linux, because both use GLSL: save on
 
 ```
 sudo apt install build-essential pkg-config libwayland-dev wayland-protocols libegl-dev libgles-dev libx11-dev libxrandr-dev libmpv-dev libdbus-1-dev
-sudo apt install libwebkit2gtk-4.1-dev libgtk-layer-shell-dev   # for web pages and scenes
+sudo apt install libwebkit2gtk-4.1-dev libgtk-layer-shell-dev   # for web pages
 sudo apt install libgtk-3-dev   # for the Settings window (comes with the line above)
 make -C linux
 ```

@@ -785,7 +785,7 @@ Text *text_open(Scene *s, Node *n, Layer *l, Recipe *r)
     }
     l->base = material(s, r);
     if (!l->base)
-        return NULL; /* it is left out, as in the browser player */
+        return NULL; /* it is left out */
     if (on(s, o, "opaquebackground")) {
         memset(r, 0, sizeof *r);
         r->shader = "flat";

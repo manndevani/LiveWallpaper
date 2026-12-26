@@ -9,7 +9,7 @@
  * on its side: made the same way from the same numbers, m[i] is the same vector, and mul(a, b) is b * a.
  *
  * What it reads is written straight to `out`; an Ex says where a piece of it stands, and a change is put
- * in around it. Anything it doesn't know makes it stop: the browser player shows that scene.
+ * in around it. Anything it doesn't know makes it stop, and what the shader draws is left out.
  * Used on Linux only, so it may call the C library, unlike the rest here. */
 #include "glsl.h"
 #ifdef NAT_GLES

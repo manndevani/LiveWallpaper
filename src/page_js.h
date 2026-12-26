@@ -156,14 +156,6 @@
 #define PAGE_JS_PROPS_AGAIN \
     "window.__livewall_props&&window.__livewall_props(\""
 
-/* The scene player's report as JSON, or "" while it isn't ready. */
-#define PAGE_JS_SCENE_REPORT \
-    "(function(r){if(!r||!r.ready)return'';var o={layers:r.layers,drawn:r.drawn," \
-    "ms:r.ms,audio:r.audio,media:r.media,fromBase:(r.fromBase||[]).length};" \
-    "['error','missing','skipped','shaderErrors','scriptErrors','frameErrors'].forEach(" \
-    "function(k){var v=r[k];if(v&&(typeof v!=='object'||Object.keys(v).length))" \
-    "o[k]=v;});return JSON.stringify(o);})(window.sceneReport)"
-
 /* Linux only. WebKitGTK's player opens videos and sounds from http and blob
    addresses, not from ours (2026-12-22, with every codec there: error 4), so
    an audio or video element with a file of the page's gets it as a blob. Set

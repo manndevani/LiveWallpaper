@@ -13,8 +13,7 @@
  * nothing. The texture has a keyed mutex: key 1 means "a new frame is in it",
  * key 0 "the engine has taken it".
  *
- * What the C player can't show yet it says itself (SCENE_CANNOT); the engine
- * then uses the browser player (web.c) and remembers that. */
+ * What of a scene it can't show it leaves out and says (`cannot`), for the log. */
 #pragma once
 #include "common.h"
 
@@ -35,6 +34,7 @@ typedef struct {
     /* written by the engine (the helper only reads these) */
     LUID adapter;          /* the graphics card to draw on: the engine's */
     UINT64 project, package; /* the scene's files, open for reading (handles in the helper) */
+    UINT64 loose;          /* `package` is memory made from the scene's folder (scenefold.c), so many bytes; 0: a file */
     UINT64 kept;           /* compiled shaders from the last time, or 0 */
     UINT64 font[SCENE_FONTS]; /* kSceneFonts, open for reading; 0: not there */
     UINT w, h;             /* the size the first frame will have */
@@ -71,7 +71,7 @@ typedef struct {
     volatile LONG fresh_done; /* they are in `fresh` */
     volatile LONG stored_gen;  /* goes up when `stored` changes; only once stored_seen has caught up */
     volatile LONG stored_size;
-    volatile LONG notes_there; /* `notes` is filled */
+    volatile LONG notes_there; /* `cannot` and `notes` say what there is to say after the first seconds */
     char cannot[SCENE_SAID];   /* what it can't show, a line each */
     char notes[SCENE_SAID];    /* what the scene's scripts did wrong, a line each */
 #ifdef LW_TEST_SCENE
@@ -83,8 +83,8 @@ typedef struct {
     char stored[SCENE_STORED + 1]; /* what the scene's scripts keep: the engine writes it before the start, then only the helper */
 } SceneShare;
 
-enum { SCENE_STARTING, SCENE_READY, SCENE_FAILED, SCENE_CANNOT, SCENE_AGAIN /* a setting takes opening it again */ };
-enum { SCENE_AT_NONE, SCENE_AT_DEVICE, SCENE_AT_FILES, SCENE_AT_SCENE, SCENE_AT_TEXTURE, SCENE_AT_FRAME };
+enum { SCENE_STARTING, SCENE_READY, SCENE_FAILED, SCENE_AGAIN /* a setting takes opening it again */ };
+enum { SCENE_AT_NONE, SCENE_AT_DEVICE, SCENE_AT_FILES, SCENE_AT_SCENE, SCENE_AT_TEXTURE, SCENE_AT_FRAME, SCENE_AT_LIBRARY };
 
 /* The helper's main: "-scene <share> <kick> <parent>". */
 int scenehelp_run(const WCHAR *args);

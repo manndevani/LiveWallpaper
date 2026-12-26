@@ -30,7 +30,7 @@ enum {
     DEC_LOG,        /* helper: a line for livewall.log (the helper can't write files) */
     SCN_READY,      /* scene helper: loaded; value 1: it moves with sound, index 1: it shows the playing song. Again, when
                        it starts to only while it plays */
-    SCN_CANNOT,     /* scene helper: text says what it can't show, so the browser player should; also while it plays */
+    SCN_CANNOT,     /* scene helper: text says what of the scene isn't shown */
     SCN_AGAIN,      /* scene helper: a changed setting takes opening the scene again */
     SCN_SHADERS,    /* scene helper: compiled shaders to keep for the next time, as a file in memory */
     SCN_STORE,      /* scene helper: what the scene's scripts keep for the next time, as a file in memory: STORED_MOST at most */

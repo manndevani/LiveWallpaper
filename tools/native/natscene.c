@@ -5,12 +5,12 @@
  *     jump=<seconds>   a last frame that much later, as after a hiccup
  *     change=<file>    settings changed after loading           list=1           every picture it holds
  *     gpu=high         the stronger graphics card               live=<seconds>   then plays on at 30 a second and measures
- *     click=<seconds>  its button, pressed then
+ *     click=<seconds>  its button, pressed then (hold=<seconds>: for so long)
  *     ptr=<x>,<y>      the mouse, as a part of the screen       ultra=1          HDR scenes in floating point
  *     path=<file>      the mouse led along: lines of time, x and y; for a time alone a picture is kept (<out>-1.png, ...)
  *     sound=<file>     what the PC plays: rows of 129 floats, a time and the 128 bands spectrum.c made then
  *     song=<file>      what another app plays: lines of time, kind (scene.h's SONG_*) and the change; for the cover its file, or -
- * As `livewall -scenetest`: the scene is played from 0 to the time asked for in steps of 1/30 second. */
+ * The scene is played from 0 to the time asked for in steps of 1/30 second. */
 #define COBJMACROS
 #define INITGUID
 #define WIN32_LEAN_AND_MEAN
@@ -175,7 +175,8 @@ int main(int argc, char **argv)
     Js project = { 0 };
     char *file = path, main_file[200] = "scene.json";
     UINT w, h, frames = 0;
-    double click = -1, led_t = 0;
+    D3D_FEATURE_LEVEL level;
+    double hold = 0.1, click = -1, led_t = 0;
     float led_x = 0, led_y = 0;
     int led_n = 0, shots = 0;
     FILE *led = NULL, *heard = NULL;
@@ -201,10 +202,12 @@ int main(int argc, char **argv)
                                                 &IID_IDXGIAdapter1, (void **)&card));
     IDXGIAdapter1_GetDesc1(card, &about);
     CK(IDXGIAdapter1_QueryInterface(card, &IID_IDXGIAdapter3, (void **)&a3));
+    o = option(argc, argv, "level"); /* 10.1 or 10: as an older card */
+    level = !o ? D3D_FEATURE_LEVEL_11_0 : strchr(o, '.') ? D3D_FEATURE_LEVEL_10_1 : D3D_FEATURE_LEVEL_10_0;
     CK(D3D11CreateDevice((IDXGIAdapter *)card, D3D_DRIVER_TYPE_UNKNOWN, NULL,
                          (option(argc, argv, "debug") ? D3D11_CREATE_DEVICE_DEBUG : 0) | D3D11_CREATE_DEVICE_SINGLETHREADED |
                              D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
-                         NULL, 0, D3D11_SDK_VERSION, &dev, NULL, &ctx));
+                         &level, 1, D3D11_SDK_VERSION, &dev, NULL, &ctx));
     CK(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&wic));
     snprintf(path, sizeof path, "%s\\project.json", argv[1]);
     g_project = map_file(path);
@@ -284,6 +287,8 @@ int main(int argc, char **argv)
     o = option(argc, argv, "click");
     if (o)
         click = atof(o);
+    if (option(argc, argv, "hold"))
+        hold = atof(option(argc, argv, "hold"));
     o = option(argc, argv, "change");
     if (o) /* as if the user changed them while it plays */
         printf("  settings changed: %d\n", scene_set(s, map_file(o)));
@@ -333,8 +338,8 @@ int main(int argc, char **argv)
                 save(inside->t, name, w, h);
             }
         }
-        if (click >= 0) /* down for a tenth of a second */
-            scene_button(s, t >= click && t < click + 0.1);
+        if (click >= 0) /* down for a tenth of a second, or for hold= seconds */
+            scene_button(s, t >= click && t < click + hold);
         scene_videos(s, t + 1 / 30.0 <= end + 1e-6 && !option(argc, argv, "every") ? VIDEOS_WAIT : VIDEOS_LIVE); /* every: decode each of a video's frames */
         scene_frame(s, t, 1 / 30.0, out, w, h);
         if (++frames % 8 == 0)

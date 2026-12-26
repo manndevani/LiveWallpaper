@@ -1,4 +1,4 @@
-/* page.c - web page and scene wallpapers, the engine's side: starts
+/* page.c - web page wallpapers, the engine's side: starts
  * livewall-web (web.c), talks to it over a socket, and starts it again if it
  * stops. When the wallpaper changes, the page before stays on the screens
  * until the new wallpaper has drawn, so there is no black gap. */
@@ -190,11 +190,11 @@ bool page_usable(char *why, size_t cap)
     char *argv[] = {HELPER, "-check", NULL};
     bool here = strchr(sibling(HELPER), '/') || on_path(HELPER);
     if (here && !run(argv)) return true;
-    snprintf(why, cap, "%s", here ? "web pages and scenes need WebKitGTK 4.1 and gtk-layer-shell. Install them:\n"
+    snprintf(why, cap, "%s", here ? "web pages need WebKitGTK 4.1 and gtk-layer-shell. Install them:\n"
                                     "  Ubuntu, Debian, Mint:  sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0\n"
                                     "  Fedora:                sudo dnf install webkit2gtk4.1 gtk-layer-shell\n"
                                     "  Arch:                  sudo pacman -S webkit2gtk-4.1 gtk-layer-shell"
-                                  : "web pages and scenes need livewall-web, which comes in the same download as livewall. "
+                                  : "web pages need livewall-web, which comes in the same download as livewall. "
                                     "Keep the two files in one folder");
     return false;
 }

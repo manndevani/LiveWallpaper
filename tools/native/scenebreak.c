@@ -4,9 +4,7 @@
  * runs on Linux:
  *   gcc -g -fsanitize=address,undefined tools/native/scenebreak.c src/native/{pkg,json,tex,prep,shader,maths,values,anim,sound,base,material,figure,model,light,video,particles,text,script,layers,song,noise,scene}.c
  *     with FreeType and QuickJS, set up as in linux/Makefile. FONTS=<folder>: Windows' fonts, damaged now and then too.
- *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ...
- *   scenebreak <base.pkg> <base_random.bin> parts <seconds> <scene package> <out> [skip]   every particle, for partcheck.js here
- *   scenebreak <base.pkg> <base_random.bin> bones <seconds> <scene package> <out> [settings.json]   every figure's bones, for figcheck.js */
+ *   scenebreak <base.pkg> <base_random.bin> <seconds for each scene> <first number> <scene package> ... */
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -261,143 +259,6 @@ static void store(void *with, const char *text, size_t n)
 
 static Bytes font(void *with, const char *name, size_t len);
 
-/* Plays a scene and writes, for each frame, where each particle layer and the mouse are; and for some frames every
-   particle of it: "F" time; "L" id, 16 + 2 numbers; "P" system, count, 21 numbers each; "E" at the end. */
-static void parts(Bytes random, Bytes pkg, double seconds, const char *out, double jump) /* jump: seconds skipped after frame 30 */
-{
-    SceneHost h = { 0 };
-    FILE *f = fopen(out, "wb");
-    GfxTex *to = gfx_texture(&g_gfx, 1280, 720, TEX_RGBA8, NULL, 0, GFX_TARGET);
-    Scene *s;
-    double t = 0, v[21];
-    clock_t spent = 0, start;
-    uint32_t i, k, frame = 0, n, most = 0;
-    int left;
-    if (!f || !pkg_open(&g_scene, pkg))
-        return;
-    h.find = find;
-    h.font = font;
-    h.random = random;
-    h.gfx = &g_gfx;
-    s = scene_open(&h);
-    for (left = s != NULL; left; frame++) {
-        start = clock();
-        scene_pointer(s, 0.2f + (float)(frame % 60) / 100, 0.7f);
-        scene_frame(s, t, frame ? 1 / 30.0 : 0, to, 1280, 720);
-        spent += clock() - start;
-        left = t + 1 / 30.0 <= seconds + 1e-6;
-        fputc('F', f);
-        fwrite(&t, 8, 1, f);
-        for (i = 0, n = 0; i < s->nodes; i++) {
-            const Node *p = &s->node[i];
-            if (!p->parts || !p->shown)
-                continue;
-            fputc('L', f);
-            v[0] = p->id;
-            v[1] = s->mouse[0];
-            v[2] = s->mouse[1];
-            fwrite(v, 8, 3, f);
-            fwrite(p->m, 4, 16, f);
-            for (k = 0; parts_look(p->parts, k, 0, v) >= 0; k++) {
-                uint32_t c = 0;
-                while (parts_look(p->parts, k, c, v) > 0)
-                    c++;
-                n += c;
-                if (frame && frame != 30 && left)
-                    continue;
-                fputc('P', f);
-                fwrite(&k, 4, 1, f);
-                fwrite(&c, 4, 1, f);
-                for (c = 0; parts_look(p->parts, k, c, v) > 0; c++)
-                    fwrite(v, 8, 21, f);
-            }
-        }
-        most = n > most ? n : most;
-        t += 1 / 30.0;
-        if (frame == 30) {
-            t += jump;
-            seconds += jump;
-        }
-    }
-    fputc('E', f);
-    fclose(f);
-    printf("%u particles at most, %.2f ms a frame\n", most, spent * 1000.0 / CLOCKS_PER_SEC / (frame ? frame : 1));
-    if (s)
-        printf("%s", scene_cannot(s));
-    scene_close(s);
-    gfx_drop(to);
-}
-
-/* Plays a scene and writes what each figure's shader gets, for each frame: "F" time; "L" id, then for its bones and its
-   blend shapes how many numbers and the numbers; "S" where the settings are changed, half way; "E" at the end. */
-static void bones(Bytes random, Bytes pkg, double seconds, const char *out, const char *settings)
-{
-    SceneHost h = { 0 };
-    FILE *f = fopen(out, "wb");
-    GfxTex *to = gfx_texture(&g_gfx, 1280, 720, TEX_RGBA8, NULL, 0, GFX_TARGET);
-    Bytes set = { 0 };
-    Scene *s;
-    double t = 0;
-    clock_t spent = 0, start;
-    uint32_t i, k, n, frame = 0, poses = 0;
-    if (!f || !pkg_open(&g_scene, pkg))
-        return;
-    if (settings)
-        set = read_file(settings);
-    h.find = find;
-    h.font = font;
-    h.random = random;
-    h.gfx = &g_gfx;
-    s = scene_open(&h);
-    for (; s && t <= seconds; frame++, t += 1 / 30.0) {
-        if (set.p && frame == (uint32_t)(seconds * 15)) {
-            scene_set(s, set);
-            fputc('S', f);
-        }
-        scene_frame(s, t, frame ? 1 / 30.0 : 0, to, 1280, 720);
-        fputc('F', f);
-        fwrite(&t, 8, 1, f);
-        for (i = 0; i < s->nodes; i++) {
-            const Layer *l = s->node[i].layer;
-            double id = s->node[i].id;
-            Ctx c = { 0 };
-            if (!l || !l->figure)
-                continue;
-            start = clock();
-            s->time = t + 0.001; /* the frame has worked out its own already, if the layer shows */
-            figure_pose(s, l->figure);
-            s->time = t;
-            figure_pose(s, l->figure);
-            spent += clock() - start;
-            poses += 2;
-            figure_values(s, l->figure, &c);
-            s->mesh = NULL;
-            fputc('L', f);
-            fwrite(&id, 8, 1, f);
-            for (n = 0; n < 2; n++) {
-                uint32_t count = 0;
-                const float *v = NULL;
-                for (k = 0; k < c.overs; k++)
-                    if (c.over[k].what == (n ? E_SHAPE_WEIGHTS : E_BONES)) {
-                        count = c.over[k].n;
-                        v = c.over[k].list;
-                    }
-                fwrite(&count, 4, 1, f);
-                if (count)
-                    fwrite(v, 4, count, f);
-            }
-        }
-    }
-    fputc('E', f);
-    fclose(f);
-    printf("%u poses in %.1f ms\n", poses, spent * 1000.0 / CLOCKS_PER_SEC);
-    if (s)
-        printf("%s", scene_cannot(s));
-    scene_close(s);
-    gfx_drop(to);
-    free((void *)set.p);
-}
-
 static uint32_t g_seed;
 static uint32_t rnd(uint32_t n)
 {
@@ -549,27 +410,6 @@ int main(int argc, char **argv)
     random = read_file(argv[2]);
     if (!pkg_open(&g_base, base))
         return 2;
-    if (!strcmp(argv[3], "parts") || !strcmp(argv[3], "bones")) {
-        char path[600];
-        char *slash;
-        Bytes pkg = read_file(argv[5]);
-        snprintf(path, sizeof path, "%s", argv[5]);
-        slash = strrchr(path, '/');
-        snprintf(slash ? slash + 1 : path, 20, "project.json");
-        g_whole = read_file(path);
-        if (argv[3][0] == 'b')
-            bones(random, pkg, atof(argv[4]), argv[6], argc > 7 ? argv[7] : NULL);
-        else
-            parts(random, pkg, atof(argv[4]), argv[6], argc > 7 ? atof(argv[7]) : 0);
-        pkg_close(&g_scene);
-        pkg_close(&g_base);
-        free((void *)pkg.p);
-        free((void *)base.p);
-        free((void *)random.p);
-        free((void *)g_whole.p);
-        free(g_corners);
-        return g_wrong != 0;
-    }
     for (a = 5; a < argc; a++) {
         Bytes pkg = read_file(argv[a]), copy;
         uint32_t k, n = (uint32_t)atoi(argv[4]);

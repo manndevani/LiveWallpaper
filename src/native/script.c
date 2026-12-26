@@ -1,4 +1,4 @@
-/* script.c - a scene's scripts. The rules are the browser player's own files (src/scene/scripts.js and values.js),
+/* script.c - a scene's scripts. The rules are in src/scene/scripts.js and values.js,
  * run by a small JavaScript engine (third_party/quickjs) with host.js around them, which reaches what the player in
  * C holds through the functions here. The scripts come from strangers: they get no files, no network and no clock but
  * the scene's, a limit on memory, on nesting and on the time a frame may take, and every number they hand over is
@@ -331,7 +331,7 @@ NATIVE(has)
     return JS_NewBool(c, b.p != NULL);
 }
 
-/* What only the browser player can do for scripts: how long a sound lasts. */
+/* What scripts can't have here: how long a sound lasts while it isn't heard. */
 NATIVE(beyond) { UNUSED; (void)v; cannot(of(c)->s, "a script that asks whether a sound has ended", NULL); return JS_UNDEFINED; }
 
 /* A sound layer: whether it plays, after doing this to it. */

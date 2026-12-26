@@ -744,7 +744,9 @@ static void draw_layer(Scene *s, Node *n)
         note(s, NULL, mix(4, about, sizeof about));
     }
     clear(s, now, kClear);
-    if (l->fullscreen || l->solid || l->passthrough) {
+    if (l->bare && !(s->groups && s->node[s->group[s->groups - 1].node].layer == l)) {
+        /* "copybackground": false: its effects start from nothing, as in Wallpaper Engine (its children still go in) */
+    } else if (l->fullscreen || l->solid || l->passthrough) {
         Ctx d = plain();
         const float *corners = kFull;
         textures(s, l->base, l, NULL, NULL, NULL, &d);
@@ -1198,11 +1200,15 @@ int layers_open(Scene *s)
     if (!s->general.bloom && !changeable(in(g, "bloom")))
         return 1;
     for (i = 0; i < 4; i++) /* the scene's bloom settings go straight to the first step's */
-        if (!(s->bloom[i] = material_file(s, kBloom[i], i ? none : g)))
+        if (!(s->bloom[i] = material_file(s, kBloom[i], i ? none : g))) {
             cannot(s, "bloom", kBloom[i]);
+            s->no_bloom = 1;
+        }
     for (i = 0; s->general.hdr != 0 && i < 5; i++)
-        if (!(s->hdr[i] = material_file(s, kHdr[i], none)))
+        if (!(s->hdr[i] = material_file(s, kHdr[i], none))) {
             cannot(s, "HDR bloom", kHdr[i]);
+            s->no_hdr_bloom = 1;
+        }
     return 1;
 }
 
@@ -1212,7 +1218,7 @@ void layers_draw(Scene *s, GfxTex *out)
     float cc[4];
     int hdr = g->hdr != 0, bloom = g->bloom != 0, chain;
     uint32_t i;
-    chain = bloom && hdr && s->hdr[4] ? 2 : bloom && !hdr && s->bloom[3] ? 1 : 0;
+    chain = bloom && hdr && s->hdr[4] && !s->no_hdr_bloom ? 2 : bloom && !hdr && s->bloom[3] && !s->no_bloom ? 1 : 0;
     s->screen_hdr = s->host.ultra && hdr;
     s->out.tex = out;
     s->out.w = s->w;

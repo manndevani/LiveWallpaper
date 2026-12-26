@@ -1,4 +1,5 @@
-/* pkg.c - scene.pkg: "PKGV####", a table of (name, offset, size), then the files' data. */
+/* pkg.c - scene.pkg: "PKGV####", a table of (name, offset, size), then the files' data. PKGV0000 is one livewall made
+ * from a folder (scenefold.c). */
 #include "native.h"
 #include <string.h>
 
@@ -32,6 +33,7 @@ int pkg_open(Pkg *k, Bytes f)
     if (!k->files)
         return 0;
     k->count = n;
+    k->folder = !memcmp(f.p + 4, "PKGV0000", len < 8 ? len : 8);
     for (i = 0; i < n; i++) {
         PkgFile *e = &k->files[i];
         uint32_t at, size;
@@ -66,6 +68,8 @@ void pkg_close(Pkg *k)
     memset(k, 0, sizeof *k);
 }
 
+static char letter(char c, int any_case) { return c == '\\' ? '/' : any_case && c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
 Bytes pkg_get(const Pkg *k, const char *name, size_t len)
 {
     Bytes none = { 0 };
@@ -75,7 +79,7 @@ Bytes pkg_get(const Pkg *k, const char *name, size_t len)
         const PkgFile *e = &k->files[i];
         if (e->name_len != len)
             continue;
-        for (c = 0; c < len && e->name[c] == (name[c] == '\\' ? '/' : name[c]); c++)
+        for (c = 0; c < len && letter(e->name[c], k->folder) == letter(name[c], k->folder); c++)
             ;
         if (c == len)
             return e->data;

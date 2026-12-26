@@ -69,8 +69,6 @@ double preview_time(const WCHAR *id, double at)
     return b && b->breathes ? 4.5 : at; /* nearly breathed in, where it looks its best */
 }
 
-static const WCHAR *g_delete_after; /* a scene's snapshot, read by preview_render */
-
 BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
 {
     D3D11_TEXTURE2D_DESC d;
@@ -119,28 +117,17 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     else
         fake_mouse(&f, w, h, at);
 
-    /* A scene the C player can't show is drawn by the one in the web helper's view, which
-       saves its frame at "at" as a PNG (web_snapshot); that picture is then
-       drawn like any other. A web page has no frame of its own here (web.h):
+    /* A scene is played up to "at" by its helper (src_scene.c). A web page has no frame of its own here (web.h):
        its package's preview picture stands in for it. */
-    if (kind_of(id) == KIND_SCENE && !scene_in_page(id) && src_scene.open(id, &info)) {
+    if (kind_of(id) == KIND_SCENE) {
+        if (!src_scene.open(id, &info))
+            goto done;
         ok = scene_preview(at);
-        if (!ok)
+        if (!ok) {
             src_scene.close();
-    }
-    if (ok) {
-        ; /* the scene player in C has it (src_scene.c) */
-    } else if (kind_of(id) == KIND_SCENE) {
-        static WCHAR pic[MAX_PATH + 40];
-        DWORD n = GetTempPathW(MAX_PATH, pic);
-        if (!n || n >= MAX_PATH)
             goto done;
-        wsprintfW(pic + n, L"livewall-scene-%u.png", GetCurrentProcessId());
-        if (web_snapshot(id, pic, at, w, h) != WEB_EXIT_OK)
-            goto done;
-        id = pic;
-        g_delete_after = pic;
-    } else if (KIND_IN_HELPER(kind_of(id))) {
+        }
+    } else if (kind_of(id) == KIND_WEB) {
         static WCHAR pic[MAX_PATH];
         if (!web_preview_image(id, pic))
             goto done;
@@ -191,10 +178,6 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     }
 
 done:
-    if (g_delete_after) { /* the scene's picture has been read */
-        DeleteFileW(g_delete_after);
-        g_delete_after = NULL;
-    }
     gfx_unbind();
     gfx.backbuf = NULL;
     gfx.rtv = NULL;

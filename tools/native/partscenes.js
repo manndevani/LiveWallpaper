@@ -1,5 +1,5 @@
 // partscenes.js <new folder> [how many] [first number]: makes scenes whose particle layers use every starting rule and
-// movement with random settings, also those no scene here uses, to compare the two players with (partcheck.js).
+// movement with random settings, also those no scene here uses, to try the player with (scenebreak.c, natscene.c).
 const fs = require('fs'), path = require('path');
 const [, , to, count = 1, first = 1] = process.argv;
 for (let s = +first; s < +first + +count; s++) {

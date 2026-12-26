@@ -28,7 +28,7 @@
 #define SCREEN_ID 64 /* a screen's connector name: "DP-1", "HDMI-A-1" */
 
 typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_WEB, KIND_SCENE, KIND_UNKNOWN } Kind;
-#define KIND_IN_PAGE(k) ((k) == KIND_WEB || (k) == KIND_SCENE) /* shown by livewall-web (page.c) */
+#define KIND_IN_PAGE(k) ((k) == KIND_WEB || (k) == KIND_SCENE) /* they come with a preview picture and settings of their own */
 typedef enum { MEDIA_NONE, MEDIA_VIDEO, MEDIA_GIF, MEDIA_PICTURE } MediaKind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: config.c, breath_at */
@@ -198,11 +198,11 @@ int decoder_run(void);                  /* livewall -decode */
 void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y); /* gl.c: a texture, fitted */
 
 /* scene.c - Wallpaper Engine scenes, played in C by a helper program of their
-   own, livewall-scene (scenehelp.c). What it can't show yet, livewall-web shows. */
-typedef enum { SCENE_PLAYS, SCENE_ENDED } SceneEvent; /* ENDED: open the wallpaper again; scene_in_page says how */
+   own, livewall-scene (scenehelp.c). */
+typedef enum { SCENE_PLAYS, SCENE_ENDED } SceneEvent; /* ENDED: open the wallpaper again */
 struct pollfd;
-bool scene_in_page(const Config *c, const char *path); /* the browser player has to show it */
-bool scene_open(const Config *c, const char *path);    /* false: the browser player has to */
+int scenefold_pack(const char *project); /* scenefold.c: a scene kept as loose files, as a package in memory; -1: it can't be */
+bool scene_open(const Config *c, const char *path);    /* false: it can't be, or it failed twice (said why) */
 void scene_close(void);
 void scene_want(int w, int h);          /* a screen of this size shows it */
 bool scene_ready(void);                 /* there is a picture for every screen it started with */
@@ -216,7 +216,7 @@ void scene_ask(const Config *c, double t, bool tick); /* the next frame, for the
                                            false: only where something but the time changed */
 void scene_poll(void);                  /* now and then: what isn't needed any more goes */
 int  scene_fds(struct pollfd *pf);      /* room for SCREEN_MAX; how many */
-SceneEvent scene_service(const Config *c); /* when one of them is readable */
+SceneEvent scene_service(void); /* when one of them is readable */
 void scene_again(const Config *c);      /* config.ini changed */
 bool scene_snapshot(const Config *c, const char *path, double at, int w, int h, int fbo);
 int  scene_font_run(int argc, char **argv); /* livewall -scene-font, started by scene.c */

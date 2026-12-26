@@ -9,7 +9,7 @@
 #include <dxgi1_2.h>
 #include <wincodec.h>
 
-#define STEP (1.0 / 30.0)  /* previews play up to their moment in these steps, as the browser player does */
+#define STEP (1.0 / 30.0)  /* previews play up to their moment in these steps */
 #define LONGEST_STEP 0.25  /* after a hiccup the scene moves on by this at most, as there */
 #define SETTLE_MS 5000     /* playing: what only loading needed goes back to Windows after this, and scripts' mistakes are told */
 #define NO_LIBC 0xC06D007F /* what libc.c raises when a function it doesn't have is called */
@@ -44,20 +44,12 @@ static void say(char to[SCENE_SAID], const char *what)
     to[n] = 0;
 }
 
-/* The browser player has to show it. */
-static int give_up(const char *why)
-{
-    say(sh->cannot, why);
-    InterlockedExchange(&sh->state, SCENE_CANNOT);
-    return 1;
-}
-
 /* Only watched for when Windows' C library couldn't be loaded: just scripts and text call it. */
 static LONG CALLBACK libc_missed(EXCEPTION_POINTERS *x)
 {
     if (x->ExceptionRecord->ExceptionCode != NO_LIBC)
         return EXCEPTION_CONTINUE_SEARCH;
-    TerminateProcess(GetCurrentProcess(), (UINT)give_up("scripts or text, for which Windows' C library is missing"));
+    TerminateProcess(GetCurrentProcess(), (UINT)fail(SCENE_AT_LIBRARY, HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)));
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -74,7 +66,7 @@ static HANDLE next_handle(const WCHAR **s)
 /* The device has to be on the engine's graphics card to share a texture. */
 static HRESULT make_device(void)
 {
-    static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+    static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
     IDXGIFactory1 *fac = NULL;
     IDXGIAdapter1 *ad = NULL;
     DXGI_ADAPTER_DESC1 d;
@@ -92,12 +84,23 @@ static HRESULT make_device(void)
     /* One thread, here and in the driver: a wallpaper's frames are small, and each thread costs memory. */
     hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL,
                            D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
-                           levels, 1, D3D11_SDK_VERSION, &dev, NULL, &ctx);
+                           levels, sizeof levels / sizeof levels[0], D3D11_SDK_VERSION, &dev, NULL, &ctx);
     RELEASE(ad);
     return hr;
 }
 
 /* A file as memory: its pages are the file's own, not this program's. */
+static Bytes map_memory(UINT64 handle, UINT64 n)
+{
+    HANDLE m = (HANDLE)(ULONG_PTR)handle;
+    Bytes b = {0};
+    b.p = m ? (const uint8_t *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, (SIZE_T)n) : NULL;
+    b.n = b.p ? (size_t)n : 0;
+    if (m)
+        CloseHandle(m);
+    return b;
+}
+
 static Bytes map_file(UINT64 handle)
 {
     HANDLE f = (HANDLE)(ULONG_PTR)handle, m;
@@ -219,8 +222,7 @@ static int load(void)
     static Files f;
     SceneHost host = {0};
     SceneBase base;
-    Bytes pkg = map_file(sh->package), kept = map_file(sh->kept), b;
-    const char *said;
+    Bytes pkg = sh->loose ? map_memory(sh->package, sh->loose) : map_file(sh->package), kept = map_file(sh->kept), b;
 
     f.project = copy_file(sh->project);
     if (!pkg.p || !f.project.p || !scene_base_open(&base))
@@ -239,7 +241,6 @@ static int load(void)
     host.gfx = g;
     host.settings = sh->settings;
     host.ultra = sh->ultra != 0;
-    host.strict = 1;
     host.w = sh->w;
     host.h = sh->h;
     host.day = time_of_day();
@@ -252,9 +253,7 @@ static int load(void)
     scene = scene_open(&host);
     if (!scene)
         return fail(SCENE_AT_SCENE, E_FAIL);
-    said = scene_cannot(scene);
-    if (said[0])
-        return give_up(said);
+    say(sh->cannot, scene_cannot(scene));
     fonts_done();
     if (gfx_keep(g, &fresh) && fresh.n && fresh.n < 0x7FFFFFFF)
         sh->fresh_size = (LONG)fresh.n;
@@ -363,7 +362,7 @@ static HRESULT draw(void)
         scene_sound(scene, sh->sound);
     if (!frames && sh->run_to > 0) {
         LONG n = 0;
-        while (at + STEP <= sh->run_to + 1e-6 && !scene_cannot(scene)[0]) {
+        while (at + STEP <= sh->run_to + 1e-6) {
             scene_videos(scene, at + 2 * STEP <= sh->run_to + 1e-6 ? VIDEOS_WAIT : VIDEOS_EXACT); /* only the last frame is seen */
             step(at + STEP, STEP);
             if (++n % 8 == 0)
@@ -513,18 +512,14 @@ int scenehelp_run(const WCHAR *args)
                 SetEvent(waits[0]);
                 continue;
             }
-            if (scene_cannot(scene)[0]) /* a script made a layer now, say */
-                return give_up(scene_cannot(scene));
             sh->hears = scene_hears(scene);
             sh->asks = scene_asks(scene);
             give_stored();
             InterlockedExchange(&sh->drawn, want);
             if (!settled && GetTickCount() - ready > SETTLE_MS) {
-                const char *notes = scene_notes(scene);
-                if (notes[0]) {
-                    say(sh->notes, notes);
-                    InterlockedExchange(&sh->notes_there, 1);
-                }
+                say(sh->notes, scene_notes(scene));
+                say(sh->cannot, scene_cannot(scene)); /* a script may have made more layers by now */
+                InterlockedExchange(&sh->notes_there, 1);
                 give_back();
                 settled = TRUE;
             }

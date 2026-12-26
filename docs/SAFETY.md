@@ -52,7 +52,7 @@ A live wallpaper runs all day, opens files that other people made, and sits next
 **What livewall does.**
 - livewall's own scene player runs in the same locked-down helper as videos: no internet, none of your files, no other programs, limited memory. It gets the scene's own files and nothing else.
 - A scene's scripts get only what a wallpaper needs. They have a limit on memory and time, and what they save goes back to livewall, at most 32 KB.
-- If the helper stops or hangs, the browser player shows the scene instead, always offline.
+- If the helper stops or hangs, livewall starts it once more. If that fails too, Aurora shows instead.
 - Its sounds are decoded in the helper too, and only if you turn on *Play its sound*.
 - We damage copies of scenes on purpose, thousands so far, and check that nothing crashes or reads memory it shouldn't. Not done: a review by somebody outside the project.
 

@@ -7,14 +7,14 @@
  * scene pauses, and keeps to the frame cap, like everything else here. What the
  * scene's scripts keep for the next time is written here too: the helper may not.
  *
- * A scene the C player can't show (all of) yet is shown by the browser player
- * instead (web.c). Finding that out takes a moment, so it is remembered, for
- * these files, these settings and this livewall. */
+ * What of a scene can't be shown is left out, and the log says so. One whose
+ * helper crashes or hangs is opened once more, then given up. */
 #include "common.h"
 #include "config.h"
 #include "source.h"
 #include "sandbox.h"
 #include "scenehelp.h"
+#include "scenefold.h"
 #include "audiocap.h"
 #include "nowplaying.h"
 #include "props.h"
@@ -23,8 +23,10 @@
 #define KEPT_FILES 40         /* scenes whose compiled shaders are kept */
 #define PREVIEW_LOAD_MS 60000
 #ifndef STUCK_MS
-#define STUCK_MS 60000         /* no sign of life for so long: the browser player takes over */
+#define STUCK_MS 60000         /* no sign of life for so long: it counts as failed */
 #endif
+#define TRIES 2                /* a scene that fails is opened this often */
+#define TRIES_MS 600000        /* unless the time before was longer ago */
 #define HELPER_MB 3072         /* the largest scene seen has 2.2 GB of pictures, which Windows counts as the helper's too */
 #define PREVIEW_DRAW_MS 120000 /* a graphics card done by the processor is slow */
 #define STORE_MS 5000          /* what scripts keep is written this often at most */
@@ -61,7 +63,7 @@ static struct {
 } sc;
 
 static WCHAR fast_for[MAX_PATH]; /* drawn on the fastest card, also when a setting of it changes, until another is chosen */
-static WCHAR page_for[MAX_PATH]; /* shown by the browser player until another scene is chosen */
+static struct { WCHAR path[MAX_PATH]; DWORD at; int n; } bad; /* the scene that failed last, when, and how often in a row */
 
 /* ---- what is kept: %LOCALAPPDATA%\livewall\scenes ----------------------- */
 
@@ -242,8 +244,11 @@ static void page_stamp(const WCHAR *path, WCHAR out[9])
             GetModuleFileNameW(NULL, file, MAX_PATH);
         else if (i == 1)
             str_copy(file, path, MAX_PATH);
-        else if (!package_of(path, file))
+        else if (!package_of(path, file)) {
+            DWORD all = scenefold_stamp(path);
+            h = hash_bytes(h, &all, sizeof all);
             break;
+        }
         if (GetFileAttributesExW(file, GetFileExInfoStandard, &a)) {
             h = hash_bytes(h, &a.ftLastWriteTime, sizeof a.ftLastWriteTime);
             h = hash_bytes(h, &a.nFileSizeLow, sizeof a.nFileSizeLow);
@@ -303,24 +308,24 @@ void scene_to_fast(const WCHAR *path)
 BOOL scene_was_fine(const WCHAR *path) { return noted(L"fine", path); }
 void scene_is_fine(const WCHAR *path) { note(L"fine", path); }
 
-BOOL scene_in_page(const WCHAR *path)
+/* It failed. A crash of a graphics driver can be a one-off, so it is opened again TRIES times in all; then s_open says no,
+   and the engine shows a built-in wallpaper. */
+static void went_wrong(void)
 {
-#ifdef LW_TEST_SCENE
-    WCHAR had[9];
-    if (GetEnvironmentVariableW(L"LW_SCENE_PAGE", had, 9)) /* to measure the browser player beside it */
-        return TRUE;
-#endif
-    if (str_ieq(page_for, path))
-        return TRUE;
-    page_for[0] = 0; /* another one was shown since: try it in C again */
-    return noted(L"page", path);
+    DWORD now = GetTickCount();
+    if (!str_ieq(bad.path, sc.path) || now - bad.at > TRIES_MS)
+        bad.n = 0;
+    str_copy(bad.path, sc.path, MAX_PATH);
+    bad.at = now;
+    bad.n++;
 }
 
-static void use_page(BOOL remember)
+static BOOL given_up(const WCHAR *path)
 {
-    str_copy(page_for, sc.path, MAX_PATH);
-    if (remember)
-        note(L"page", sc.path);
+    if (!str_ieq(bad.path, path) || bad.n < TRIES)
+        return FALSE;
+    bad.n = 0; /* choosing it once more tries again */
+    return TRUE;
 }
 
 /* ---- the helper --------------------------------------------------------- */
@@ -525,13 +530,17 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
     HANDLE map, self = NULL, pass[6 + SCENE_FONTS], files[3], fonts[SCENE_FONTS];
     WCHAR args[96];
     BOOL ok;
+    UINT64 loose = 0;
     UINT i, n = 0;
 
+    if (given_up(path))
+        return FALSE;
     memset(&sc, 0, sizeof sc);
     str_copy(sc.path, path, MAX_PATH);
+    log_line(L"scene: opening %s", path); /* "Report it" takes what follows (settings.cpp) */
     sc.opened = sc.looked = GetTickCount();
     files[0] = open_file(path);
-    files[1] = package_of(path, file) ? open_file(file) : NULL;
+    files[1] = package_of(path, file) ? open_file(file) : scenefold_pack(path, &loose);
     files[2] = kept_file(file, L"shaders") ? open_file(file) : NULL;
     open_fonts(fonts);
     map = CreateFileMappingW(INVALID_HANDLE_VALUE, &inh, PAGE_READWRITE, 0, sizeof(SceneShare), NULL);
@@ -543,6 +552,7 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
     if (ok) {
         sc.sh->project = (UINT64)(ULONG_PTR)files[0];
         sc.sh->package = (UINT64)(ULONG_PTR)files[1];
+        sc.sh->loose = loose;
         sc.sh->kept = (UINT64)(ULONG_PTR)files[2];
         sc.sh->ultra = source_ultra;
         sc.sh->media = source_media;
@@ -581,7 +591,7 @@ static BOOL s_open(const WCHAR *path, SourceInfo *info)
         CloseHandle(self);
     if (!ok) {
         s_close();
-        use_page(FALSE); /* loose files, say: the browser player reads those */
+        log_line(L"scene: %s can't be opened: its files can't be read, or its helper didn't start (0x%08X)", path, GetLastError());
         return FALSE;
     }
     info->animated = TRUE;
@@ -699,13 +709,24 @@ static const WCHAR *in_a_line(const char *said)
     return out;
 }
 
-/* Once: what the scene's scripts did wrong in their first seconds. */
+static void tell_cannot(void)
+{
+    const WCHAR *said = in_a_line(sc.sh->cannot);
+    if (said[0])
+        log_line(L"scene: %s is shown without: %s", sc.path, said);
+}
+
+/* Once, after its first seconds: what isn't shown, and what its scripts did wrong. */
 static void tell_notes(void)
 {
+    const WCHAR *said;
     if (sc.told || !sc.sh->notes_there)
         return;
     sc.told = TRUE;
-    log_line(L"scene: the scripts of %s: %s", sc.path, in_a_line(sc.sh->notes));
+    tell_cannot();
+    said = in_a_line(sc.sh->notes);
+    if (said[0])
+        log_line(L"scene: the scripts of %s: %s", sc.path, said);
 }
 
 static void ask(const FrameInfo *f)
@@ -813,7 +834,7 @@ static void s_again(void)
 static const WCHAR *stage(LONG at)
 {
     static const WCHAR *const kAt[] = {L"starting", L"opening the graphics card", L"reading its files", L"making its layers",
-                                       L"opening the shared picture", L"playing"};
+                                       L"opening the shared picture", L"playing", L"running its scripts or text, for which Windows' C library is missing"};
     return at > 0 && at < (LONG)(sizeof kAt / sizeof kAt[0]) ? kAt[at] : kAt[0];
 }
 
@@ -831,8 +852,7 @@ static BOOL stuck(LONG state)
     return sc.waited > STUCK_MS;
 }
 
-/* TRUE: this copy is done. The engine opens the scene again: with the browser
-   player if scene_in_page says so now, else in C (a setting needs that). */
+/* TRUE: this copy is done, and the engine opens the scene again: a setting needs that, or it failed (went_wrong). */
 static BOOL s_failed(void)
 {
     DWORD code = 0;
@@ -842,11 +862,6 @@ static BOOL s_failed(void)
     state = sc.sh->state;
     if (state == SCENE_AGAIN || sc.reopen || ID3D11Device_GetDeviceRemovedReason(gfx.dev) != S_OK)
         return TRUE; /* not the scene's fault */
-    if (state == SCENE_CANNOT) {
-        log_line(L"scene: %s needs the browser player: %s", sc.path, in_a_line(sc.sh->cannot));
-        use_page(TRUE);
-        return TRUE;
-    }
     if (state == SCENE_FAILED)
         log_line(L"scene: %s failed while %s (0x%08X)", sc.path, stage(sc.sh->error_at), (UINT)sc.sh->error);
     else if (sc.helper.process && WaitForSingleObject(sc.helper.process, 0) == WAIT_OBJECT_0 && sc.sh->state == state) {
@@ -856,7 +871,7 @@ static BOOL s_failed(void)
         log_line(L"scene: the helper for %s doesn't answer any more", sc.path);
     else if (!sc.broken)
         return FALSE;
-    use_page(FALSE);
+    went_wrong();
     return TRUE;
 }
 
@@ -870,7 +885,7 @@ BOOL scene_preview(double at)
     while (sc.sh->state == SCENE_STARTING && GetTickCount() - t < PREVIEW_LOAD_MS && WaitForSingleObject(sc.helper.process, 10) == WAIT_TIMEOUT)
         ;
     if (sc.sh->state != SCENE_READY) {
-        s_failed(); /* says why, and remembers it */
+        s_failed(); /* says why */
         return FALSE;
     }
     sc.sh->run_to = sc.sh->time = at;
@@ -882,9 +897,10 @@ BOOL scene_preview(double at)
     while (sc.sh->drawn != want && GetTickCount() - t < PREVIEW_DRAW_MS && WaitForSingleObject(sc.helper.process, 5) == WAIT_TIMEOUT)
         ;
     if (sc.sh->drawn != want) {
-        s_failed(); /* a script can ask for what only the browser player has, while it plays */
+        s_failed();
         return FALSE;
     }
+    tell_cannot();
     sc.redraw = FALSE; /* it is there: s_draw takes it as it is */
     return TRUE;
 }

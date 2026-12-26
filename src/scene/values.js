@@ -1,7 +1,6 @@
 'use strict';
-// A scene's values: plain, bound to a user setting, or driven by a script. Loaded before the other files. The scene
-// player in C runs this file too, with scripts.js (src/native/host.js), so both players read a value the same way; what
-// differs between them (time, nextId, edgeSigns) each has of its own.
+// A scene's values: plain, bound to a user setting, or driven by a script. The scene
+// player runs this file with scripts.js and src/native/host.js, which has the rest (time, nextId, edgeSigns).
 
 // Timers on a scene's own clock (ms).
 function sceneTimers(clock) {

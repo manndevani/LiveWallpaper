@@ -310,7 +310,7 @@ static int one_mesh(void *with, const MdlMesh *q, Bytes name)
     memset(r, 0, sizeof *r);
     r->shader = text_of(s, in(pass, "shader"));
     if (!r->shader)
-        return 1; /* a mesh without a material is left out, as in the browser player */
+        return 1; /* a mesh without a material is left out */
     recipe_options(s, r, in(pass, "combos"));
     r->values[0] = in(pass, "constantshadervalues");
     r->given = 1;

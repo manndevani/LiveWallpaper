@@ -1,6 +1,6 @@
 /* tex.c - Wallpaper Engine's .tex: "TEXV0005", "TEXI0001" with the format, flags and sizes, then
  * "TEXB000n" with the pictures and their mips, then maybe "TEXS000n", a sprite sheet's frames.
- * The layout is described in FINDINGS.md; the browser player's readTex reads the same. */
+ * The layout is described in FINDINGS.md. */
 #include "native.h"
 #include <string.h>
 

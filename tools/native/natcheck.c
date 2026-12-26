@@ -1,5 +1,5 @@
 /* natcheck.c - checks the C scene player's file readers (src/native). Build and run: tools/native/check.ps1.
- *   natcheck read <list.txt>          every scene.pkg listed: what is in it, one line per file
+ *   natcheck read <list.txt>          every scene.pkg listed: what is in it, one line per file (to compare two builds)
  *   natcheck break <list.txt> <n>     n damaged copies of files from each; built with the address
  *                                     checker, any reading or writing outside a buffer ends it */
 #define _CRT_SECURE_NO_WARNINGS

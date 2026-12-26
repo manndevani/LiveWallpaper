@@ -569,7 +569,7 @@ static void rot_toggle(Config *c, const char *id)
 static bool page_ok(const char *id)
 {
     char why[512];
-    if (!KIND_IN_PAGE(kind_of(id)) || page_usable(why, sizeof why)) return true;
+    if (kind_of(id) != KIND_WEB || page_usable(why, sizeof why)) return true;
     why[0] = g_ascii_toupper(why[0]);
     tell("livewall can't show this one yet", why);
     return false;
@@ -721,21 +721,16 @@ static void add_work(GTask *t, gpointer src, gpointer data, GCancellable *c)
     g_task_return_boolean(t, TRUE);
 }
 
-/* Web pages and scenes cost more than livewall's own kinds: said first, once per batch. */
+/* Web pages cost more than livewall's own kinds: said first, once per batch. */
 static bool page_allowed(const char *file)
 {
-    bool scene = kind_of(file) == KIND_SCENE;
-    char *title = g_strdup_printf(scene ? "%s is a Wallpaper Engine scene" : "%s is a web page wallpaper, made for another app", wall_name(file));
+    char *title = g_strdup_printf("%s is a web page wallpaper, made for another app", wall_name(file));
     bool ok = ask(GTK_MESSAGE_QUESTION, title,
-                  scene ? "livewall draws scenes with WebKitGTK, the web browser part many Linux apps share. It uses much more memory than "
-                          "livewall's own wallpapers while the scene is on screen.\n\n"
-                          "Most scenes look as they do in Wallpaper Engine; a few may differ. It stays offline.\n\n"
-                          "You can see what the wallpaper uses at the bottom of this window."
-                        : "livewall shows it with WebKitGTK, the web browser part many Linux apps share. It uses much more memory than "
-                          "livewall's own wallpapers while the page is on screen.\n\n"
-                          "A web page also runs its own code, inside the browser's safety limits. It stays offline unless you turn on "
-                          "\"Let it use the internet\". Only use pages you trust.\n\n"
-                          "You can see what the wallpaper uses at the bottom of this window.",
+                  "livewall shows it with WebKitGTK, the web browser part many Linux apps share. It uses much more memory than "
+                  "livewall's own wallpapers while the page is on screen.\n\n"
+                  "A web page also runs its own code, inside the browser's safety limits. It stays offline unless you turn on "
+                  "\"Let it use the internet\". Only use pages you trust.\n\n"
+                  "You can see what the wallpaper uses at the bottom of this window.",
                   "_Add it");
     g_free(title);
     return ok;
@@ -760,28 +755,18 @@ static void add_done(GObject *o, GAsyncResult *r, gpointer data)
 {
     (void)o; (void)r;
     AddJob *j = data;
-    int may[2] = {-1, -1}, added = 0, full = 0; /* web pages, scenes: not asked yet */
-    char first[PATH_LEN] = "", why[512];
+    int may = -1, added = 0, full = 0; /* web pages: not asked yet */
+    char first[PATH_LEN] = "";
     S.adding = false;
     for (guint i = 0; i < j->files->len; i++) { /* ask before the lock is held */
         const char *f = j->files->pdata[i];
-        Kind k = kind_of(f);
-        if (!KIND_IN_PAGE(k)) continue;
-        int *m = &may[k == KIND_SCENE];
-        if (*m < 0) {
-            if (!page_usable(why, sizeof why)) {
-                *m = 0;
-                why[0] = g_ascii_toupper(why[0]);
-                tell("livewall can't show this one yet", why);
-                may[0] = may[1] = 0;
-            } else *m = page_allowed(f);
-        }
+        if (kind_of(f) != KIND_WEB || may >= 0) continue;
+        may = page_ok(f) && page_allowed(f);
     }
     Config *c = edit();
     for (guint i = 0; i < j->files->len; i++) {
         const char *f = j->files->pdata[i];
-        Kind k = kind_of(f);
-        if (KIND_IN_PAGE(k) && !may[k == KIND_SCENE]) continue;
+        if (kind_of(f) == KIND_WEB && !may) continue;
         if (!lib_add(c, f)) { full++; continue; }
         if (!added++) g_strlcpy(first, f, sizeof first);
     }
@@ -1209,7 +1194,7 @@ static void on_steam(GtkFlowBox *f, GtkFlowBoxChild *child, gpointer d)
     g_strlcpy(id, card_of(GTK_WIDGET(child))->id, sizeof id); /* the card may go while a question is open */
     for (int i = 0; i < S.c.lib_count; i++) have = have || !strcmp(S.c.lib[i], id);
     if (!have) {
-        if (!page_ok(id) || (KIND_IN_PAGE(kind_of(id)) && !page_allowed(id))) return;
+        if (!page_ok(id) || (kind_of(id) == KIND_WEB && !page_allowed(id))) return;
         bool room = lib_add(edit(), id);
         if (room) saved(false);
         else config_unlock(S.lock);
@@ -2565,32 +2550,33 @@ static void apps_refresh(void)
 
 /* ---- Scenes ---------------------------------------------------------------- */
 
-/* The scene player's last report about this wallpaper, from the log, with the
-   folders on this PC cut out. To g_free(); NULL if there is none. */
+/* What the log says about this scene since it was last opened ("scene: opening
+   <file>", scene.c), with its place on this PC cut out. To g_free(); NULL if
+   it hasn't been shown yet. */
 static char *scene_report_text(const char *wall)
 {
-    char path[PATH_LEN + 16], *log = NULL, *found = NULL;
+    char path[PATH_LEN + 16], *log = NULL;
     snprintf(path, sizeof path, "%s/livewall.log", config_dir());
     if (!g_file_get_contents(path, &log, NULL, NULL)) return NULL;
-    char *want = g_strdup_printf("web: showing %s", wall), **lines = g_strsplit(log, "\n", -1);
-    static const char mark[] = "web: the scene player's report: ";
+    static const char mark[] = "scene: ", opens[] = "scene: opening ";
+    char **lines = g_strsplit(log, "\n", -1);
+    GString *all = g_string_new(NULL);
     bool ours = false;
     for (int i = 0; lines[i]; i++) {
-        char *m;
-        if (strstr(lines[i], "web: showing ")) ours = g_str_has_suffix(lines[i], want);
-        else if (ours && (m = strstr(lines[i], mark))) { g_free(found); found = g_strdup(m + sizeof mark - 1); }
-    }
-    if (found) {
-        GRegex *r = g_regex_new("(?<![\\w:/.])/[^\"\\\\ ,]*/[^\"\\\\,]*", 0, 0, NULL); /* a full path */
-        char *clean = g_regex_replace_literal(r, found, -1, 0, "\xE2\x80\xA6", 0, NULL);
-        g_regex_unref(r);
-        g_free(found);
-        found = clean;
+        char *m = strstr(lines[i], mark);
+        if (!m) continue;
+        if (g_str_has_prefix(m, opens)) { ours = !strcmp(m + sizeof opens - 1, wall); if (ours) g_string_truncate(all, 0); }
+        else if (ours) {
+            char **parts = g_strsplit(m + sizeof mark - 1, wall, -1), *line = g_strjoinv("\xE2\x80\xA6", parts);
+            if (all->len < 3000) g_string_append_printf(all, "%s\n", line);
+            g_strfreev(parts);
+            g_free(line);
+        }
     }
     g_strfreev(lines);
-    g_free(want);
     g_free(log);
-    return found;
+    if (!all->len) g_string_append(all, ours ? "nothing left out\n" : "");
+    return g_string_free(all, !all->len);
 }
 
 /* The graphics card, from the engine's last start. */

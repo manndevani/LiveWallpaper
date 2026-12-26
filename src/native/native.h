@@ -15,7 +15,7 @@ typedef struct { const uint8_t *p; size_t n; } Bytes; /* a piece of a file; p is
 
 /* ---- scene.pkg (pkg.c) ---- */
 typedef struct { const char *name; uint32_t name_len; Bytes data; } PkgFile;
-typedef struct { PkgFile *files; uint32_t count; } Pkg;
+typedef struct { PkgFile *files; uint32_t count; uint8_t folder; } Pkg; /* folder: made from loose files, whose names mean the same in any case */
 
 int pkg_open(Pkg *k, Bytes file); /* 0: not a package, or damaged. `file` must stay where it is. */
 void pkg_close(Pkg *k);
