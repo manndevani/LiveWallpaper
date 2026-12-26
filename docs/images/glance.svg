@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 124" width="760" height="124" role="img" aria-labelledby="t d">
+  <title id="t">livewall at a glance</title>
+  <desc id="d">2.4 MB one small file no admin rights; 3 MB of memory for a built-in wallpaper; 0% graphics when hidden it stops behind a game; 60 frames a second or fewer, you choose</desc>
+<style>
+  .t { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .v { font: 600 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .n { font: 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #5f5f5f; }
+  .bar { fill: #257de0; } .bar2 { fill: #9cc5f2; } .bar3 { fill: #b9b9b9; } .tile { fill: #f3f6fa; }
+  .big { font: 700 34px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .axis { stroke: #d8d8d8; stroke-width: 1; }
+  @media (prefers-color-scheme: dark) {
+    .t, .l, .v, .big { fill: #f0f0f0; } .n { fill: #a8a8a8; }
+    .bar { fill: #338ced; } .bar2 { fill: #1f4f86; } .bar3 { fill: #5a5a5a; } .tile { fill: #1c222b; } .axis { stroke: #3a3a3a; }
+  }
+</style>
+  <rect class="tile" x="0" y="0" width="181" height="124" rx="12"/>
+  <text class="big" x="90.5" y="52" text-anchor="middle">2.4 MB</text>
+  <text class="v" x="90.5" y="80" text-anchor="middle">one small file</text>
+  <text class="n" x="90.5" y="101" text-anchor="middle">no admin rights</text>
+  <rect class="tile" x="193" y="0" width="181" height="124" rx="12"/>
+  <text class="big" x="283.5" y="52" text-anchor="middle">3 MB</text>
+  <text class="v" x="283.5" y="80" text-anchor="middle">of memory</text>
+  <text class="n" x="283.5" y="101" text-anchor="middle">for a built-in wallpaper</text>
+  <rect class="tile" x="386" y="0" width="181" height="124" rx="12"/>
+  <text class="big" x="476.5" y="52" text-anchor="middle">0%</text>
+  <text class="v" x="476.5" y="80" text-anchor="middle">graphics when hidden</text>
+  <text class="n" x="476.5" y="101" text-anchor="middle">it stops behind a game</text>
+  <rect class="tile" x="579" y="0" width="181" height="124" rx="12"/>
+  <text class="big" x="669.5" y="52" text-anchor="middle">60</text>
+  <text class="v" x="669.5" y="80" text-anchor="middle">frames a second</text>
+  <text class="n" x="669.5" y="101" text-anchor="middle">or fewer, you choose</text>
+</svg>

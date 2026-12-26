@@ -1,4 +1,22 @@
 {
+  "glance": {
+    "title": "livewall at a glance",
+    "tiles": [
+      ["2.4 MB", "one small file", "no admin rights"],
+      ["3 MB", "of memory", "for a built-in wallpaper"],
+      ["0%", "graphics when hidden", "it stops behind a game"],
+      ["60", "frames a second", "or fewer, you choose"]
+    ]
+  },
+  "scenes": {
+    "title": "62 Steam scenes next to Wallpaper Engine",
+    "note": "Compared picture by picture with Wallpaper Engine itself, December 2026.",
+    "parts": [
+      ["look the same", 43, 160],
+      ["as close as Wallpaper Engine is to itself", 5, 325],
+      ["still a little or clearly different", 14, 0]
+    ]
+  },
   "memory": {
     "title": "Memory while a wallpaper plays",
     "note": "Memory in use, 1920×1080, NVIDIA, once settled. Paused: 0.3–1.9 MB.",

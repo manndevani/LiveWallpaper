@@ -16,90 +16,97 @@
 
 <p align="center"><img src="docs/images/preview.gif" alt="five of livewall's built-in live wallpapers playing: Aurora, Dunes, Night Sky, Ripples and Glow Grid" width="820"><br><sub>Five of the seven built-in wallpapers, shown at 2× speed.</sub></p>
 
-## Why livewall
+<p align="center"><img src="docs/images/glance.svg" alt="One 2.4 MB file, about 3 MB of memory for a built-in wallpaper, no graphics use when hidden, up to 60 frames a second" width="820"></p>
 
-- 🪶 **Small.** One 2.4 MB file. No admin rights, no account.
-- 🧠 **Light.** The built-in wallpapers use about 3 MB of memory, and Steam scenes 3 to 33 MB. Web pages use more ([numbers](#how-much-memory-it-uses)).
-- 💤 **Stops when hidden.** When a window or game covers the desktop, it uses no graphics power at all.
-- 🎨 **Plays Wallpaper Engine scenes.** Bring your Steam Workshop scenes along: 48 of the 62 we tested look the same as in Wallpaper Engine, and Wallpaper Engine doesn't need to be installed ([see below](#wallpaper-engine-scenes)).
-- 🎞️ **Smooth.** Up to 60 frames a second, or fewer if you want to save power.
-- 🔊 **Sound if you want it.** Wallpapers are silent until you turn on **Play its sound**.
-- 🆓 **Free forever.** MIT licence. No ads, no tracking.
+<p align="center"><b>Free forever · no ads · no tracking · no account</b></p>
 
 ## Get started
 
-1. Download the zip from **[Releases](https://github.com/manndevani/LiveWallpaper/releases/latest)** (Linux: see the [Linux guide](docs/LINUX.md)).
-2. Unzip it and run `livewall.exe`. It copies itself to `%LOCALAPPDATA%\Programs\livewall`.
-3. Click a wallpaper. That's it: from now on it starts with Windows, with a small icon next to the clock. You can turn **Start with Windows** off in Settings.
+| 1 | 2 | 3 |
+|:---:|:---:|:---:|
+| ⬇️ **[Download the zip](https://github.com/manndevani/LiveWallpaper/releases/latest)**<br>(on Linux: [guide](docs/LINUX.md)) | 📂 **Unzip, run**<br>`livewall.exe` | 🖱️ **Click a wallpaper**<br>Done. It starts with Windows |
 
 > Windows may say "Windows protected your PC", because the app isn't code-signed yet. Click **More info → Run anyway**.
 
 ## Wallpapers
 
-Seven animated wallpapers come built in, and they loop with no visible jump. *Ripples* and *Glow Grid* react to your mouse. *Halo* opens and closes at the pace of slow breathing: breathe along when you want a quiet minute, in the rhythm you choose.
+**Seven come built in.** *Ripples* and *Glow Grid* follow your mouse, *Halo* breathes with you.
 
 <table>
   <tr>
-    <td><img src="docs/images/aurora.jpg" alt="Aurora animated wallpaper" width="400"><br><b>Aurora</b></td>
-    <td><img src="docs/images/dunes.jpg" alt="Dunes animated wallpaper" width="400"><br><b>Dunes</b></td>
+    <td width="25%" align="center"><img src="docs/images/aurora.jpg" alt="Aurora animated wallpaper" width="200"><br><b>Aurora</b></td>
+    <td width="25%" align="center"><img src="docs/images/dunes.jpg" alt="Dunes animated wallpaper" width="200"><br><b>Dunes</b></td>
+    <td width="25%" align="center"><img src="docs/images/nightsky.jpg" alt="Night Sky animated wallpaper" width="200"><br><b>Night Sky</b></td>
+    <td width="25%" align="center"><img src="docs/images/wave.jpg" alt="Wave animated wallpaper" width="200"><br><b>Wave</b></td>
   </tr>
   <tr>
-    <td><img src="docs/images/nightsky.jpg" alt="Night Sky animated wallpaper" width="400"><br><b>Night Sky</b></td>
-    <td><img src="docs/images/wave.jpg" alt="Wave animated wallpaper" width="400"><br><b>Wave</b></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/ripples.jpg" alt="Ripples interactive wallpaper" width="400"><br><b>Ripples</b> (interactive)</td>
-    <td><img src="docs/images/glowgrid.jpg" alt="Glow Grid interactive wallpaper" width="400"><br><b>Glow Grid</b> (interactive)</td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/halo.jpg" alt="Halo breathing wallpaper: a ring of light" width="400"><br><b>Halo</b> (breathing)</td>
-    <td><b>Add your own</b> by dragging it onto the Settings window:<br>🎬 Videos: mp4, mov, mkv, webm, wmv, avi<br>🖼️ GIFs and pictures: gif, png, jpg, webp…<br>✨ Shaders you write in HLSL or GLSL, Shadertoy-style (<a href="docs/CUSTOM_SHADERS.md">guide</a>)<br>🌐 Web pages: html</td>
+    <td width="25%" align="center"><img src="docs/images/ripples.jpg" alt="Ripples interactive wallpaper" width="200"><br><b>Ripples 🖱️</b></td>
+    <td width="25%" align="center"><img src="docs/images/glowgrid.jpg" alt="Glow Grid interactive wallpaper" width="200"><br><b>Glow Grid 🖱️</b></td>
+    <td width="25%" align="center"><img src="docs/images/halo.jpg" alt="Halo breathing wallpaper: a ring of light" width="200"><br><b>Halo 🫁</b></td>
+    <td width="25%" align="center"><b>+ yours</b><br>Drop a video, GIF, picture, web page or shader on Settings</td>
   </tr>
 </table>
 
-**Three more come in the download,** in its `examples` folder. They do what the best Steam wallpapers do, and each has its own settings. Keep the folder somewhere safe, then drag one onto Settings:
+**Three more are in the download,** in the `examples` folder. Drag one onto Settings:
 
 <table>
   <tr>
-    <td><img src="examples/ridgeline/preview.jpg" alt="Ridgeline: music drawn as a range of lines" width="265"><br><b>Ridgeline</b><br>Your music as a mountain range, with the song, its cover and its colours</td>
-    <td><img src="examples/lakeside/preview.jpg" alt="Lakeside: a lake at dusk with a cat on a jetty" width="265"><br><b>Lakeside</b><br>Follows your clock from dawn to night. Weather, lanterns, depth, a clock, and a cat that watches your mouse</td>
-    <td><img src="examples/columns/preview.jpg" alt="Columns: a field of 3D columns" width="265"><br><b>Columns</b><br>3D columns that rise under your mouse and move with music</td>
+    <td width="33%"><img src="examples/ridgeline/preview.jpg" alt="Ridgeline: music drawn as a range of lines" width="265"><br><b>Ridgeline</b><br>Your music as a mountain range</td>
+    <td width="33%"><img src="examples/lakeside/preview.jpg" alt="Lakeside: a lake at dusk with a cat on a jetty" width="265"><br><b>Lakeside</b><br>Dawn to night with your clock, and a cat that watches your mouse</td>
+    <td width="33%"><img src="examples/columns/preview.jpg" alt="Columns: a field of 3D columns" width="265"><br><b>Columns</b><br>Rise under your mouse, move with music</td>
   </tr>
 </table>
 
-These are web pages, so they use more memory than the built-in ones. They work offline.
+**Even more:** the **Community** tab in Settings has free wallpapers, each checked by a person. [Share yours](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md) or [request one](https://github.com/manndevani/livewall-gallery/issues/new?template=request.yml).
 
-**A clock on your desktop**, if you want one: Bold, Thin, Hands or Small. Turn it on in Settings under **Clock**, drag it where you like, on any monitor, and pick its size. It follows your computer's 12 or 24-hour clock and date style.
+## What it plays
+
+| | |
+|---|---|
+| 🎮 **Wallpaper Engine** | scenes, videos and web pages from the Steam Workshop |
+| 🎬 **Videos** | mp4, mov, mkv, webm, wmv, avi |
+| 🖼️ **Pictures and GIFs** | gif, png, jpg, webp and more |
+| 🌐 **Web pages** | html, and Lively wallpapers |
+| ✨ **Your own shaders** | HLSL or GLSL, Shadertoy-style ([guide](docs/CUSTOM_SHADERS.md)) |
 
 ## Wallpaper Engine scenes
 
-livewall plays Wallpaper Engine's Steam Workshop wallpapers, scenes included, with its own scene player.
+Your Steam Workshop scenes play in livewall's own player. **Wallpaper Engine doesn't need to be installed.** If it is, your subscribed wallpapers are already in Settings under **Steam**.
 
-- **How close it gets:** we compared 62 Workshop scenes frame by frame with Wallpaper Engine itself (December 2026). 43 look the same, 5 more differ only as much as Wallpaper Engine differs from itself between two runs, and 14 still differ in some way ([every result](docs/SCENE_RESULTS.md)).
+<p align="center"><img src="docs/images/scenes.svg" alt="Of 62 Steam scenes compared with Wallpaper Engine, 43 look the same, 5 are as close as Wallpaper Engine is to itself, and 14 are still different" width="760"></p>
+
+<p align="center"><a href="docs/SCENE_RESULTS.md">Every result, scene by scene</a></p>
+
+<details>
+<summary><b>What plays, how to add scenes, heavy scenes</b></summary>
+
 - **What plays:** pictures and effects, particles, puppet animation with moving arms and legs, 3D models, text and clocks, scene scripts, videos, the mouse, and each scene's own settings, shown in Settings under *From the author*. If you turn it on, also the scene's own sounds and music, movement to the music on your PC, and the name and cover of the song that is playing.
 - **No Wallpaper Engine needed:** scenes are built partly from files that come with Wallpaper Engine. livewall has its own versions of all of them and never reads Wallpaper Engine's folder, so a scene plays the same with or without Wallpaper Engine. A few particle pictures and fonts are livewall's own, which makes a few scenes look a little different ([details](docs/BASE_FILES.md)).
 - **How to add them:** if you have Wallpaper Engine on Steam, the wallpapers you subscribed to are already in Settings under **Steam**, and new ones show up there by themselves. You can also drag a wallpaper's folder, or its `.zip`, `.rar` or `.7z`, onto Settings, or drop Steam's whole Workshop folder to bring them all in. *Choose a folder…* on the Add tile does the same without dragging. Wallpaper Engine's videos, GIFs, pictures and web pages work too, and so do Lively wallpapers. Application wallpapers are programs, so livewall doesn't run them.
 - **How it runs:** in a player of our own, locked away from your files and the internet. All 62 scenes play in it. If a scene is damaged and can't be shown, Aurora plays instead and the log says why.
 - **Heavy scenes:** some need a strong graphics card. On a Windows PC with two, livewall moves a scene that is too slow for the power-saving one to the faster one by itself. With only a slow card, such a scene can stutter.
 
-**Community wallpapers:** the **Community** tab has free wallpapers shared in the [livewall gallery](https://github.com/manndevani/livewall-gallery). Each one is checked for viruses and approved by a person, and livewall checks every download's signature. [Share your own](https://github.com/manndevani/livewall-gallery/blob/main/SHARING.md).
+</details>
 
-**Want one that isn't there?** [Request a wallpaper](https://github.com/manndevani/livewall-gallery/issues/new?template=request.yml): paste its link, from the Steam Workshop or any other site. You get an answer there within a few minutes, with a link if the gallery already has it. We can add a wallpaper when its maker allows sharing.
+## Smooth changes
+
+<p align="center"><img src="docs/images/change.jpg" alt="Aurora fading into Dunes in five steps" width="820"></p>
+
+The next video or scene gets ready while the old one keeps moving, then fades in. Pictures and web pages change without the fade.
 
 ## Settings
 
 <p align="center"><img src="docs/images/settings.png" alt="livewall settings window" width="640"></p>
 
-Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, brightness, sound if it has any, and the settings its author made, such as colours or a picture of your own. **Playback rules** holds when it pauses, frame rate and fit, and **Change wallpaper**, which moves on by itself. The gear holds livewall's own settings. You can also give each monitor its own wallpaper.
-
-- **Web pages and the mouse:** a web page wallpaper sees the mouse move over the desktop and a left click on an empty part of it or an icon, as in Wallpaper Engine. Clicks on windows stay with the windows, and the desktop still drags and selects as usual.
-
-- **Sound:** **Play its sound**, under Brightness, lets videos, web pages and scenes be heard. It is off to start with, and the switch shows only for wallpapers that can have sound. The sound stops when the wallpaper pauses.
-- **Frame rate:** 60 frames a second to start with. **Playback rules** lets you pick a lower one.
-- **Smooth changes:** a new wallpaper fades in over half a second, whether you pick it or **Change wallpaper** moves on. A Steam scene or a video is made ready first, while the old wallpaper keeps moving. Pictures are shown by Windows itself, and web pages have a window of their own, so changes to and from these don't fade.
-- **Smart pausing:** it stops when nobody can see it (a window or game covers the screen, an app you listed under **Pause for apps** is in use, the PC is locked) and, if you want, on battery.
-- **Lock screen:** Settings → **Lock screen** plays a wallpaper when your PC sits idle. Press **Ctrl+Alt+L** to lock with it playing. Windows' own sign-in screen asks for your password; livewall never sees it.
-- **Keyboard, screen readers and high contrast** all work.
+| | |
+|---|---|
+| 🖥️ **Every screen its own** | a different wallpaper on each monitor |
+| 🔁 **Change wallpaper** | moves on by itself, every few minutes or at sign-in |
+| 🔊 **Sound** | silent until you turn on **Play its sound** |
+| 🕒 **Clock** | four styles, drag it where you like |
+| 🔒 **Lock screen** | **Ctrl+Alt+L** locks with your wallpaper playing |
+| 💤 **Pauses by itself** | behind games and windows, when locked, on battery if you want |
+| ♿ **For everyone** | keyboard, screen readers, high contrast |
 
 <details>
 <summary><b>More about the lock screen</b></summary>
@@ -122,29 +129,33 @@ Click a wallpaper to apply it. The panel beside it shows that wallpaper: speed, 
 
 ## How much memory it uses
 
-| Wallpaper | Memory | Graphics memory |
-|---|---|---|
-| Built-in animated | about 3 MB | about 60 MB |
-| Video (1080p to 4K) | 12–25 MB | 150–300 MB |
-| Web page | 45–95 MB once settled, depending on the page | about 85 MB |
-| Wallpaper Engine scene | 3–33 MB once settled | 150–975 MB, depending on the size of its pictures |
-
-Measured on Windows at 1920×1080 with an NVIDIA card; the scenes are 15 of the 62. Paused, it gives its memory back to Windows. The bottom of the Settings window shows what the wallpaper uses right now.
-
-<details>
-<summary><b>Charts</b></summary>
-
 <p align="center"><img src="docs/images/memory.svg" alt="Memory while a wallpaper plays: still picture 0.5 MB, built-in shader 3 MB, small GIF 3 MB, 1080p video 12 MB, 4K video 25 MB, web page 95 MB, Wallpaper Engine scene 3 to 33 MB once settled" width="760"></p>
 
+<details>
+<summary><b>Graphics memory</b></summary>
+
 <p align="center"><img src="docs/images/graphics.svg" alt="Graphics memory while a wallpaper plays: built-in shader 61 MB, small GIF 62 MB, 1080p video 146 MB, 4K video 302 MB, web page 83 MB, Wallpaper Engine scene 150 to 975 MB" width="760"></p>
+
+The scenes are 15 of the 62. How much one needs depends on the size of its pictures.
 
 </details>
 
 ## Questions
 
-**Does it slow down games?** Not while the game fills the screen: livewall pauses and uses no graphics power. A game in a window that leaves part of the desktop showing shares the graphics card with the wallpaper.
+| | |
+|---|---|
+| **Does it slow down games?** | No, it stops while a game fills the screen. |
+| **My graphics card?** | AMD, Intel and NVIDIA from about 2008 on. Tested on Intel and NVIDIA so far. |
+| **Is it safe?** | It never runs programs from a wallpaper, and opens files locked away from yours. |
+| **What goes online?** | A daily check for a new version (you can turn it off) and the Community tab. |
+| **Linux?** | Yes, as a beta: Sway, Hyprland, KDE Plasma 6 and X11 ([guide](docs/LINUX.md)). |
+| **Something's wrong?** | [Tell us](https://github.com/manndevani/LiveWallpaper/issues/new). |
+| **What's next?** | See the [roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap). |
 
-**Does it work on my graphics card?** Yes, on AMD, Intel and NVIDIA cards from about 2008 onward. It has been tested on Intel + NVIDIA so far; reports from AMD users are welcome.
+<details>
+<summary><b>Longer answers: games, sound, safety, what goes online</b></summary>
+
+**Does it slow down games?** Not while the game fills the screen: livewall pauses and uses no graphics power. A game in a window that leaves part of the desktop showing shares the graphics card with the wallpaper.
 
 **Is there sound?** Yes, if you want it. Every wallpaper starts silent; turn on **Play its sound** in Settings to hear a video, web page or scene that has sound. The lock screen stays silent. Some scenes and web pages can also move with the music playing on your PC, but only if you turn on **React to sound on this PC** (in *Scene options* for a scene, in *Playback rules* for a web page); the sound never leaves your PC.
 
@@ -154,21 +165,17 @@ Measured on Windows at 1920×1080 with an NVIDIA card; the scenes are 15 of the 
 
 **Something's wrong?** If livewall ever stops unexpectedly, it restarts the wallpaper and Settings offers **Report it** (on Linux also `livewall -report`). For anything else, [open an issue](https://github.com/manndevani/LiveWallpaper/issues/new).
 
-**Does it run on Linux?** Yes, as a beta (it has been tried on far fewer computers than the Windows version), on Sway, Hyprland, KDE Plasma 6 and X11 desktops, with the same Settings window and Wallpaper Engine scenes, and web pages too if WebKitGTK is installed ([Linux guide](docs/LINUX.md)). Android is [being tested](#help-test-the-android-app) and macOS is planned; see the **[Roadmap](https://github.com/manndevani/LiveWallpaper/wiki/Roadmap)**.
+</details>
 
 ## Help test the Android app
 
-livewall is coming to Android, and it needs people with real phones: so far it has only run on virtual ones.
+📱 livewall is coming to Android and needs people with real phones (Android 9 or newer) for two weeks. **[Sign up to test](https://github.com/manndevani/LiveWallpaper/issues/new?template=android-tester.yml)** · [Guide for testers](docs/ANDROID_GUIDE.md)
 
-- **What it does:** six of the animated wallpapers (not Halo), your own videos, GIFs and pictures, and the Community wallpapers. It draws only while you can see it. It doesn't play web pages or Wallpaper Engine scenes.
-- **What you need:** a phone or tablet with Android 9 or newer, and a free GitHub account to sign up.
-- **What to do:** use it as your wallpaper for two weeks, then say how it went: is it smooth, does it use much battery, do your own videos play?
-
-**[Sign up to test](https://github.com/manndevani/LiveWallpaper/issues/new?template=android-tester.yml)**. You can't download it yet: you'll get an answer there when your place is ready. The [guide for testers](docs/ANDROID_GUIDE.md) says what to try.
+It plays six of the built-in wallpapers, your own videos, GIFs and pictures, and the Community ones, but no web pages or Wallpaper Engine scenes.
 
 ## Support livewall
 
-livewall is free and always will be. If you like it: ❤️ [Sponsor on GitHub](https://github.com/sponsors/manndevani) · ☕ [Buy me a coffee](https://buymeacoffee.com/manndevani) · ⭐ star this repo. Bug reports, wallpapers and testing on other PCs are welcome too: see [CONTRIBUTING.md](CONTRIBUTING.md).
+❤️ [Sponsor on GitHub](https://github.com/sponsors/manndevani) · ☕ [Buy me a coffee](https://buymeacoffee.com/manndevani) · ⭐ Star this repo · 🛠️ [Contribute](CONTRIBUTING.md)
 
 ---
 
@@ -200,7 +207,7 @@ You need Visual Studio 2022 (or the Build Tools) with **Desktop development with
 | `livewall.exe -snapshot <id or file> <out.png> [seconds]` | Render one frame to a PNG |
 | `livewall.exe /s` | Show the lock screen wallpaper full screen |
 
-The README's charts are drawn from [tools/readme/data.json](tools/readme/data.json) by `node tools/readme/charts.js`.
+The README's pictures are drawn by `node tools/readme/charts.js` (from [data.json](tools/readme/data.json)) and `tools/readme/change.ps1`.
 
 </details>
 

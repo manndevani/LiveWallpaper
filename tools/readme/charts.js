@@ -11,10 +11,12 @@ const style = `<style>
   .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
   .v { font: 600 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
   .n { font: 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #5f5f5f; }
-  .bar { fill: #257de0; } .bar2 { fill: #9cc5f2; } .axis { stroke: #d8d8d8; stroke-width: 1; }
+  .bar { fill: #257de0; } .bar2 { fill: #9cc5f2; } .bar3 { fill: #b9b9b9; } .tile { fill: #f3f6fa; }
+  .big { font: 700 34px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .axis { stroke: #d8d8d8; stroke-width: 1; }
   @media (prefers-color-scheme: dark) {
-    .t, .l, .v { fill: #f0f0f0; } .n { fill: #a8a8a8; }
-    .bar { fill: #338ced; } .bar2 { fill: #1f4f86; } .axis { stroke: #3a3a3a; }
+    .t, .l, .v, .big { fill: #f0f0f0; } .n { fill: #a8a8a8; }
+    .bar { fill: #338ced; } .bar2 { fill: #1f4f86; } .bar3 { fill: #5a5a5a; } .tile { fill: #1c222b; } .axis { stroke: #3a3a3a; }
   }
 </style>`;
 
@@ -43,4 +45,38 @@ function bars(name, c) {
   console.log(name + '.svg', W + '×' + H);
 }
 
-for (const [name, c] of Object.entries(data)) bars(name, c);
+function write(name, c, W, H, body, desc) {
+  fs.writeFileSync(path.join(out, name + '.svg'),
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-labelledby="t d">\n` +
+    `  <title id="t">${esc(c.title)}</title>\n  <desc id="d">${esc(desc)}</desc>\n${style}\n${body}</svg>\n`);
+  console.log(name + '.svg', W + '×' + H);
+}
+
+// A row of tiles, each a big number with two short lines under it.
+function tiles(name, c) {
+  const W = 760, gap = 12, n = c.tiles.length, w = (W - gap * (n - 1)) / n, H = 124;
+  write(name, c, W, H, c.tiles.map((r, i) => {
+    const x = i * (w + gap), m = x + w / 2;
+    return `  <rect class="tile" x="${x}" y="0" width="${w}" height="${H}" rx="12"/>\n` +
+      `  <text class="big" x="${m}" y="52" text-anchor="middle">${esc(r[0])}</text>\n` +
+      `  <text class="v" x="${m}" y="80" text-anchor="middle">${esc(r[1])}</text>\n` +
+      `  <text class="n" x="${m}" y="101" text-anchor="middle">${esc(r[2])}</text>\n`;
+  }).join(''), c.tiles.map(r => r.join(' ')).join('; '));
+}
+
+// One bar split into parts of a whole, with its names under it.
+function parts(name, c) {
+  const W = 760, H = 132, top = 40, bar = 30, gap = 2, all = c.parts.reduce((a, p) => a + p[1], 0);
+  let x = 0, key = 0, s = `  <text class="t" x="0" y="22">${esc(c.title)}</text>\n`;
+  c.parts.forEach((p, i) => {
+    const w = (W - gap * (c.parts.length - 1)) * p[1] / all, cls = ['bar', 'bar2', 'bar3'][i];
+    s += `  <rect class="${cls}" x="${x}" y="${top}" width="${w}" height="${bar}" rx="3"/>\n`;
+    s += `  <rect class="${cls}" x="${key}" y="${top + bar + 16}" width="12" height="12" rx="3"/>\n`;
+    s += `  <text class="l" x="${key + 19}" y="${top + bar + 27}"><tspan font-weight="600">${p[1]}</tspan> ${esc(p[0])}</text>\n`;
+    x += w + gap;
+    key += p[2];
+  });
+  write(name, c, W, H, s + `  <text class="n" x="0" y="${H - 8}">${esc(c.note)}</text>\n`, c.parts.map(p => p[1] + ' ' + p[0]).join('; '));
+}
+
+for (const [name, c] of Object.entries(data)) (c.tiles ? tiles : c.parts ? parts : bars)(name, c);

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 132" width="760" height="132" role="img" aria-labelledby="t d">
+  <title id="t">62 Steam scenes next to Wallpaper Engine</title>
+  <desc id="d">43 look the same; 5 as close as Wallpaper Engine is to itself; 14 still a little or clearly different</desc>
+<style>
+  .t { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .v { font: 600 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .n { font: 12px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #5f5f5f; }
+  .bar { fill: #257de0; } .bar2 { fill: #9cc5f2; } .bar3 { fill: #b9b9b9; } .tile { fill: #f3f6fa; }
+  .big { font: 700 34px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
+  .axis { stroke: #d8d8d8; stroke-width: 1; }
+  @media (prefers-color-scheme: dark) {
+    .t, .l, .v, .big { fill: #f0f0f0; } .n { fill: #a8a8a8; }
+    .bar { fill: #338ced; } .bar2 { fill: #1f4f86; } .bar3 { fill: #5a5a5a; } .tile { fill: #1c222b; } .axis { stroke: #3a3a3a; }
+  }
+</style>
+  <text class="t" x="0" y="22">62 Steam scenes next to Wallpaper Engine</text>
+  <rect class="bar" x="0" y="40" width="524.3225806451613" height="30" rx="3"/>
+  <rect class="bar" x="0" y="86" width="12" height="12" rx="3"/>
+  <text class="l" x="19" y="97"><tspan font-weight="600">43</tspan> look the same</text>
+  <rect class="bar2" x="526.3225806451613" y="40" width="60.96774193548387" height="30" rx="3"/>
+  <rect class="bar2" x="160" y="86" width="12" height="12" rx="3"/>
+  <text class="l" x="179" y="97"><tspan font-weight="600">5</tspan> as close as Wallpaper Engine is to itself</text>
+  <rect class="bar3" x="589.2903225806452" y="40" width="170.70967741935485" height="30" rx="3"/>
+  <rect class="bar3" x="485" y="86" width="12" height="12" rx="3"/>
+  <text class="l" x="504" y="97"><tspan font-weight="600">14</tspan> still a little or clearly different</text>
+  <text class="n" x="0" y="124">Compared picture by picture with Wallpaper Engine itself, December 2026.</text>
+</svg>
