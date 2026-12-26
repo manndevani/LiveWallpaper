@@ -133,7 +133,9 @@ All 62 installed scenes now play in C with *Show what's playing* on too: the twe
 - The browser player still gets the song after its code was shared: a test web page showed title, state, cover and colours on Windows and, with software drawing, on Linux. With the card's driver in WSL the page's own process stops each time: WebKit's sandbox, only in WSL (FINDINGS.md, "Web pages and WSL's graphics card").
 - Without `livewall-playing` the scene plays on without a song, and the log says so.
 
-**Not checked:** a real music app; pausing with a song on Windows; two screens with different scenes that show the song; a real Linux PC; hours of play.
+**Confirmed by the user on their own desktop (2026-12-26):** the song shows, and the wallpaper is smooth.
+
+**Not checked:** pausing with a song on Windows; two screens with different scenes that show the song; a real Linux PC; hours of play.
 
 **Then:** what Wallpaper Engine 2.9 (10 December 2026) added and neither player has: paths that layers, text and particles follow; state machines, blended animations and root motion for figures; ambient occlusion, soft shadows and light beams in 3D; new blend modes; soft particles; more script commands. The update of 20 December (2.9.74) replaced programs only.
 
