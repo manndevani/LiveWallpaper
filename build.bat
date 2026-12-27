@@ -16,8 +16,8 @@ set SH=src\shaders
 rem Shaders are compiled now and embedded, so the app never needs the HLSL compiler
 rem (except for user-supplied .hlsl files).
 fxc /nologo /T vs_4_0 /E vs_main /O3 /Vn g_vs /Fh build\vs.h %SH%\fullscreen.hlsl >nul || exit /b 1
-rem The 3D stage: one file, four programs.
-for %%s in (vs_model vs_shadow) do (
+rem The 3D stage: one file, six programs.
+for %%s in (vs_model vs_shadow vs_moving vs_moving_shadow) do (
     fxc /nologo /T vs_4_0 /E %%s /O3 /Qstrip_reflect /Vn g_%%s /Fh build\%%s.h %SH%\stage.hlsl >nul || exit /b 1
 )
 for %%s in (ps_model ps_room) do (

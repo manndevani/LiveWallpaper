@@ -232,6 +232,9 @@ static void update_interval(void)
     e.interval = e.qpf / (fps ? fps : 30);
 }
 
+/* The ones the engine draws itself, frame by frame: what they cost the graphics card is timed (speed_guard). */
+static BOOL timed(const Source *s) { return s == &src_shader || (s == &src_model && e.info.animated); }
+
 static UINT want_scale(void) { return e.info.full_res ? 1 : cfg.scale; }
 
 /* ---- drawing ----------------------------------------------------------- */
@@ -417,7 +420,7 @@ static void render(BOOL advance, BOOL force)
         e.last = t.QuadPart;
         return;
     }
-    if (e.src == &src_shader)
+    if (timed(e.src))
         gfx_time_begin();
     /* Once the fade has begun every tick draws, also between a video's
        frames (force takes its last one again), so the fade stays smooth. */
@@ -846,6 +849,7 @@ static void load_source(BOOL fallback)
     source_sound = cfg.scene_sound;
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
+    source_turn = cfg.model_turn;
     source_w = (UINT)(e.has_area ? e.area.right - e.area.left : GetSystemMetrics(SM_CXVIRTUALSCREEN));
     source_h = (UINT)(e.has_area ? e.area.bottom - e.area.top : GetSystemMetrics(SM_CYVIRTUALSCREEN));
 
@@ -908,11 +912,11 @@ static void load_source(BOOL fallback)
     /* The speed guard starts over for another wallpaper (or a fallback),
        but keeps its level when the same one is loaded again (a setting
        changed, the GPU was reset). */
-    if (s != &src_shader || e.error || !str_ieq(e.ease_for, cfg.current)) {
+    if (!timed(s) || e.error || !str_ieq(e.ease_for, cfg.current)) {
         e.ease = 0;
         e.gpu_logged = FALSE;
     }
-    str_copy(e.ease_for, s == &src_shader && !e.error ? cfg.current : L"", MAX_PATH);
+    str_copy(e.ease_for, timed(s) && !e.error ? cfg.current : L"", MAX_PATH);
     e.heavy = 0;
     gfx.ease = e.ease >= 3 ? 4 : e.ease ? 2 : 1;
     gfx.gpu_sum = 0;
@@ -1231,7 +1235,7 @@ static void speed_guard(void)
         scene_guard();
         return;
     }
-    if (e.src != &src_shader || !e.running || n < 5 || !e.fps)
+    if (!timed(e.src) || !e.running || n < 5 || !e.fps)
         return;
     us = (UINT)(per * 1e6);
     pct = (UINT)(per * e.fps * 100.0 + 0.5);
@@ -1676,7 +1680,7 @@ static void reload(void)
     BOOL low = cfg.low_power, net = cfg.web_internet;
     UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
-    BOOL moved, rot_was_on = cfg.rot_on, aloud = cfg.own_sound;
+    BOOL moved, rot_was_on = cfg.rot_on, aloud = cfg.own_sound, turn = cfg.model_turn;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
@@ -1705,6 +1709,7 @@ static void reload(void)
     source_sound = cfg.scene_sound;
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
+    source_turn = cfg.model_turn;
     if (!e.screen[0])
         clock_config(&cfg);
     if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
@@ -1722,7 +1727,8 @@ static void reload(void)
         e.losses = 0; /* resets on the one say nothing about the other */
         rebuild();    /* move to the other GPU */
     } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN) ||
-               (aloud != cfg.own_sound && (e.src == &src_video || e.src == &src_scene))) { /* their helpers are told at the start */
+               (aloud != cfg.own_sound && (e.src == &src_video || e.src == &src_scene)) || /* their helpers are told at the start */
+               (turn != cfg.model_turn && e.src == &src_model)) { /* one that stands still kept only its picture */
         if (str_ieq(prev, cfg.current))
             load_source(FALSE);
         else

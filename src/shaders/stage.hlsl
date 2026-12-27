@@ -9,7 +9,8 @@ cbuffer Stage : register(b1)
     float4 place;              // the model's own units -> room: xyz moved, then w scaled
     float4 eye;                // xyz
     float4 sun;                // xyz towards the lamp; w: its strength
-    float4 soft;               // x: shadow blur, y: contact blur (in picture units), z: room radius, w: curve
+    float4 soft;               // x: shadow blur, y: contact blur (in picture units), z: room radius, w: 1 if this is drawn many times a second
+    float4 turn;               // the model turned around its middle: x cosine, y sine
 };
 cbuffer Part : register(b2)
 {
@@ -32,12 +33,15 @@ SamplerState sClamp : register(s3);
 struct VsIn  { float3 pos : POSITION; float4 n : NORMAL; float2 uv : TEXCOORD; float4 color : COLOR; };
 struct VsOut { float4 sv : SV_Position; float3 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; float4 color : COLOR; };
 
+float3 turned(float3 p) { return float3(p.x * turn.x + p.z * turn.y, p.y, p.z * turn.x - p.x * turn.y); }
+float3 in_room(float3 p) { return turned((p + place.xyz) * place.w); }
+
 VsOut vs_model(VsIn i)
 {
     VsOut o;
-    o.pos = (i.pos + place.xyz) * place.w;
+    o.pos = in_room(i.pos);
     o.sv = mul(float4(o.pos, 1), view);
-    o.n = i.n.xyz;
+    o.n = turned(i.n.xyz);
     o.uv = i.uv;
     o.color = i.color;
     return o;
@@ -45,7 +49,41 @@ VsOut vs_model(VsIn i)
 
 float4 vs_shadow(VsIn i) : SV_Position
 {
-    return mul(float4((i.pos + place.xyz) * place.w, 1), light);
+    return mul(float4(in_room(i.pos), 1), light);
+}
+
+// A model that moves: each vertex hangs on up to four bones (model.h), three rows each.
+Buffer<float4> tBones : register(t0);
+struct Hang { uint4 bone : BLENDINDICES; float4 weight : BLENDWEIGHT; };
+
+float3x4 bone_of(Hang h)
+{
+    float3x4 m = 0;
+    [unroll] for (int k = 0; k < 4; k++) {
+        uint at = h.bone[k] * 3;
+        m += h.weight[k] * float3x4(tBones.Load(at), tBones.Load(at + 1), tBones.Load(at + 2));
+    }
+    return m;
+}
+
+VsOut vs_moving(VsIn i, Hang h)
+{
+    float3x4 m = bone_of(h);
+    float3 x = float3(m[0].x, m[1].x, m[2].x), y = float3(m[0].y, m[1].y, m[2].y), z = float3(m[0].z, m[1].z, m[2].z);
+    float3 n = cross(y, z) * i.n.x + cross(z, x) * i.n.y + cross(x, y) * i.n.z; // right for stretched bones too
+    float size = dot(n, n);
+    VsOut o;
+    o.pos = in_room(mul(m, float4(i.pos, 1)));
+    o.sv = mul(float4(o.pos, 1), view);
+    o.n = turned(size > 0 ? n * rsqrt(size) * (dot(x, cross(y, z)) < 0 ? -1 : 1) : i.n.xyz);
+    o.uv = i.uv;
+    o.color = i.color;
+    return o;
+}
+
+float4 vs_moving_shadow(VsIn i, Hang h) : SV_Position
+{
+    return mul(float4(in_room(mul(bone_of(h), float4(i.pos, 1))), 1), light);
 }
 
 static const float PI = 3.14159265;
@@ -70,11 +108,20 @@ float lamp(float3 p, float2 px, float blur)
 {
     float4 q = mul(float4(p, 1), light);
     float2 uv = q.xy * float2(0.5, -0.5) + 0.5;
-    float turn = hash(px) * 6.2831853, sum = 0;
+    float turn_by = hash(px) * 6.2831853, sum = 0;
     if (any(uv < 0) || any(uv > 1))
         return 1;
+    if (soft.w > 0) { // most points are all in the light or all in the dark: 9 looks tell
+        [loop] for (int k = 7; k < 48; k += 5) {
+            float a = k * 2.39996323 + turn_by, r = sqrt((k + 0.5) / 48) * blur;
+            sum += tShadow.SampleCmpLevelZero(sShadow, uv + float2(cos(a), sin(a)) * r, q.z - 0.002);
+        }
+        if (sum < 0.001 || sum > 8.999)
+            return sum / 9;
+        sum = 0;
+    }
     [loop] for (int i = 0; i < 48; i++) {
-        float a = i * 2.39996323 + turn, r = sqrt((i + 0.5) / 48) * blur;
+        float a = i * 2.39996323 + turn_by, r = sqrt((i + 0.5) / 48) * blur;
         sum += tShadow.SampleCmpLevelZero(sShadow, uv + float2(cos(a), sin(a)) * r, q.z - 0.002);
     }
     return sum / 48;
@@ -85,9 +132,11 @@ float contact(float3 p, float2 px)
 {
     float4 q = mul(float4(p, 1), under);
     float2 uv = q.xy * float2(0.5, -0.5) + 0.5;
-    float turn = hash(px + 7) * 6.2831853, sum = 0;
+    float turn_by = hash(px + 7) * 6.2831853, sum = 0;
+    if (any(abs(uv - 0.5) > 0.5 + soft.y)) // nothing stands near
+        return 0;
     [loop] for (int i = 0; i < 64; i++) {
-        float a = i * 2.39996323 + turn, t = sqrt((i + 0.5) / 64);
+        float a = i * 2.39996323 + turn_by, t = sqrt((i + 0.5) / 64);
         float h = tUnder.SampleLevel(sClamp, uv + float2(cos(a), sin(a)) * t * soft.y, 0); // height of what is above
         sum += exp(-h * 9) * (1 - t * t * 0.6);
     }

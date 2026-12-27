@@ -90,6 +90,7 @@ enum {
     ID_BREATH = 240,  /* + Breath */
     ID_CLOCK = 250, ID_CLBACK, ID_CLSIZE, ID_CLMAP, ID_CLRESET, /* the "Clock" panel */
     ID_CLSTYLE = 260, /* + ClockStyle */
+    ID_TURN = 225,    /* a 3D model turns around */
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
@@ -3032,6 +3033,11 @@ void draw_desktop(float x, float y, float w)
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 12;
 
+    if (kind_of(desk_wall()) == KIND_MODEL) { /* above the speed, which comes and goes with it */
+        toggle(x, y, w, L"Turn slowly", cfg.model_turn != 0, ID_TURN);
+        y += 34;
+    }
+
     /* Sliders. */
     WCHAR v[32];
     const Builtin *b = builtin_find(desk_wall());
@@ -3040,7 +3046,7 @@ void draw_desktop(float x, float y, float w)
         text(kBreathSay[cfg.breath], R(x + 70, y, x + w, y + 18), s.f_label, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
         segmented(x, y + 22, w, kBreathLabel, BREATHS, (int)cfg.breath, ID_BREATH);
         y += 60;
-    } else if (kind_of(desk_wall()) != KIND_MODEL) { /* nothing in it moves yet */
+    } else if (kind_of(desk_wall()) != KIND_MODEL || st != ST_DRAWN) { /* a model that stands still has no speed */
         wsprintfW(v, L"%u.%02u\x00D7", cfg.speed / 100, cfg.speed % 100);
         slider(x, y, w, L"Speed", v, (cfg.speed - 25) / 175.0f, ID_SPEED, 0);
         y += 42;
@@ -3153,7 +3159,11 @@ void draw_rules(float x, float y, float w)
         y += 20;
         segmented(x, y, w, kFitLabel, 3, (int)cfg.fit, ID_FIT);
     } else if (k == KIND_MODEL) {
-        ; /* drawn once, as sharp as the screen: nothing to choose */
+        if (s.engine.status != ST_DRAWN) { /* drawn once it is as sharp as the screen: nothing to choose */
+            text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
+            y += 20;
+            segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
+        }
     } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
         text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
@@ -4406,6 +4416,9 @@ void activate(int id)
         invalidate();
     } else if (id == ID_OWN_SOUND) {
         cfg.own_sound = !cfg.own_sound;
+        apply(false);
+    } else if (id == ID_TURN) {
+        cfg.model_turn = !cfg.model_turn;
         apply(false);
     } else if (id == ID_WEB_SOUND) {
         cfg.scene_sound = !cfg.scene_sound;

@@ -22,7 +22,7 @@ static BOOL time_open; /* begin was issued for times[time_next] */
 float source_speed = 1.0f;
 UINT source_fps = 30;
 UINT source_breath = BREATH_CALM;
-BOOL source_ultra, source_sound, source_media, source_aloud;
+BOOL source_ultra, source_sound, source_media, source_aloud, source_turn;
 UINT source_w, source_h;
 
 float phase_at(double t)
@@ -775,13 +775,14 @@ static void time_collect(void)
         if (ID3D11DeviceContext_GetData(gfx.ctx, (ID3D11Asynchronous *)times[i].disjoint, &dj, sizeof dj,
                                         D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
             continue; /* not done yet */
-        times[i].pending = FALSE;
-        if (dj.Disjoint || !dj.Frequency ||
-            ID3D11DeviceContext_GetData(gfx.ctx, (ID3D11Asynchronous *)times[i].start, &t0, sizeof t0,
+        /* On a busy card the two times can come after the rest: they are asked for again then. */
+        if (ID3D11DeviceContext_GetData(gfx.ctx, (ID3D11Asynchronous *)times[i].start, &t0, sizeof t0,
                                         D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
             ID3D11DeviceContext_GetData(gfx.ctx, (ID3D11Asynchronous *)times[i].end, &t1, sizeof t1,
-                                        D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
-            t1 < t0)
+                                        D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            continue;
+        times[i].pending = FALSE;
+        if (dj.Disjoint || !dj.Frequency || t1 < t0)
             continue; /* the GPU clock changed mid-frame: skip this one */
         gfx.gpu_sum += (double)(t1 - t0) / (double)dj.Frequency;
         gfx.gpu_n++;

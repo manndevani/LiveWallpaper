@@ -67,6 +67,7 @@ BOOL config_load(Config *c)
     GetPrivateProfileStringW(L"clock", L"screen", L"", c->clock_screen, SCREEN_ID_MAX, path);
     c->web_internet = get_uint(path, L"web", L"internet", 0, 0, 1);
     c->own_sound = get_uint(path, L"wallpaper", L"sound", 0, 0, 1);
+    c->model_turn = get_uint(path, L"model", L"turn", 0, 0, 1);
     c->scene_ultra = get_uint(path, L"scene", L"ultra", 0, 0, 1);
     c->scene_sound = get_uint(path, L"scene", L"sound", 0, 0, 1);
     c->scene_media = get_uint(path, L"scene", L"media", 0, 0, 1);
@@ -162,6 +163,7 @@ void config_save(const Config *c)
     WritePrivateProfileStringW(L"clock", L"screen", c->clock_screen, path);
     put_uint(path, L"web", L"internet", c->web_internet ? 1 : 0);
     put_uint(path, L"wallpaper", L"sound", c->own_sound ? 1 : 0);
+    put_uint(path, L"model", L"turn", c->model_turn ? 1 : 0);
     put_uint(path, L"scene", L"ultra", c->scene_ultra ? 1 : 0);
     put_uint(path, L"scene", L"sound", c->scene_sound ? 1 : 0);
     put_uint(path, L"scene", L"media", c->scene_media ? 1 : 0);

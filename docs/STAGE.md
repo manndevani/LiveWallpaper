@@ -1,6 +1,6 @@
 # The 3D stage
 
-The user's idea (2026-12-24): a product-style room with your own 3D model in the middle, moving or not, and art filters over it. Not built yet: this page has the cost test and the plan.
+The user's idea (2026-12-24): a product-style room with your own 3D model in the middle, moving or not, and art filters over it. Steps 1 and 2 are built; this page has the cost test and the plan.
 
 ## What it costs (2026-12-24)
 
@@ -32,10 +32,14 @@ A test program outside the project: a round studio room, one soft shadow, a made
 
 ## Steps
 
-1. Read a `.glb` in the helper and show it in the room (Windows), with one made-up model for tests. **Written 2026-12-24;** what is still unchecked is in STATUS.md.
-   - Not read yet: animations, shape keys (morph targets), the file's own cameras and lights, points and lines, sparse data, rotated pictures. Refused with a reason: Draco, meshopt and Basis compression, files with parts in other files.
+1. Read a `.glb` in the helper and show it in the room (Windows), with one made-up model for tests. **Done 2026-12-24;** checked with 13 real models on 2026-12-27. What is still unchecked is in STATUS.md.
+   - Not read yet: shape keys (morph targets), the file's own cameras and lights, points and lines, sparse data, rotated pictures. Refused with a reason: Draco, meshopt and Basis compression, files with parts in other files.
    - The model is drawn once at the screen's size into a picture, and everything else is freed.
-2. Animations from the file, and a slow turn.
+2. Animations from the file, and a slow turn. **Done 2026-12-27.**
+   - The helper works the animation out beforehand: the place of every bone, 30 times a second (fewer if that would pass 16 MB, and below 8 a second the model stands still). livewall only blends two of those moments, and the graphics card bends the model.
+   - The first animation plays, with every later one that moves only other things. A walk and a run in one file: the first. No choice in Settings yet.
+   - *Turn slowly* in Settings: the model goes around once a minute; lamp and room stay. Off at first, because a model that stands still costs nothing once it is drawn.
+   - Test: `node tools\stage\check.js build\livewall.exe`.
 3. The looks: Studio, Dots, Letters, Pencil, Pixels. Letters needs a calmer background than in the test.
 4. Settings: adding by dropping, the look, the room's colour, turning on or off, the model's size.
 5. The same on Linux.

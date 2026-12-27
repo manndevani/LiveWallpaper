@@ -12,8 +12,14 @@
  * The other side then ends the helper before it reads the block, so nothing
  * can change under it, and checks every number in it (src_model.c).
  *
- * The block: parts, textures' descriptions, vertices, indices, then the
- * textures' data, each starting on a multiple of 16 bytes. */
+ * The block (model_places): parts, textures' descriptions, vertices, for a
+ * model that moves what each vertex hangs on, indices, the movement, then the
+ * textures' data, each starting on a multiple of 16 bytes.
+ *
+ * Movement is worked out here too, not on the other side: the file's first
+ * animation is played through once, and where every bone is goes into the
+ * block for each of its frames. A bone is a joint of a skeleton, or a part
+ * that moves as a whole. Bone 0 never moves: what stands still hangs on it. */
 #pragma once
 #include "common.h"
 
@@ -24,6 +30,10 @@
 #define MODEL_MAX_TEXTURES 1024u
 #define MODEL_MAX_SIDE 2048u                     /* a texture's side, in pixels */
 #define MODEL_TEXTURE_BUDGET ((UINT64)96 << 20)  /* all textures together: past it, they are made smaller */
+#define MODEL_MAX_BONES 4096u
+#define MODEL_MOVES_BUDGET (16u << 20)           /* the movement: past it, fewer frames a second */
+#define MODEL_MOVES_FPS 30u                      /* frames kept a second; what is between is blended */
+#define MODEL_MOVES_MIN_FPS 8u                   /* fewer would show: the model then stands still */
 #define MODEL_ALIGN(n) (((n) + 15) & ~(UINT64)15)
 
 typedef struct {
@@ -32,6 +42,13 @@ typedef struct {
     float uv[2];
     BYTE color[4];    /* painted on the model itself, on top of its material */
 } ModelVertex;        /* 32 bytes */
+
+typedef struct {
+    unsigned short bone[4];
+    BYTE weight[4];   /* 255 together */
+} ModelSkin;          /* 12 bytes, one for each vertex */
+
+typedef struct { float m[12]; } ModelBone; /* three rows: a point as it is in ModelVertex -> where it is now */
 
 enum { MODEL_BASE, MODEL_NORMAL, MODEL_ORM, MODEL_GLOW, MODEL_SLOTS }; /* ORM: shade, roughness, metal */
 enum { MODEL_BLEND = 1, MODEL_CUTOUT = 2, MODEL_TWO_SIDED = 4, MODEL_UNLIT = 8 };
@@ -43,7 +60,7 @@ typedef struct {
     LONG tex[MODEL_SLOTS]; /* -1: none */
     float color[4], glow[3];
     float rough, metal, bump, cutoff;
-    float mid[3];        /* its middle, to draw see-through parts from far to near */
+    float mid[3];        /* its middle (as its vertices are), to draw see-through parts from far to near */
 } ModelPart;
 
 enum { MODEL_BC1, MODEL_BC3, MODEL_BC5, MODEL_FORMATS };
@@ -65,7 +82,26 @@ typedef struct {
     LONG why;            /* MODEL_WHY_* */
     UINT64 size;
     UINT parts, textures, vertices, indices;
+    UINT bones, frames;  /* 0: nothing moves. The first and the last frame are length seconds apart */
+    float length;
 } ModelShare;
+
+/* Where everything in the block starts. */
+typedef struct {
+    UINT64 textures, vertices, skins, indices, moves, data;
+} ModelPlaces;
+
+static __inline ModelPlaces model_places(const ModelShare *s)
+{
+    ModelPlaces p;
+    p.textures = MODEL_ALIGN((UINT64)s->parts * sizeof(ModelPart));
+    p.vertices = MODEL_ALIGN(p.textures + (UINT64)s->textures * sizeof(ModelTexture));
+    p.skins = MODEL_ALIGN(p.vertices + (UINT64)s->vertices * sizeof(ModelVertex));
+    p.indices = MODEL_ALIGN(p.skins + (s->bones ? (UINT64)s->vertices * sizeof(ModelSkin) : 0));
+    p.moves = MODEL_ALIGN(p.indices + (UINT64)s->indices * sizeof(UINT));
+    p.data = MODEL_ALIGN(p.moves + (UINT64)s->bones * s->frames * sizeof(ModelBone));
+    return p;
+}
 
 enum { MODEL_STARTING, MODEL_SIZED, MODEL_READY, MODEL_FAILED };
 enum { MODEL_WHY_STOPPED, MODEL_WHY_MISSING, MODEL_WHY_NOT_GLB, MODEL_WHY_DAMAGED, MODEL_WHY_BIG_FILE,
