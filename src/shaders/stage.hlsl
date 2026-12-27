@@ -17,7 +17,7 @@ cbuffer Stage : register(b1)
     float4 left, right, top;   // the windows and the ceiling; left.w, right.w: the pool of light: around it, in it; top.w: how much darker the room's top is
     float4 floor_, wall;       // floor_.w: how bright the room is
     // Glass (ps_glass)
-    float4 pane;               // x: a number of its own for each of the pictures a still one is made of (0: one that moves), y: the side of tPane, w: how dark its shadow is; 0: there is no glass
+    float4 pane;               // x: a number of its own for each of the pictures a still one is made of (0: one that moves), y: the side of tPane, z: how much higher a screen's whole view is than what is drawn of it, w: how dark its shadow is; 0: there is no glass
     float4 lens;               // xy: the view's size, zw: a depth picture's number -> how far away (away)
 };
 cbuffer Part : register(b2)
@@ -46,6 +46,7 @@ Texture2D<float> tBack : register(t12);  // and of where the light first comes o
 Texture2D tBackN : register(t13);        // with the way the glass faces there
 Texture2D tPane : register(t14);         // how the lamp's light on the floor is after the glass (ps_pane)
 Texture2D tTint : register(t15);         // and the lamp's picture of the glass: the light's colour after it, a: 0 where there is glass
+Texture2D<float> tFall : register(t17);  // moving models: how much of the lamp's light the floor has (ps_fall)
 Texture2D<float> tSolidFar : register(t16); // the far side of what tSolid shows (1: none)
 SamplerState sWrap : register(s1);
 SamplerComparisonState sShadow : register(s2);
@@ -189,6 +190,33 @@ float4 ps_contact(float4 at : SV_Position) : SV_Target
     }
     return 1 - sum / 44.8;
 }
+
+// The lamp's soft shadow on the floor, for a model that moves, in the same way: the floor is behind all of the model,
+// so what is dark in the lamp's picture is dark on it. First how much of it is lit, small; then that blurred, over
+// as wide a circle as lamp() looks at.
+static const float DARK_SIDE = 256, FALL_SIDE = 256; // as in src_model.c
+float4 ps_dark(float4 at : SV_Position) : SV_Target
+{
+    float sum = 0;
+    [unroll] for (int i = 0; i < 16; i++)
+        sum += tShadow.SampleCmpLevelZero(sShadow, (at.xy + (float2(i & 3, i >> 2) - 1.5) / 4) / DARK_SIDE, 0.99999);
+    return sum / 16;
+}
+// tUnder is ps_dark's picture here.
+float4 ps_fall(float4 at : SV_Position) : SV_Target
+{
+    float2 uv = at.xy / FALL_SIDE;
+    float sum = 0;
+    [loop] for (int i = 0; i < 32; i++) {
+        float a = i * 2.39996323, r = sqrt((i + 0.5) / 32) * soft.x;
+        sum += tUnder.SampleLevel(sClamp, uv + float2(cos(a), sin(a)) * r, 0);
+    }
+    return sum / 32;
+}
+float lamp_there(float3 p)
+{
+    return tFall.SampleLevel(sClamp, mul(float4(p, 1), light).xy * float2(0.5, -0.5) + 0.5, 0);
+}
 float contact_there(float3 p)
 {
     float2 uv = mul(float4(p, 1), under).xy * float2(0.5, -0.5) / (1 + 2 * soft.y) + 0.5;
@@ -247,7 +275,9 @@ float4 shaded(VsOut i, bool front)
     float r2 = max(rough * rough, 0.01), a2 = r2 * r2, k = r2 * 0.5;
     float d = nh * nh * (a2 - 1) + 1;
     float3 shine = (f0 + (1 - f0) * pow(1 - vh, 5)) * (a2 / (PI * d * d) * 0.25 / ((nl * (1 - k) + k) * (nv * (1 - k) + k)));
-    float lit = nl > 0 ? lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35) : 0;
+    float lit = 0;
+    [branch] if (nl > 0) // not a ? b : c, which works out both
+        lit = lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35);
     float3 c = (diffuse / PI + shine) * nl * lit * beam.rgb;
     // The room's light: Karis' fit for how much of it a surface throws back.
     float4 q = rough * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
@@ -308,9 +338,16 @@ float3 through_glass(float3 p)
 // How much of the light reaches the floor at p.
 float3 on_floor(float3 p, float2 px)
 {
-    float3 shade = lerp(low.w, 1, lamp(p, px, soft.x));
-    shade *= 1 - high.w * saturate(soft.w > 0 ? contact_there(p) : contact(p, px));
-    if (pane.w > 0)
+    float lit, close;
+    [branch] if (soft.w > 0) { // not a ? b : c, which works out both
+        lit = lamp_there(p);
+        close = contact_there(p);
+    } else {
+        lit = lamp(p, px, soft.x);
+        close = contact(p, px);
+    }
+    float3 shade = lerp(low.w, 1, lit) * (1 - high.w * saturate(close));
+    [branch] if (pane.w > 0)
         shade *= through_glass(p);
     return shade;
 }
@@ -541,7 +578,7 @@ float4 ps_glass(VsOut i, bool front : SV_IsFrontFace) : SV_Target
         float3 got;
         if (s[e].z > 0) {
             if (frost > 0) {
-                float reach = frost * 0.5, turn_by = hash(i.sv.xy) * 6.2831853;
+                float reach = frost * 0.5 * pane.z, turn_by = hash(i.sv.xy) * 6.2831853;
                 got = 0;
                 [loop] for (int m = 0; m < 16; m++) {
                     float a = m * 2.39996323 + turn_by, r = sqrt((m + 0.5) / 16) * reach;
@@ -568,7 +605,9 @@ float4 ps_glass(VsOut i, bool front : SV_IsFrontFace) : SV_Target
     float3 f0 = lerp(f * f, base.rgb, metal), diffuse = base.rgb * (1 - metal) * (1 - clear);
     float r2 = max(rough * rough, 0.01), a2 = r2 * r2, k2 = r2 * 0.5, dd = nh * nh * (a2 - 1) + 1;
     float3 shine = (f0 + (1 - f0) * pow(1 - vh, 5)) * (a2 / (PI * dd * dd) * 0.25 / ((nl * (1 - k2) + k2) * (nv * (1 - k2) + k2)));
-    float lit = nl > 0 ? lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35) : 0;
+    float lit = 0;
+    [branch] if (nl > 0) // not a ? b : c, which works out both
+        lit = lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35);
     float3 thrown = f0 + (max(1 - rough, f0) - f0) * pow(1 - nv, 5); // Schlick
     float3 o = (diffuse / PI + shine) * nl * lit * beam.rgb + diffuse * studio(n, 1) * orm.x;
     o += thrown * studio(reflect(-v, n), rough) + c * clear * (1 - thrown) + light_out;

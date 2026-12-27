@@ -35,6 +35,8 @@
 #include "ps_room.h"
 #include "ps_above.h"
 #include "ps_contact.h"
+#include "ps_dark.h"
+#include "ps_fall.h"
 #include "ps_seen.h"
 #include "ps_glass.h"
 #include "ps_behind.h"
@@ -57,6 +59,8 @@
 #define SHADOW_SIDE_MOVING 2048
 #define ABOVE_SIDE 128   /* the contact shadow of a moving model, worked out beforehand (stage.hlsl) */
 #define CONTACT_SIDE 256
+#define DARK_SIDE 256    /* and its shadow from the lamp */
+#define FALL_SIDE 256
 #define PANE_SIDE (md.moving ? 256u : 512u) /* the light on the floor after glass */
 #define SMOOTH_PIXELS (3000u * 1700u) /* past this many, a moving model's edges are smoothed with 2 samples, not 4 */
 #define GLASS_DEEP 3.6f  /* the longest way through a model 2 units large (set_stage), corner to corner */
@@ -147,6 +151,10 @@ static const Mood kMood[LIGHTS] = {
 /* What one screen's view is drawn into. */
 typedef struct {
     UINT x, y, w, h, samples; /* its place in the back buffer */
+    UINT ax, ay, aw, ah;      /* the part of it that is drawn anew each frame (find_area); all of it, if `kept` isn't there */
+    Small kept;               /* the whole view: the room, drawn once, and the last frame's part */
+    ID3D11Texture2D *kept_t;
+    BOOL room_done;           /* the room is in it */
     ID3D11Texture2D *col, *flat; /* flat: without the extra samples, if there are any */
     ID3D11RenderTargetView *rtv;
     Depth z;
@@ -171,6 +179,7 @@ static struct {
     BOOL loaded;
     BOOL broken;           /* the card couldn't draw it moving */
     BOOL moving;           /* drawn anew each frame */
+    BOOL live;             /* Settings' preview: how it stands may change at any moment */
     UINT look;             /* config.h, LOOK_... */
     Pose set;
     double last;           /* the time of the last frame; below 0: none yet */
@@ -184,11 +193,12 @@ static struct {
     float nudge[2];          /* the whole view moved by so much of a pixel, */
     UINT picture;            /* for picture 1, 2 ... of those a still one is made of (draw_many) */
     float lo[3], hi[3];
+    float all_lo[3], all_hi[3]; /* the same, but surely around all of it: lo and hi of one that moves are looked up at some moments */
     float tips[REACH][3];  /* its outermost points all around, from its middle; 0: none that way */
     ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
     ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
     ID3D11VertexShader *vs, *vs_shadow;
-    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact, *ps_seen, *ps_first, *ps_look, *ps_glass, *ps_behind, *ps_tint, *ps_pane;
+    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact, *ps_dark, *ps_fall, *ps_seen, *ps_first, *ps_look, *ps_glass, *ps_behind, *ps_tint, *ps_pane;
     ID3D11InputLayout *layout;
     ID3D11SamplerState *samp[3];
     ID3D11RasterizerState *one_side, *two_sides, *far_side;
@@ -207,6 +217,7 @@ static struct {
     Depth lamp, under;
     Small tint, pane;     /* the lamp's picture of the glass, and its light on the floor after it (PANE_SIDE) */
     Small above, contact; /* only for a model that moves */
+    Small dark, fall;     /* the same */
     UINT shadow_side;
     View view[SCREEN_MAX];
     UINT views;
@@ -417,6 +428,50 @@ static void find_reach(const ModelVertex *v, const ModelSkin *s, UINT n)
     }
 }
 
+/* A box that it never leaves (all_lo, all_hi). A point is always between where its bones would take it, and a moment
+   between the two frames around it: so the box around each bone's own points, moved as that bone moves, holds them all. */
+static BOOL find_all(const ModelVertex *v, const ModelSkin *s, UINT n)
+{
+    float (*own)[6] = (float (*)[6])mem_alloc((SIZE_T)md.bones * sizeof *own); /* each bone's points: from, to */
+    UINT i, j, k, f;
+    if (!own)
+        return FALSE;
+    for (i = 0; i < md.bones; i++)
+        for (k = 0; k < 3; k++)
+            own[i][k] = 1e30f, own[i][k + 3] = -1e30f;
+    for (i = 0; i < n; i++)
+        for (j = 0; j < 4; j++)
+            if (s[i].weight[j])
+                for (k = 0; k < 3; k++) {
+                    float *o = own[s[i].bone[j]];
+                    o[k] = min(o[k], v[i].pos[k]);
+                    o[k + 3] = max(o[k + 3], v[i].pos[k]);
+                }
+    for (k = 0; k < 3; k++)
+        md.all_lo[k] = md.lo[k], md.all_hi[k] = md.hi[k];
+    for (f = 0; f < md.frames; f++)
+        for (i = 0; i < md.bones; i++) {
+            const ModelBone *b = &md.moves[(SIZE_T)f * md.bones + i];
+            float mid[3], half[3], at[3];
+            if (own[i][0] > own[i][3])
+                continue; /* nothing hangs on it */
+            for (k = 0; k < 3; k++) {
+                mid[k] = (own[i][k] + own[i][k + 3]) * 0.5f;
+                half[k] = (own[i][k + 3] - own[i][k]) * 0.5f;
+            }
+            moved(b, mid, at);
+            for (k = 0; k < 3; k++) {
+                float e = 0;
+                for (j = 0; j < 3; j++)
+                    e += (b->m[k * 4 + j] < 0 ? -b->m[k * 4 + j] : b->m[k * 4 + j]) * half[j];
+                md.all_lo[k] = min(md.all_lo[k], at[k] - e);
+                md.all_hi[k] = max(md.all_hi[k], at[k] + e);
+            }
+        }
+    mem_free(own);
+    return TRUE;
+}
+
 static BOOL take_moves(const BYTE *block, const ModelShare *sh, const ModelPlaces *at)
 {
     const ModelSkin *s = (const ModelSkin *)(block + at->skins);
@@ -454,6 +509,8 @@ static BOOL take_moves(const BYTE *block, const ModelShare *sh, const ModelPlace
         md.lead[k] = c->bone[best];
     }
     find_reach((const ModelVertex *)(block + at->vertices), s, sh->vertices);
+    if (!find_all((const ModelVertex *)(block + at->vertices), s, sh->vertices))
+        return FALSE;
 
     md.skin = buffer(s, sh->vertices * sizeof(ModelSkin), D3D11_BIND_VERTEX_BUFFER);
     memset(&d, 0, sizeof d);
@@ -569,6 +626,9 @@ static BOOL take(const BYTE *block, const ModelShare *sh)
         }
         if (!take_moves(block, sh, &at))
             return FALSE;
+    } else {
+        memcpy(md.all_lo, md.lo, sizeof md.lo);
+        memcpy(md.all_hi, md.hi, sizeof md.hi);
     }
     find_far(v, sh->vertices);
 
@@ -660,6 +720,10 @@ static BOOL make_state(void)
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_above, sizeof g_ps_above, NULL, &md.ps_above);
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_contact, sizeof g_ps_contact, NULL, &md.ps_contact);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_dark, sizeof g_ps_dark, NULL, &md.ps_dark);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_fall, sizeof g_ps_fall, NULL, &md.ps_fall);
     if (SUCCEEDED(hr) && (md.look || md.glasses))
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_seen, sizeof g_ps_seen, NULL, &md.ps_seen);
     if (SUCCEEDED(hr) && md.glasses)
@@ -771,6 +835,8 @@ static void free_views(void)
     for (i = 0; i < SCREEN_MAX; i++) {
         View *v = &md.view[i];
         free_depth(&v->z);
+        free_small(&v->kept);
+        RELEASE(v->kept_t);
         free_depth(&v->seen_z);
         free_small(&v->seen);
         free_small(&v->first);
@@ -793,6 +859,8 @@ static void free_views(void)
     free_small(&md.pane);
     free_small(&md.above);
     free_small(&md.contact);
+    free_small(&md.dark);
+    free_small(&md.fall);
     memset(md.view, 0, sizeof md.view);
     md.views = 0;
 }
@@ -831,6 +899,8 @@ static void unload(void)
     RELEASE(md.ps_room);
     RELEASE(md.ps_above);
     RELEASE(md.ps_contact);
+    RELEASE(md.ps_dark);
+    RELEASE(md.ps_fall);
     RELEASE(md.ps_seen);
     RELEASE(md.ps_first);
     RELEASE(md.ps_look);
@@ -1054,15 +1124,17 @@ static void looks_at(const View *v, float o[2])
 /* The room, the lamp and the eye for a view: the model's largest side is made
    2 units, it stands on the floor, and the eye goes as far back as it takes to
    have all of it in view. Then what the user chose (md.set): how it lies, its
-   size, and where in the view it is. */
-static void set_stage(StageConsts *c, const View *v)
+   size, and where in the view it is. `spun` and `look_to` say how it stands at
+   this moment (md.spun, looks_at): the eye never moves with them, so the room
+   stays the same picture. */
+static void set_stage(StageConsts *c, const View *v, float spun, const float look_to[2])
 {
     static const float kUp[3] = {0, 1, 0}, kNorth[3] = {0, 0, 1};
     static const float kIs[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     const Mood *mood = &kMood[md.set.v[POSE_LIGHT]];
-    BOOL spins = md.set.v[POSE_MOVE] == MOVE_SPIN;
-    float back[3] = {0.36f, 0.17f, 0.92f}, lamp[3], right[3], top[3], size[3], reach[3], mid[3], eye[3], look_to[2];
-    float ahead[3], lies[3][3], m[3][3], w = (float)v->w, h = (float)v->h;
+    BOOL spins = md.set.v[POSE_MOVE] == MOVE_SPIN, looks = md.set.v[POSE_MOVE] == MOVE_MOUSE;
+    float back[3] = {0.36f, 0.17f, 0.92f}, lamp[3], right[3], top[3], size[3], reach[3], mid[3], eye[3];
+    float ahead[3], lies[3][3], m[3][3], stands, w = (float)v->w, h = (float)v->h;
     float s, d, tx = HALF_VIEW * w / h, ty = HALF_VIEW, r, by = md.set.v[POSE_SCALE] / 100.0f;
     UINT i, k;
     memset(c, 0, sizeof *c);
@@ -1089,7 +1161,6 @@ static void set_stage(StageConsts *c, const View *v)
 
     /* How it lies: turned around itself, then tilted and leaned as seen from
        the eye. The pointer comes on top, and never changes how far away it is. */
-    looks_at(v, look_to);
     memcpy(lies, kIs, sizeof lies);
     if (!spins)
         turn_by(lies, kUp, (float)md.set.v[POSE_TURN]);
@@ -1098,7 +1169,7 @@ static void set_stage(StageConsts *c, const View *v)
     d = max(fit(size, (float (*)[3])kIs, right, top, back, tx * FILL, ty * FILL),
             fit(size, lies, right, top, back, tx * FILL_TURNED, ty * FILL_TURNED));
     memcpy(m, kIs, sizeof m);
-    turn_by(m, kUp, md.set.v[POSE_TURN] + md.spun * 360.0f + look_to[0] * MOUSE_TURN);
+    turn_by(m, kUp, md.set.v[POSE_TURN] + spun * 360.0f + look_to[0] * MOUSE_TURN);
     turn_by(m, right, md.set.v[POSE_TILT] + look_to[1] * MOUSE_TILT);
     turn_by(m, ahead, (float)-md.set.v[POSE_LEAN]);
     for (i = 0; i < 3; i++) {
@@ -1108,16 +1179,17 @@ static void set_stage(StageConsts *c, const View *v)
     mid[0] = mid[2] = 0;
     mid[1] = m[1][1] == 1 ? size[1] * 0.5f : lowest(spins ? lies : m, s * by, spins);
     c->turn[1][3] = mid[1];
+    stands = looks ? lies[1][1] == 1 ? size[1] * 0.5f : lowest(lies, s * by, FALSE) : mid[1]; /* before it looks anywhere */
     for (i = 0; i < 3; i++) { /* the box around it as it lies */
         const float *t = spins ? lies[i] : m[i];
         reach[i] = 0;
         for (k = 0; k < 3; k++)
             reach[i] += (t[k] < 0 ? -t[k] : t[k]) * size[k];
     }
-    d = max(d, 0.5f * dot3(reach, back) + 0.4f); /* never into it, however large */
+    d = max(d, 0.5f * (looks ? root(dot3(size, size)) : dot3(reach, back)) + 0.4f); /* never into it, however large */
     /* A little above the middle of the picture: the shadow needs room too. */
     for (i = 0; i < 3; i++)
-        eye[i] = mid[i] + back[i] * d - top[i] * d * ty * 0.05f;
+        eye[i] = (i == 1 ? stands : 0) + back[i] * d - top[i] * d * ty * 0.05f;
     look(eye, back, kUp, right, top, c->view);
     c->lens[0] = w;
     c->lens[1] = h;
@@ -1152,6 +1224,95 @@ static void set_stage(StageConsts *c, const View *v)
     c->soft[1] = 0.32f / (2 * r);
     c->soft[2] = ROOM_RADIUS;
     c->soft[3] = md.moving ? 1.0f : 0.0f;
+}
+
+/* A point of the room in a view, in its pixels: from[] and to[] grow around it. FALSE: it is behind the eye. */
+static BOOL around(const StageConsts *c, float x, float y, float z, float from[2], float to[2])
+{
+    const float *m = c->view;
+    float w = x * m[3] + y * m[7] + z * m[11] + m[15], p[2];
+    UINT i;
+    if (w < c->lens[2])
+        return FALSE;
+    p[0] = ((x * m[0] + y * m[4] + z * m[8] + m[12]) / w * 0.5f + 0.5f) * c->lens[0];
+    p[1] = (0.5f - (x * m[1] + y * m[5] + z * m[9] + m[13]) / w * 0.5f) * c->lens[1];
+    for (i = 0; i < 2; i++) {
+        from[i] = min(from[i], p[i]);
+        to[i] = max(to[i], p[i]);
+    }
+    return TRUE;
+}
+
+#define AROUND 24         /* looks at one that spins, on its way around */
+#define ASIDE 5           /* at one that looks at the pointer: to each side, and up and down */
+#define BETWEEN 1.02f     /* how much farther out a corner may be between two of these (1 / cos of half a step) */
+#define CLOSE_BY 0.36f    /* how far the contact shadow reaches (0.32, set_stage) */
+#define WORTH_IT 0.85f    /* a part of the view larger than this: the whole of it is as cheap */
+
+/* The part of a view that ever changes: the model and its shadows, wherever its movement takes it. The rest is the
+   room, which is drawn once. */
+static void find_area(View *v)
+{
+    static StageConsts c;
+    float from[2] = {1e30f, 1e30f}, to[2] = {-1e30f, -1e30f}, whole[2];
+    UINT move = md.set.v[POSE_MOVE], n = move == MOVE_SPIN ? AROUND : move == MOVE_MOUSE ? ASIDE * ASIDE : 1, e, k, i;
+    v->ax = v->ay = 0;
+    v->aw = v->w;
+    v->ah = v->h;
+    if (!md.moving || md.live)
+        return;
+    for (e = 0; e < n; e++) {
+        float look_to[2] = {0, 0}, soft, more = n > 1 ? BETWEEN : 1;
+        if (move == MOVE_MOUSE) {
+            look_to[0] = (e % ASIDE) * 2.0f / (ASIDE - 1) - 1;
+            look_to[1] = (e / ASIDE) * 2.0f / (ASIDE - 1) - 1;
+        }
+        set_stage(&c, v, move == MOVE_SPIN ? (float)e / n : 0, look_to);
+        soft = 2 * kMood[md.set.v[POSE_LIGHT]].blur / c.sun[1] + 0.02f; /* the shadow's soft edge, on the floor */
+        for (k = 0; k < 8; k++) { /* each corner of the box around it, */
+            float q[3], p[3], x, z;
+            UINT s;
+            for (i = 0; i < 3; i++)
+                q[i] = ((k >> i & 1 ? md.all_hi[i] : md.all_lo[i]) + c.place[i]) * c.place[3] * more;
+            for (i = 0; i < 3; i++)
+                p[i] = dot3(c.turn[i], q) + c.turn[i][3];
+            x = p[0] - c.sun[0] / c.sun[1] * p[1]; /* and where its shadow falls */
+            z = p[2] - c.sun[2] / c.sun[1] * p[1];
+            if (!around(&c, p[0], p[1], p[2], from, to))
+                return;
+            for (s = 0; s < 4; s++)
+                if (!around(&c, p[0] + (s & 1 ? CLOSE_BY : -CLOSE_BY), 0, p[2] + (s & 2 ? CLOSE_BY : -CLOSE_BY), from, to) ||
+                    !around(&c, x + (s & 1 ? soft : -soft), 0, z + (s & 2 ? soft : -soft), from, to))
+                    return;
+        }
+    }
+    whole[0] = (float)v->w;
+    whole[1] = (float)v->h;
+    for (i = 0; i < 2; i++) { /* at least a little, if it is out of sight */
+        from[i] = max(0.0f, min(whole[i] - 16, from[i] - 4));
+        to[i] = max(from[i] + 16, min(whole[i], to[i] + 4));
+    }
+    if ((to[0] - from[0]) * (to[1] - from[1]) > whole[0] * whole[1] * WORTH_IT)
+        return;
+    v->ax = (UINT)from[0] & ~7u; /* in steps of 8: the smaller copies that glass is seen through (GenerateMips) */
+    v->ay = (UINT)from[1] & ~7u; /* then share their pixels with those of the whole view */
+    v->aw = min(((UINT)to[0] + 8) & ~7u, v->w) - v->ax;
+    v->ah = min(((UINT)to[1] + 8) & ~7u, v->h) - v->ay;
+}
+
+/* Only that part of the view, as if it were all of it. */
+static void only_area(StageConsts *c, const View *v)
+{
+    float w = (float)v->w, h = (float)v->h, aw = (float)v->aw, ah = (float)v->ah;
+    UINT i;
+    for (i = 0; i < 4; i++) {
+        float *r = c->view + i * 4;
+        r[0] = r[0] * (w / aw) + r[3] * ((w - 2 * v->ax) / aw - 1);
+        r[1] = r[1] * (h / ah) + r[3] * (1 - (h - 2 * v->ay) / ah);
+    }
+    c->pane[2] = h / ah;
+    c->lens[0] = aw;
+    c->lens[1] = ah;
 }
 
 enum { AS_IT_IS, BEHIND_GLASS, FAR_SIDE, BOTH_SIDES };
@@ -1292,8 +1453,8 @@ static void draw_small(const Small *to, UINT side, ID3D11ShaderResourceView *fro
     ID3D11DeviceContext_Draw(gfx.ctx, 3, 0);
 }
 
-/* The model's contact shadow on the floor, from what the picture from below shows. */
-static void draw_contact(StageConsts *c)
+/* The model's shadows on the floor: close under it, from what the picture from below shows, and the lamp's. */
+static void draw_floor_shadows(const StageConsts *c)
 {
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
     ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
@@ -1301,6 +1462,9 @@ static void draw_contact(StageConsts *c)
     ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
     draw_small(&md.above, ABOVE_SIDE, md.under.s, md.ps_above);
     draw_small(&md.contact, CONTACT_SIDE, md.above.s, md.ps_contact);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 1, &md.lamp.s);
+    draw_small(&md.dark, DARK_SIDE, NULL, md.ps_dark);
+    draw_small(&md.fall, FALL_SIDE, md.dark.s, md.ps_fall);
 }
 
 /* What keeps the light out, as `matrix` sees it, only how far away it is. */
@@ -1516,7 +1680,7 @@ static BOOL make_look(View *v)
         }
     }
     return SUCCEEDED(ID3D11Device_CreateShaderResourceView(
-               gfx.dev, (ID3D11Resource *)(v->samples > 1 ? v->flat : v->col), NULL, &v->pic)) &&
+               gfx.dev, (ID3D11Resource *)(v->kept_t ? v->kept_t : v->samples > 1 ? v->flat : v->col), NULL, &v->pic)) &&
            make_small(&v->seen, v->w, v->h, DXGI_FORMAT_R16G16B16A16_FLOAT) && make_depth(&v->seen_z, v->w, v->h, 1, FALSE) &&
            make_small(&v->first, v->fw, v->fh, DXGI_FORMAT_R8G8B8A8_UNORM) &&
            (!l->letters || (v->letters = make_letters((int)v->cw, (int)v->ch)) != NULL);
@@ -1527,8 +1691,8 @@ static BOOL make_glass(View *v)
 {
     D3D11_TEXTURE2D_DESC d;
     memset(&d, 0, sizeof d);
-    d.Width = v->w;
-    d.Height = v->h;
+    d.Width = v->aw;
+    d.Height = v->ah;
     d.ArraySize = 1;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = 1;
@@ -1536,10 +1700,10 @@ static BOOL make_glass(View *v)
     d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS; /* MipLevels 0: all of them */
     return SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->behind)) &&
            SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)v->behind, NULL, &v->behind_s)) &&
-           make_depth(&v->solid, v->w, v->h, 1, TRUE) && make_depth(&v->solid_far, v->w, v->h, 1, TRUE) &&
-           make_depth(&v->front, v->w, v->h, 1, TRUE) &&
-           make_depth(&v->back, v->w, v->h, 1, TRUE) &&
-           make_small(&v->back_n, v->w, v->h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+           make_depth(&v->solid, v->aw, v->ah, 1, TRUE) && make_depth(&v->solid_far, v->aw, v->ah, 1, TRUE) &&
+           make_depth(&v->front, v->aw, v->ah, 1, TRUE) &&
+           make_depth(&v->back, v->aw, v->ah, 1, TRUE) &&
+           make_small(&v->back_n, v->aw, v->ah, DXGI_FORMAT_R16G16B16A16_FLOAT);
 }
 
 /* One screen's view, w x h at x, y in the back buffer. */
@@ -1547,27 +1711,33 @@ static BOOL make_view(View *v, UINT x, UINT y, UINT w, UINT h)
 {
     D3D11_TEXTURE2D_DESC d;
     UINT samples, q;
-    BOOL ok;
-    /* drawn once: the smoothest edges the card has. Glass is drawn many times over instead (make_picture). */
-    for (samples = one_by_one() ? 1 : !md.moving ? 8 : gfx.software ? 1 : (UINT64)w * h > SMOOTH_PIXELS ? 2 : 4; samples > 1; samples /= 2)
-        if (SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_B8G8R8A8_UNORM, samples, &q)) && q &&
-            SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_D32_FLOAT, samples, &q)) && q)
-            break;
+    BOOL ok = TRUE;
     v->x = x;
     v->y = y;
     v->w = w;
     v->h = h;
+    find_area(v);
+    if (v->aw < w || v->ah < h) {
+        ok = make_small(&v->kept, w, h, DXGI_FORMAT_B8G8R8A8_UNORM);
+        if (ok)
+            ID3D11RenderTargetView_GetResource(v->kept.rtv, (ID3D11Resource **)&v->kept_t);
+    }
+    /* drawn once: the smoothest edges the card has. Glass is drawn many times over instead (make_picture). */
+    for (samples = one_by_one() ? 1 : !md.moving ? 8 : gfx.software ? 1 : (UINT64)v->aw * v->ah > SMOOTH_PIXELS ? 2 : 4; samples > 1; samples /= 2)
+        if (SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_B8G8R8A8_UNORM, samples, &q)) && q &&
+            SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_D32_FLOAT, samples, &q)) && q)
+            break;
     v->samples = samples;
     memset(&d, 0, sizeof d);
-    d.Width = w;
-    d.Height = h;
+    d.Width = v->aw;
+    d.Height = v->ah;
     d.MipLevels = d.ArraySize = 1;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = samples;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | (md.look && samples == 1 ? D3D11_BIND_SHADER_RESOURCE : 0);
-    ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->col)) &&
+    ok = ok && SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->col)) &&
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)v->col, NULL, &v->rtv)) &&
-         make_depth(&v->z, w, h, samples, FALSE);
+         make_depth(&v->z, v->aw, v->ah, samples, FALSE);
     d.SampleDesc.Count = 1;
     if (md.look)
         d.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
@@ -1600,7 +1770,9 @@ static BOOL make_views(void)
          (!md.glasses || (make_mipped(&md.tint, side / 8, side / 8, DXGI_FORMAT_R8G8B8A8_UNORM) &&
                           make_small(&md.pane, PANE_SIDE, PANE_SIDE, DXGI_FORMAT_R16G16B16A16_FLOAT))) &&
          (!md.moving || (make_small(&md.above, ABOVE_SIDE, ABOVE_SIDE, DXGI_FORMAT_R16_UNORM) &&
-                         make_small(&md.contact, CONTACT_SIDE, CONTACT_SIDE, DXGI_FORMAT_R16_UNORM)));
+                         make_small(&md.contact, CONTACT_SIDE, CONTACT_SIDE, DXGI_FORMAT_R16_UNORM) &&
+                         make_small(&md.dark, DARK_SIDE, DARK_SIDE, DXGI_FORMAT_R16_UNORM) &&
+                         make_small(&md.fall, FALL_SIDE, FALL_SIDE, DXGI_FORMAT_R16_UNORM)));
     if (!ok)
         free_views();
     return ok;
@@ -1620,6 +1792,7 @@ static void draw_look(View *v, const StageConsts *c, ID3D11RenderTargetView *rtv
     ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 4, in);
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
     ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->seen.rtv, v->seen_z.z);
+    set_view(0, 0, (float)v->w, (float)v->h);
     ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, v->seen.rtv, kNone);
     ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, v->seen_z.z, D3D11_CLEAR_DEPTH, 1, 0);
     set_model(FALSE);
@@ -1739,30 +1912,11 @@ static void draw_glass(View *v, const StageConsts *c)
     ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->rtv, v->z.z);
 }
 
-/* One screen's view, into `to` (and its `rtv`) at its place there. */
-static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
+/* The room around it. Its own units are the stage's, and it stands still. */
+static void draw_room(const StageConsts *c)
 {
-    static const float kBlack[4] = {0, 0, 0, 1};
     static StageConsts room;
-    ID3D11ShaderResourceView *maps[3];
-    D3D11_BOX box;
-    UINT i;
-    set_model(FALSE);
-    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
-    set_view(0, 0, (float)v->w, (float)v->h);
-    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, (ID3D11RenderTargetView **)&v->rtv, v->z.z);
-    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, v->rtv, kBlack);
-    ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, v->z.z, D3D11_CLEAR_DEPTH, 1, 0);
-    maps[0] = md.lamp.s;
-    maps[1] = md.under.s;
-    maps[2] = md.contact.s;
-    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 3, maps);
-    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, &md.pane.s);
-    ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
-    for (i = 0; i < md.solids; i++)
-        draw_part(&md.parts[i], c->place[3], AS_IT_IS);
-
-    room = *c; /* the room: its own units are the stage's, and it stands still */
+    room = *c;
     memset(room.place, 0, sizeof room.place);
     memset(room.turn, 0, sizeof room.turn);
     room.place[3] = room.turn[0][0] = room.turn[1][1] = room.turn[2][2] = 1;
@@ -1773,6 +1927,74 @@ static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11Render
     ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_room, NULL, 0);
     ID3D11DeviceContext_RSSetState(gfx.ctx, md.one_side);
     ID3D11DeviceContext_DrawIndexed(gfx.ctx, ROOM_RINGS * ROOM_STEPS * 6, 0, 0);
+}
+
+/* The shadows' pictures, for what draws the room. */
+static void set_shadows(void)
+{
+    ID3D11ShaderResourceView *maps[3];
+    maps[0] = md.lamp.s;
+    maps[1] = md.under.s;
+    maps[2] = md.contact.s;
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 3, maps);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, &md.pane.s);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 17, 1, &md.fall.s);
+}
+
+/* The empty room, once, into the view's kept picture: with shadow pictures that nothing is in. */
+static void keep_room(View *v, const StageConsts *c)
+{
+    static const float kOne[4] = {1, 1, 1, 1};
+    static ID3D11ShaderResourceView *none[3];
+    ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, md.lamp.z, D3D11_CLEAR_DEPTH, 1, 0);
+    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, md.contact.rtv, kOne);
+    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, md.fall.rtv, kOne);
+    if (md.glasses)
+        ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, md.pane.rtv, kOne);
+    set_view(0, 0, (float)v->w, (float)v->h);
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, (ID3D11RenderTargetView **)&v->kept.rtv, NULL);
+    set_shadows();
+    draw_room(c);
+    gfx_unbind();
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 3, none);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, none);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 17, 1, none);
+    v->room_done = TRUE;
+}
+
+/* A picture of w x h into another, at x, y there. */
+static void put(ID3D11Texture2D *to, UINT x, UINT y, ID3D11Texture2D *from, UINT w, UINT h)
+{
+    D3D11_BOX box;
+    box.left = box.top = box.front = 0;
+    box.right = w;
+    box.bottom = h;
+    box.back = 1;
+    ID3D11DeviceContext_CopySubresourceRegion(gfx.ctx, (ID3D11Resource *)to, 0, x, y, 0, (ID3D11Resource *)from, 0, &box);
+}
+
+/* One screen's view, into `to` (and its `rtv`) at its place there. */
+static void draw_view(View *v, const StageConsts *all, ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
+{
+    static const float kBlack[4] = {0, 0, 0, 1};
+    static StageConsts near_;
+    const StageConsts *c = &near_;
+    ID3D11Texture2D *done = v->samples > 1 ? v->flat : v->col;
+    UINT i;
+    near_ = *all;
+    only_area(&near_, v);
+    set_model(FALSE);
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
+    set_view(0, 0, (float)v->aw, (float)v->ah);
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, (ID3D11RenderTargetView **)&v->rtv, v->z.z);
+    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, v->rtv, kBlack);
+    ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, v->z.z, D3D11_CLEAR_DEPTH, 1, 0);
+    set_shadows();
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
+    for (i = 0; i < md.solids; i++)
+        draw_part(&md.parts[i], c->place[3], AS_IT_IS);
+
+    draw_room(c);
 
     if (i < md.nparts) {
         ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
@@ -1789,16 +2011,14 @@ static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11Render
     if (v->samples > 1)
         ID3D11DeviceContext_ResolveSubresource(gfx.ctx, (ID3D11Resource *)v->flat, 0, (ID3D11Resource *)v->col, 0,
                                                DXGI_FORMAT_B8G8R8A8_UNORM);
-    if (md.look) {
-        draw_look(v, c, rtv);
-        return;
+    if (v->kept_t) {
+        put(v->kept_t, v->ax, v->ay, done, v->aw, v->ah);
+        done = v->kept_t;
     }
-    box.left = box.top = box.front = 0;
-    box.right = v->w;
-    box.bottom = v->h;
-    box.back = 1;
-    ID3D11DeviceContext_CopySubresourceRegion(gfx.ctx, (ID3D11Resource *)to, 0, v->x, v->y, 0,
-                                              (ID3D11Resource *)(v->samples > 1 ? v->flat : v->col), 0, &box);
+    if (md.look)
+        draw_look(v, all, rtv);
+    else
+        put(to, v->x, v->y, done, v->w, v->h);
 }
 
 /* The model as it is at a moment, on every screen, into `to` (as large as the
@@ -1808,6 +2028,7 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     static StageConsts c;
     static ID3D11ShaderResourceView *none[7];
     ID3D11Buffer *cbs[2];
+    float look_to[2];
     UINT i, stride = 0, at = 0;
     if (!md.views && !make_views())
         return FALSE;
@@ -1824,8 +2045,15 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     ID3D11DeviceContext_VSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
     ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
     ID3D11DeviceContext_PSSetSamplers(gfx.ctx, 1, 3, md.samp);
+    for (i = 0; i < md.views; i++)
+        if (md.view[i].kept_t && !md.view[i].room_done) {
+            looks_at(&md.view[i], look_to);
+            set_stage(&c, &md.view[i], md.spun, look_to);
+            keep_room(&md.view[i], &c);
+        }
     for (i = 0; i < md.views; i++) {
-        set_stage(&c, &md.view[i]);
+        looks_at(&md.view[i], look_to);
+        set_stage(&c, &md.view[i], md.spun, look_to);
         c.eye[3] = md.look ? 1.0f : 0.0f;
         if (!i || md.set.v[POSE_MOVE] == MOVE_MOUSE) { /* the lamp sees the same on every screen, unless it looks at the pointer */
             draw_shadow(&md.lamp, md.shadow_side, &c, c.light);
@@ -1833,12 +2061,13 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
             if (md.glasses)
                 draw_pane(&c);
             if (md.moving)
-                draw_contact(&c);
+                draw_floor_shadows(&c);
         }
         sort_parts(&c);
         draw_view(&md.view[i], &c, to, rtv);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 7, none);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, none);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 17, 1, none);
     }
 
     /* Back to what the rest of livewall draws with (gfx_init). */
@@ -1954,7 +2183,8 @@ static BOOL md_open(const WCHAR *path, SourceInfo *info)
     }
     md.set = source_pose;
     md.last = -1;
-    md.moving = md.set.v[POSE_MOVE] != MOVE_STATIC || md.bones || source_live;
+    md.live = source_live;
+    md.moving = md.set.v[POSE_MOVE] != MOVE_STATIC || md.bones || md.live;
     info->animated = md.moving;
     info->moves = md.bones != 0;
     info->interactive = md.set.v[POSE_MOVE] == MOVE_MOUSE;
@@ -1965,6 +2195,8 @@ static BOOL md_open(const WCHAR *path, SourceInfo *info)
 /* The setting changed (engine.c, model_anew): a moving one just goes on. */
 static void md_again(void)
 {
+    if (!md.live && memcmp(&md.set, &source_pose, sizeof md.set))
+        free_views(); /* another part of the view changes now, or another room is around it */
     md.set = source_pose;
 }
 

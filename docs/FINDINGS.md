@@ -2214,6 +2214,26 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **At a capped frame rate the chip lowers its clock, and an extra pass seems to cost nothing.** At 60 fps a 3D model took 13 to 16 ms with and without a look. With the cap at 240, so that it is always busy, the difference shows: about 1 to 3 ms. Compare passes that way, one after another, and measure the plain one again at the end.
 - **A pattern (dots, letters, large pixels) is cheaper in two steps:** a small picture with one pixel for each dot or letter, then the screen from that. Dots went from 28 ms extra to about 6 in the draft, with the same picture.
 
+- **A steadier way (2026-12-27):** draw 80 to 240 frames one after another off the screen, and read a pixel back after each. Runs then agree within 1 to 2%. About 2 ms of each number is the reading back. The times in a running engine jump by a third or more: one such run made a change look like half the time when it was 12%.
+
+## In a shader, `a ? b : c` works out both sides (2026-12-27, Intel UHD, 1920x1080)
+
+- **3D models that move paid for a shadow nobody saw.** `soft.w > 0 ? contact_there(p) : contact(p, px)` ran the slow way too, 64 looks for every point of the floor near the model, and threw it away. The same for the lamp's shadow on surfaces that face away from it. With `[branch] if` the robot (117,760 triangles) went from 11.9 to 7.5 ms, reading back included.
+- How it was found: parts of the frame left out one at a time. Leaving the floor's shadow out saved 4.4 ms, and making its lookup cheaper saved nothing.
+- **Drawing only the part of the screen where the model can be** saved less than hoped, about 0.8 ms for the robot and 2.5 ms for glass: the room's own colours cost 0.1 ms. It also saves memory (below), and a costlier room would be free.
+- Old and new, two runs each, reading back (about 2 ms) included:
+
+| Model, moving | Intel, before | Intel, now |
+|---|---|---|
+| Robot | 13.7 ms | 7.8 ms |
+| 200,000 triangles, 21 bones | 17.7 | 10.8 |
+| Bottle and wine glass | 25.2 | 17.3 |
+| Glass ball between two boxes | 35.6 | 22.7 |
+| Four pieces of glass | 46.7 | 32.2 |
+| Robot, on the RTX A3000 | 1.8 | 1.1 |
+
+- On the desktop (Intel, 60 fps wanted): robot 12 to 8 ms, 154 to 134 MB private; bottle 47 to 33 ms, 212 to 172 MB. The bottle still ends at 20 fps there.
+
 ## A live preview in Settings (2026-12-27, Intel UHD, 1920x1080)
 
 - **Repaint the preview, not the window.** With a model spinning, Settings used 41% of one processor core, because all the library's pictures were painted again 30 times a second. Painting only the preview (Direct2D's `RETAIN_CONTENTS` keeps the rest) took it to 16%. Standing still: under 1%. One run each.

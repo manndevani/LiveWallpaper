@@ -20,7 +20,7 @@ rem The 3D stage: one file, thirteen programs. And the looks drawn from it, two 
 for %%s in (vs_model vs_shadow vs_moving vs_moving_shadow) do (
     fxc /nologo /T vs_4_0 /E %%s /O3 /Qstrip_reflect /Vn g_%%s /Fh build\%%s.h %SH%\stage.hlsl >nul || exit /b 1
 )
-for %%s in (ps_model ps_room ps_above ps_contact ps_seen ps_glass ps_behind ps_tint ps_pane) do (
+for %%s in (ps_model ps_room ps_above ps_contact ps_dark ps_fall ps_seen ps_glass ps_behind ps_tint ps_pane) do (
     fxc /nologo /T ps_4_0 /E %%s /O3 /Qstrip_reflect /Vn g_%%s /Fh build\%%s.h %SH%\stage.hlsl >nul || exit /b 1
 )
 for %%s in (ps_dots_first ps_dots ps_letters_first ps_letters ps_pencil_first ps_pencil ps_pixels_first ps_pixels) do (
