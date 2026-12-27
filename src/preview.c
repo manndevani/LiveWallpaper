@@ -58,6 +58,7 @@ BOOL preview_begin(void)
 
 void preview_end(void)
 {
+    view_close();
     if (own_device)
         gfx_free();
     own_device = FALSE;
@@ -69,20 +70,26 @@ double preview_time(const WCHAR *id, double at)
     return b && b->breathes ? 4.5 : at; /* nearly breathed in, where it looks its best */
 }
 
-BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
+/* A picture to draw into in the window's place, and its copy that can be read. */
+typedef struct {
+    ID3D11Texture2D *tex, *staging;
+    ID3D11RenderTargetView *rtv;
+    UINT w, h;
+} Target;
+
+static void target_free(Target *t)
+{
+    RELEASE(t->staging);
+    RELEASE(t->rtv);
+    RELEASE(t->tex);
+}
+
+static BOOL target_make(Target *t, UINT w, UINT h)
 {
     D3D11_TEXTURE2D_DESC d;
-    D3D11_MAPPED_SUBRESOURCE m;
-    ID3D11Texture2D *tex = NULL, *staging = NULL;
-    ID3D11RenderTargetView *rtv = NULL;
-    const Source *s;
-    SourceInfo info;
-    FrameInfo f;
-    BOOL ok = FALSE;
-    UINT i, y;
-
-    if (!gfx.dev || gfx.sc) /* never while a live swap chain owns gfx's target */
-        return FALSE;
+    memset(t, 0, sizeof *t);
+    t->w = w;
+    t->h = h;
     memset(&d, 0, sizeof d);
     d.Width = w;
     d.Height = h;
@@ -92,20 +99,116 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
     d.SampleDesc.Count = 1;
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = D3D11_BIND_RENDER_TARGET;
-    if (FAILED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &tex)) ||
-        FAILED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)tex, NULL, &rtv)))
-        goto done;
+    if (FAILED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t->tex)) ||
+        FAILED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t->tex, NULL, &t->rtv)))
+        return FALSE;
     d.Usage = D3D11_USAGE_STAGING;
     d.BindFlags = 0;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &staging)))
-        goto done;
+    return SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t->staging));
+}
 
-    gfx.backbuf = tex;
-    gfx.rtv = rtv;
-    gfx.ww = gfx.bw = w;
-    gfx.wh = gfx.bh = h;
+static void target_use(const Target *t)
+{
+    gfx.backbuf = t->tex;
+    gfx.rtv = t->rtv;
+    gfx.ww = gfx.bw = t->w;
+    gfx.wh = gfx.bh = t->h;
     gfx.scale = 1;
+}
+
+static void target_leave(void)
+{
+    gfx_unbind();
+    gfx.backbuf = NULL;
+    gfx.rtv = NULL;
+    gfx.ww = gfx.wh = gfx.bw = gfx.bh = 0;
+}
+
+static BOOL target_read(const Target *t, BYTE *bgra)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    UINT y;
+    ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)t->staging, (ID3D11Resource *)t->tex);
+    if (FAILED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)t->staging, 0, D3D11_MAP_READ, 0, &m)))
+        return FALSE;
+    for (y = 0; y < t->h; y++)
+        memcpy(bgra + (SIZE_T)y * t->w * 4, (BYTE *)m.pData + (SIZE_T)y * m.RowPitch, (SIZE_T)t->w * 4);
+    ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)t->staging, 0);
+    return TRUE;
+}
+
+/* ---- a model kept open: Settings' preview ---- */
+
+static Target view_target;
+static BOOL view_on;
+
+BOOL view_is_open(void) { return view_on; }
+
+void view_close(void)
+{
+    if (view_on)
+        src_model.close();
+    view_on = FALSE;
+    target_free(&view_target);
+}
+
+BOOL view_open(const WCHAR *id, UINT w, UINT h, BOOL *moves)
+{
+    SourceInfo info;
+    view_close();
+    if (!gfx.dev || gfx.sc || kind_of(id) != KIND_MODEL)
+        return FALSE;
+    memset(&info, 0, sizeof info);
+    if (target_make(&view_target, w, h)) {
+        target_use(&view_target);
+        source_live = TRUE;
+        view_on = src_model.open(id, &info);
+        source_live = FALSE;
+        target_leave();
+    }
+    *moves = info.moves;
+    if (!view_on)
+        view_close();
+    return view_on;
+}
+
+BOOL view_draw(double time, const float *mouse, BOOL force, BYTE *bgra)
+{
+    FrameInfo f;
+    BOOL ok;
+    if (!view_on)
+        return FALSE;
+    memset(&f, 0, sizeof f);
+    f.time = time;
+    if (mouse) {
+        f.mouse[0] = mouse[0];
+        f.mouse[1] = mouse[1];
+        f.mouse_on = 1;
+    }
+    target_use(&view_target);
+    src_model.again();
+    ok = src_model.draw(&f, force) && target_read(&view_target, bgra);
+    target_leave();
+    return ok;
+}
+
+BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    Target t;
+    const Source *s;
+    SourceInfo info;
+    FrameInfo f;
+    BOOL ok = FALSE;
+    UINT i;
+
+    if (!gfx.dev || gfx.sc) /* never while a live swap chain owns gfx's target */
+        return FALSE;
+    view_close(); /* one source at a time */
+    if (!target_make(&t, w, h))
+        goto done;
+    target_use(&t);
     gfx_clear();
 
     memset(&info, 0, sizeof info);
@@ -156,9 +259,9 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
                 f.time += 1.0 / 30.0;
                 s->draw(&f, TRUE);
                 /* Reading back a pixel waits until the GPU has really drawn it. */
-                ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)staging, (ID3D11Resource *)tex);
-                if (SUCCEEDED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &m)))
-                    ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)staging, 0);
+                ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)t.staging, (ID3D11Resource *)t.tex);
+                if (SUCCEEDED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)t.staging, 0, D3D11_MAP_READ, 0, &m)))
+                    ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)t.staging, 0);
             }
             QueryPerformanceCounter(&b);
             g_ms_per_frame = (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)q.QuadPart / g_time_frames;
@@ -167,24 +270,12 @@ BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra)
         }
         s->close();
     }
-    if (ok) {
-        ID3D11DeviceContext_CopyResource(gfx.ctx, (ID3D11Resource *)staging, (ID3D11Resource *)tex);
-        ok = SUCCEEDED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &m));
-        if (ok) {
-            for (y = 0; y < h; y++)
-                memcpy(bgra + (SIZE_T)y * w * 4, (BYTE *)m.pData + (SIZE_T)y * m.RowPitch, (SIZE_T)w * 4);
-            ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)staging, 0);
-        }
-    }
+    if (ok)
+        ok = target_read(&t, bgra);
 
 done:
-    gfx_unbind();
-    gfx.backbuf = NULL;
-    gfx.rtv = NULL;
-    gfx.ww = gfx.wh = gfx.bw = gfx.bh = 0;
-    RELEASE(staging);
-    RELEASE(rtv);
-    RELEASE(tex);
+    target_leave();
+    target_free(&t);
     return ok;
 }
 
@@ -297,7 +388,15 @@ void bootstill_sig(const Config *c, WCHAR *out)
     wsprintfW(out, L"%s|%u|%u|%ux%u", c->current, (UINT)c->fit, c->brightness,
               (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN), (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN));
     if (kind_of(c->current) == KIND_MODEL)
-        wsprintfW(out + str_len(out), L"|%u|%u", c->model_look, c->model_turn);
+    {
+        Pose p;
+        DWORD hash = 2166136261u; /* FNV-1a */
+        UINT i;
+        pose_load(c->current, FALSE, &p);
+        for (i = 0; i < POSE_KEYS; i++)
+            hash = (hash ^ (DWORD)p.v[i]) * 16777619u;
+        wsprintfW(out + str_len(out), L"|%u|%08x", c->model_look, hash);
+    }
 }
 
 /* livewall.exe -bootstill: started by the engine. Draws the first frame of
@@ -329,8 +428,7 @@ int bootstill_run(void)
     px = (BYTE *)mem_alloc(size);
     source_fit = cfg.fit;
     source_dim = 0; /* brightness is applied below, the same way for every kind */
-    source_look = cfg.model_look;
-    source_turn = cfg.model_turn;
+    source_model(cfg.current, FALSE, cfg.model_look);
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     g_no_mouse = TRUE;

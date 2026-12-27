@@ -214,8 +214,7 @@ static BOOL open_source(void)
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
-    source_turn = cfg.model_turn;
-    source_look = cfg.model_look;
+    source_model(id, TRUE, cfg.model_look);
     source_fps = cfg.fps;
     source_breath = cfg.breath;
     memset(&v.info, 0, sizeof v.info);

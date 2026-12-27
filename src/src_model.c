@@ -8,7 +8,9 @@
  * screen, and everything else is let go of: from then on it costs what a
  * still picture costs. A screen of another size reads the file again.
  *
- * One with an animation, or that is set to turn slowly (source_turn), is
+ * How it stands and in which light is the user's (pose.h, source_pose).
+ *
+ * One with an animation, or that is set to spin or to follow the mouse, is
  * drawn anew for every frame. Its bones' places were worked out by the helper
  * (model.h); here two of them are blended and handed to the card.
  *
@@ -50,6 +52,11 @@
 #define CONTACT_SIDE 256
 #define SMOOTH_PIXELS (3000u * 1700u) /* past this many, a moving model's edges are smoothed with 2 samples, not 4 */
 #define TURN_S 60.0      /* once around */
+#define MOUSE_TURN 40.0f /* degrees it turns when the pointer is at the screen's side, */
+#define MOUSE_TILT 14.0f /* and tilts when it is at the top or bottom */
+#define MOUSE_S 0.12f    /* how long it takes to catch up with it, about */
+#define REACH_SIDE 8     /* find_far: each side of a cube, REACH_SIDE x REACH_SIDE directions */
+#define REACH (6 * REACH_SIDE * REACH_SIDE)
 #define LETTERS 32       /* as in looks.hlsl */
 #define SLANT_X 0.92388f /* the dots' slanted grid, as in looks.hlsl */
 #define SLANT_Y 0.38268f
@@ -57,8 +64,12 @@
 #define ROOM_STEPS 96
 
 typedef struct {
+    float beam[4], low[4], high[4], left[4], right[4], top[4], floor[4], wall[4]; /* stage.hlsl says what they are */
+} MoodConsts;
+typedef struct {
     float view[16], light[16], under[16];
-    float place[4], eye[4], sun[4], soft[4], turn[4];
+    float place[4], turn[3][4], eye[4], sun[4], soft[4];
+    MoodConsts mood;
 } StageConsts;
 typedef struct {
     float color[4], glow[4], surf[4], has[4], kind[4];
@@ -99,6 +110,30 @@ static const LookDef kLook[LOOKS] = {
     {PROGRAM(pixels), 6, 6, 2, TRUE, FALSE, FALSE},
 };
 
+/* A light: where the lamp stands, how soft its shadow is, and the rest. */
+typedef struct {
+    float lamp[3], blur;
+    MoodConsts c;
+} Mood;
+static const Mood kMood[LIGHTS] = {
+    {{-0.55f, 0.95f, 0.45f}, 0.055f, /* LIGHT_STUDIO */
+     {{2.3f, 2.3f, 2.3f}, {0.34f, 0.325f, 0.31f, 0.60f}, {0.62f, 0.63f, 0.65f, 0.80f},
+      {3.4f, 3.25f, 3.05f, 0.86f}, {1.5f, 1.6f, 1.75f, 0.24f}, {0.9f, 0.9f, 0.9f, 0.30f},
+      {0.56f, 0.548f, 0.535f, 1.42f}, {0.40f, 0.392f, 0.386f}}},
+    {{-0.35f, 1.00f, 0.40f}, 0.12f, /* LIGHT_SOFT */
+     {{1.5f, 1.47f, 1.42f}, {0.50f, 0.485f, 0.47f, 0.66f}, {0.88f, 0.88f, 0.89f, 0.85f},
+      {1.8f, 1.75f, 1.7f, 0.94f}, {1.3f, 1.3f, 1.35f, 0.10f}, {1.2f, 1.2f, 1.2f, 0.12f},
+      {0.80f, 0.785f, 0.77f, 1.42f}, {0.68f, 0.668f, 0.655f}}},
+    {{-0.95f, 0.75f, 0.10f}, 0.035f, /* LIGHT_DRAMATIC */
+     {{6.0f, 5.4f, 4.7f}, {0.045f, 0.043f, 0.042f, 0.16f}, {0.08f, 0.08f, 0.088f, 0.90f},
+      {2.6f, 2.3f, 1.95f, 0.22f}, {0.75f, 0.90f, 1.15f, 0.90f}, {0.12f, 0.12f, 0.12f, 0.65f},
+      {0.095f, 0.091f, 0.087f, 1.42f}, {0.020f, 0.0195f, 0.020f}}},
+    {{0.75f, 0.80f, -0.45f}, 0.05f, /* LIGHT_NIGHT: the moon behind it, a warm window in front */
+     {{2.6f, 3.4f, 5.2f}, {0.022f, 0.030f, 0.060f, 0.30f}, {0.07f, 0.10f, 0.19f, 0.85f},
+      {2.1f, 1.15f, 0.55f, 0.35f}, {1.2f, 1.7f, 2.8f, 0.90f}, {0.12f, 0.18f, 0.34f, 0.50f},
+      {0.036f, 0.050f, 0.092f, 1.42f}, {0.010f, 0.014f, 0.030f}}},
+};
+
 /* What one screen's view is drawn into. */
 typedef struct {
     UINT x, y, w, h, samples; /* its place in the back buffer */
@@ -119,12 +154,18 @@ static struct {
     WCHAR path[MAX_PATH];
     BOOL loaded;
     BOOL broken;           /* the card couldn't draw it moving */
-    BOOL moving, turning;  /* drawn anew each frame; turned around */
+    BOOL moving;           /* drawn anew each frame */
     UINT look;             /* config.h, LOOK_... */
+    Pose set;
+    double last;           /* the time of the last frame; below 0: none yet */
+    float spun;            /* MOVE_SPIN: how far around, 0..1 */
+    float at[2];           /* MOVE_MOUSE: where it looks, in the back buffer */
+    BOOL looks;            /* there is a pointer to look at */
     /* the model: until it is drawn, or if it moves, all the time */
     ModelPart *parts;
     UINT nparts, ntex;
     float lo[3], hi[3];
+    float tips[REACH][3];  /* its outermost points all around, from its middle; 0: none that way */
     ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
     ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
     ID3D11VertexShader *vs, *vs_shadow;
@@ -408,6 +449,44 @@ static BOOL take_moves(const BYTE *block, const ModelShare *sh, const ModelPlace
            SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)md.pose, &v, &md.pose_view));
 }
 
+/* The point that is farthest out in every direction, so that it can be put on
+   the floor whichever way it lies (lowest). For one that moves, the corners
+   of the box around all of its movement. */
+static void find_far(const ModelVertex *v, UINT n)
+{
+    static float best[REACH];
+    float mid[3], p[3];
+    UINT i, k, n8 = md.bones ? 8 : n;
+    memset(best, 0, sizeof best);
+    memset(md.tips, 0, sizeof md.tips);
+    for (k = 0; k < 3; k++)
+        mid[k] = (md.lo[k] + md.hi[k]) * 0.5f;
+    for (i = 0; i < n8; i++) {
+        float a[3], d = 0;
+        UINT side = 0, cell;
+        for (k = 0; k < 3; k++) {
+            p[k] = (md.bones ? (i >> k & 1 ? md.hi[k] : md.lo[k]) : v[i].pos[k]) - mid[k];
+            a[k] = p[k] < 0 ? -p[k] : p[k];
+            d += p[k] * p[k];
+        }
+        if (a[1] > a[side])
+            side = 1;
+        if (a[2] > a[side])
+            side = 2;
+        if (a[side] <= 0)
+            continue;
+        {
+            UINT s = (UINT)((p[(side + 1) % 3] / a[side] + 1) * 0.5f * (REACH_SIDE - 0.001f));
+            UINT t = (UINT)((p[(side + 2) % 3] / a[side] + 1) * 0.5f * (REACH_SIDE - 0.001f));
+            cell = ((side * 2 + (p[side] < 0)) * REACH_SIDE + min(s, REACH_SIDE - 1u)) * REACH_SIDE + min(t, REACH_SIDE - 1u);
+        }
+        if (d > best[cell]) {
+            best[cell] = d;
+            memcpy(md.tips[cell], p, sizeof p);
+        }
+    }
+}
+
 /* The helper isn't trusted: everything the block says is checked, and only
    then used. The helper has ended, so it can't change any more. */
 static BOOL take(const BYTE *block, const ModelShare *sh)
@@ -463,6 +542,7 @@ static BOOL take(const BYTE *block, const ModelShare *sh)
         if (!take_moves(block, sh, &at))
             return FALSE;
     }
+    find_far(v, sh->vertices);
 
     t = (const ModelTexture *)(block + at.textures);
     for (i = 0; i < md.ntex; i++) {
@@ -816,52 +896,170 @@ static void project(float m[16], float sx, float sy, float zn, float zf, BOOL ey
 #define HALF_VIEW 0.2867f /* tangent of half the view's height: 32 degrees, a long lens */
 #define FILL 0.66f        /* how much of the view the model takes, at most */
 
-/* The room, the lamp and the eye for a view w x h: the model's largest side is
-   made 2 units, it stands on the floor, and the eye goes as far back as it
-   takes to have all of it in view. */
-static void set_stage(StageConsts *c, float w, float h)
+#define FILL_TURNED 0.88f /* the same for one the user turned: it only goes farther away when it has to */
+
+/* Cosine and sine of a share of a whole turn: a series for an eighth of it,
+   where it is exact enough, then doubled three times. */
+static void turn_of(double share, float o[2])
 {
-    static const float kUp[3] = {0, 1, 0}, kNorth[3] = {0, 0, 1}, kDown[3] = {0, 1, 0};
-    float back[3] = {0.36f, 0.17f, 0.92f}, lamp[3] = {-0.55f, 0.95f, 0.45f}, right[3], top[3], size[3], mid[3], eye[3];
-    float s, d = 0, tx = HALF_VIEW * w / h, ty = HALF_VIEW, r;
+    double x = (share - (double)(LONGLONG)share) * 6.283185307179586 / 8, x2 = x * x, s, c, t;
+    UINT i;
+    s = x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42 * (1 - x2 / 72))));
+    c = 1 - x2 / 2 * (1 - x2 / 12 * (1 - x2 / 30 * (1 - x2 / 56)));
+    for (i = 0; i < 3; i++) {
+        t = 2 * s * c;
+        c = c * c - s * s;
+        s = t;
+    }
+    o[0] = (float)c;
+    o[1] = (float)s;
+}
+
+/* m, then turned around an axis (of length 1) by so many degrees. */
+static void turn_by(float m[3][3], const float a[3], float degrees)
+{
+    float o[3][3], t[3][3], cs[2], k;
+    UINT i, j;
+    if (degrees == 0)
+        return;
+    turn_of(degrees / 360.0, cs);
+    k = 1 - cs[0];
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 3; j++)
+            t[i][j] = a[i] * a[j] * k + (i == j ? cs[0] : 0);
+    t[0][1] -= a[2] * cs[1], t[0][2] += a[1] * cs[1];
+    t[1][0] += a[2] * cs[1], t[1][2] -= a[0] * cs[1];
+    t[2][0] -= a[1] * cs[1], t[2][1] += a[0] * cs[1];
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 3; j++)
+            o[i][j] = t[i][0] * m[0][j] + t[i][1] * m[1][j] + t[i][2] * m[2][j];
+    memcpy(m, o, sizeof o);
+}
+
+/* How far back the eye has to go to have a box in view, its middle in the
+   middle; `m` is how it lies, tx and ty how much of the view it may take. */
+static float fit(const float size[3], float m[3][3], const float right[3], const float top[3], const float back[3],
+                 float tx, float ty)
+{
+    float d = 0;
+    UINT i, k;
+    for (k = 0; k < 8; k++) { /* each corner */
+        float q[3], p[3], x, y, z;
+        for (i = 0; i < 3; i++)
+            q[i] = size[i] * (k >> i & 1 ? 0.5f : -0.5f);
+        for (i = 0; i < 3; i++)
+            p[i] = dot3(m[i], q);
+        x = dot3(p, right);
+        y = dot3(p, top);
+        z = dot3(p, back);
+        d = max(d, z + (x < 0 ? -x : x) / tx);
+        d = max(d, z + (y < 0 ? -y : y) / ty);
+    }
+    return d;
+}
+
+/* How far its lowest point is under its middle, for a model of scale s that
+   lies as `m` says. One that spins: at its lowest all the way around, so it
+   doesn't bob. m is then how it lies before that. */
+static float lowest(float m[3][3], float s, BOOL spins)
+{
+    float low = 0, a = root(m[1][0] * m[1][0] + m[1][2] * m[1][2]);
+    UINT i;
+    for (i = 0; i < REACH; i++) {
+        const float *p = md.tips[i];
+        float y = spins ? m[1][1] * p[1] - a * root(p[0] * p[0] + p[2] * p[2]) : dot3(m[1], p);
+        low = min(low, y);
+    }
+    return -low * s;
+}
+
+/* Where the pointer makes it look, in a view: -1..1 to the side and up or down. */
+static void looks_at(const View *v, float o[2])
+{
+    float x, y;
+    o[0] = o[1] = 0;
+    if (md.set.v[POSE_MOVE] != MOVE_MOUSE || !md.looks)
+        return;
+    x = (md.at[0] - v->x) / (v->w * 0.5f) - 1 - md.set.v[POSE_X] / 100.0f;
+    y = (md.at[1] - v->y) / (v->h * 0.5f) - 1 + md.set.v[POSE_Y] / 100.0f;
+    o[0] = max(-1.0f, min(1.0f, x));
+    o[1] = max(-1.0f, min(1.0f, y));
+}
+
+/* The room, the lamp and the eye for a view: the model's largest side is made
+   2 units, it stands on the floor, and the eye goes as far back as it takes to
+   have all of it in view. Then what the user chose (md.set): how it lies, its
+   size, and where in the view it is. */
+static void set_stage(StageConsts *c, const View *v)
+{
+    static const float kUp[3] = {0, 1, 0}, kNorth[3] = {0, 0, 1};
+    static const float kIs[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const Mood *mood = &kMood[md.set.v[POSE_LIGHT]];
+    BOOL spins = md.set.v[POSE_MOVE] == MOVE_SPIN;
+    float back[3] = {0.36f, 0.17f, 0.92f}, lamp[3], right[3], top[3], size[3], reach[3], mid[3], eye[3], look_to[2];
+    float ahead[3], lies[3][3], m[3][3], w = (float)v->w, h = (float)v->h;
+    float s, d, tx = HALF_VIEW * w / h, ty = HALF_VIEW, r, by = md.set.v[POSE_SCALE] / 100.0f;
     UINT i, k;
     memset(c, 0, sizeof *c);
+    c->mood = mood->c;
+    memcpy(lamp, mood->lamp, sizeof lamp);
     for (i = 0; i < 3; i++)
         size[i] = md.hi[i] - md.lo[i];
     s = max(max(size[0], size[1]), max(size[2], 1e-20f));
     s = 2.0f / s;
-    c->place[0] = -(md.lo[0] + size[0] * 0.5f);
-    c->place[1] = -md.lo[1];
-    c->place[2] = -(md.lo[2] + size[2] * 0.5f);
-    c->place[3] = s;
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 3; i++) {
+        c->place[i] = -(md.lo[i] + size[i] * 0.5f);
         size[i] *= s;
-    c->turn[0] = 1;
-    if (md.turning) /* it needs room whichever way it stands */
+    }
+    c->place[3] = s * by;
+    if (spins) /* it needs room whichever way it stands */
         size[0] = size[2] = root(size[0] * size[0] + size[2] * size[2]);
-    mid[0] = mid[2] = 0;
-    mid[1] = size[1] * 0.5f;
 
     unit(back);
     eye[0] = eye[1] = eye[2] = 0;
     look(eye, back, kUp, right, top, c->view); /* for right and top */
-    for (k = 0; k < 8; k++) {                  /* each corner of the box around it */
-        float p[3], x, y, z;
-        p[0] = size[0] * (k & 1 ? 0.5f : -0.5f);
-        p[1] = size[1] * (k & 2 ? 0.5f : -0.5f);
-        p[2] = size[2] * (k & 4 ? 0.5f : -0.5f);
-        x = dot3(p, right);
-        y = dot3(p, top);
-        z = dot3(p, back);
-        d = max(d, z + (x < 0 ? -x : x) / (tx * FILL));
-        d = max(d, z + (y < 0 ? -y : y) / (ty * FILL));
+    ahead[0] = right[2] < 0 ? -right[2] : right[2]; /* the way the eye looks, level */
+    ahead[1] = 0;
+    ahead[2] = right[0];
+
+    /* How it lies: turned around itself, then tilted and leaned as seen from
+       the eye. The pointer comes on top, and never changes how far away it is. */
+    looks_at(v, look_to);
+    memcpy(lies, kIs, sizeof lies);
+    if (!spins)
+        turn_by(lies, kUp, (float)md.set.v[POSE_TURN]);
+    turn_by(lies, right, (float)md.set.v[POSE_TILT]);
+    turn_by(lies, ahead, (float)-md.set.v[POSE_LEAN]);
+    d = max(fit(size, (float (*)[3])kIs, right, top, back, tx * FILL, ty * FILL),
+            fit(size, lies, right, top, back, tx * FILL_TURNED, ty * FILL_TURNED));
+    memcpy(m, kIs, sizeof m);
+    turn_by(m, kUp, md.set.v[POSE_TURN] + md.spun * 360.0f + look_to[0] * MOUSE_TURN);
+    turn_by(m, right, md.set.v[POSE_TILT] + look_to[1] * MOUSE_TILT);
+    turn_by(m, ahead, (float)-md.set.v[POSE_LEAN]);
+    for (i = 0; i < 3; i++) {
+        size[i] *= by;
+        memcpy(c->turn[i], m[i], sizeof m[i]);
     }
+    mid[0] = mid[2] = 0;
+    mid[1] = m[1][1] == 1 ? size[1] * 0.5f : lowest(spins ? lies : m, s * by, spins);
+    c->turn[1][3] = mid[1];
+    for (i = 0; i < 3; i++) { /* the box around it as it lies */
+        const float *t = spins ? lies[i] : m[i];
+        reach[i] = 0;
+        for (k = 0; k < 3; k++)
+            reach[i] += (t[k] < 0 ? -t[k] : t[k]) * size[k];
+    }
+    d = max(d, 0.5f * dot3(reach, back) + 0.4f); /* never into it, however large */
     /* A little above the middle of the picture: the shadow needs room too. */
     for (i = 0; i < 3; i++)
         eye[i] = mid[i] + back[i] * d - top[i] * d * ty * 0.05f;
     look(eye, back, kUp, right, top, c->view);
     project(c->view, 1 / tx, 1 / ty, max(d * 0.05f, 0.05f), d + 60, TRUE);
     memcpy(c->eye, eye, sizeof eye);
+    for (i = 0; i < 4; i++) { /* where in the view: the whole picture moves with it, as with a shifted lens */
+        c->view[i * 4] += c->view[i * 4 + 3] * md.set.v[POSE_X] / 100.0f;
+        c->view[i * 4 + 1] += c->view[i * 4 + 3] * md.set.v[POSE_Y] / 100.0f;
+    }
 
     unit(lamp);
     r = 0.5f * root(dot3(size, size)) + 0.05f; /* around all of it, wherever the lamp is */
@@ -870,15 +1068,13 @@ static void set_stage(StageConsts *c, float w, float h)
     look(eye, lamp, kUp, right, top, c->light);
     project(c->light, 1 / r, 1 / r, 8 - r - 0.1f, 8 + r + 4, FALSE);
     memcpy(c->sun, lamp, sizeof lamp);
-    c->sun[3] = 2.3f;
-    c->soft[0] = 0.055f / r;
+    c->soft[0] = mood->blur / r;
 
     /* Seen from below the floor, straight up; its depth is the height (0..1). */
-    r = max(size[0], size[2]) * 0.5f + 0.7f;
+    r = max(reach[0], reach[2]) * 0.5f + 0.7f;
     for (i = 0; i < 3; i++)
         eye[i] = 0;
     back[0] = 0, back[1] = -1, back[2] = 0;
-    (void)kDown;
     look(eye, back, kNorth, right, top, c->under);
     project(c->under, 1 / r, 1 / r, -0.001f, 1, FALSE);
     c->soft[1] = 0.32f / (2 * r);
@@ -1030,19 +1226,16 @@ static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float 
 
 static float far_away(UINT part, const StageConsts *c)
 {
-    float p[3], d[3], x;
+    float p[3], d[3], q[3];
     UINT k;
     memcpy(p, md.parts[part].mid, sizeof p);
     if (md.bones)
         moved(&md.now[md.lead[part]], md.parts[part].mid, p);
     for (k = 0; k < 3; k++)
-        d[k] = (p[k] + c->place[k]) * c->place[3];
-    x = d[0] * c->turn[0] + d[2] * c->turn[1]; /* as in stage.hlsl */
-    d[2] = d[2] * c->turn[0] - d[0] * c->turn[1];
-    d[0] = x;
+        d[k] = (p[k] + c->place[k]) * c->place[3]; /* as in stage.hlsl */
     for (k = 0; k < 3; k++)
-        d[k] -= c->eye[k];
-    return dot3(d, d);
+        q[k] = dot3(c->turn[k], d) + c->turn[k][3] - c->eye[k];
+    return dot3(q, q);
 }
 
 static void swap_parts(UINT a, UINT b)
@@ -1258,22 +1451,6 @@ static BOOL make_views(void)
     return ok;
 }
 
-/* Cosine and sine of a share 0..1 of a whole turn: a series for an eighth of
-   it, where it is exact enough, then doubled three times. */
-static void turn_of(double share, float o[2])
-{
-    double x = (share - (double)(LONGLONG)share) * 6.283185307179586 / 8, x2 = x * x, s, c, t;
-    UINT i;
-    s = x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42 * (1 - x2 / 72))));
-    c = 1 - x2 / 2 * (1 - x2 / 12 * (1 - x2 / 30 * (1 - x2 / 56)));
-    for (i = 0; i < 3; i++) {
-        t = 2 * s * c;
-        c = c * c - s * s;
-        s = t;
-    }
-    o[0] = (float)c;
-    o[1] = (float)s;
-}
 
 /* The finished view, drawn again in the chosen look, into `rtv` at its place there. */
 static void draw_look(View *v, const StageConsts *c, ID3D11RenderTargetView *rtv)
@@ -1354,9 +1531,9 @@ static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11Render
         draw_part(&md.parts[i]);
 
     room = *c; /* the room: its own units are the stage's, and it stands still */
-    room.place[0] = room.place[1] = room.place[2] = 0;
-    room.place[3] = room.turn[0] = 1;
-    room.turn[1] = 0;
+    memset(room.place, 0, sizeof room.place);
+    memset(room.turn, 0, sizeof room.turn);
+    room.place[3] = room.turn[0][0] = room.turn[1][1] = room.turn[2][2] = 1;
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, &room, 0, 0);
     set_mesh(md.room_verts, md.room_index);
     ID3D11DeviceContext_IASetInputLayout(gfx.ctx, md.layout);
@@ -1416,11 +1593,9 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
     ID3D11DeviceContext_PSSetSamplers(gfx.ctx, 1, 3, md.samp);
     for (i = 0; i < md.views; i++) {
-        set_stage(&c, (float)md.view[i].w, (float)md.view[i].h);
-        if (md.turning)
-            turn_of(time / TURN_S, c.turn);
-        c.turn[2] = md.look ? 1.0f : 0.0f;
-        if (!i) { /* the lamp sees the same on every screen */
+        set_stage(&c, &md.view[i]);
+        c.eye[3] = md.look ? 1.0f : 0.0f;
+        if (!i || md.set.v[POSE_MOVE] == MOVE_MOUSE) { /* the lamp sees the same on every screen, unless it looks at the pointer */
             draw_shadow(&md.lamp, md.shadow_side, &c, c.light);
             draw_shadow(&md.under, md.shadow_side / 4, &c, c.under);
             if (md.moving)
@@ -1500,11 +1675,45 @@ static BOOL md_open(const WCHAR *path, SourceInfo *info)
         md_close();
         return FALSE;
     }
-    md.turning = source_turn;
-    md.moving = md.turning || md.bones;
+    md.set = source_pose;
+    md.last = -1;
+    md.moving = md.set.v[POSE_MOVE] != MOVE_STATIC || md.bones || source_live;
     info->animated = md.moving;
+    info->moves = md.bones != 0;
+    info->interactive = md.set.v[POSE_MOVE] == MOVE_MOUSE;
     info->full_res = !md.moving; /* drawn once, so always as sharp as the screen */
     return TRUE;
+}
+
+/* The setting changed (engine.c, model_anew): a moving one just goes on. */
+static void md_again(void)
+{
+    md.set = source_pose;
+}
+
+/* On to this frame's moment. FALSE: it stands as it did, and there is nothing to draw. */
+static BOOL step(const FrameInfo *f)
+{
+    BOOL first = md.last < 0, new = first || md.bones;
+    double dt = first ? 0 : (f->time - md.last) / (source_speed > 0 ? source_speed : 1); /* Speed is for its own animation */
+    md.last = f->time;
+    dt = dt < 0 ? 0 : dt;
+    if (md.set.v[POSE_MOVE] == MOVE_SPIN && md.set.v[POSE_SPEED] && dt > 0) {
+        double x = md.spun + dt / TURN_S * md.set.v[POSE_SPEED] / 100.0;
+        x -= (double)(LONGLONG)x;
+        md.spun = (float)(x < 0 ? x + 1 : x);
+        new = TRUE;
+    }
+    /* The pointer, also while it is over a program's window. The screen saver has none, and leaves all of it 0. */
+    if (md.set.v[POSE_MOVE] == MOVE_MOUSE && (f->mouse_on > 0 || f->mouse[0] != 0 || f->mouse[1] != 0)) {
+        float k = md.looks ? (float)(dt / (dt + MOUSE_S)) : 1, x = f->mouse[0] - md.at[0], y = f->mouse[1] - md.at[1];
+        if (!md.looks || x > 0.5f || x < -0.5f || y > 0.5f || y < -0.5f) {
+            md.at[0] += x * k;
+            md.at[1] += y * k;
+            md.looks = new = TRUE;
+        }
+    }
+    return new;
 }
 
 static BOOL md_draw(const FrameInfo *f, BOOL force)
@@ -1513,6 +1722,8 @@ static BOOL md_draw(const FrameInfo *f, BOOL force)
     if (!gfx.rtv || !md.blit)
         return FALSE;
     if (md.moving) {
+        if (!step(f) && !force && md.pw == gfx.bw && md.ph == gfx.bh)
+            return FALSE;
         if (md.pw != gfx.bw || md.ph != gfx.bh) {
             free_views();
             md.broken = FALSE; /* it may be able to at this size */
@@ -1552,4 +1763,4 @@ static void md_park(BOOL park)
     }
 }
 
-const Source src_model = {md_open, md_close, md_draw, NULL, md_failed, md_park};
+const Source src_model = {md_open, md_close, md_draw, NULL, md_failed, md_park, md_again};

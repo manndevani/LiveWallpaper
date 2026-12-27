@@ -37,7 +37,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## Missing on Linux, to catch up
 
-- **3D models (`.glb`, 2026-12-24)** their looks and their tab in Settings (2026-12-27): Windows only so far; Linux is step 5 of [STAGE.md](STAGE.md).
+- **3D models (`.glb`, 2026-12-24)** their looks, their tab in Settings, and the preview, movement, size, place and lighting (2026-12-27): Windows only so far; Linux is step 5 of [STAGE.md](STAGE.md).
 
 - The speed guard: Windows draws a shader smaller, or less often, when it keeps the graphics card more than half busy. Linux has none, so on **Auto** a shader that isn't built in is still drawn smaller above 2560×1600 pixels (found 2026-12-24).
 

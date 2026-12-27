@@ -12,6 +12,7 @@
 #include "autostart.h"
 #include "ipc.h"
 #include "preview.h"
+#include "pose.h"
 #include "settings.h"
 #include "lock.h"
 #include "gallery.h"
@@ -90,9 +91,12 @@ enum {
     ID_BREATH = 240,  /* + Breath */
     ID_CLOCK = 250, ID_CLBACK, ID_CLSIZE, ID_CLMAP, ID_CLRESET, /* the "Clock" panel */
     ID_CLSTYLE = 260, /* + ClockStyle */
-    ID_TURN = 225,    /* a 3D model turns around */
-    ID_LOCK_FOLLOW,   /* the lock screen goes with the desktop's settings again */
+    ID_LOCK_FOLLOW = 226, /* the lock screen goes with the desktop's settings again */
     ID_LOOK = 270,    /* + Look */
+    ID_POSE = 280,    /* + PoseKey: a 3D model's sliders */
+    ID_MOVE = 290,    /* + Move */
+    ID_VIEW = 300, ID_VIEW_MOVE /* while the right button drags it */, ID_VIEW_RESET, ID_VIEW_SPIN, ID_VIEW_BIG, /* its preview */
+    ID_PLACE, ID_PLBACK, ID_LIGHT, /* the "Position & Rotation" panel, and the lighting's menu */
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
@@ -111,6 +115,8 @@ const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
 const WCHAR *const kBreathLabel[] = {L"Calm", L"Box", L"4-7-8"}; /* config.h, Breath */
 const WCHAR *const kBreathSay[] = {L"In 5 s, out 5 s", L"In, hold, out, hold: 4 s each", L"In 4 s, hold 7 s, out 8 s"};
 const WCHAR *const kLookLabel[] = {L"Studio", L"Dots", L"Letters", L"Pencil", L"Pixels"}; /* config.h, Look */
+const WCHAR *const kMoveLabel[] = {L"Static", L"Spin", L"Mouse"};                         /* pose.h, Move */
+const WCHAR *const kLightLabel[] = {L"Studio", L"Soft", L"Dramatic", L"Night"};           /* pose.h, Light */
 const WCHAR *const kClockLabel[] = {L"Off", L"Bold", L"Thin", L"Hands", L"Small"}; /* clockface.h, ClockStyle */
 const UINT kEvery[] = {5, 15, 30, 60, 180, 1440, 0}; /* minutes; 0 = at each sign-in */
 const WCHAR *const kEveryLabel[] = {L"5 minutes", L"15 minutes", L"30 minutes", L"1 hour",
@@ -135,6 +141,7 @@ const int STEAM_MAX = 2000;
 #define WM_APP_ENDEDIT (WM_APP + 7)  /* the text box of a page setting lost focus */
 #define WM_APP_UIA_PRESS (WM_APP + 8) /* wParam: a control a screen reader pressed */
 #define WM_APP_STEAM (WM_APP + 10)    /* the next bit of work on the Steam page (steam_step) */
+#define WM_APP_VIEW (WM_APP + 11)     /* open the 3D model for its preview (view_make) */
 #define WM_APP_UPDATE (WM_APP + 9)    /* wParam: what "Check now" found (UpdateResult) */
 
 /* What a screen reader is told a control is (UI Automation, see "screen readers"). */
@@ -227,7 +234,7 @@ struct State {
     D2D1_RECT_F iview; /* where they scroll; empty when nothing does */
     bool iclip;        /* drawing inside iview: hits made now scroll */
     D2D1_RECT_F grid;
-    D2D1_RECT_F slider[3 + PROP_MAX]; /* track rects for drag math: speed, brightness, page settings, the clock's size */
+    D2D1_RECT_F slider[3 + PROP_MAX + POSE_KEYS]; /* track rects for drag math: speed, brightness, page settings, the clock's size, a model's */
     EngineInfo engine;
     MemUse mem;          /* what the running wallpaper costs (memuse.h) */
     bool autostart;
@@ -295,6 +302,31 @@ struct State {
     WCHAR has_for[MAX_PATH]; /* the scene that `has` is about */
     int has;             /* SCENE_HAS_* */
     bool props_stale;    /* read them again (the window came back to the front) */
+    Pose pose, pose_saved; /* the 3D model's (pose()): now, and as config.ini has it */
+    bool pose_stale;
+    bool pose_own;       /* the lock screen has something of its own for it */
+    bool place;          /* the "Position & Rotation" panel is open */
+
+    /* The preview of a 3D model: it stays open (preview.h, view_open) while
+       it is on screen and the window is the one in use. */
+    bool active;         /* this window is the one in use */
+    bool view_shown;     /* the last paint had it */
+    bool view_want, view_posted, view_failed; /* it has to be opened; is about to be; can't be */
+    bool view_dirty;     /* something about it changed */
+    bool view_timer;     /* it moves: 30 pictures a second */
+    bool view_spin;      /* it goes around in the preview only, to look at it */
+    bool view_big;       /* in the library's place */
+    struct { WCHAR id[MAX_PATH]; UINT w, h, look; } view_key; /* what it was opened for */
+    WCHAR moves_for[MAX_PATH]; /* the model that view_moves is about */
+    BOOL view_moves;     /* it has an animation of its own */
+    BYTE *view_px;
+    ID2D1Bitmap *view_bmp;
+    D2D1_RECT_F view_r;
+    double view_time;
+    LONGLONG view_last;
+    float view_mouse[2]; /* the pointer, in the window */
+    float view_x, view_y; /* where it was grabbed */
+    Pose view_from;      /* and how it was then */
     HWND edit;           /* text box for a text setting, while typing */
     int edit_row;
     bool edit_cancel;
@@ -338,7 +370,7 @@ void note_input()
 
 void trim_if_quiet() /* from the 1 s timer */
 {
-    if (!s.trimmed && !s.thumb_posted && GetTickCount() - s.last_input > 3000)
+    if (!s.trimmed && !s.thumb_posted && !s.view_timer && GetTickCount() - s.last_input > 3000)
         trim_memory();
 }
 
@@ -426,6 +458,24 @@ UINT show_get(ShowKey k)
 void show_set(ShowKey k, UINT v) { *(s.tab == 1 ? &cfg.lock_show[k] : config_show(&cfg, k)) = v; }
 
 const WCHAR *shown_id() { return s.tab == 1 && cfg.lock[0] ? cfg.lock : desk_wall(); }
+
+/* How the 3D model on the open tab is set up (pose.h): read once, then changed
+   here and saved with pose_changed. */
+Pose *pose()
+{
+    static WCHAR of[MAX_PATH];
+    static int tab = -1;
+    if (s.pose_stale || tab != s.tab || !str_ieq(of, shown_id())) {
+        s.pose_stale = false;
+        tab = s.tab;
+        str_copy(of, shown_id(), MAX_PATH);
+        pose_load(of, tab == 1, &s.pose);
+        s.pose_saved = s.pose;
+        s.pose_own = pose_lock_own(of) != FALSE;
+        s.view_dirty = true;
+    }
+    return &s.pose;
+}
 
 int current_index()
 {
@@ -953,6 +1003,8 @@ void seg_label(int base, const WCHAR *label, bool on)
         wsprintfW(t, L"Breathing: %s", label);
     else if (base == ID_LOOK)
         wsprintfW(t, L"Look: %s", label);
+    else if (base == ID_MOVE)
+        wsprintfW(t, L"Movement: %s", label);
     else if (base == ID_CLSTYLE)
         wsprintfW(t, L"Clock: %s", label);
     else if (base == ID_LOCK_WAIT)
@@ -1070,6 +1122,7 @@ ID2D1Bitmap *render_thumb(const WCHAR *id)
 {
     ID2D1Bitmap *bmp = nullptr;
     BYTE *px = (BYTE *)mem_alloc((SIZE_T)THUMB_W * THUMB_H * 4);
+    source_model(nullptr, FALSE, 0);
     if (px && preview_begin() && preview_render(id, THUMB_W, THUMB_H, preview_time(id, 9.0), px)) {
         D2D1_BITMAP_PROPERTIES p = D2D1::BitmapProperties(
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
@@ -1113,7 +1166,10 @@ void build_next_thumb()
         s.thumb_posted = true;
         return;
     }
-    preview_end(); /* all done: free the GPU device until needed again */
+    if (s.view_shown)
+        invalidate(); /* a model's preview waited for these */
+    else
+        preview_end(); /* all done: free the GPU device until needed again */
 }
 
 void draw_thumb(Thumb *t, D2D1_RECT_F r)
@@ -1804,23 +1860,26 @@ void draw_grid()
     float ch = 6 + thumb_h + 30;
     int cur = current_index();
 
-    /* Visible items plus the "add" tile. */
+    /* Visible items plus the "add" tile: the last one, but the first among the models. */
     UINT order[LIB_MAX + 16];
     UINT n = 0;
     for (UINT i = 0; i < item_count(); i++)
         if (passes_filter(i))
             order[n++] = i;
-    UINT tiles = n + 1;
+    UINT tiles = n + 1, before = s.filter == MODELS ? 1 : 0, add_at = before ? 0 : n;
     s.tile_n = 0;
     s.tile_cur = -1;
-    for (UINT k = 0; k < n && k + 1 < sizeof s.tile_id / sizeof s.tile_id[0]; k++) {
+    if (before)
+        s.tile_id[s.tile_n++] = ID_ADD;
+    for (UINT k = 0; k < n && k + 2 < sizeof s.tile_id / sizeof s.tile_id[0]; k++) {
         if ((int)order[k] == cur)
-            s.tile_cur = (int)k;
+            s.tile_cur = s.tile_n;
         s.tile_id[s.tile_n++] = ID_CARD + (int)order[k];
     }
-    s.tile_id[s.tile_n++] = ID_ADD;
-    if (s.filter != MODELS) /* a model is one file */
-        s.tile_id[s.tile_n++] = ID_ADD_DIR;
+    if (!before) {
+        s.tile_id[s.tile_n++] = ID_ADD;
+        s.tile_id[s.tile_n++] = ID_ADD_DIR; /* a model is one file */
+    }
     s.tile_ch = ch;
     UINT rows = (tiles + COLS - 1) / COLS;
     float content = PADG + rows * ch + (rows - 1) * GAP + PADG;
@@ -1840,7 +1899,7 @@ void draw_grid()
         D2D1_RECT_F clip = R(card.left, card.top > s.grid.top ? card.top : s.grid.top, card.right,
                              card.bottom < s.grid.bottom ? card.bottom : s.grid.bottom);
 
-        if (k == n) { /* add tile */
+        if (k == add_at) { /* add tile */
             bool hov = s.hover == ID_ADD, model = s.filter == MODELS;
             const WCHAR *add = model ? L"Import 3D model" : L"Add wallpaper";
             fill(card, hov ? s.th.hover : alpha(s.th.card, 0.5f), 7);
@@ -1867,7 +1926,7 @@ void draw_grid()
             continue;
         }
 
-        UINT i = order[k];
+        UINT i = order[k - before];
         bool sel = (int)i == cur;
         bool lib = i >= g_builtin_count;
         int rid = lib ? ID_REMOVE + (int)(i - g_builtin_count) : -1;
@@ -1928,15 +1987,20 @@ float para_height(const WCHAR *t, float w)
     return m.height;
 }
 
-float draw_show(float x, float y, float w, const WCHAR *id, bool still);
+float draw_show(float x, float y, float w, const WCHAR *id);
+float draw_view_row(float x, float y, float w);
 
 void draw_lock(float x, float y, float w)
 {
     LockState &l = s.lock;
     text(wall_name(shown_id()), R(x, y, x + w, y + 24), s.f_title, s.th.text);
     y += 26;
-    text(L"Click a wallpaper to choose it", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
-    y += 26;
+    if (!s.view_big) { /* the library is there to click on */
+        text(L"Click a wallpaper to choose it", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
+        y += 26;
+    }
+    if (kind_of(shown_id()) == KIND_MODEL)
+        y = draw_view_row(x, y, w);
     toggle(x, y, w, L"Same as desktop", cfg.lock[0] == 0, ID_LOCK_SAME);
     y += 32;
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
@@ -1948,10 +2012,10 @@ void draw_lock(float x, float y, float w)
         return;
     }
 
-    /* How it looks there. A model that is known to stand still has no speed. */
-    y = draw_show(x, y, w, shown_id(), str_ieq(shown_id(), desk_wall()) && s.engine.status == ST_DRAWN && !show_get(SHOW_TURN));
+    /* How it looks there. */
+    y = draw_show(x, y, w, shown_id());
     {
-        bool own = false;
+        bool own = kind_of(shown_id()) == KIND_MODEL && (pose(), s.pose_own);
         for (int k = 0; k < SHOW_KEYS; k++)
             own = own || cfg.lock_show[k] != SHOW_SAME;
         if (own) {
@@ -2868,6 +2932,421 @@ void draw_clock(float x, float y, float w)
     slider(x, y, w, L"Size", v, (cfg.clock_size - CLOCK_SIZE_MIN) / (float)(CLOCK_SIZE_MAX - CLOCK_SIZE_MIN), ID_CLSIZE, CLOCK_SLOT);
 }
 
+/* ---- a 3D model: its preview, and how it is set up (pose.h) ---- */
+
+const int POSE_SLOT = CLOCK_SLOT + 1; /* its sliders in s.slider: + PoseKey */
+
+/* The sliders, and how fine they go: with the mouse, an arrow key, Page Up/Down. */
+const struct {
+    PoseKey k;
+    const WCHAR *label;
+    int drag, step, big;
+} kPoseSlider[] = {{POSE_SPEED, L"Spin speed", 10, 10, 50},    {POSE_SCALE, L"Scale", 5, 5, 25},
+                   {POSE_TURN, L"Turn", 1, 1, 15},             {POSE_TILT, L"Tilt", 1, 1, 15},
+                   {POSE_LEAN, L"Lean", 1, 1, 15},             {POSE_X, L"Left or right", 1, 1, 10},
+                   {POSE_Y, L"Up or down", 1, 1, 10}};
+const int POSE_SLIDERS = sizeof kPoseSlider / sizeof kPoseSlider[0];
+
+/* The row in kPoseSlider for a control, or -1. */
+int pose_row(int id)
+{
+    for (int i = 0; i < POSE_SLIDERS; i++)
+        if (id == ID_POSE + kPoseSlider[i].k)
+            return i;
+    return -1;
+}
+
+void pose_text(PoseKey k, WCHAR *out)
+{
+    int v = pose()->v[k], a = v < 0 ? -v : v;
+    const WCHAR *sign = v < 0 ? L"\x2212" : v > 0 && k != POSE_SCALE ? L"+" : L"";
+    if (k == POSE_SPEED)
+        wsprintfW(out, L"%s%d.%d\x00D7", sign, a / 100, a / 10 % 10);
+    else if (k == POSE_TURN || k == POSE_TILT || k == POSE_LEAN)
+        wsprintfW(out, L"%s%d\x00B0", sign, a);
+    else
+        wsprintfW(out, L"%s%d%%", sign, a);
+}
+
+void pose_slider(float x, float y, float w, PoseKey k)
+{
+    WCHAR v[16];
+    int lo, hi;
+    pose_range(k, &lo, &hi);
+    pose_text(k, v);
+    slider(x, y, w, kPoseSlider[pose_row(ID_POSE + k)].label, v, (pose()->v[k] - lo) / (float)(hi - lo), ID_POSE + k, POSE_SLOT + k);
+}
+
+void pose_set(PoseKey k, int v)
+{
+    int lo, hi;
+    pose_range(k, &lo, &hi);
+    pose()->v[k] = v < lo ? lo : v > hi ? hi : v;
+    s.view_dirty = true;
+    invalidate();
+}
+
+void update_lock_picture();
+
+/* Turned or moved by the user. */
+bool pose_placed()
+{
+    for (int k = POSE_TURN; k <= POSE_Y; k++)
+        if (pose()->v[k])
+            return true;
+    return false;
+}
+
+/* What was changed is saved, and the desktop shows it. */
+void pose_changed()
+{
+    Pose &p = *pose();
+    invalidate();
+    if (!memcmp(&p, &s.pose_saved, sizeof p))
+        return;
+    pose_save(shown_id(), s.tab == 1, &p, &s.pose_saved);
+    s.pose_saved = p;
+    s.pose_own = s.pose_own || s.tab == 1;
+    apply(false);
+    const WCHAR *lock = cfg.lock[0] ? cfg.lock : cfg.current;
+    if (cfg.lock_picture && kind_of(lock) == KIND_MODEL && str_ieq(lock, shown_id()))
+        update_lock_picture();
+}
+
+void pose_reset()
+{
+    for (int k = POSE_TURN; k <= POSE_Y; k++)
+        pose_set((PoseKey)k, 0);
+    pose_changed();
+}
+
+void pick_light()
+{
+    HMENU m = CreatePopupMenu();
+    for (int i = 0; i < LIGHTS; i++)
+        AppendMenuW(m, MF_STRING | (i == pose()->v[POSE_LIGHT] ? MF_CHECKED : 0), 1 + i, kLightLabel[i]);
+    UINT c = popup_at(ID_LIGHT, m);
+    if (c >= 1 && c <= LIGHTS) {
+        pose_set(POSE_LIGHT, (int)c - 1);
+        pose_changed();
+    }
+}
+
+/* It goes on moving by itself. */
+bool view_live()
+{
+    const Pose &p = *pose();
+    return s.view_moves || s.view_spin || (p.v[POSE_MOVE] == MOVE_SPIN && p.v[POSE_SPEED]);
+}
+
+/* The next picture of it, if there is a new one. */
+bool view_step(bool force)
+{
+    if (!view_is_open() || !s.rt || !s.view_px)
+        return false;
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    double dt = (double)(now.QuadPart - s.view_last) / (double)f.QuadPart;
+    s.view_last = now.QuadPart;
+    source_speed = show_get(SHOW_SPEED) / 100.0f;
+    s.view_time += (dt > 0.25 ? 0.25 : dt) * source_speed;
+    source_pose = *pose();
+    if (s.view_spin) {
+        source_pose.v[POSE_MOVE] = MOVE_SPIN;
+        source_pose.v[POSE_SPEED] = 300;
+    }
+    float dpi, dpiy;
+    s.rt->GetDpi(&dpi, &dpiy);
+    float at[2] = {(s.view_mouse[0] - s.view_r.left) * dpi / 96, (s.view_mouse[1] - s.view_r.top) * dpi / 96};
+    bool held = s.drag == ID_VIEW || s.drag == ID_VIEW_MOVE; /* it doesn't follow the hand that turns it */
+    force = force || s.view_dirty;
+    s.view_dirty = false;
+    if (!view_draw(s.view_time, held || (s.view_mouse[0] == 0 && s.view_mouse[1] == 0) ? nullptr : at, force, s.view_px))
+        return false;
+    D2D1_SIZE_U sz = s.view_bmp ? s.view_bmp->GetPixelSize() : D2D1_SIZE_U{};
+    if (sz.width != s.view_key.w || sz.height != s.view_key.h) {
+        RELEASE(s.view_bmp);
+        s.rt->CreateBitmap(D2D1::SizeU(s.view_key.w, s.view_key.h),
+                           D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE)), &s.view_bmp);
+    }
+    if (s.view_bmp)
+        s.view_bmp->CopyFromMemory(nullptr, s.view_px, s.view_key.w * 4);
+    return true;
+}
+
+const UINT_PTR VIEW_TIMER = 2;
+
+void view_run()
+{
+    if (!s.view_timer && s.active && view_is_open())
+        s.view_timer = SetTimer(s.hwnd, VIEW_TIMER, 30, nullptr) != 0;
+}
+
+void view_face();
+
+/* The panel's part that scrolls has it. */
+bool view_scrolls() { return !s.view_big && s.iview.bottom > s.iview.top; }
+
+/* Only it is painted, not the whole window: 30 times a second. */
+void view_paint()
+{
+    if (s.focus_visible && s.focus >= ID_VIEW && s.focus <= ID_VIEW_BIG) { /* the ring goes on top of it */
+        invalidate();
+        return;
+    }
+    int hits = s.nhits; /* they are there already */
+    s.rt->BeginDraw();
+    if (view_scrolls())
+        s.rt->PushAxisAlignedClip(s.iview, D2D1_ANTIALIAS_MODE_ALIASED);
+    view_face();
+    if (view_scrolls())
+        s.rt->PopAxisAlignedClip();
+    if (s.rt->EndDraw() == D2DERR_RECREATE_TARGET) {
+        drop_target();
+        invalidate();
+    }
+    s.nhits = hits;
+}
+
+void view_tick()
+{
+    bool seen = s.view_shown && s.active && !IsIconic(s.hwnd) && !(view_scrolls() && s.view_r.bottom <= s.iview.top);
+    if (seen && s.rt) {
+        if (view_step(false)) {
+            view_paint();
+            return;
+        }
+        if (view_is_open() && view_live())
+            return;
+    }
+    KillTimer(s.hwnd, VIEW_TIMER); /* it stands still */
+    s.view_timer = false;
+}
+
+/* Opens the model for the preview that is on screen (a large file takes a moment). */
+void view_make()
+{
+    s.view_posted = false;
+    if (!s.view_shown || s.thumb_posted || !s.rt) /* the pictures of the library come first: one at a time */
+        return;
+    s.view_want = false;
+    mem_free(s.view_px);
+    s.view_px = (BYTE *)mem_alloc((SIZE_T)s.view_key.w * s.view_key.h * 4);
+    source_model(s.view_key.id, s.tab == 1, s.view_key.look);
+    BOOL moves = FALSE;
+    LARGE_INTEGER now;
+    s.view_failed = !(s.view_px && preview_begin() && view_open(s.view_key.id, s.view_key.w, s.view_key.h, &moves));
+    str_copy(s.moves_for, s.view_key.id, MAX_PATH);
+    s.view_moves = moves;
+    QueryPerformanceCounter(&now);
+    s.view_last = now.QuadPart;
+    view_step(true);
+    view_run();
+    invalidate();
+}
+
+/* It is no longer on screen, or the window isn't in use: its memory goes back. */
+void view_drop(bool picture)
+{
+    if (s.view_timer)
+        KillTimer(s.hwnd, VIEW_TIMER);
+    s.view_timer = false;
+    if (view_is_open() && !s.thumb_posted)
+        preview_end();
+    if (picture) {
+        view_close();
+        RELEASE(s.view_bmp);
+        mem_free(s.view_px);
+        s.view_px = nullptr;
+        s.view_key.id[0] = 0;
+        s.view_spin = false;
+    }
+}
+
+void view_button(D2D1_RECT_F r, const WCHAR *glyph, int id, const WCHAR *say, Role role, bool on)
+{
+    fill(r, on ? s.th.accent : s.th.scrim, 4);
+    if (s.hover == id)
+        outline(r, on ? s.th.on_accent : s.th.on_scrim, 4);
+    text(glyph, r, s.f_icon_s, on ? s.th.on_accent : s.th.on_scrim, DWRITE_TEXT_ALIGNMENT_CENTER);
+    hit(r, id);
+    hit_label(role, say, nullptr, on);
+}
+
+void view_say(WCHAR *out)
+{
+    WCHAR a[16], b[16];
+    pose_text(POSE_TURN, a);
+    pose_text(POSE_TILT, b);
+    wsprintfW(out, L"turned %s, tilted %s", a, b);
+}
+
+void draw_view(D2D1_RECT_F r)
+{
+    float dpi, dpiy;
+    s.rt->GetDpi(&dpi, &dpiy);
+    float px = dpi / 96;
+    r = R((int)(r.left * px + 0.5f) / px, (int)(r.top * px + 0.5f) / px, (int)(r.right * px + 0.5f) / px, (int)(r.bottom * px + 0.5f) / px);
+    UINT w = (UINT)((r.right - r.left) * px + 0.5f), h = (UINT)((r.bottom - r.top) * px + 0.5f), look = show_get(SHOW_LOOK);
+    auto &k = s.view_key;
+    pose(); /* may see that another model is showing */
+    s.view_r = r;
+    s.view_shown = true;
+    if (!str_ieq(k.id, shown_id()) || k.w != w || k.h != h || k.look != look) {
+        if (!str_ieq(k.id, shown_id()))
+            RELEASE(s.view_bmp);
+        str_copy(k.id, shown_id(), MAX_PATH);
+        k.w = w;
+        k.h = h;
+        k.look = look;
+        s.view_want = true;
+        s.view_failed = false;
+    }
+    bool open = view_is_open() && !s.view_want;
+    if (!open && !s.view_failed && !s.view_posted && !s.thumb_posted &&
+        (s.view_want || s.view_dirty || (s.active && (view_live() || pose()->v[POSE_MOVE] == MOVE_MOUSE)))) {
+        s.view_posted = true;
+        PostMessageW(s.hwnd, WM_APP_VIEW, 0, 0);
+    }
+    if (open) {
+        if (s.view_dirty)
+            view_step(true);
+        view_run();
+    }
+    hit(r, ID_VIEW);
+    WCHAR say[64];
+    view_say(say);
+    hit_label(RB_BUTTON, L"The model. The arrow keys turn it, with Shift they move it", say);
+    view_face();
+}
+
+/* The picture and its buttons. */
+void view_face()
+{
+    D2D1_RECT_F r = s.view_r;
+    if (s.view_bmp) {
+        s.rt->DrawBitmap(s.view_bmp, r);
+    } else {
+        fill(r, s.th.blank, 0);
+        text(kind_glyph(shown_id()), r, s.f_icon, s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    outline(r, s.th.line, 0);
+    if (pose_placed())
+        view_button(R(r.right - 28, r.top + 4, r.right - 4, r.top + 28), L"\xE7A7", ID_VIEW_RESET, L"Put the model back as it was at first", RB_BUTTON, false);
+    view_button(R(r.right - 56, r.bottom - 28, r.right - 32, r.bottom - 4), L"\xE7AD", ID_VIEW_SPIN, L"Turn it around here, to look at it", RB_TOGGLE,
+                s.view_spin);
+    view_button(R(r.right - 28, r.bottom - 28, r.right - 4, r.bottom - 4), s.view_big ? L"\xE73F" : L"\xE740", ID_VIEW_BIG,
+                s.view_big ? L"Make the preview smaller" : L"Make the preview larger", RB_BUTTON, false);
+}
+
+const WCHAR *const kViewHint = L"Drag to rotate \x00B7 Right-drag to move";
+
+/* As the screen is shaped, so that it shows the same there. */
+float view_height(float w)
+{
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    return sw > 0 ? w * sh / sw : w * 0.6f;
+}
+
+/* In the panel. Returns where it ends. */
+float draw_view_row(float x, float y, float w)
+{
+    if (s.view_big)
+        return y;
+    float h = clampf(view_height(w), 110, 150);
+    draw_view(R(x, y, x + w, y + h));
+    text(kViewHint, R(x, y + h + 3, x + w, y + h + 21), s.f_label, s.th.faint, DWRITE_TEXT_ALIGNMENT_CENTER);
+    return y + h + 28;
+}
+
+/* The settings of the model that shows are open: what the large preview belongs to. */
+bool view_here()
+{
+    return kind_of(shown_id()) == KIND_MODEL && !s.appset && (s.tab == 1 || !(s.apps || s.rot || s.scenes || s.clock || s.rules));
+}
+
+/* In the library's place. */
+void draw_view_big()
+{
+    s.grid = R(0, BAR, LEFT_W, H - FOOT);
+    s.scroll_max = 0;
+    float w = LEFT_W - 2 * PADG, room = H - FOOT - BAR - 2 * PADG - 24, h = view_height(w);
+    h = h > room ? room : h;
+    float y = BAR + PADG + (room - h) / 2;
+    draw_view(R(PADG, y, PADG + w, y + h));
+    text(kViewHint, R(PADG, y + h + 4, PADG + w, y + h + 24), s.f_small, s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
+}
+
+void view_grab(int how, float x, float y)
+{
+    if (!view_is_open())
+        view_make();
+    s.drag = how;
+    s.view_from = *pose();
+    s.view_x = x;
+    s.view_y = y;
+}
+
+int round_to(float v) { return (int)(v < 0 ? v - 0.5f : v + 0.5f); }
+
+/* An angle all the way around. */
+int around(int d) { return d > 180 ? d - 360 : d < -180 ? d + 360 : d; }
+
+/* The left button turns it, half around from side to side; the right one moves it with the pointer. */
+void view_drag(float x, float y)
+{
+    float w = s.view_r.right - s.view_r.left, h = s.view_r.bottom - s.view_r.top;
+    float dx = (x - s.view_x) / w, dy = (y - s.view_y) / h;
+    if (s.drag == ID_VIEW) {
+        int d = round_to(dx * 180) % 360;
+        pose_set(POSE_TURN, around(s.view_from.v[POSE_TURN] + d));
+        pose_set(POSE_TILT, s.view_from.v[POSE_TILT] + round_to(dy * 120));
+    } else {
+        pose_set(POSE_X, s.view_from.v[POSE_X] + round_to(dx * 200));
+        pose_set(POSE_Y, s.view_from.v[POSE_Y] - round_to(dy * 200));
+    }
+}
+
+/* The arrow keys on it: 5 degrees, or with Shift 2 % of the way to the edge. */
+void view_key(UINT vk, bool move)
+{
+    int dx = vk == VK_LEFT ? -1 : vk == VK_RIGHT ? 1 : 0, dy = vk == VK_UP ? -1 : vk == VK_DOWN ? 1 : 0;
+    const Pose p = *pose();
+    if (move) {
+        pose_set(POSE_X, p.v[POSE_X] + dx * 2);
+        pose_set(POSE_Y, p.v[POSE_Y] - dy * 2);
+    } else {
+        pose_set(POSE_TURN, around(p.v[POSE_TURN] + dx * 5));
+        pose_set(POSE_TILT, p.v[POSE_TILT] + dy * 5);
+    }
+    s.key_slider = ID_VIEW; /* saved when the key is let go */
+}
+
+/* "Position & Rotation": the same as numbers. */
+void draw_place(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_PLBACK, false);
+    y += 38;
+    text(L"Position & Rotation", R(x, y, x + w - 50, y + 24), s.f_title, s.th.text);
+    if (pose_placed()) {
+        const WCHAR *label = L"Reset";
+        float lw = text_width(label, s.f_small);
+        D2D1_RECT_F r = R(x + w - lw - 12, y + 1, x + w, y + 23);
+        if (s.hover == ID_VIEW_RESET)
+            fill(r, s.th.hover, 4);
+        text(label, R(r.left + 6, r.top, r.right, r.bottom), s.f_small, s.th.link);
+        hit(r, ID_VIEW_RESET);
+        hit_label(RB_BUTTON, L"Put the model back as it was at first");
+    }
+    y += 32;
+    y = draw_view_row(x, y, w);
+    for (int k = POSE_TURN; k <= POSE_Y; k++) {
+        pose_slider(x, y, w, (PoseKey)k);
+        y += 42;
+    }
+}
+
 /* Switches that apply to every scene (config.ini [scene]); the engine
    hands them to its helper (src_scene.c). Each says what it costs, so neither needs a question. */
 void draw_scenes(float x, float y, float w)
@@ -3021,6 +3500,10 @@ void draw_inspector()
         draw_rules(x, 14 + TABS, w);
         return;
     }
+    if (s.place && kind_of(shown_id()) == KIND_MODEL) {
+        draw_place(x, 14 + TABS, w);
+        return;
+    }
 
     /* The wallpaper's settings, under the tabs: they scroll when they don't
        fit, as the library does. */
@@ -3050,16 +3533,21 @@ void draw_inspector()
 }
 
 /* What the desktop and the lock screen each have their own of, for the
-   wallpaper `id` there: how a 3D model looks and turns, speed, brightness.
-   still: a model that doesn't move. Returns where it ends. */
-float draw_show(float x, float y, float w, const WCHAR *id, bool still)
+   wallpaper `id` there: how a 3D model moves and looks, speed, brightness.
+   Returns where it ends. */
+float draw_show(float x, float y, float w, const WCHAR *id)
 {
-    if (kind_of(id) == KIND_MODEL) { /* above the speed, which comes and goes with it */
-        text(L"Look", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
-        segmented(x, y + 20, w, kLookLabel, LOOKS, (int)show_get(SHOW_LOOK), ID_LOOK);
-        y += 56;
-        toggle(x, y, w, L"Turn slowly", show_get(SHOW_TURN) != 0, ID_TURN);
-        y += 34;
+    bool model = kind_of(id) == KIND_MODEL, still = model && !(str_ieq(s.moves_for, id) && s.view_moves);
+    if (model) {
+        int move = pose()->v[POSE_MOVE];
+        segmented(x, y, w, kMoveLabel, MOVES, move, ID_MOVE);
+        y += 38;
+        if (move == MOVE_SPIN) {
+            pose_slider(x, y, w, POSE_SPEED);
+            y += 42;
+        }
+        pose_slider(x, y, w, POSE_SCALE);
+        y += 42;
     }
 
     WCHAR v[32];
@@ -3079,7 +3567,20 @@ float draw_show(float x, float y, float w, const WCHAR *id, bool still)
     UINT bright = show_get(SHOW_BRIGHTNESS);
     wsprintfW(v, L"%u%%", bright);
     slider(x, y, w, L"Brightness", v, (bright - 20.0f) / 80.0f, ID_BRIGHT, 1);
-    return y + 44;
+    y += 44;
+    if (model) {
+        line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+        y += 10;
+        text(L"Look", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
+        segmented(x, y + 20, w, kLookLabel, LOOKS, (int)show_get(SHOW_LOOK), ID_LOOK);
+        y += 56;
+        link_row(x, y, w, L"Position & Rotation", pose_placed() ? L"Custom \x203A" : L"Default \x203A", ID_PLACE);
+        y += 26;
+        wsprintfW(v, L"%s \x203A", kLightLabel[pose()->v[POSE_LIGHT]]);
+        link_row(x, y, w, L"Lighting", v, ID_LIGHT);
+        y += 32;
+    }
+    return y;
 }
 
 /* The Desktop tab's own view: the wallpaper showing and its settings, from y down. */
@@ -3105,10 +3606,13 @@ void draw_desktop(float x, float y, float w)
         text(type_label((UINT)cur), R(x + w - 80, y, x + w, y + 22), s.f_label, s.th.faint,
              DWRITE_TEXT_ALIGNMENT_TRAILING);
     y += 32;
+    bool model = kind_of(desk_wall()) == KIND_MODEL;
 
     /* Title (the frame rate is in the status bar). */
     text(cur >= 0 ? wall_name(desk_wall()) : L"Nothing selected", R(x, y, x + w, y + 24), s.f_title, s.th.text);
     y += 32;
+    if (model)
+        y = draw_view_row(x, y, w);
 
     /* Actions. */
     float half = (w - 8) / 2;
@@ -3121,7 +3625,7 @@ void draw_desktop(float x, float y, float w)
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 12;
 
-    y = draw_show(x, y, w, desk_wall(), kind_of(desk_wall()) == KIND_MODEL && st == ST_DRAWN);
+    y = draw_show(x, y, w, desk_wall());
     { /* only where there may be a sound to hear */
         Kind k = kind_of(desk_wall());
         if (k == KIND_VIDEO || k == KIND_WEB || (k == KIND_SCENE && scene_has(desk_wall(), SCENE_HAS_SOUND))) {
@@ -3641,6 +4145,8 @@ void drop_target()
     drop_thumbs();
     RELEASE(s.clock_bmp);
     RELEASE(s.brush);
+    RELEASE(s.view_bmp); /* made for this target */
+    s.view_dirty = true;
     RELEASE(s.rt);
 }
 
@@ -3653,7 +4159,8 @@ bool create_target()
         D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                      D2D1::PixelFormat(), dpi, dpi);
     D2D1_HWND_RENDER_TARGET_PROPERTIES hp =
-        D2D1::HwndRenderTargetProperties(s.hwnd, D2D1::SizeU((UINT32)rc.right, (UINT32)rc.bottom));
+        D2D1::HwndRenderTargetProperties(s.hwnd, D2D1::SizeU((UINT32)rc.right, (UINT32)rc.bottom),
+                                               D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS); /* view_paint paints only a part */
     if (FAILED(s.d2d->CreateHwndRenderTarget(p, hp, &s.rt)))
         return false;
     s.rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -3673,9 +4180,17 @@ void paint()
     s.nnotes = 0;
     s.tile_n = 0;
     s.iview = D2D1_RECT_F{};
+    bool shown = s.view_shown;
+    s.view_shown = false;
     draw_filters();
-    draw_grid();
+    s.view_big = s.view_big && view_here();
+    if (s.view_big)
+        draw_view_big();
+    else
+        draw_grid();
     draw_inspector();
+    if (shown && !s.view_shown)
+        view_drop(true);
     draw_footer();
     if (s.focus_visible && s.focus) /* the keyboard focus ring, on top of everything */
         for (int i = 0; i < s.nhits; i++)
@@ -3701,6 +4216,8 @@ void refresh_engine()
     MemUse m = {};
     DWORD pid = 0;
     HWND h = engine_window();
+    if (h && e.status == ST_NOT_RUNNING && s.engine.status != ST_NOT_RUNNING)
+        e = s.engine; /* it is there, but busy opening a wallpaper: it answers at the next look */
     if (h)
         GetWindowThreadProcessId(h, &pid);
     if (!pid || !memuse_measure(pid, &m))
@@ -4013,6 +4530,10 @@ template <typename T> HRESULT factory(const WCHAR *cls, T **out)
 /* Hands a PNG to Windows as the lock screen picture. */
 bool set_lock_image(const WCHAR *png)
 {
+#ifdef LW_TEST_SCREENS /* a test copy leaves the user's lock screen alone; the picture it made can be looked at */
+    log_line(L"lock screen picture made, not handed to Windows: %s", png);
+    return true;
+#endif
     using namespace ABI::Windows::Storage;
     using namespace ABI::Windows::System::UserProfile;
     IStorageFileStatics *files = nullptr;
@@ -4055,10 +4576,9 @@ void update_lock_picture()
     str_cat(png, L"\\lockscreen.png", MAX_PATH);
     BYTE *px = (BYTE *)mem_alloc((SIZE_T)w * h * 4);
     const WCHAR *id = cfg.lock[0] ? cfg.lock : cfg.current;
-    source_look = cfg.lock_show[SHOW_LOOK] != SHOW_SAME ? cfg.lock_show[SHOW_LOOK] : cfg.model_look;
+    source_model(id, TRUE, cfg.lock_show[SHOW_LOOK] != SHOW_SAME ? cfg.lock_show[SHOW_LOOK] : cfg.model_look);
     bool ok = px && preview_begin() && preview_render(id, w, h, preview_time(id, 8.0), px) &&
               preview_save_png(png, w, h, px);
-    source_look = LOOK_STUDIO; /* as the library's pictures are */
     mem_free(px);
     if (!s.thumb_posted)
         preview_end();
@@ -4183,9 +4703,14 @@ void set_slider(int id, float px)
         invalidate();
         return;
     }
-    D2D1_RECT_F t = s.slider[id == ID_SPEED ? 0 : id == ID_CLSIZE ? CLOCK_SLOT : 1];
+    int row = pose_row(id);
+    D2D1_RECT_F t = s.slider[id == ID_SPEED ? 0 : id == ID_CLSIZE ? CLOCK_SLOT : row >= 0 ? POSE_SLOT + id - ID_POSE : 1];
     float v = clampf((px - t.left) / (t.right - t.left), 0, 1);
-    if (id == ID_SPEED)
+    if (row >= 0) {
+        int lo, hi, step = kPoseSlider[row].drag;
+        pose_range(kPoseSlider[row].k, &lo, &hi);
+        pose_set(kPoseSlider[row].k, round_to((lo + v * (hi - lo)) / step) * step);
+    } else if (id == ID_SPEED)
         show_set(SHOW_SPEED, (UINT)(25 + v * 175 + 0.5f) / 5 * 5); /* 0.25x .. 2.00x in 0.05 steps */
     else if (id == ID_CLSIZE)
         cfg.clock_size = (UINT)(CLOCK_SIZE_MIN + v * (CLOCK_SIZE_MAX - CLOCK_SIZE_MIN) + 2.5f) / 5 * 5;
@@ -4312,7 +4837,7 @@ void use_wall(const WCHAR *id)
     } else if (s.rot) {
         rot_toggle(id);
     } else {
-        s.apps = s.scenes = s.rules = s.clock = s.appset = false;
+        s.apps = s.scenes = s.rules = s.clock = s.appset = s.place = false;
         set_desk_wall(id);
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
@@ -4405,6 +4930,7 @@ void activate(int id)
         pick_screen();
     } else if (id >= ID_FILTER && id < ID_FILTER + FILTERS) {
         s.filter = id - ID_FILTER;
+        s.view_big = false;
         s.scroll = 0;
         if (s.filter == STEAM) {
             steam_find();
@@ -4506,12 +5032,30 @@ void activate(int id)
     } else if (id == ID_OWN_SOUND) {
         cfg.own_sound = !cfg.own_sound;
         apply(false);
-    } else if (id == ID_TURN) {
-        show_set(SHOW_TURN, !show_get(SHOW_TURN));
-        show_changed(SHOW_TURN);
+    } else if (id >= ID_MOVE && id < ID_MOVE + MOVES) {
+        pose_set(POSE_MOVE, id - ID_MOVE);
+        s.view_spin = false;
+        pose_changed();
+    } else if (id == ID_VIEW_RESET) {
+        pose_reset();
+    } else if (id == ID_VIEW_SPIN) {
+        s.view_spin = !s.view_spin;
+        s.view_dirty = true;
+        invalidate();
+    } else if (id == ID_VIEW_BIG) {
+        s.view_big = !s.view_big;
+        invalidate();
+    } else if (id == ID_PLACE || id == ID_PLBACK) {
+        s.place = id == ID_PLACE;
+        invalidate();
+    } else if (id == ID_LIGHT) {
+        pick_light();
     } else if (id == ID_LOCK_FOLLOW) {
         for (int k = 0; k < SHOW_KEYS; k++)
             cfg.lock_show[k] = SHOW_SAME;
+        if (kind_of(shown_id()) == KIND_MODEL)
+            pose_lock_follow(shown_id());
+        s.pose_stale = true;
         show_changed(SHOW_LOOK);
     } else if (id == ID_WEB_SOUND) {
         cfg.scene_sound = !cfg.scene_sound;
@@ -4587,7 +5131,8 @@ int row_of(int id)
 {
     static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
                                    {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
-                                   {ID_BREATH, BREATHS}, {ID_LOOK, LOOKS}, {ID_CLSTYLE, CLOCK_STYLES}};
+                                   {ID_BREATH, BREATHS}, {ID_LOOK, LOOKS}, {ID_CLSTYLE, CLOCK_STYLES},
+                                   {ID_MOVE, MOVES}};
     for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
         if (id >= range[i][0] && id < range[i][0] + range[i][1])
             return range[i][0];
@@ -4604,7 +5149,7 @@ int group_of(int id)
     return row ? row : id;
 }
 
-bool is_slider(int id) { return id == ID_SPEED || id == ID_BRIGHT || id == ID_CLSIZE || is_prop_slider(id); }
+bool is_slider(int id) { return id == ID_SPEED || id == ID_BRIGHT || id == ID_CLSIZE || pose_row(id) >= 0 || is_prop_slider(id); }
 
 int tile_index(int id)
 {
@@ -4700,6 +5245,11 @@ void slider_key(int id, UINT vk)
         if (end)
             v = dir < 0 ? p.min : p.max;
         prop_num_lit(v < p.min ? p.min : v > p.max ? p.max : v, p.step, p.lit);
+    } else if (pose_row(id) >= 0) {
+        const auto &p = kPoseSlider[pose_row(id)];
+        int lo, hi;
+        pose_range(p.k, &lo, &hi);
+        pose_set(p.k, end ? (dir < 0 ? lo : hi) : pose()->v[p.k] + dir * (big ? p.big : p.step));
     } else if (id == ID_SPEED) {
         int v = (int)show_get(SHOW_SPEED) + dir * (big ? 25 : 5);
         show_set(SHOW_SPEED, end ? (dir < 0 ? 25 : 200) : (UINT)(v < 25 ? 25 : v > 200 ? 200 : v));
@@ -4718,7 +5268,7 @@ void slider_key(int id, UINT vk)
 void press(int id)
 {
     static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_SCENES, ID_SBACK},
-                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}, {ID_CLOCK, ID_CLBACK}};
+                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}, {ID_CLOCK, ID_CLBACK}, {ID_PLACE, ID_PLBACK}};
     activate(id);
     for (UINT i = 0; i < sizeof pair / sizeof pair[0]; i++) {
         if (id == pair[i][0])
@@ -4757,6 +5307,10 @@ bool on_key(UINT vk)
             press(ID_CLBACK);
         else if (s.tab == 0 && s.rules)
             press(ID_RUBACK);
+        else if (s.view_big)
+            press(ID_VIEW_BIG);
+        else if (s.place && view_here())
+            press(ID_PLBACK);
         else
             DestroyWindow(s.hwnd);
         return true;
@@ -4775,6 +5329,10 @@ bool on_key(UINT vk)
     }
     if (arrow && id == ID_CLMAP) {
         clock_key(vk);
+        return true;
+    }
+    if (id == ID_VIEW && vk >= VK_LEFT && vk <= VK_DOWN) {
+        view_key(vk, shift);
         return true;
     }
     if (arrow && g == ID_CARD && s.tile_n) {
@@ -4949,6 +5507,11 @@ bool slider_range(int id, double *v, double *lo, double *hi, double *step, doubl
         *v = show_get(SHOW_BRIGHTNESS), *lo = 20, *hi = 100, *step = 5, *big = 20;
     } else if (id == ID_CLSIZE) {
         *v = cfg.clock_size, *lo = CLOCK_SIZE_MIN, *hi = CLOCK_SIZE_MAX, *step = 5, *big = 25;
+    } else if (pose_row(id) >= 0) {
+        const auto &p = kPoseSlider[pose_row(id)];
+        int a, b;
+        pose_range(p.k, &a, &b);
+        *v = pose()->v[p.k], *lo = a, *hi = b, *step = p.step, *big = p.big;
     } else if (is_prop_slider(id)) {
         Prop &p = s.props->p[id - ID_PROP];
         *v = prop_num(p.lit), *lo = p.min, *hi = p.max, *step = p.step, *big = p.step * 10;
@@ -4974,6 +5537,9 @@ void slider_set(int id, double v)
     } else if (id == ID_CLSIZE) {
         cfg.clock_size = (UINT)(v + 0.5);
         apply(false);
+    } else if (pose_row(id) >= 0) {
+        pose_set(kPoseSlider[pose_row(id)].k, round_to((float)v));
+        pose_changed();
     } else {
         Prop &p = s.props->p[id - ID_PROP];
         prop_num_lit(v, p.step, p.lit);
@@ -5542,6 +6108,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         invalidate();
         break;
     case WM_ACTIVATE:
+        s.active = LOWORD(w) != WA_INACTIVE;
+        if (!s.active)
+            view_drop(false);
         if (LOWORD(w) != WA_INACTIVE && !s.drag) { /* pick up changes made from the tray */
             note_input();
             config_load(&cfg);
@@ -5555,6 +6124,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 s.crash[0] = 0;
             s.err_for[0] = 0; /* the shader file may have been edited meanwhile */
             s.props_stale = true; /* and the page's settings */
+            s.pose_stale = true;
             check_zoom();         /* and Windows' text size */
             invalidate();
         } else if (LOWORD(w) == WA_INACTIVE && !s.thumb_posted) {
@@ -5562,6 +6132,10 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         break;
     case WM_TIMER:
+        if (w == VIEW_TIMER) {
+            view_tick();
+            return 0;
+        }
         if (cfg.rot_on) { /* the engine moved on: show it, and don't save the old one back */
             WCHAR now[MAX_PATH];
             config_current_on_disk(now);
@@ -5586,9 +6160,15 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_MOUSEMOVE: {
         note_input();
         float x = dip(GET_X_LPARAM(l)), y = dip(GET_Y_LPARAM(l));
+        s.view_mouse[0] = x;
+        s.view_mouse[1] = y;
+        if (s.view_shown && pose()->v[POSE_MOVE] == MOVE_MOUSE)
+            view_run(); /* it looks at the pointer */
         if (s.drag) {
             if (s.drag == ID_CLMAP)
                 clock_drag(x, y);
+            else if (s.drag == ID_VIEW || s.drag == ID_VIEW_MOVE)
+                view_drag(x, y);
             else
                 set_slider(s.drag, x);
             return 0;
@@ -5624,19 +6204,47 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (s.pressed == ID_CLMAP) {
             s.drag = s.pressed;
             clock_grab(x, y);
+        } else if (s.pressed == ID_VIEW) {
+            view_grab(ID_VIEW, x, y);
         } else if (is_slider(s.pressed)) {
             s.drag = s.pressed;
             set_slider(s.drag, x);
         }
         return 0;
     }
+    case WM_RBUTTONDOWN: {
+        note_input();
+        float x = dip(GET_X_LPARAM(l)), y = dip(GET_Y_LPARAM(l));
+        if (!s.drag && hit_at(x, y) == ID_VIEW) {
+            SetCapture(h);
+            view_grab(ID_VIEW_MOVE, x, y);
+        }
+        return 0;
+    }
+    case WM_RBUTTONUP:
+        if (s.drag == ID_VIEW_MOVE) {
+            s.drag = 0;
+            ReleaseCapture();
+            pose_changed();
+        }
+        return 0;
+    case WM_CAPTURECHANGED: /* Windows took the mouse away in the middle of it */
+        if (s.drag == ID_VIEW || s.drag == ID_VIEW_MOVE) {
+            s.drag = 0;
+            pose_changed();
+        }
+        return 0;
     case WM_LBUTTONUP: {
         float x = dip(GET_X_LPARAM(l)), y = dip(GET_Y_LPARAM(l));
+        if (s.drag == ID_VIEW_MOVE)
+            return 0;
         ReleaseCapture();
         if (s.drag) {
             int d = s.drag;
             s.drag = 0;
-            if (d >= ID_PROP)
+            if (pose_row(d) >= 0)
+                pose_changed();
+            else if (d >= ID_PROP)
                 prop_commit(d - ID_PROP);
             else
                 apply(false); /* one reload per drag, not per pixel */
@@ -5677,7 +6285,14 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 clock_place_text(at);
                 uia_say(at);
             }
-            if (d >= ID_PROP)
+            if (d == ID_VIEW) {
+                WCHAR now[64];
+                view_say(now);
+                uia_say(now);
+            }
+            if (d == ID_VIEW || pose_row(d) >= 0)
+                pose_changed();
+            else if (d >= ID_PROP)
                 prop_commit(d - ID_PROP);
             else
                 apply(false);
@@ -5714,6 +6329,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_APP_STEAM:
         steam_step();
+        return 0;
+    case WM_APP_VIEW:
+        view_make();
         return 0;
     case WM_APP_LOCKTAB:
         activate(ID_TAB + 1);

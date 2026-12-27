@@ -7,10 +7,15 @@ cbuffer Stage : register(b1)
     row_major float4x4 light;  // room -> shadow picture
     row_major float4x4 under;  // room -> contact picture (seen from below the floor)
     float4 place;              // the model's own units -> room: xyz moved, then w scaled
-    float4 eye;                // xyz
-    float4 sun;                // xyz towards the lamp; w: its strength
+    row_major float3x4 turn;   // then turned around its middle, and put where that is in the room
+    float4 eye;                // xyz; w: 1 if a look is drawn from this (looks.hlsl)
+    float4 sun;                // xyz towards the lamp
     float4 soft;               // x: shadow blur, y: contact blur (in picture units), z: room radius, w: 1 if this is drawn many times a second
-    float4 turn;               // the model turned around its middle: x cosine, y sine; z: 1 if a look is drawn from this (looks.hlsl)
+    // The light: src_model.c, kMood. rgb: colours; w: something of its own each.
+    float4 beam;               // the lamp
+    float4 low, high;          // what surfaces see of the room below and above; low.w: how dark a shadow is (1: none), high.w: the same close under the model
+    float4 left, right, top;   // the windows and the ceiling; left.w, right.w: the pool of light: around it, in it; top.w: how much darker the room's top is
+    float4 floor_, wall;       // floor_.w: how bright the room is
 };
 cbuffer Part : register(b2)
 {
@@ -34,8 +39,8 @@ SamplerState sClamp : register(s3);
 struct VsIn  { float3 pos : POSITION; float4 n : NORMAL; float2 uv : TEXCOORD; float4 color : COLOR; };
 struct VsOut { float4 sv : SV_Position; float3 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD; float4 color : COLOR; };
 
-float3 turned(float3 p) { return float3(p.x * turn.x + p.z * turn.y, p.y, p.z * turn.x - p.x * turn.y); }
-float3 in_room(float3 p) { return turned((p + place.xyz) * place.w); }
+float3 turned(float3 n) { return mul((float3x3)turn, n); }
+float3 in_room(float3 p) { return mul(turn, float4((p + place.xyz) * place.w, 1)); }
 
 VsOut vs_model(VsIn i)
 {
@@ -94,11 +99,11 @@ static const float PI = 3.14159265;
 // surface asking is (it sees everything blurred).
 float3 studio(float3 d, float r)
 {
-    float3 c = lerp(float3(0.34, 0.325, 0.31), float3(0.62, 0.63, 0.65), smoothstep(-0.35 - r * 0.6, 0.35 + r * 0.6, d.y));
+    float3 c = lerp(low.rgb, high.rgb, smoothstep(-0.35 - r * 0.6, 0.35 + r * 0.6, d.y));
     float s = 0.05 + r * 0.85;
-    c += float3(3.4, 3.25, 3.05) * smoothstep(0.86 - s, 0.92 + s * 0.35, dot(d, normalize(float3(-0.80, 0.50, 0.42)))) * (1 - 0.80 * r);
-    c += float3(1.5, 1.6, 1.75) * smoothstep(0.93 - s, 0.97 + s * 0.35, dot(d, normalize(float3(0.88, 0.32, 0.22)))) * (1 - 0.75 * r);
-    c += float3(0.9, 0.9, 0.9) * smoothstep(0.70 - s, 0.90 + s * 0.2, d.y) * (1 - 0.70 * r);
+    c += left.rgb * smoothstep(0.86 - s, 0.92 + s * 0.35, dot(d, normalize(float3(-0.80, 0.50, 0.42)))) * (1 - 0.80 * r);
+    c += right.rgb * smoothstep(0.93 - s, 0.97 + s * 0.35, dot(d, normalize(float3(0.88, 0.32, 0.22)))) * (1 - 0.75 * r);
+    c += top.rgb * smoothstep(0.70 - s, 0.90 + s * 0.2, d.y) * (1 - 0.70 * r);
     return c;
 }
 
@@ -222,7 +227,7 @@ float4 ps_model(VsOut i, bool front : SV_IsFrontFace) : SV_Target
     float d = nh * nh * (a2 - 1) + 1;
     float3 shine = (f0 + (1 - f0) * pow(1 - vh, 5)) * (a2 / (PI * d * d) * 0.25 / ((nl * (1 - k) + k) * (nv * (1 - k) + k)));
     float lit = nl > 0 ? lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35) : 0;
-    float3 c = (diffuse / PI + shine) * nl * lit * sun.w;
+    float3 c = (diffuse / PI + shine) * nl * lit * beam.rgb;
     // The room's light: Karis' fit for how much of it a surface throws back.
     float4 q = rough * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
     float a4 = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
@@ -231,7 +236,7 @@ float4 ps_model(VsOut i, bool front : SV_IsFrontFace) : SV_Target
     float3 back = studio(reflect(-v, n), rough) * (f0 * ab.x + ab.y) * orm.x * near;
     c += diffuse * studio(n, 1) * orm.x * near + back + light_out;
     if (kind.z > 0) // what glass throws back is seen in full
-        a = saturate(a + dot(back + shine * nl * lit * sun.w, 0.333));
+        a = saturate(a + dot(back + shine * nl * lit * beam.rgb, 0.333));
     return float4(screen(c), a);
 }
 
@@ -248,16 +253,15 @@ float4 ps_room(VsOut i) : SV_Target
 {
     float r = length(i.pos.xz) / soft.z;
     float3 far = normalize(i.pos - eye.xyz);
-    float wall = smoothstep(0.55, 1.0, r);
-    float3 c = lerp(float3(0.56, 0.548, 0.535), float3(0.40, 0.392, 0.386), wall);
-    c *= 1 - 0.30 * smoothstep(0.02, 0.42, far.y);                 // darker towards the top
-    c *= 0.86 + 0.24 * exp(-dot(i.pos.xz, i.pos.xz) * 0.10);       // a pool of light in the middle
+    float3 c = lerp(floor_.rgb, wall.rgb, smoothstep(0.55, 1.0, r));
+    c *= 1 - top.w * smoothstep(0.02, 0.42, far.y);                // darker towards the top
+    c *= left.w + right.w * exp(-dot(i.pos.xz, i.pos.xz) * 0.10);       // a pool of light in the middle
     float shade = 1;
     if (i.pos.y < 0.01 && r < 0.75) {
-        shade = lerp(0.60, 1, lamp(i.pos, i.sv.xy, soft.x));
-        shade *= 1 - 0.80 * saturate(soft.w > 0 ? contact_there(i.pos) : contact(i.pos, i.sv.xy));
+        shade = lerp(low.w, 1, lamp(i.pos, i.sv.xy, soft.x));
+        shade *= 1 - high.w * saturate(soft.w > 0 ? contact_there(i.pos) : contact(i.pos, i.sv.xy));
         c *= shade;
     }
-    c = screen(c * 1.42);
-    return float4(c + (hash(i.sv.xy) - 0.5) / 255, turn.z > 0 ? shade : 1); // no visible steps in the soft slopes
+    c = screen(c * floor_.w);
+    return float4(c + (hash(i.sv.xy) - 0.5) / 255, eye.w > 0 ? shade : 1); // no visible steps in the soft slopes
 }

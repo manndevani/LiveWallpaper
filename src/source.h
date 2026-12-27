@@ -3,12 +3,14 @@
  * opens a file, draws when asked, and closes. One source is open at a time. */
 #pragma once
 #include "gfx.h"
+#include "pose.h"
 
 typedef struct {
     BOOL animated;    /* FALSE: draw once, no frame timer (still images) */
     BOOL full_res;    /* ignore the shader-quality setting (images, video) */
     BOOL interactive; /* wants the cursor position and clicks */
     BOOL breathes;    /* plays in real seconds, whatever the speed setting */
+    BOOL moves;       /* a 3D model with an animation of its own */
     UINT tick_fps;    /* wake-up rate override, 0 = use the fps setting */
 } SourceInfo;
 

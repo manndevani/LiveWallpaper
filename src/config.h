@@ -26,7 +26,7 @@ typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhy
 typedef enum { LOOK_STUDIO, LOOK_DOTS, LOOK_LETTERS, LOOK_PENCIL, LOOK_PIXELS, LOOKS } Look; /* how a 3D model is drawn (src_model.c) */
 
 /* What the desktop and the lock screen each have their own of. */
-typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_LOOK, SHOW_TURN, SHOW_KEYS } ShowKey;
+typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_LOOK, SHOW_KEYS } ShowKey;
 #define SHOW_SAME 0xFFFFFFFFu /* the lock screen has none of its own: it goes with the desktop */
 
 typedef struct {
@@ -57,8 +57,7 @@ typedef struct {
     UINT clock_x, clock_y;   /* its middle, thousandths of its screen; CLOCK_AUTO = the style's own place */
     WCHAR clock_screen[SCREEN_ID_MAX]; /* "" = the main screen */
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
-    UINT model_turn;         /* 1: a 3D model turns around slowly */
-    UINT model_look;         /* a Look */
+    UINT model_look;         /* a Look; the rest a 3D model has is its own (pose.h) */
     UINT lock_show[SHOW_KEYS]; /* the lock screen's own of these, or SHOW_SAME */
     BOOL own_sound;          /* a video, scene or web page plays the sound that comes with it */
     BOOL scene_ultra;        /* scenes made for Wallpaper Engine's Ultra get its glow (docs/SCENES.md) */

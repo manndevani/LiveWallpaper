@@ -38,21 +38,31 @@ A test program outside the project: a round studio room, one soft shadow, a made
 2. Animations from the file, and a slow turn. **Done 2026-12-27.**
    - The helper works the animation out beforehand: the place of every bone, 30 times a second (fewer if that would pass 16 MB, and below 8 a second the model stands still). livewall only blends two of those moments, and the graphics card bends the model.
    - The first animation plays, with every later one that moves only other things. A walk and a run in one file: the first. No choice in Settings yet.
-   - *Turn slowly* in Settings: the model goes around once a minute; lamp and room stay. Off at first, because a model that stands still costs nothing once it is drawn.
+   - A model can go around once a minute; lamp and room stay. Off at first, because a model that stands still costs nothing once it is drawn. (The switch *Turn slowly* became *Spin* in step 4.)
    - Test: `node tools\stage\check.js build\livewall.exe`.
 3. The looks: Studio, Dots, Letters, Pencil, Pixels. **Done 2026-12-27**, with separate settings for the desktop and the lock screen. Described below.
-4. Settings: a tab of their own with an import tile (**done 2026-12-27**), adding by dropping, the look, the room's colour, turning on or off, the model's size.
+4. Settings: a tab of their own with an import tile, a preview to drag, movement, size, place and lighting. **Done 2026-12-27.** Described below.
+   - Next, on its own: real glass for see-through models (light that bends, coloured edges). A real all-round photo as the light and reflections (Poly Haven's are free for any use) belongs with it.
 5. The same on Linux.
+
+## Setting up a model (built 2026-12-27, from the user's mockup)
+
+- **Preview** in the side panel: drag turns the model, right-drag moves it, the arrow keys do the same (with Shift they move it). Buttons: put it back, turn it around only here, make the preview larger (in the library's place). The desktop changes when you let go.
+- **Static, Spin, Mouse.** Spin: 1x is once around a minute, -3x to +3x, starting from the chosen angle. Mouse: up to 40 degrees to the side and 14 up or down, also while the pointer is over a program's window; nothing is drawn while the pointer rests.
+- **Scale** 25 to 200%. **Position & Rotation**: turn, tilt, lean, left or right, up or down as numbers, with Reset. The model always stands on the floor; moving it shifts the whole picture.
+- **Lighting:** Studio, Soft, Dramatic, Night, each with its own lamp and room (`kMood` in `src_model.c`). Dots, Letters, Pencil and Pixels keep their own background and take the lamp.
+- **Saved per model** in `config.ini` (`pose.h`): `[model.<hash of its path>]`, only what differs from the start. The lock screen's own are `lock.<key>` there; what is missing follows the desktop. *Look* and *Speed* are not per model.
+- **How the preview works:** Settings keeps the model open (`preview.h`, `view_open`) while it is on screen and the window is in use, and repaints only that part of the window.
 
 ## The looks (built 2026-12-27)
 
 **What for:** the same model can look like a comic print, coloured text, a pencil drawing or an old video game. The user picked the four from drafts.
 
-**What the user sees:** under a 3D model in the side panel, a choice *Look*: Studio, Dots, Letters, Pencil, Pixels, above *Turn slowly*. It counts for every model and changes at once. Studio stays the look at first.
+**What the user sees:** under a 3D model in the side panel, a choice *Look*: Studio, Dots, Letters, Pencil, Pixels. It counts for every model and changes at once. Studio stays the look at first.
 
 **The desktop and the lock screen have their own settings** (the user, 2026-12-27). Until now the lock screen took the desktop's.
 
-- Separate: *Look*, *Turn slowly*, *Speed*, *Brightness* and *Breathing*. The *Lock screen* tab gets the same rows as the *Desktop* tab, for the wallpaper it shows.
+- Separate: *Look*, everything about a model below, *Speed*, *Brightness* and *Breathing*. The *Lock screen* tab gets the same rows as the *Desktop* tab, for the wallpaper it shows.
 - They are separate also with *Same as desktop* on, which is about the wallpaper: one model can be Studio on the desktop and Pencil on the lock screen.
 - Until something is changed on the *Lock screen* tab, it follows the desktop. So nothing changes for anyone after an update.
 - Still shared, as they are about the PC and not the picture: frames a second, resolution, battery, graphics chip. *Fit* stays shared too.

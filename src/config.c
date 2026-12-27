@@ -45,7 +45,6 @@ static const struct {
     {L"wallpaper", L"brightness", 100, 10, 100, NULL},
     {L"wallpaper", L"breathing", BREATH_CALM, 0, BREATHS - 1, NULL},
     {L"model", L"look", LOOK_STUDIO, 0, LOOKS - 1, kLookName},
-    {L"model", L"turn", 0, 0, 1, NULL},
 };
 
 static UINT named(const WCHAR *const *names, UINT n, const WCHAR *s, UINT def)
@@ -66,7 +65,6 @@ UINT *config_show(Config *c, ShowKey k)
     at[SHOW_BRIGHTNESS] = &c->brightness;
     at[SHOW_BREATH] = &c->breath;
     at[SHOW_LOOK] = &c->model_look;
-    at[SHOW_TURN] = &c->model_turn;
     return at[k];
 }
 

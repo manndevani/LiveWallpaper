@@ -50,6 +50,9 @@ typedef struct {
     Prop p[PROP_MAX];
 } Props;
 
+/* config.ini's path, and the name of the section that holds what the user
+   picked for this one wallpaper: "<kind>.1a2b3c4d". sec: 24 chars at least. */
+void wall_section(const WCHAR *kind, const WCHAR *id, WCHAR *ini, WCHAR *sec);
 /* The page's settings file, if it has one. */
 BOOL props_file(const WCHAR *page, WCHAR *file, BOOL *lively);
 /* A text file (under PROPS_FILE_MAX, UTF-8) as UTF-16 on the heap; NULL if missing. */

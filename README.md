@@ -65,7 +65,7 @@
 |---|---|
 | 🎮 **Wallpaper Engine** | scenes, videos and web pages from the Steam Workshop |
 | 🎬 **Videos** | mp4, mov, mkv, webm, wmv, avi |
-| 🧊 **3D models** | glb, standing still, moving or turning slowly, also as dots, letters, pencil or pixels (Windows) |
+| 🧊 **3D models** | glb, standing still, spinning or following your mouse; turn, move, resize and light them in Settings; also as dots, letters, pencil or pixels (Windows) |
 | 🖼️ **Pictures and GIFs** | gif, png, jpg, webp and more |
 | 🌐 **Web pages** | html, and Lively wallpapers |
 | ✨ **Your own shaders** | HLSL or GLSL, Shadertoy-style ([guide](docs/CUSTOM_SHADERS.md)) |

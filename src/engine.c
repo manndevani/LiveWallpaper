@@ -866,8 +866,7 @@ static void load_source(BOOL fallback)
     source_sound = cfg.scene_sound;
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
-    source_turn = cfg.model_turn;
-    source_look = cfg.model_look;
+    source_model(id, FALSE, cfg.model_look);
     source_w = (UINT)(e.has_area ? e.area.right - e.area.left : GetSystemMetrics(SM_CXVIRTUALSCREEN));
     source_h = (UINT)(e.has_area ? e.area.bottom - e.area.top : GetSystemMetrics(SM_CYVIRTUALSCREEN));
 
@@ -1697,6 +1696,16 @@ static void update_hotkey(void)
     }
 }
 
+/* The model that is showing has to be opened again to stand as it is set up
+   now: one that stands still kept only its picture, and one that no longer
+   moves gives its memory back. Otherwise it goes on from where it is
+   (src_model.c, md_again). */
+static BOOL model_anew(const Pose *was)
+{
+    return memcmp(was, &source_pose, sizeof *was) &&
+           (!e.info.animated || (!e.info.moves && source_pose.v[POSE_MOVE] == MOVE_STATIC));
+}
+
 static void reload(void)
 {
     WCHAR prev[MAX_PATH];
@@ -1705,7 +1714,8 @@ static void reload(void)
     UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
     BOOL moved, rot_was_on = cfg.rot_on, aloud = cfg.own_sound;
-    UINT turn = cfg.model_turn, look = cfg.model_look;
+    UINT look = cfg.model_look;
+    Pose pose = source_pose;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
@@ -1734,8 +1744,7 @@ static void reload(void)
     source_sound = cfg.scene_sound;
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
-    source_turn = cfg.model_turn;
-    source_look = cfg.model_look;
+    source_model(cfg.current, FALSE, cfg.model_look);
     if (!e.screen[0])
         clock_config(&cfg);
     if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
@@ -1754,12 +1763,14 @@ static void reload(void)
         rebuild();    /* move to the other GPU */
     } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN) ||
                (aloud != cfg.own_sound && (e.src == &src_video || e.src == &src_scene)) || /* their helpers are told at the start */
-               ((turn != cfg.model_turn || look != cfg.model_look) && e.src == &src_model)) { /* one that stands still kept only its picture */
+               (e.src == &src_model && (look != cfg.model_look || model_anew(&pose)))) {
         if (str_ieq(prev, cfg.current))
             load_source(FALSE);
         else
             change_source();
     } else {
+        if (e.src == &src_model)
+            e.info.interactive = source_pose.v[POSE_MOVE] == MOVE_MOUSE; /* may have changed without opening it again */
         update_interval();
         if (scale != cfg.scale && gfx.sc && !gfx_resize(gfx.ww, gfx.wh, want_scale()))
             wall_detach();

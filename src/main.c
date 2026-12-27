@@ -172,8 +172,10 @@ void __stdcall entry(void)
         rest = next_arg(rest, secs, 32);
         rest = next_arg(rest, arg, 32);
         scene_preview_frames = (UINT)parse_seconds(arg);
-        next_arg(rest, arg, 32); /* a 3D model's look: "pencil" */
+        rest = next_arg(rest, arg, 32); /* a 3D model's look: "pencil", */
         source_look = look_named(arg, LOOK_STUDIO);
+        next_arg(rest, arg, MAX_PATH); /* and how it stands: "turn=30,light=night" (pose.h) */
+        pose_words(arg, &source_pose);
         code = snapshot_run(id, out, secs[0] ? parse_seconds(secs) : 8.0);
     } else if (is_saver_flag(arg) || (!arg[0] && started_as_scr())) {
         code = saver_run(arg, rest);

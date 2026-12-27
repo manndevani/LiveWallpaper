@@ -330,7 +330,7 @@ static void plain(WCHAR *s)
 
 /* ---- the user's values in config.ini ----------------------------------------- */
 
-static void ini(WCHAR *path, const WCHAR *page, WCHAR *sec)
+void wall_section(const WCHAR *kind, const WCHAR *page, WCHAR *path, WCHAR *sec)
 {
     WCHAR low[MAX_PATH];
     DWORD h = 2166136261u;
@@ -343,7 +343,7 @@ static void ini(WCHAR *path, const WCHAR *page, WCHAR *sec)
         h ^= low[i];
         h *= 16777619u;
     }
-    wsprintfW(sec, L"page.%08x", h);
+    wsprintfW(sec, L"%s.%08x", kind, h);
 }
 
 /* Keys that the profile API can't keep as they are. */
@@ -363,7 +363,7 @@ void props_set(const WCHAR *page, const WCHAR *key, const WCHAR *lit)
     WCHAR path[MAX_PATH], sec[24], k[64], v[PROP_LIT + 2];
     if (!key_ok(key))
         return;
-    ini(path, page, sec);
+    wall_section(L"page", page, path, sec);
     WritePrivateProfileStringW(sec, L"path", page, path);
     wsprintfW(k, L"p.%s", key);
     if (lit) {
@@ -376,7 +376,7 @@ void props_set(const WCHAR *page, const WCHAR *key, const WCHAR *lit)
 void props_reset(const WCHAR *page)
 {
     WCHAR path[MAX_PATH], sec[24];
-    ini(path, page, sec);
+    wall_section(L"page", page, path, sec);
     WritePrivateProfileStringW(sec, NULL, NULL, path);
 }
 
@@ -386,7 +386,7 @@ static void each_user(const WCHAR *page, EachFn fn, void *ctx)
 {
     WCHAR path[MAX_PATH], sec[24], *buf, *line, *eq;
     DWORD got;
-    ini(path, page, sec);
+    wall_section(L"page", page, path, sec);
     buf = (WCHAR *)mem_alloc(32768 * sizeof(WCHAR));
     if (!buf)
         return;
@@ -473,7 +473,7 @@ typedef struct {
     const WCHAR *base;
 } PageOut;
 
-/* FNV-1a, as ini() names a page's section. */
+/* FNV-1a, as wall_section names a page's section. */
 static DWORD hash_text(const WCHAR *t)
 {
     DWORD h = 2166136261u;

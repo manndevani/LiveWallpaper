@@ -2213,3 +2213,10 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 
 - **At a capped frame rate the chip lowers its clock, and an extra pass seems to cost nothing.** At 60 fps a 3D model took 13 to 16 ms with and without a look. With the cap at 240, so that it is always busy, the difference shows: about 1 to 3 ms. Compare passes that way, one after another, and measure the plain one again at the end.
 - **A pattern (dots, letters, large pixels) is cheaper in two steps:** a small picture with one pixel for each dot or letter, then the screen from that. Dots went from 28 ms extra to about 6 in the draft, with the same picture.
+
+## A live preview in Settings (2026-12-27, Intel UHD, 1920x1080)
+
+- **Repaint the preview, not the window.** With a model spinning, Settings used 41% of one processor core, because all the library's pictures were painted again 30 times a second. Painting only the preview (Direct2D's `RETAIN_CONTENTS` keeps the rest) took it to 16%. Standing still: under 1%. One run each.
+- Settings holds about 127 MB while the model is open for the preview; it is closed when the window is not in use.
+- **A model with its own animation can change between Static, Spin and Mouse without being opened again.** Opening it stopped the engine for about 250 ms.
+- **Test copies could change the real lock screen.** A test click landed on *Same picture on lock screen* and replaced the user's Windows lock screen picture (put back the same evening, same picture by its hash). Builds with `/DLW_TEST_SCREENS` now only make the picture and write its path in the log. Windows keeps the earlier ones: `LockScreen.OriginalImageFile` names the current file, and `%ProgramData%\Microsoft\Windows\SystemData\<SID>\ReadOnly\LockScreen_*` holds copies.

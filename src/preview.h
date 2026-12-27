@@ -9,13 +9,21 @@ extern "C" {
 #endif
 
 BOOL preview_begin(void); /* creates a GPU device if this process has none */
-extern UINT source_look; /* the look a 3D model is drawn in (gfx.h) */
+extern float source_speed; /* what view_draw's time runs at (gfx.h) */
 void preview_end(void);
 /* Renders id at time `at` (seconds) into bgra (w*h*4, top-down). */
 /* The moment to take a wallpaper's still picture at: `at`, or a better one for
    a wallpaper that breathes. */
 double preview_time(const WCHAR *id, double at);
 BOOL preview_render(const WCHAR *id, UINT w, UINT h, double at, BYTE *bgra);
+/* A 3D model kept open, to be drawn again and again (Settings' preview): as
+   source_look and source_pose say when it opens, and source_pose at each
+   picture. moves: it has an animation of its own. Making any other picture closes it. */
+BOOL view_open(const WCHAR *id, UINT w, UINT h, BOOL *moves);
+BOOL view_is_open(void);
+/* mouse: where the pointer is in it, or NULL. force: also if it stands as it did. FALSE: no new picture. */
+BOOL view_draw(double time, const float *mouse, BOOL force, BYTE *bgra);
+void view_close(void);
 BOOL preview_save_png(const WCHAR *path, UINT w, UINT h, const BYTE *bgra);
 /* livewall.exe -snapshot <id or file> <out.png> [seconds]: returns exit code */
 int snapshot_run(const WCHAR *id, const WCHAR *out, double at);

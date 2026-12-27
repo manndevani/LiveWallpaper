@@ -67,7 +67,6 @@ extern BOOL source_ultra;   /* [scene] ultra, sound and media: only scenes look 
 extern BOOL source_sound;
 extern BOOL source_media;
 extern BOOL source_aloud;   /* the wallpaper's own sound is heard (config.h, own_sound) */
-extern BOOL source_turn;    /* a 3D model turns around slowly (config.h, model_turn) */
 extern UINT source_look;    /* how it is drawn: config.h, Look */
 extern UINT source_w, source_h; /* the area it is opened for; 0: the picture there is now (previews) */
 
