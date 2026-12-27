@@ -2168,3 +2168,19 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Who had it:** scenes without bloom whose first layers have no effects, 25 of the 61 here (the cat in 2935186600, the backgrounds of 973101892, 1948961570, 3444535389 and others). OpenGL doesn't do this, so Linux never had it.
 - **Why no test saw it:** `-snapshot`, `natscene` and the comparison with Wallpaper Engine hand over one frame only, or none, and the first frame was right. A change to the drawing code must also be looked at after several handed-over frames.
 - **Capturing the wallpaper's window (`PrintWindow`) while other windows cover it can give an old picture**, even of a wallpaper that has ended. Check the clock in the picture, or read the shared picture itself.
+
+## The first change to a heavy scene (2026-12-27, Intel UHD and RTX A3000, 1920×1080, 60 fps, power-saving graphics on)
+
+- **19 of the 61 scenes here are too heavy for the Intel card.** Chosen for the first time, each was opened there, timed, and then opened all over again on the fast card. Later times it goes there at once (0.3 to 0.5 s).
+- Now a scene without a picture after 0.6 s, or with a slow first timed frame, is opened on the fast card meanwhile too (`scene_spare_open`). If that one is there first, no timing is needed. From the choice to the first picture:
+
+| First time | Before | After |
+|---|---|---|
+| 3662790108, the heaviest | 4.8 s | 1.9 to 2.1 s |
+| the same, while the PC ran at about half its speed | 8.0 s | 3.6 to 3.8 s |
+| 2975469561 | 2.1 s (3.0) | 1.0 s (1.5) |
+| the 19 heavy ones, on average (spare after 0.4 s) | 2.2 s | 1.3 s |
+
+- **Starting the spare after 0.4 s cost the light scenes** about 0.2 s, and throwing away the fast card nobody needed held the wallpaper still for 0.2 s. So it starts after 0.6 s, and a thread closes the card.
+- **The same PC can take twice as long a few minutes later** for the same scene, plugged in and not hot by its sensors. Compare two builds back to back only.
+- A scene that is found to lag while it already shows moves to the fast card the same way: it plays on until it is ready there. Before, it stood still for 0.7 s.

@@ -62,7 +62,8 @@ static struct Playing {
     DWORD sent;      /* a sum of the settings it was given last */
     BOOL elsewhere;  /* made ready for another graphics card than the one in use then */
     WCHAR path[MAX_PATH];
-} sc, ahead; /* ahead: made ready while another wallpaper plays; it takes sc's place for a moment to be worked on */
+} sc, ahead, spare; /* ahead: made ready while another wallpaper plays; spare: the same scene on the fastest card, in case
+                       ahead turns out too slow. Each takes sc's place for a moment to be worked on */
 
 static WCHAR fast_for[MAX_PATH]; /* drawn on the fastest card, also when a setting of it changes, until another is chosen */
 static struct { WCHAR path[MAX_PATH]; DWORD at; int n; } bad; /* the scene that failed last, when, and how often in a row */
@@ -525,18 +526,28 @@ static void open_fonts(HANDLE out[SCENE_FONTS])
     }
 }
 
-static void swap(void)
+static void swap_with(struct Playing *q)
 {
     struct Playing p = sc;
-    sc = ahead;
-    ahead = p;
+    sc = *q;
+    *q = p;
 }
+
+static void swap(void) { swap_with(&ahead); }
+
+static void drop(struct Playing *q)
+{
+    swap_with(q);
+    s_close();
+    swap_with(q);
+}
+
+void scene_spare_drop(void) { drop(&spare); }
 
 static void s_next_drop(void)
 {
-    swap();
-    s_close();
-    swap();
+    drop(&ahead);
+    drop(&spare);
 }
 
 static BOOL opened(SourceInfo *info)
@@ -552,6 +563,7 @@ static BOOL opened(SourceInfo *info)
 static BOOL next_taken(const WCHAR *path)
 {
     LUID now;
+    scene_spare_drop();
     if (!ahead.sh)
         return FALSE;
     if (str_ieq(ahead.path, path) && gfx_adapter(&now) && !memcmp(&now, &ahead.sh->adapter, sizeof now)) {
@@ -665,6 +677,26 @@ static BOOL s_next_open(const WCHAR *path, const LUID *card)
     ok = open_on(path, card);
     swap();
     return ok;
+}
+
+BOOL scene_spare_open(const WCHAR *path, const LUID *card)
+{
+    BOOL ok;
+    scene_spare_drop();
+    swap_with(&spare);
+    ok = open_on(path, card);
+    swap_with(&spare);
+    return ok;
+}
+
+BOOL scene_spare_take(void)
+{
+    if (!spare.sh)
+        return FALSE;
+    drop(&ahead);
+    ahead = spare;
+    memset(&spare, 0, sizeof spare);
+    return TRUE;
 }
 
 static void s_play(BOOL on)
@@ -954,11 +986,11 @@ static BOOL s_failed(void)
     return TRUE;
 }
 
-/* One tick of the scene that is made ready: takes its last frame, unseen, and asks for the next. */
-static NextState s_next(double time, UINT *us)
+/* One tick of a scene that is made ready: takes its last frame, unseen, and asks for the next. */
+static NextState step(struct Playing *q, double time, UINT *us)
 {
     NextState n = NEXT_WAIT;
-    swap();
+    swap_with(q);
     if (!sc.sh || s_failed()) {
         n = NEXT_FAILED;
     } else if (sc.sh->state != SCENE_READY) {
@@ -979,8 +1011,16 @@ static NextState s_next(double time, UINT *us)
         sc.sh->time = time;
         ask(NULL);
     }
-    swap();
+    swap_with(q);
     return n;
+}
+
+static NextState s_next(double time, UINT *us) { return step(&ahead, time, us); }
+
+NextState scene_spare_step(double time)
+{
+    UINT us;
+    return step(&spare, time, &us);
 }
 
 BOOL scene_preview(double at)

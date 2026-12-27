@@ -48,6 +48,7 @@ static struct {
     WCHAR shown[MAX_PATH];   /* the wallpaper that plays: cfg.current, unless the next one is still made ready (next_tick) */
     const Source *next_src;  /* what plays it */
     BOOL next, next_ready;   /* one is being made ready; it is, and load_source takes it */
+    enum { SPARE_NONE, SPARE_OPEN, SPARE_READY, SPARE_FAILED } spare; /* the next scene on the fastest card too, in case it is needed there */
     BOOL next_timed, next_alone, next_elsewhere, hold; /* to be timed; timed alone now; on another card; the old one stands still for that */
     UINT next_n, next_good, next_all;
     LONGLONG next_since, next_from;
@@ -1020,6 +1021,8 @@ static void start_quiet(BOOL attached)
 #define GUARD_BUSY_PCT 50
 #define GUARD_SECS 5
 
+static BOOL next_start(void);
+
 /* A Steam scene may keep the card busy, but not lag: when fewer than nine in ten of its frames come in time for
    GUARD_SECS seconds in a row, the PC's fastest card draws it, now and the next time. Where it is drawn there already
    nothing is done: drawing it smaller was tried and didn't help, as its effects keep their own size (FINDINGS). */
@@ -1028,8 +1031,10 @@ static void scene_faster(void)
     log_line(L"%s shows only %u of %u frames a second here; the faster graphics card draws it now", cfg.current, e.fps,
              (UINT)(e.qpf / e.interval));
     scene_to_fast(cfg.current);
-    load_source(FALSE);
-    poll(); /* its window now, not in half a second */
+    if (!next_start()) { /* it plays on here until it is ready there */
+        load_source(FALSE);
+        poll(); /* its window now, not in half a second */
+    }
 }
 
 /* ---- the next scene or video, made ready while this wallpaper plays on ----------- */
@@ -1041,12 +1046,15 @@ static void scene_faster(void)
    (two that share a card at most double each other's time). When NEXT_BOTH_S didn't tell, the old wallpaper is held
    still for a moment and the new one timed alone, until ALONE_SURE frames in a row from the start came in time, or none
    of them, and otherwise for ALONE_S: then ALONE_PCT must have. One that lags goes to the fastest card before anyone
-   sees it stutter; scene_guard finds the closer calls later. */
+   sees it stutter; scene_guard finds the closer calls later.
+   Opening it there only then made the wait twice as long. So a scene that shows no picture after NEXT_SPARE_MS, or
+   whose first timed frames are slow, is opened on the fastest card meanwhile too: whichever it will be, it is ready. */
 #define NEXT_SKIP 2 /* the first frames also load */
 #define NEXT_GOOD 6
 #define NEXT_EASY_PCT 70
 #define NEXT_HOPELESS 3
 #define NEXT_BOTH_S 0.3
+#define NEXT_SPARE_MS 600
 #define ALONE_SURE 5
 #define ALONE_S 0.5
 #define ALONE_PCT 75
@@ -1062,9 +1070,10 @@ static BOOL next_start(void)
     if (!s->next_open || !e.running || !e.src || !gfx.dev || !gfx.sc || (gfx.fade && !e.fade_start) ||
         (e.losses >= 2 && str_ieq(id, e.lost_for)))
         return FALSE;
-    e.next_alone = FALSE;
     card = card_for(id);
     e.next_elsewhere = gfx.card != card;
+    e.next_alone = e.next_elsewhere; /* the other wallpaper is drawn on another card */
+    e.spare = SPARE_NONE;
     if (e.next_elsewhere && !gfx_card(card, &luid))
         return FALSE;
     if (e.next_elsewhere)
@@ -1074,7 +1083,7 @@ static BOOL next_start(void)
         return FALSE;
     QueryPerformanceCounter(&now);
     e.next_since = now.QuadPart;
-    e.next_n = e.next_good = 0;
+    e.next_n = e.next_good = e.next_all = 0;
     e.next_timed = s == &src_scene && !scene_was_fine(id) &&
                    (e.next_elsewhere ? card != CARD_FAST && gfx_faster_than(&luid) : gfx_has_faster());
     e.next = TRUE;
@@ -1093,28 +1102,56 @@ static void next_show(void)
 
 static void next_slow(UINT us)
 {
-    log_line(L"%s takes %u ms a frame here; the faster graphics card will draw it", cfg.current, us / 1000);
+    if (us)
+        log_line(L"%s takes %u ms a frame here; the faster graphics card will draw it", cfg.current, us / 1000);
+    else
+        log_line(L"%s is ready first on the faster graphics card, which will draw it", cfg.current);
     scene_to_fast(cfg.current);
-    if (!next_start()) {
+    if (scene_spare_take()) {
+        e.next_elsewhere = gfx.card != CARD_FAST;
+        e.next_timed = e.hold = FALSE;
+        e.spare = SPARE_NONE;
+    } else if (!next_start()) {
         load_source(FALSE);
         poll();
     }
+}
+
+static void spare_open(void)
+{
+    LUID luid;
+    BOOL other = gfx.card != CARD_FAST;
+    e.spare = gfx_card(CARD_FAST, &luid) && scene_spare_open(cfg.current, other ? &luid : NULL) ? SPARE_OPEN : SPARE_FAILED;
+    if (e.spare == SPARE_OPEN && other)
+        gfx_early(CARD_FAST);
 }
 
 static void next_tick(void)
 {
     LARGE_INTEGER now;
     UINT us = 0, room = 1000000 / cfg.fps;
-    double s;
-    NextState n;
+    double s, at;
+    NextState n, spare;
     QueryPerformanceCounter(&now);
-    n = e.next_src->next_step(e.anim + (double)(now.QuadPart - e.next_since) / (double)e.qpf, &us);
+    s = (double)(now.QuadPart - e.next_since) / (double)e.qpf;
+    at = e.anim + s;
+    n = e.next_src->next_step(at, &us);
     if (n == NEXT_FAILED) {
         load_source(FALSE); /* once more, or a built-in in its place (src_scene.c) */
         return;
     }
-    if (n != NEXT_DREW)
+    if (e.spare == SPARE_OPEN && (spare = scene_spare_step(at)) != NEXT_WAIT) {
+        e.spare = spare == NEXT_DREW ? SPARE_READY : SPARE_FAILED;
+        if (spare == NEXT_FAILED)
+            scene_spare_drop();
+    }
+    if (e.next_timed && e.spare == SPARE_NONE && !e.next_n && s * 1000 >= NEXT_SPARE_MS)
+        spare_open();
+    if (n != NEXT_DREW) {
+        if (e.next_timed && !e.next_n && e.spare == SPARE_READY)
+            next_slow(0); /* opened later, and there first */
         return;
+    }
     if (!e.next_timed) {
         next_show();
         return;
@@ -1123,6 +1160,8 @@ static void next_tick(void)
         e.next_from = now.QuadPart;
         return;
     }
+    if (e.spare == SPARE_NONE && us > room)
+        spare_open();
     s = (double)(now.QuadPart - e.next_from) / (double)e.qpf;
     if (!e.next_alone) {
         e.next_good = us * 100 <= room * NEXT_EASY_PCT ? e.next_good + 1 : 0;
@@ -2102,6 +2141,7 @@ done:
     web_stop();
     clock_close();
     next_drop();
+    gfx_early_end();
     if (e.src)
         e.src->close();
     wall_detach();

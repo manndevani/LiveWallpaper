@@ -145,44 +145,69 @@ static HRESULT open_card(Card card, ID3D11Device **dev, ID3D11DeviceContext **ct
 }
 
 /* Opening a card takes 60 to 400 ms. A change of card has it done by a thread, so the wallpaper goes on meanwhile. */
-static struct {
+typedef struct {
     HANDLE thread;
     Card card;
     ID3D11Device *dev;
     ID3D11DeviceContext *ctx;
-} early;
+} Early;
+static Early *early;
+static HANDLE early_last; /* the thread that closes the last one nobody needed */
 
-static DWORD WINAPI early_open(void *none)
+static DWORD WINAPI early_open(void *p)
 {
-    (void)none;
-    open_card(early.card, &early.dev, &early.ctx);
+    Early *y = p;
+    open_card(y->card, &y->dev, &y->ctx);
     return 0;
 }
 
-static void early_done(void)
+static DWORD WINAPI early_close(void *p)
 {
-    if (!early.thread)
-        return;
-    WaitForSingleObject(early.thread, INFINITE);
-    CloseHandle(early.thread);
-    early.thread = NULL;
+    Early *y = p;
+    if (y->thread) {
+        WaitForSingleObject(y->thread, INFINITE);
+        CloseHandle(y->thread);
+    }
+    RELEASE(y->ctx);
+    RELEASE(y->dev);
+    mem_free(y);
+    return 0;
 }
 
+/* Not needed after all: closing it takes as long as opening it, so a thread does that too. */
 void gfx_early_drop(void)
 {
-    early_done();
-    RELEASE(early.ctx);
-    RELEASE(early.dev);
+    HANDLE t;
+    if (!early)
+        return;
+    t = CreateThread(NULL, 0, early_close, early, 0, NULL);
+    if (!t)
+        early_close(early);
+    early = NULL;
+    if (t && early_last)
+        CloseHandle(early_last);
+    if (t)
+        early_last = t;
+}
+
+/* livewall ends: not while a driver is still at work. */
+void gfx_early_end(void)
+{
+    gfx_early_drop();
+    if (early_last)
+        WaitForSingleObject(early_last, 2000);
 }
 
 void gfx_early(Card card)
 {
-    if (early.card == card && (early.thread || early.dev))
+    if (early && early->card == card)
         return;
     gfx_early_drop();
-    early.card = card;
-    if (!LW_FORCE_WARP)
-        early.thread = CreateThread(NULL, 0, early_open, NULL, 0, NULL);
+    early = LW_FORCE_WARP ? NULL : (Early *)mem_alloc(sizeof *early);
+    if (!early)
+        return;
+    early->card = card;
+    early->thread = CreateThread(NULL, 0, early_open, early, 0, NULL);
 }
 
 BOOL gfx_init(Card card)
@@ -196,15 +221,17 @@ BOOL gfx_init(Card card)
     DXGI_ADAPTER_DESC1 desc;
     HRESULT hr = E_FAIL;
 
-    early_done();
-    if (early.dev && early.card == card && ID3D11Device_GetDeviceRemovedReason(early.dev) == S_OK) {
-        gfx.dev = early.dev;
-        gfx.ctx = early.ctx;
-        early.dev = NULL;
-        early.ctx = NULL;
+    if (early && early->card == card && early->thread)
+        WaitForSingleObject(early->thread, INFINITE);
+    if (early && early->card == card && early->dev && ID3D11Device_GetDeviceRemovedReason(early->dev) == S_OK) {
+        gfx.dev = early->dev;
+        gfx.ctx = early->ctx;
+        early->dev = NULL;
+        early->ctx = NULL;
         hr = S_OK;
-    } else {
-        gfx_early_drop();
+    }
+    gfx_early_drop();
+    if (!gfx.dev) {
         if (!LW_FORCE_WARP)
             hr = open_card(card, &gfx.dev, &gfx.ctx);
     }

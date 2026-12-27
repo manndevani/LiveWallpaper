@@ -83,6 +83,7 @@ BOOL gfx_has_faster(void); /* another card than the one that draws is the PC's f
 BOOL gfx_faster_than(const LUID *card);
 void gfx_early(Card card); /* gets a card ready in the background, for the next gfx_init */
 void gfx_early_drop(void);
+void gfx_early_end(void);
 void gfx_free(void);
 BOOL gfx_attach(HWND wnd, UINT w, UINT h, UINT scale);
 void gfx_detach(void);

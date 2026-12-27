@@ -54,6 +54,12 @@ BOOL scene_on_fast(const WCHAR *path);
 void scene_to_fast(const WCHAR *path);
 BOOL scene_was_fine(const WCHAR *path); /* timed before, and it kept up */
 void scene_is_fine(const WCHAR *path);
+/* The next scene once more, for the case that it is too slow: made ready like next_open, stepped like next_step until its
+   first frame. take: it is the next one now, in the other's place. */
+BOOL scene_spare_open(const WCHAR *path, const LUID *card);
+NextState scene_spare_step(double time);
+BOOL scene_spare_take(void);
+void scene_spare_drop(void);
 /* Previews only: the open scene played up to `at` seconds; its picture is ready when this returns TRUE. */
 BOOL scene_preview(double at);
 
