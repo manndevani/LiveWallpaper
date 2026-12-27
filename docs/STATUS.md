@@ -62,7 +62,8 @@ Last updated: 2026-12-27
 - [x] **Two gaps from the list are closed: matrices and turning in scripts, and layers fixed to a figure's joint (2026-12-27, Windows and Linux, not released).** WE_GAPS.md, FINDINGS.md ("Layers fixed to a figure's joint").
   - **Checked:** a scene made for it, the same places and numbers in Wallpaper Engine, Windows and Linux; the five installed scenes nearest to the change, old and new: only their clocks differ; 140 damaged copies of the figure.
   - **Not checked:** a Workshop scene that really uses these (none is installed); 3D models with such points; `lookAt` on a camera.
-  - **Scenes played for longer than one frame:** 10 scenes for 1 to 5 minutes of their time, looked at before and after: whole, and no growing memory. The other installed scenes: being played.
+  - **Scenes played for longer than one frame:** all installed scenes on Windows, most for 20 seconds of their time, 9 for 5 minutes, one (3662790108) for 10 seconds, so only its titles. Looked at before and after: whole, no crash, no memory that keeps growing. Three looked wrong late on (3233141951, 859106020, 3122339805) and do the same in Wallpaper Engine.
+  - **Open:** in 3233141951 Wallpaper Engine shows a pink sound band in silence, livewall none (FINDINGS.md).
 - [x] **The first change to a heavy Steam scene takes about half as long (2026-12-27, Windows, not released):** it is opened on both graphics cards at once (FINDINGS.md, "The first change to a heavy scene"). Linux has no change of card, so nothing to do there.
   - **Checked:** all 61 scenes chosen for the first time, old build and new (the new one with the spare after 0.4 s; six again after the change to 0.6 s); quick, interrupted and paused changes while both load; no helper left over; the move of a scene that already shows.
   - **Not checked:** a PC with one graphics card (nothing changes there by the code); a change to a heavy scene on battery.
