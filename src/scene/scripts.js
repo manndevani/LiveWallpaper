@@ -82,7 +82,7 @@ Vec3.fromSpherical = (r, theta, phi) => {
 function arr(v, n) {
   if (v == null) return null;
   if (typeof v === 'number' || typeof v === 'boolean') return new Array(n).fill(+v);
-  if (typeof v === 'string') { const a = v.trim().split(/\s+/).map(Number); while (a.length < n) a.push(0); return a.slice(0, n); }
+  if (typeof v === 'string') { const a = v.trim().split(/\s+/).map(parseFloat); while (a.length < n) a.push(0); return a.slice(0, n); }
   return ['x', 'y', 'z', 'w'].slice(0, n).map(k => +v[k] || 0);
 }
 // ---- matrices: Mat3 (places and turns in the plane) and Mat4 ------------------------------------

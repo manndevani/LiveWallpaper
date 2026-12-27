@@ -196,12 +196,14 @@ int truth(Ref r, int def)
     return 1;
 }
 
-/* "1 0.5 0", or one number for all. Returns how many there are, 4 at most; 0: none, or not numbers. */
+/* "1 0.5 0", or one number for all. Returns how many there are, 4 at most; 0: none, or not numbers.
+   As Wallpaper Engine reads a text: split at spaces, each piece counts for the number it starts with, and what
+   follows that ("0.05, 0.00" has a comma) is passed over. A piece that starts with none is 0. */
 uint32_t numbers_exact(Ref r, double *out, uint32_t n)
 {
     const char *p, *e, *after;
     uint32_t i;
-    int t = type_of(r);
+    int t = type_of(r), any = 0;
     if (t == JS_NUMBER || t == JS_TRUE || t == JS_FALSE) {
         for (i = 0; i < n && i < 3; i++)
             out[i] = number(r, 0);
@@ -215,13 +217,15 @@ uint32_t numbers_exact(Ref r, double *out, uint32_t n)
         double d;
         while (p < e && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
             p++;
+        if (p == e)
+            break;
         d = nat_number(p, e, &after);
-        if (after == p)
-            return p == e ? i : 0;
+        any |= after != p;
         out[i] = d;
-        p = after;
+        while (p < e && *p != ' ')
+            p++;
     }
-    return i;
+    return any ? i : 0;
 }
 
 uint32_t numbers(Ref r, float *out, uint32_t n)
@@ -353,7 +357,7 @@ static void put(const Link *l, Ref v)
         f[0] = number(v, l->def[0]);
     else
         k = numbers_exact(v, f, l->n);
-    write(l, f, k);
+    write(l, f, k && type_of(v) == JS_STRING ? l->n : k); /* a text with too few ends in zeros */
     if (l->count)
         *l->count = (uint8_t)k;
 }

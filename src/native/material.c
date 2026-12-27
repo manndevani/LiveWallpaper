@@ -727,17 +727,10 @@ static Ref given(Scene *s, const Recipe *r, const char *name)
     return v;
 }
 
-static int may_be_numbers(Ref r) /* a text that is no list of numbers sets nothing */
+static int has_numbers(Ref r) /* a text without any sets nothing */
 {
-    uint32_t i;
-    const char *p;
-    if (type_of(r) != JS_STRING)
-        return type_of(r) == JS_NUMBER || type_of(r) == JS_TRUE || type_of(r) == JS_FALSE;
-    p = r.j->text + r.j->t[r.v].at;
-    for (i = 0; i < r.j->t[r.v].len; i++)
-        if (!((p[i] >= '0' && p[i] <= '9') || p[i] == '-' || p[i] == '.' || p[i] == ' ' || p[i] == 'e'))
-            return 0;
-    return i > 0;
+    double d[4];
+    return numbers_exact(r, d, 4) > 0;
 }
 
 static int32_t chosen(const Recipe *r, const char *name)
@@ -959,7 +952,7 @@ Material *material(Scene *s, const Recipe *recipe)
                 v = given(s, r, (const char *)c->name.p);
             if (!v.v || type_of(v) == JS_NULL)
                 v = in(a, "default");
-            if (v.v && (changeable(v) || may_be_numbers(value(s, v))))
+            if (v.v && (changeable(v) || has_numbers(value(s, v))))
                 tie(s, v, V_VEC, 4, m->fixed[at].v, NULL, &m->fixed[at].n);
         }
     nat_free(r);
