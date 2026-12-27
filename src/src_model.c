@@ -44,6 +44,8 @@
 #include "ps_glass.h"
 #include "ps_behind.h"
 #include "ps_tint.h"
+#include "ps_veil.h"
+#include "ps_cover.h"
 #include "ps_pane.h"
 #include "ps_dots_first.h"
 #include "ps_dots.h"
@@ -203,6 +205,7 @@ static struct {
     /* the model: until it is drawn, or if it moves, all the time */
     ModelPart *parts;
     UINT nparts, ntex;
+    UINT veils;              /* see-through parts that throw a shadow (is_veil) */
     UINT solids, glasses;    /* parts of each kind; the rest is see-through without bending light */
     float nudge[2];          /* the whole view moved by so much of a pixel, */
     UINT picture;            /* for picture 1, 2 ... of those a still one is made of (draw_many) */
@@ -212,12 +215,12 @@ static struct {
     ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
     ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
     ID3D11VertexShader *vs, *vs_shadow;
-    ID3D11PixelShader *ps, *ps_place, *ps_room, *ps_above, *ps_contact, *ps_dark, *ps_fall, *ps_seen, *ps_first, *ps_look, *ps_glass, *ps_behind, *ps_tint, *ps_pane;
+    ID3D11PixelShader *ps, *ps_place, *ps_room, *ps_above, *ps_contact, *ps_dark, *ps_fall, *ps_seen, *ps_first, *ps_look, *ps_glass, *ps_behind, *ps_tint, *ps_pane, *ps_veil, *ps_cover;
     ID3D11InputLayout *layout;
     ID3D11SamplerState *samp[3];
     ID3D11RasterizerState *one_side, *two_sides, *far_side;
     ID3D11DepthStencilState *no_write;
-    ID3D11BlendState *blend, *over, *times, *add; /* times: what is there times what is drawn; add: a share of it on top */
+    ID3D11BlendState *blend, *over, *times, *add, *most; /* times: what is there times what is drawn; add: a share of it on top */
     /* its movement */
     ModelBone *moves, *now;  /* frames x bones; the bones at this moment */
     UINT *lead;              /* per part: the bone its middle goes with */
@@ -237,6 +240,7 @@ static struct {
     /* what it is drawn into */
     Depth lamp, under;
     Small tint, pane;     /* the lamp's picture of the glass, and its light on the floor after it (PANE_SIDE) */
+    Small cover;          /* in a room: what is see-through, as the lamp sees it (ps_cover) */
     Small above, contact; /* only for a model that moves */
     Small dark, fall;     /* the same */
     UINT shadow_side;
@@ -828,6 +832,8 @@ static BOOL take(const BYTE *block, const ModelShare *sh)
             md.glasses++;
         } else if (!(p->flags & MODEL_BLEND)) {
             md.solids++;
+        } else if (!(p->flags & MODEL_UNLIT)) {
+            md.veils++;
         }
     }
 
@@ -956,6 +962,10 @@ static BOOL make_state(void)
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_fall, sizeof g_ps_fall, NULL, &md.ps_fall);
     if (SUCCEEDED(hr) && (md.look || md.glasses))
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_seen, sizeof g_ps_seen, NULL, &md.ps_seen);
+    if (SUCCEEDED(hr) && md.veils)
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_veil, sizeof g_ps_veil, NULL, &md.ps_veil);
+    if (SUCCEEDED(hr) && md.veils)
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_cover, sizeof g_ps_cover, NULL, &md.ps_cover);
     if (SUCCEEDED(hr) && md.glasses)
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_glass, sizeof g_ps_glass, NULL, &md.ps_glass);
     if (SUCCEEDED(hr) && md.glasses)
@@ -1044,6 +1054,11 @@ static BOOL make_state(void)
     b.RenderTarget[0].DestBlend = b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.add);
+    b.RenderTarget[0].SrcBlend = b.RenderTarget[0].SrcBlendAlpha = b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    b.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_COLOR;
+    b.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_MAX;
+    if (SUCCEEDED(hr) && md.veils)
+        hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.most);
     md.stage = buffer(NULL, sizeof(StageConsts), D3D11_BIND_CONSTANT_BUFFER);
     md.part = buffer(NULL, sizeof(PartConsts), D3D11_BIND_CONSTANT_BUFFER);
     return SUCCEEDED(hr) && md.stage && md.part;
@@ -1092,6 +1107,7 @@ static void free_views(void)
     }
     free_depth(&md.lamp);
     free_depth(&md.under);
+    free_small(&md.cover);
     free_small(&md.tint);
     free_small(&md.pane);
     free_small(&md.above);
@@ -1135,7 +1151,7 @@ static void unload(void)
     md.parts = NULL;
     for (i = 0; i < md.ntex; i++)
         RELEASE(md.tex[i]);
-    md.nparts = md.ntex = md.solids = md.glasses = 0;
+    md.nparts = md.ntex = md.solids = md.glasses = md.veils = 0;
     RELEASE(md.verts);
     RELEASE(md.index);
     RELEASE(md.room_verts);
@@ -1159,6 +1175,9 @@ static void unload(void)
     RELEASE(md.ps_glass);
     RELEASE(md.ps_behind);
     RELEASE(md.ps_tint);
+    RELEASE(md.ps_veil);
+    RELEASE(md.ps_cover);
+    RELEASE(md.most);
     RELEASE(md.ps_pane);
     RELEASE(md.layout);
     for (i = 0; i < 3; i++)
@@ -1515,6 +1534,7 @@ static void set_stage(StageConsts *c, const View *v, float spun, const float loo
         float q = SUNNY * max(by, 1.0f); /* the sun's picture: around all of it, however it turns */
         c->soft[0] = rd->soft * LAMP_FAR / (2 * r);
         c->around[0] = rd->soft / (2 * r);
+        c->around[3] = md.veils ? 1.0f : 0.0f;
         for (i = 0; i < 3; i++) {
             c->sunny_x[i] = right[i] * 0.5f / q;
             c->sunny_y[i] = top[i] * -0.5f / q;
@@ -1824,8 +1844,42 @@ static void draw_floor_shadows(const StageConsts *c)
     draw_small(&md.fall, FALL_SIDE, md.dark.s, md.ps_fall);
 }
 
+/* It keeps some of the light out. Not what has its own light only: a glow, or a shadow that is painted on. */
+static BOOL is_veil(const ModelPart *p) { return (p->flags & (MODEL_BLEND | MODEL_GLASS | MODEL_UNLIT)) == MODEL_BLEND; }
+
+/* The see-through parts as `matrix` sees them, as from the eye, with the pictures on them. */
+static void draw_veils(const StageConsts *c, const float matrix[16], ID3D11PixelShader *ps)
+{
+    static StageConsts one;
+    UINT i;
+    one = *c;
+    memcpy(one.view, matrix, sizeof one.view);
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, &one, 0, 0);
+    set_model(FALSE);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, ps, NULL, 0);
+    for (i = 0; i < md.nparts; i++)
+        if (is_veil(&md.parts[i]))
+            draw_part(&md.parts[i], c->place[3], BOTH_SIDES);
+}
+
+/* How much light they stop. The studio's shadows are soft enough to do without (ps_veil); a room's aren't. */
+static BOOL draw_cover(const StageConsts *c)
+{
+    static const float kNone[4] = {0, 0, 0, 0};
+    UINT side = md.shadow_side / 2;
+    if (!md.cover.s && !make_small(&md.cover, side, side, DXGI_FORMAT_R8G8B8A8_UNORM))
+        return FALSE;
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &md.cover.rtv, NULL);
+    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, md.cover.rtv, kNone);
+    set_view(0, 0, (float)side, (float)side);
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.most, NULL, 0xFFFFFFFF);
+    draw_veils(c, c->light, md.ps_cover);
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, NULL, 0xFFFFFFFF);
+    return TRUE;
+}
+
 /* What keeps the light out, as `matrix` sees it, only how far away it is. */
-static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float matrix[16])
+static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float matrix[16], BOOL veils)
 {
     static StageConsts one;
     UINT i;
@@ -1839,10 +1893,12 @@ static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float 
     ID3D11DeviceContext_PSSetShader(gfx.ctx, NULL, NULL, 0);
     ID3D11DeviceContext_RSSetState(gfx.ctx, md.two_sides);
     for (i = 0; i < md.nparts; i++)
-        if (!(md.parts[i].flags & (MODEL_BLEND | MODEL_GLASS))) { /* light goes through what is see-through */
+        if (!(md.parts[i].flags & (MODEL_BLEND | MODEL_GLASS))) {
             set_shape(&md.parts[i]);
             ID3D11DeviceContext_DrawIndexed(gfx.ctx, md.parts[i].count, md.parts[i].first, 0);
         }
+    if (veils)
+        draw_veils(c, matrix, md.ps_veil);
 }
 
 /* The light on the floor after the glass: first the lamp's picture of the glass, then from that. */
@@ -2274,11 +2330,14 @@ static void draw_glass(View *v, const StageConsts *c)
 /* Another room, from its pictures. */
 static void draw_place(const View *v, const StageConsts *c)
 {
-    ID3D11ShaderResourceView *in[3], *mirror = v->kept_t && !v->room_done ? NULL : v->mirror.s; /* the empty room has none */
+    BOOL empty = v->kept_t && !v->room_done; /* the room without the model */
+    ID3D11ShaderResourceView *in[3], *more[2];
+    more[0] = empty ? NULL : v->mirror.s;
+    more[1] = empty ? NULL : md.cover.s;
     in[0] = v->room.rest, in[1] = v->room.sun, in[2] = v->room.far_;
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
     ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 18, 3, in);
-    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 24, 1, &mirror);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 24, 2, more);
     ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
     ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_place, NULL, 0);
@@ -2501,7 +2560,7 @@ static void draw_view(View *v, const StageConsts *all, ID3D11Texture2D *to, ID3D
 static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double time)
 {
     static StageConsts c;
-    static ID3D11ShaderResourceView *none[8];
+    static ID3D11ShaderResourceView *none[9];
     ID3D11Buffer *cbs[2];
     float look_to[2];
     UINT i, stride = 0, at = 0;
@@ -2536,8 +2595,11 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
         set_stage(&c, &md.view[i], md.spun, look_to);
         c.eye[3] = md.look ? 1.0f : 0.0f;
         if (!i || md.set.v[POSE_MOVE] == MOVE_MOUSE) { /* the lamp sees the same on every screen, unless it looks at the pointer */
-            draw_shadow(&md.lamp, md.shadow_side, &c, c.light);
-            draw_shadow(&md.under, md.shadow_side / 4, &c, c.under);
+            BOOL cover = md.veils && room_of();
+            draw_shadow(&md.lamp, md.shadow_side, &c, c.light, md.veils && !cover);
+            draw_shadow(&md.under, md.shadow_side / 4, &c, c.under, md.veils != 0);
+            if (cover && !draw_cover(&c))
+                return FALSE;
             if (md.glasses)
                 draw_pane(&c);
             if (md.moving)
@@ -2547,7 +2609,7 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
         draw_view(&md.view[i], &c, to, rtv);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 7, none);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, none);
-        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 17, 8, none);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 17, 9, none);
     }
 
     /* Back to what the rest of livewall draws with (gfx_init). */

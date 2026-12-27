@@ -2273,3 +2273,9 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **What it takes on the graphics card:** 16 bytes for each corner and shape, 3.3 MB for that dress.
 - **`md.parts` changes its order for every picture** (see-through parts from far to near), so nothing may be looked up by a part's number after loading. The amounts were at first, and the dress stayed stiff though all the numbers were right.
 - **A box around everything a shape can do:** the sum of the boxes around each whole shape, times how much there is of it, plus the corner's own box for what is left to 1. Adding up how far each shape reaches would give a box many times too large.
+
+## Shadows of see-through parts (2026-12-28, 1920x1080)
+
+- **Points in the shadow picture are enough for soft shadows, not for sharp ones.** Leaving out points as a part is clear (`ps_veil`) gives a clean shadow in the studio, where every look takes in a wide circle. In the sunlit scenes the edge near the object is only a few points wide, and the shadow was speckled. There a picture of how much light is stopped (`ps_cover`: colour adds up as 1 - (1 - a)(1 - b), alpha keeps the nearest distance) is blurred instead.
+- **What it costs:** in the studio nothing that can be told (8.6 against 8.5 ms a frame, Intel UHD), in Blinds about 1.1 ms (11.1 against 10.0), 4 MB on the graphics card, only for models with such parts.
+- **`sClamp` has white beyond the edges:** a picture where white means something needs its places held inside, or a line shows where it ends.

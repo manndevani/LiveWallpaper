@@ -22,7 +22,7 @@ cbuffer Stage : register(b1)
     // Another room than the studio (rooms.hlsl)
     float4 ray, ray_x, ray_y;  // a pixel -> the way the eye looks through it; ray.w: 1 if there is one
     float4 sunny_x, sunny_y;   // a place -> tSunny
-    float4 around_;            // x: how soft shadows are, for each unit they fall; y: the wall behind; z: how high water is (-99: none)
+    float4 around_;            // x: how soft shadows are, for each unit they fall; y: the wall behind; z: how high water is (-99: none), w: 1 if there is a tCover
 };
 cbuffer Part : register(b2)
 {
@@ -60,6 +60,7 @@ Texture2DArray tBlurred : register(t22);  // and more and more blurred
 Texture2D tSunny : register(t23);         // how much of the sun's light comes to the model
 Texture2D tMirror : register(t24);        // the model upside down, for water; its left is right
 Texture2D<float> tSolidFar : register(t16); // the far side of what tSolid shows (1: none)
+Texture2D tCover : register(t25);         // what is see-through, as the lamp sees it: rgb: how much light it stops, a: 1 - how far away it is; 0: nothing
 SamplerState sWrap : register(s1);
 SamplerComparisonState sShadow : register(s2);
 SamplerState sClamp : register(s3);
@@ -363,6 +364,16 @@ float4 ps_seen(VsOut i, bool front : SV_IsFrontFace) : SV_Target
     return float4(normalize(i.n) * (front ? 1 : -1), length(eye.xyz - i.pos));
 }
 
+// Something see-through as the light sees it: it stops as much of the light as it is solid, a point here and there.
+// Every look at the shadow picture takes in many points, so none of them shows.
+float solid_of(VsOut i) { return saturate(color.a * i.color.a * (has.x > 0 ? tBase.Sample(sWrap, i.uv).a : 1)); }
+void ps_veil(VsOut i)
+{
+    clip(solid_of(i) - 0.004 - 0.992 * frac(52.9829189 * frac(dot(floor(i.sv.xy), float2(0.06711056, 0.00583715)))));
+}
+// For shadows so sharp that points would show: tCover.
+float4 ps_cover(VsOut i) : SV_Target { return float4(solid_of(i).xxx, 1 - i.sv.z); }
+
 // The room at p, without shadows. The floor runs up into the wall without an edge.
 float3 room_at(float3 p, float3 far)
 {
@@ -459,6 +470,30 @@ float sun_there(float3 p, float2 px)
     return lit / 40;
 }
 
+float4 cover_at(float2 uv) { return tCover.SampleLevel(sClamp, clamp(uv, 0.002, 0.998), 0); } // beyond its edges sClamp has white
+// The same for what is see-through: how much of the light it lets by. All of the room is behind it.
+float covered(float3 p, float2 px)
+{
+    float4 q = mul(float4(p, 1), light);
+    float2 uv = q.xy * float2(0.5, -0.5) + 0.5;
+    float deep = 1 / length(float3(light._13, light._23, light._33)), turn_by = hash(px + 5) * 6.2831853, near = 0, sum = 0;
+    if (any(uv < 0) || any(uv > 1) || q.z < 0)
+        return 1;
+    float reach = around_.x * max(q.z * deep, 0.1) + 0.001;
+    [loop] for (int i = 0; i < 16; i++) {
+        float a = i * 2.39996323, r = sqrt((i + 0.5) / 16) * reach;
+        near = max(near, cover_at(uv + float2(cos(a), sin(a)) * r).a);
+    }
+    if (near <= 0)
+        return 1;
+    float edge = around_.x * max((q.z - 1 + near) * deep, 0.03);
+    [loop] for (int k = 0; k < 24; k++) {
+        float a = k * 2.39996323 + turn_by, r = sqrt((k + 0.5) / 24) * edge;
+        sum += cover_at(uv + float2(cos(a), sin(a)) * r).r;
+    }
+    return 1 - sum / 24;
+}
+
 // The room, from its three pictures (room.c), and what the model does to its light.
 struct Place { float4 c : SV_Target; float z : SV_Depth; };
 Place ps_place(float4 at : SV_Position)
@@ -474,6 +509,8 @@ Place ps_place(float4 at : SV_Position)
         c *= 1 - 0.85 * level * saturate(soft.w > 0 ? contact_there(p) : contact(p, at.xy));
     [branch] if (any(s > 0)) {
         s *= sun_there(p, at.xy);
+        [branch] if (around_.w > 0)
+            s *= covered(p, at.xy);
         if (pane.w > 0 && dot(p - float3(0, 0.5, 0), sun.xyz) < 0.5)
             s *= through_glass(p);
     }
