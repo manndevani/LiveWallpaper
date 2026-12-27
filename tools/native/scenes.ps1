@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 foreach ($d in 'plain', 'shaders') { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-$files = ('pkg json tex prep shader maths values anim sound base material figure model light video work particles text script layers song noise scene' -split ' ' | ForEach-Object { "`"$root\src\native\$_.c`"" }) -join ' '
+$files = ('pkg json tex art prep shader maths values anim sound base material figure model light video work particles text script layers song noise scene' -split ' ' | ForEach-Object { "`"$root\src\native\$_.c`"" }) -join ' '
 # What build.bat made of QuickJS and FreeType, and how it sets FreeType up.
 $third = "`"$root\build\third\quickjs.lib`" `"$root\build\third\freetype.lib`""
 $ft = "`"/DFT_CONFIG_OPTIONS_H=<ftoption_lw.h>`" `"/DFT_CONFIG_MODULES_H=<ftmodule_lw.h>`" `"/DFT_CONFIG_STANDARD_LIBRARY_H=<ftstdlib_lw.h>`" /I`"$root\tools\freetype`" /I`"$root\third_party\freetype\include`""

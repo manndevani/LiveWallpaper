@@ -2419,8 +2419,8 @@ void main() {
 
 // ---- script library ----------------------------------------------------------------------------
 // The constant tables and event classes scene scripts read (the scripting API's names and values),
-// laid out as the player's loader expects (scripts.js prepareScripts: the matrix part, then from
-// "class AnimationEvent" to "function stringifyAdapter"). The vector classes are the player's own.
+// laid out as the player's loader expects (scripts.js prepareScripts: from "class AnimationEvent" to
+// "function stringifyAdapter"). The vector and matrix classes are in scripts.js.
 {
   const events = {
     AnimationEvent: { LIFECYCLE_ENTER: 'enter', LIFECYCLE_EXIT: 'exit' },

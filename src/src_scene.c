@@ -1023,9 +1023,24 @@ NextState scene_spare_step(double time)
     return step(&spare, time, &us);
 }
 
-BOOL scene_preview(double at)
+UINT scene_preview_frames;
+
+static BOOL preview_frame(DWORD nap)
 {
     LONG want;
+    DWORD t = GetTickCount();
+    ask(NULL);
+    want = sc.sh->want;
+    while (sc.sh->drawn != want && GetTickCount() - t < PREVIEW_DRAW_MS && WaitForSingleObject(sc.helper.process, nap) == WAIT_TIMEOUT)
+        if (!nap)
+            SwitchToThread();
+    return sc.sh->drawn == want;
+}
+
+BOOL scene_preview(double at)
+{
+    BOOL ok;
+    UINT i;
     DWORD t = GetTickCount();
     if (!sc.sh)
         return FALSE;
@@ -1039,12 +1054,14 @@ BOOL scene_preview(double at)
     sc.sh->run_to = sc.sh->time = at;
     if (!make_texture(gfx.bw, gfx.bh))
         return FALSE;
-    ask(NULL);
-    want = sc.sh->want;
-    t = GetTickCount();
-    while (sc.sh->drawn != want && GetTickCount() - t < PREVIEW_DRAW_MS && WaitForSingleObject(sc.helper.process, 5) == WAIT_TIMEOUT)
-        ;
-    if (sc.sh->drawn != want) {
+    ok = preview_frame(5);
+    for (i = 0; ok && i < scene_preview_frames; i++) {
+        if (take(1, 100)) /* as s_draw does; the last one is left for it */
+            IDXGIKeyedMutex_ReleaseSync(sc.km, 0);
+        sc.sh->time = at + (i + 1) / 60.0;
+        ok = preview_frame(0); /* a nap can be 16 ms long */
+    }
+    if (!ok) {
         s_failed();
         return FALSE;
     }

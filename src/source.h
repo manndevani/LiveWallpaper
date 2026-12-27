@@ -62,6 +62,7 @@ BOOL scene_spare_take(void);
 void scene_spare_drop(void);
 /* Previews only: the open scene played up to `at` seconds; its picture is ready when this returns TRUE. */
 BOOL scene_preview(double at);
+extern UINT scene_preview_frames; /* it then plays on for so many frames, as on the desktop (tests) */
 
 static __inline const Source *source_for(Kind k)
 {

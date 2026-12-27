@@ -433,8 +433,58 @@ NATIVE(parent)
         if (&s->node[i] == n)
             return JS_UNDEFINED; /* its own child: no */
     n->parent = p && !p->dead ? (int32_t)(p - s->node) : -1;
+    n->spot = -1;
     parents_first(s);
     return JS_UNDEFINED;
+}
+
+static int32_t spot_asked(JSContext *c, const Node *n, JSValueConst which)
+{
+    size_t len;
+    const char *t;
+    int32_t i;
+    if (!JS_IsString(which)) {
+        double d = num(c, which);
+        return d >= 0 && d < 65536 ? (int32_t)d : -1;
+    }
+    if (!(t = JS_ToCStringLen(c, &len, which)))
+        return -1;
+    i = spot_named(n, t, len);
+    JS_FreeCString(c, t);
+    return i;
+}
+
+NATIVE(spot) /* (layer, name or number): which of its figure's named points that is, or -1 */
+{
+    const Node *n = node_at(c, v[0]);
+    UNUSED;
+    return JS_NewInt32(c, n ? spot_asked(c, n, v[1]) : -1);
+}
+
+NATIVE(spot_set) /* (layer, number): the layer hangs on that point of its parent */
+{
+    Node *n = node_at(c, v[0]);
+    double d = num(c, v[1]);
+    UNUSED;
+    if (n)
+        n->spot = d >= 0 && d < 65536 ? (int32_t)d : -1;
+    return JS_UNDEFINED;
+}
+
+NATIVE(spot_where) /* (layer, name or number): where that point is in the layer; (layer): the one the layer hangs on, in its parent */
+{
+    Scene *s = of(c)->s;
+    const Node *n = node_at(c, v[0]);
+    float m[16];
+    int32_t i = -1;
+    UNUSED;
+    if (n && JS_IsUndefined(v[1])) {
+        i = n->spot;
+        n = n->parent >= 0 ? &s->node[n->parent] : NULL;
+    } else if (n) {
+        i = spot_asked(c, n, v[1]);
+    }
+    return n && spot_place(s, n, i, m) ? array_of_floats(c, m, 16) : JS_NULL;
 }
 
 NATIVE(leave)
@@ -886,6 +936,7 @@ static const JSCFunctionListEntry kNative[] = { JS_CFUNC_DEF("put", 2, put), JS_
     JS_CFUNC_DEF("has", 1, has), JS_CFUNC_DEF("beyond", 0, beyond), JS_CFUNC_DEF("asks", 0, asks),
     JS_CFUNC_DEF("noise", 2, noise), JS_CFUNC_DEF("loud", 2, loud),
     JS_CFUNC_DEF("hears", 0, hears), JS_CFUNC_DEF("pointer", 0, pointer), JS_CFUNC_DEF("onLayer", 1, on_layer), JS_CFUNC_DEF("world", 1, world), JS_CFUNC_DEF("parent", 2, parent),
+    JS_CFUNC_DEF("spot", 2, spot), JS_CFUNC_DEF("spotSet", 2, spot_set), JS_CFUNC_DEF("spotPlace", 2, spot_where),
     JS_CFUNC_DEF("remove", 1, leave), JS_CFUNC_DEF("make", 1, make), JS_CFUNC_DEF("order", 1, order), JS_CFUNC_DEF("size", 1, size),
     JS_CFUNC_DEF("sheet", 2, sheet), JS_CFUNC_DEF("text", 2, text), JS_CFUNC_DEF("textSize", 2, text_points), JS_CFUNC_DEF("textWidth", 2, text_most), JS_CFUNC_DEF("textLook", 5, text_looks),
     JS_CFUNC_DEF("layer", 1, layer), JS_CFUNC_DEF("clock", 6, clock_of), JS_CFUNC_DEF("material", 1, material_of), JS_CFUNC_DEF("partsSet", 3, parts_was_set),

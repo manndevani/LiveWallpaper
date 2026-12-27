@@ -98,6 +98,7 @@ function Find-WallpaperEngine {
   throw 'Wallpaper Engine is not installed'
 }
 $we = Find-WallpaperEngine
+$weWasOn = [bool](Get-Process wallpaper64, wallpaper32 -ErrorAction SilentlyContinue)
 
 # The scene folders: given ones, or the ones inside given folders.
 $list = @()
@@ -202,6 +203,9 @@ foreach ($dir in $list) {
   if ($worst) { Write-Host "   worst cells $worst" }
   $rows | Export-Csv -NoTypeInformation -Encoding UTF8 (Join-Path $Out 'results.csv')
 }
+
+# Opening a scene starts Wallpaper Engine, and it stays on: closed again when it wasn't on before.
+if (-not $weWasOn) { Get-Process wallpaper64 -ErrorAction SilentlyContinue | Stop-Process }
 
 # Summary table
 $md = @('| Scene | Title | t (s) | MAE | MAE 2 | RMSE | PSNR (dB) | SSIM | Over10 | Floor MAE | Floor SSIM | Lower MAE / floor | Verdict | MAE opt | Worst cells |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')

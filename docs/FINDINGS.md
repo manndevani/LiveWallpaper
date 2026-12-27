@@ -2184,3 +2184,17 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Starting the spare after 0.4 s cost the light scenes** about 0.2 s, and throwing away the fast card nobody needed held the wallpaper still for 0.2 s. So it starts after 0.6 s, and a thread closes the card.
 - **The same PC can take twice as long a few minutes later** for the same scene, plugged in and not hot by its sensors. Compare two builds back to back only.
 - A scene that is found to lag while it already shows moves to the fast card the same way: it plays on until it is ready there. Before, it stood still for 0.7 s.
+
+## Layers fixed to a figure's joint, and turning layers (2026-12-27, read from the program and compared in it)
+
+- **A figure's file has two lists of points.** The one in `MDLS` only says what limbs reach for. The one layers can hang on is a part of its own, `MDAT`: a 16-bit count, then for each a 16-bit bone, a name and a 64-byte matrix. No installed scene has one, so the player had left it out.
+- **A layer hangs on one** by `"attachment": "<name>"` beside its `"parent"`, or by a script (`setParent(layer, name or number, stay)`). Its place is parent × bone now × the point's matrix × its own.
+- **`setParent(..., stay)`:** on a point, the layer goes to that point (place and turn 0, size kept). Otherwise it stays where it is: the turn and the size are worked out apart, so a parent of uneven size doesn't skew it.
+- **`lookAt`** turns the layer's z axis towards the point, a camera's away from it. Both are in the parent's space. The `Yaw` kind first takes out the part along "up". The `Smooth` kind goes at most speed × seconds degrees along the shortest way. `rotateObjectSpace` takes **radians** (z first, then y, then x); everything else takes degrees.
+- **How it was checked:** 21,900 random matrix results against Wallpaper Engine's own script classes, none different; and a made scene with a figure with two points, seven marked layers and all results written out as text: the same numbers and places in both.
+
+## Tests that only look at a scene's first frame (2026-12-27)
+
+- The missing bottom layers (above) were not in the first frame, so no test saw them. `livewall.exe -snapshot <scene> <png> 2 3600` now plays on for so many frames, each handed over as on the desktop, and then saves the picture. 3600 frames take 1 to 10 s.
+- **It draws as fast as the card can**, so it heats the PC quickly: 18,000 frames of four scenes in a row brought the card to 87 °C. One scene at a time, 3600 frames, and look at the temperature while it runs.
+- **After a change in `src/scene/*.js` or `src/native/host.js`, run `node tools/native/basepack.js src/native/base.pkg`.** Both builds take the scripts from that file. `natscene.exe` makes its own, so its pictures were right while livewall itself still had the old scripts; only the Linux check showed it. GitHub's build refuses a stale file.

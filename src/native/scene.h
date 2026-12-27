@@ -203,7 +203,7 @@ typedef struct Layer {
 typedef struct {
     Ref o;
     char *name;
-    int32_t id, parent;
+    int32_t id, parent, spot; /* spot: the point of its parent's figure it hangs on (figure_spot), or -1; -2: not looked up yet */
     float origin[3], scale[3], angles[3], color[3], depth[2], alpha, brightness, own, zoom, intensity, fov, sort;
     int8_t edge[2];
     uint8_t camera, perspective, wanted, may_show, shown, dead;
@@ -511,6 +511,10 @@ int figure_shapes(const Figure *f);   /* it has blend shapes */
 int figure_mesh(Scene *s, Figure *f, const Program *p); /* onto the graphics card, for this program. 0: it couldn't */
 const float *figure_pose(Scene *s, Figure *f); /* 12 numbers for each bone, where it is now */
 void figure_values(Scene *s, Figure *f, Ctx *c); /* for the next drawing, which draws it */
+int32_t figure_spot(const Figure *f, const char *name, size_t n); /* one of its named points (the file's attachments); -1: it has none of that name */
+int figure_spot_place(Scene *s, Figure *f, int32_t spot, float m[16]); /* where it is now, in the layer; 0: there is none */
+int spot_place(Scene *s, const Node *n, int32_t spot, float m[16]); /* the same of a layer, which may have no figure */
+int32_t spot_named(const Node *n, const char *name, size_t len);
 void figure_settings(const Scene *s, Figure *f); /* what the settings decide may have changed */
 typedef struct { float *blend, *shown, *additive; double fps; uint32_t length; int mode; } FigureLayer;
 int figure_layer(Figure *f, uint32_t i, FigureLayer *o); /* one of its animation layers; 0: there are no more */

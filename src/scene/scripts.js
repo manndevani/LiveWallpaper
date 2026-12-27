@@ -85,6 +85,174 @@ function arr(v, n) {
   if (typeof v === 'string') { const a = v.trim().split(/\s+/).map(Number); while (a.length < n) a.push(0); return a.slice(0, n); }
   return ['x', 'y', 'z', 'w'].slice(0, n).map(k => +v[k] || 0);
 }
+// ---- matrices: Mat3 (places and turns in the plane) and Mat4 ------------------------------------
+// Numbers column by column in m. Angles in degrees; a layer's three are applied around x, then y, then z. Every
+// method returns a new matrix. Written from the manual; results compared with Wallpaper Engine's own (2026-12-27).
+
+const turned = (a, b, deg) => { const c = Math.cos(deg / DEG), s = Math.sin(deg / DEG); return [a.map((x, i) => x * c + b[i] * s), b.map((x, i) => x * c - a[i] * s)]; };
+function matClass(D) {
+  const V = D === 3 ? Vec2 : Vec3, S = D - 1, spots = [...Array(D * D).keys()];
+  const at = (m, c) => m.slice(c * D, c * D + D), xyz = v => ['x', 'y', 'z', 'w'].map(k => +v[k] || 0);
+  const by = (m, v) => Array.from({ length: D }, (_, r) => v.reduce((s, x, c) => s + m[c * D + r] * x, 0));
+  const sizes = v => typeof v === 'number' ? [v, v, v] : [v.x, v.y, v.z];
+  // The matrix and the one that undoes it, by turning the first into the plain one row by row; and its determinant.
+  const undo = m => {
+    const a = Array.from({ length: D }, (_, r) => spots.slice(0, D).map(c => m[c * D + r]).concat(spots.slice(0, D).map(c => +(c === r))));
+    let det = 1;
+    for (let c = 0; c < D; c++) {
+      let p = c;
+      for (let r = c + 1; r < D; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
+      if (p !== c) { [a[p], a[c]] = [a[c], a[p]]; det = -det; }
+      const d = a[c][c];
+      det *= d;
+      a[c] = a[c].map(x => x / d);
+      a.forEach((row, r) => { if (r !== c) { const k = row[c]; a[r] = row.map((x, i) => x - k * a[c][i]); } });
+    }
+    return { det, m: spots.map(i => a[i % D][D + Math.floor(i / D)]) };
+  };
+  return class M {
+    constructor(a) {
+      const m = a instanceof M ? a.m : typeof a === 'string' ? a.trim().split(/\s+/).map(Number) : a;
+      this.m = Array.isArray(m) && m.length === D * D ? m.slice() : spots.map(i => +(i % (D + 1) === 0));
+    }
+    static identity() { return new M(); }
+    static fromTranslation(v) { return new M().translation(new V(v.x, v.y, v.z)); }
+    static fromScale(v) { return new M().scale(v); }
+    static compose(place, turn, size) { return M.fromTranslation(place).multiply(D === 3 ? M.fromRotation(turn) : M.fromEuler(turn)).scale(size); }
+    static fromBasis(...axes) { return new M(new M().m.map((x, i) => { const c = Math.floor(i / D); return c < S ? i % D < S ? xyz(axes[c])[i % D] : 0 : x; })); }
+    column(c) { const a = at(this.m, c); return new Vec3(a[0], a[1], a[2]); }
+    right() { return this.column(0); }
+    up() { return this.column(1); }
+    forward() { return this.column(2); }
+    translation(v) {
+      if (v instanceof Vec2 || v instanceof Vec3) { xyz(v).slice(0, S).forEach((x, i) => { this.m[S * D + i] = x; }); return this; }
+      return new V(...at(this.m, S).slice(0, S));
+    }
+    add(o) { return new M(this.m.map((x, i) => x + o.m[i])); }
+    subtract(o) { return new M(this.m.map((x, i) => x - o.m[i])); }
+    multiply(o) {
+      if (typeof o === 'number') return new M(this.m.map(x => x * o));
+      if (o instanceof M) return new M([].concat(...spots.slice(0, D).map(c => by(this.m, at(o.m, c)))));
+      return toVec(by(this.m, xyz(o).slice(0, D)));
+    }
+    translate(v) { return this.multiply(M.fromTranslation(v)); }
+    rotate(deg, axis) { return this.multiply(M.fromRotation(deg, axis)); }
+    scale(v) { const k = sizes(v); return new M(this.m.map((x, i) => { const c = Math.floor(i / D); return c < S ? x * k[c] : x; })); }
+    transformPoint(v) { return new V(...by(this.m, [...xyz(v).slice(0, S), 1]).slice(0, S)); }
+    transformDirection(v) { return new V(...by(this.m, [...xyz(v).slice(0, S), 0]).slice(0, S)); }
+    transpose() { return new M(this.m.map((x, i) => this.m[(i % D) * D + Math.floor(i / D)])); }
+    inverse() { return new M(undo(this.m).m); }
+    determinant() { const d = undo(this.m).det; return d === d ? d : 0; }
+    copy() { return new M(this); }
+    equals(o) { return o instanceof M && this.m.every((x, i) => Math.abs(x - o.m[i]) < 1e-5); }
+    toString() { return this.m.join(' '); }
+    toConfigString() { return this.toString(); }
+    // Its place, turn and size. One that mirrors has a negative first size.
+    decompose() {
+      const axes = spots.slice(0, S).map(c => at(this.m, c).slice(0, S)), size = axes.map(a => Math.hypot(...a));
+      const flat = D === 3 ? this.m[0] * this.m[4] - this.m[3] * this.m[1] : this.right().cross(this.up()).dot(this.forward());
+      if (flat < 0) size[0] = -size[0];
+      const pure = M.fromBasis(...axes.map((a, c) => toVec(size[c] ? a.map(x => x / size[c]) : a)));
+      return { translation: this.translation(), rotation: D === 3 ? size[0] ? Math.atan2(pure.m[1], pure.m[0]) * DEG : 0 : pure.extractEuler(), scale: new V(...size) };
+    }
+  };
+}
+const Mat3 = matClass(3), Mat4 = matClass(4);
+Object.assign(Mat3, {
+  fromRotation(deg) { const [x, y] = turned([1, 0, 0], [0, 1, 0], deg); return new Mat3([...x, ...y, 0, 0, 1]); },
+  fromMat4: m => new Mat3([0, 1, 2, 4, 5, 6, 8, 9, 10].map(i => m.m[i])),
+});
+Mat3.prototype.angle = function () { return Math.atan2(this.m[0], -this.m[1]) * DEG; };
+Object.assign(Mat4, {
+  // Each column is the axis' part along the turning axis, which stays, and the rest, which turns.
+  fromRotation(deg, axis) {
+    const a = new Vec3(axis).normalize(), c = Math.cos(deg / DEG), s = Math.sin(deg / DEG);
+    return Mat4.fromBasis(...[[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(e => { const v = toVec(e); return v.multiply(c).add(a.cross(v).multiply(s)).add(a.multiply(a.dot(v) * (1 - c))); }));
+  },
+  fromEuler(x, y, z) {
+    const a = typeof x === 'object' ? x : { x, y, z };
+    let X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
+    [X, Y] = turned(X, Y, a.z); [Z, X] = turned(Z, X, a.y); [Y, Z] = turned(Y, Z, a.x);
+    return Mat4.fromBasis(toVec(X), toVec(Y), toVec(Z));
+  },
+  lookAt(eye, center, up) {
+    const back = eye.subtract(center).normalize(), side = new Vec3(up).cross(back).normalize();
+    const m = Mat4.fromBasis(side, back.cross(side), back).transpose();
+    return m.translation(m.transformDirection(eye).negate());
+  },
+});
+Object.assign(Mat4.prototype, {
+  extractEuler() {
+    const m = this.m, z = Math.atan2(m[1], m[0]), s = Math.sin(z), c = Math.cos(z);
+    return new Vec3(Math.atan2(s * m[8] - c * m[9], c * m[5] - s * m[4]) * DEG, Math.atan2(-m[2], Math.hypot(m[6], m[10])) * DEG, z * DEG);
+  },
+  normalMatrix() { return Mat3.fromMat4(this).inverse().transpose(); },
+});
+
+// ---- turning a layer (read from the program, 2026-12-27) ----------------------------------------
+
+const turnOf = n => Mat4.fromEuler(n.angles[0] * DEG, n.angles[1] * DEG, n.angles[2] * DEG);
+function turnTo(n, m) { const a = m.extractEuler(); if (a.isFinite()) n.angles = [a.x / DEG, a.y / DEG, a.z / DEG]; }
+// The turn with which a layer at its place looks at a point (both as its parent sees them): its z axis points there, a
+// camera's away from it. level: the turn keeps it upright. null: it is there already, or looks along "up".
+function towards(n, center, up, level) {
+  const u = up == null ? new Vec3(0, 1, 0) : new Vec3(up), here = toVec(n.origin);
+  let way = new Vec3(center).subtract(here);
+  if (level) way = way.subtract(u.multiply(way.dot(u)));
+  if (!(way.lengthSqr() > 1.1920928955078125e-7)) return null;
+  const m = Mat4.lookAt(here, n.o.camera != null ? here.add(way) : here.subtract(way), u);
+  return m.right().isFinite() && m.right().length() > 0 ? Mat4.fromBasis(...[0, 1, 2].map(r => new Vec3(m.m[r], m.m[4 + r], m.m[8 + r]))) : null;
+}
+// Part of the way from one turn to another, at most so many degrees.
+function turnPart(from, to, deg) {
+  const d = from.transpose().multiply(to), e = d.m, cos = Math.max(-1, Math.min(1, (e[0] + e[5] + e[10] - 1) / 2)), all = Math.acos(cos) * DEG;
+  if (deg >= all) return to;
+  let axis = new Vec3(e[6] - e[9], e[8] - e[2], e[1] - e[4]);
+  if (axis.length() < 1e-4) {                  // half a turn: any of the matrix' long columns is the axis
+    const a = [0, 1, 2].map(c => d.column(c).add(toVec([+(c === 0), +(c === 1), +(c === 2)])));
+    axis = a.reduce((p, q) => q.length() > p.length() ? q : p);
+  }
+  return from.rotate(deg, axis);
+}
+function lookSmooth(n, center, speed, up, level) {
+  const most = speed === undefined ? 360 : +speed;
+  if (!(most >= 0 && most < Infinity)) throw new Error('Turn speed must be a finite non-negative number.');
+  const to = towards(n, center, up, level), step = most * scripts.dt;
+  if (to && step > 0) turnTo(n, turnPart(turnOf(n), to, step));
+}
+// Where a layer stands without what the mouse and the screen's edges add, and its turn alone.
+function standing(n) {
+  const own = Mat4.compose(toVec(n.origin), toVec(n.angles.map(a => a * DEG)), toVec(n.scale)), turn = turnOf(n);
+  if (!n.parent || n.parent.dead) return { m: own, turn };
+  const up = standing(n.parent), spot = N.spotPlace(n.at);
+  return { m: (spot ? up.m.multiply(new Mat4(spot)) : up.m).multiply(own), turn: up.turn.multiply(turn) };
+}
+// thisLayer.setParent(parent, stay) or (parent, attachment, stay). stay: the layer keeps its place on the screen; on an
+// attachment (a point of a jointed figure) it goes to that point instead.
+function setParent(n, to, a, b) {
+  const p = nodeOf(to), stay = a === true || b === true, spot = p && (typeof a === 'number' || typeof a === 'string') ? N.spot(p.at, a) : -1;
+  for (let q = p; q; q = q.parent) if (q === n) throw new Error('Invalid parent configuration.');
+  const was = stay && spot < 0 ? standing(n) : null, size = toVec(n.scale);
+  n.parent = p;
+  N.spotSet(n.at, spot);
+  if (!stay) return;
+  if (spot >= 0) { n.origin = [0, 0, 0]; n.angles = [0, 0, 0]; return; }
+  const up = p ? standing(p) : { m: new Mat4(), turn: new Mat4() };
+  const o = up.m.inverse().multiply(was.m).translation();
+  if (o.isFinite()) n.origin = [o.x, o.y, o.z];
+  turnTo(n, up.turn.transpose().multiply(was.turn));
+  const one = turnOf(n), k = [0, 1, 2].map(c => {
+    const before = was.m.column(c).length(), now = up.m.multiply(one).column(c).length();
+    return now > 1.1920928955078125e-7 ? before / now : before;
+  });
+  n.scale = [size.x < 0 ? -k[0] : k[0], size.y < 0 ? -k[1] : k[1], size.z < 0 ? -k[2] : k[2]];
+}
+// An attachment's place in the scene; the layer's own when it has none of that name or number.
+function spotOf(n, which) {
+  const m = new Mat4(Array.from(world(n).m4)), at = N.spotPlace(n.at, which);
+  return at ? m.multiply(new Mat4(at)) : m;
+}
+
 // What a script gives for a place, a size or a colour: Wallpaper Engine takes a number or an object with x, y and z, and leaves
 // the value as it was for anything else (a text such as "1 0 0", a list, true). Likewise only a number for a number and
 // only true or false for a switch.
@@ -120,7 +288,7 @@ const WEVector = Object.freeze({
 const MODULES = { WEMath, WEColor, WEVector };   // used when the scene carries no copy of its own
 
 // ---- the script library scenes expect (Wallpaper Engine keeps it in its assets folder) ---------
-// assets/scripts/jsclasses/baseclasses.js holds Mat3, Mat4, the event classes (MediaPlaybackEvent...)
+// assets/scripts/jsclasses/baseclasses.js holds the event classes (MediaPlaybackEvent...)
 // and the constant tables (IMaterial, ITextLayer...); assets/scripts/jsmodules/<name>.js holds the
 // modules a script imports (wemath, wecolor, wevector, quickeffects). livewall's own versions of
 // these files are in base.js (read through getFile, like every other file). The vector classes
@@ -143,7 +311,6 @@ async function prepareScripts() {
           code + '\nreturn {' + names.join(', ') + '};')(Vec2, Vec3, Vec4, 1e-5, 1 / DEG, DEG));
       } catch (e) { noteOnce('script library: ' + e.message); }
     };
-    run(part(/^class Mat3\b/m, /^class AnimationEvent\b/m));                // Mat3, Mat4
     run(part(/^class AnimationEvent\b/m, /^function stringifyAdapter\b/m));   // events and constants
     for (const k of Object.keys(library.globals)) if (API.includes(k) || !/^[A-Z]\w*$/.test(k)) delete library.globals[k];
   }
@@ -193,7 +360,7 @@ function applySaved(props, saved) {
 // ---- turning a module into a function ----------------------------------------------------------
 
 const API = ['engine', 'thisScene', 'thisLayer', 'thisObject', 'input', 'shared', 'localStorage', 'console',
-  'createScriptProperties', 'Vec2', 'Vec3', 'Vec4', '__module'];
+  'createScriptProperties', 'Vec2', 'Vec3', 'Vec4', 'Mat3', 'Mat4', '__module'];
 const compiled = new Map();
 function compile(src) {
   if (compiled.has(src)) return compiled.get(src);
@@ -357,9 +524,22 @@ function layerApi(n) {
     getParent: () => n.parent && !n.parent.dead ? layerApi(n.parent) : null,
     // The layer's place in the scene as a Mat4 (column-major, m[12..14] the position): 3358993827's media
     // widget reads m[12] to tell which half of the screen it is on.
-    getTransformMatrix() { const a = Array.from(world(n).m4), M = library.globals.Mat4; return M ? new M(a) : { m: a }; },
+    getTransformMatrix: () => new Mat4(Array.from(world(n).m4)),
+    // Around its own axes, z first; the angles here are radians, unlike everywhere else.
+    rotateObjectSpace(a) {
+      const r = given(a, 3) || [0, 0, 0];
+      turnTo(n, [[r[2], 0, 0, 1], [r[1], 0, 1, 0], [r[0], 1, 0, 0]].reduce((m, [by, x, y, z]) => m.rotate(by * DEG, new Vec3(x, y, z)), turnOf(n)));
+    },
+    lookAt(center, up) { const m = towards(n, center, up, false); if (m) turnTo(n, m); },
+    lookAtYaw(center, up) { const m = towards(n, center, up, true); if (m) turnTo(n, m); },
+    lookAtSmooth(center, speed, up) { lookSmooth(n, center, speed, up, false); },
+    lookAtYawSmooth(center, speed, up) { lookSmooth(n, center, speed, up, true); },
+    getAttachmentIndex: name => N.spot(n.at, String(name)),
+    getAttachmentMatrix: which => spotOf(n, which),
+    getAttachmentOrigin: which => spotOf(n, which).translation(),
+    getAttachmentAngles: which => spotOf(n, which).extractEuler(),
     getChildren: () => nodes.filter(c => c.parent === n && !c.dead).map(layerApi),
-    setParent(p) { n.parent = p == null ? null : nodeOf(p); },
+    setParent(p, a, b) { setParent(n, p, a, b); },
     getEffectCount: () => (n.L && n.L.effects || []).length,
     getEffect(x) {
       const fx = (n.L && n.L.effects) || [];
@@ -732,7 +912,7 @@ function startScripts() {
     library.made[name] = MODULES[name] || {};           // also what a module importing itself gets
     const f = library.modules[name] ? compile(library.modules[name]) : null;
     if (typeof f === 'function') {
-      try { library.made[name] = f(engine, sceneApi, null, null, input, scripts.shared, scriptStorage, scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, imp, ...libValues); }
+      try { library.made[name] = f(engine, sceneApi, null, null, input, scripts.shared, scriptStorage, scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, Mat3, Mat4, imp, ...libValues); }
       catch (e) { noteOnce('script module ' + name + ': ' + (e && e.message || e)); }
     } else if (!MODULES[name]) noteOnce('script module ' + name);
     return library.made[name];
@@ -742,7 +922,7 @@ function startScripts() {
     if (typeof f !== 'function') { scriptError(b, 'compile', f); continue; }
     try {
       b.mod = f(engine, sceneApi, b.node ? layerApi(b.node) : null, thisObjectOf(b), input, scripts.shared, scriptStorage,
-        scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, imp, ...libValues);
+        scriptConsole, createScriptProperties, Vec2, Vec3, Vec4, Mat3, Mat4, imp, ...libValues);
       applySaved(b.mod.scriptProperties, b.saved);
     } catch (e) { scriptError(b, 'load', e); }
   }

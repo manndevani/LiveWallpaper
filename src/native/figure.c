@@ -35,6 +35,7 @@ typedef struct {
     Limit limit;
 } Bone;
 typedef struct { uint32_t number; float rest[16], start[POSE]; } Point; /* what a limb reaches for or bends toward */
+typedef struct { Bytes name; uint32_t bone; float rest[16]; } Spot; /* a named point on a bone, where layers can hang */
 typedef struct { uint8_t bone[BONES + 1]; uint32_t n; double len[BONES + 1], total; } Limb;
 typedef struct {              /* one of the scene's animation layers */
     Motion *motion;
@@ -48,12 +49,13 @@ typedef struct {              /* one of the scene's animation layers */
 struct Figure {
     Bone *bone;
     Point *point;
+    Spot *spot;
     Limb *limb;
     Motion *motions;
     Playing *play;
     float *world, *local, *out, *before; /* before: a limb's bones before it reached */
     double (*joint)[3];
-    uint32_t bones, points, limbs, plays;
+    uint32_t bones, points, spots, limbs, plays;
     int posed;
     MdlMesh file;             /* the mesh, until it is on the graphics card */
     /* blend shapes */
@@ -336,6 +338,27 @@ static int skeleton(Scene *s, Figure *f, Reader *r, int version, Counts *has)
     return 1;
 }
 
+/* The named points layers can hang on ("MDAT"). */
+static int hooks(Scene *s, Figure *f, Reader *r)
+{
+    uint32_t n = whole(r, 2);
+    if (f->spot || !n)
+        return 1;
+    if (!(f->spot = keep(s, (size_t)n * sizeof *f->spot)))
+        return 0;
+    for (; f->spots < n && left(r); f->spots++) {
+        Spot *p = &f->spot[f->spots];
+        Bytes name;
+        p->bone = whole(r, 2);
+        name = text(r);
+        matrix(r, p->rest);
+        p->name.n = name.n;
+        if (!(p->name.p = (const uint8_t *)keep_text(s, (const char *)name.p, name.n)))
+            return 0;
+    }
+    return 1;
+}
+
 static void skip_tracks(Reader *r, uint32_t n)
 {
     for (; n && left(r); n--) {
@@ -613,7 +636,7 @@ static int read(Scene *s, Figure *f, Bytes file)
         version = 0;
         for (k = 4; k < b.n && k < 8; k++)
             version = version * 10 + (b.p[k] >= '0' && b.p[k] <= '9' ? b.p[k] - '0' : 0);
-        if (b.n >= 4 && ((!memcmp(b.p, "MDLS", 4) && !skeleton(s, f, &r, version, &has)) || (!memcmp(b.p, "MDLA", 4) && f->bones && !motions(s, f, &r, version, &has)) ||
+        if (b.n >= 4 && ((!memcmp(b.p, "MDLS", 4) && !skeleton(s, f, &r, version, &has)) || (!memcmp(b.p, "MDAT", 4) && !hooks(s, f, &r)) || (!memcmp(b.p, "MDLA", 4) && f->bones && !motions(s, f, &r, version, &has)) ||
                          (!memcmp(b.p, "MDMP", 4) && !shapes(s, f, &r, word))))
             return 0;
         r.at = end;
@@ -1334,6 +1357,24 @@ const float *figure_pose(Scene *s, Figure *f)
             shape_weights(f);
     }
     return f->out;
+}
+
+int32_t figure_spot(const Figure *f, const char *name, size_t n)
+{
+    uint32_t i;
+    for (i = 0; i < f->spots; i++)
+        if (f->spot[i].name.n == n && !memcmp(f->spot[i].name.p, name, n))
+            return (int32_t)i;
+    return -1;
+}
+
+int figure_spot_place(Scene *s, Figure *f, int32_t spot, float m[16])
+{
+    if (spot < 0 || (uint32_t)spot >= f->spots || f->spot[spot].bone >= f->bones)
+        return 0;
+    figure_pose(s, f);
+    mul4(m, f->world + (size_t)f->spot[spot].bone * 16, f->spot[spot].rest);
+    return 1;
 }
 
 /* What its material's shader gets besides what every layer's does; the next drawing is of its mesh. */

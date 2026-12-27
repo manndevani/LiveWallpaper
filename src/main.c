@@ -6,7 +6,8 @@
  *   livewall.exe -add            settings window, straight to "add files"
  *   livewall.exe -quit           stop the running engine
  *   livewall.exe -put-back-grace put back Windows' grace period (engine, on Exit)
- *   livewall.exe -snapshot <id> <out.png> [seconds]   render one frame to a PNG
+ *   livewall.exe -snapshot <id> <out.png> [seconds] [frames]   render one frame to a PNG; a scene first plays on for so
+ *                                                     many frames, each handed over as on the desktop
  *   livewall.exe -check <file> <out.png>   the gallery's safety check (preview.c)
  *   livewall.exe -bootstill      draw the sign-in picture (started by the engine, preview.c)
  *   livewall.exe -decode ...     the sandboxed video helper, started by livewall itself (decoder.c)
@@ -26,6 +27,7 @@
 #include "engine.h"
 #include "settings.h"
 #include "preview.h"
+#include "source.h"
 #include "autostart.h"
 #include "lock.h"
 #include "decoder.h"
@@ -166,7 +168,9 @@ void __stdcall entry(void)
     } else if (is_flag(arg, L"snapshot")) {
         rest = next_arg(rest, id, MAX_PATH);
         rest = next_arg(rest, out, MAX_PATH);
-        next_arg(rest, secs, 32);
+        rest = next_arg(rest, secs, 32);
+        next_arg(rest, arg, 32);
+        scene_preview_frames = (UINT)parse_seconds(arg);
         code = snapshot_run(id, out, secs[0] ? parse_seconds(secs) : 8.0);
     } else if (is_saver_flag(arg) || (!arg[0] && started_as_scr())) {
         code = saver_run(arg, rest);

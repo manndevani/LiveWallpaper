@@ -163,6 +163,23 @@ static void find_parent(Scene *s, Node *n)
 {
     Ref p = in(n->o, "parent");
     n->parent = p.v && type_of(p) != JS_NULL ? node_of(s, number(p, -1e9)) : -1;
+    n->spot = type_of(in(n->o, "attachment")) == JS_STRING ? -2 : -1;
+}
+
+int32_t spot_named(const Node *n, const char *name, size_t len)
+{
+    return n->layer && n->layer->figure ? figure_spot(n->layer->figure, name, len) : -1;
+}
+
+static void find_spots(Scene *s) /* once the parents' figures are there: which of their points layers hang on */
+{
+    uint32_t i;
+    for (i = 0; i < s->nodes; i++) {
+        Node *n = &s->node[i];
+        char *name = n->spot == -2 && n->parent >= 0 ? text_of(s, in(n->o, "attachment")) : NULL;
+        if (n->spot == -2)
+            n->spot = name ? spot_named(&s->node[n->parent], name, strlen(name)) : -1;
+    }
 }
 
 /* Parents before their children, so that a place is worked out once. What is left is in a circle. */
@@ -756,6 +773,7 @@ int32_t node_make(Scene *s, const char *json, size_t n)
     parents_first(s);
     first_look(s, e);
     node(s, e, r);
+    find_spots(s);
     nat_free(r);
     if (!s->scene.v) { /* while it plays: what only loading needs is let go of again */
         fonts_rest(s);
@@ -1014,6 +1032,7 @@ static Scene *open_scene(const SceneHost *h, int together, int *again)
         s->waits = s->may_wait && !s->node[i].shown && !s->node[i].wanted;
         node(s, &s->node[i], r);
     }
+    find_spots(s);
     s->may_wait = s->waits = 0;
     if (!(s->flat[0] > 0))
         fit_flat(s);
@@ -1181,6 +1200,11 @@ static void view(Scene *s) /* how large the scene is on the screen, and what the
         s->margin[0] = s->margin[1] = 0;
 }
 
+int spot_place(Scene *s, const Node *n, int32_t spot, float m[16])
+{
+    return n->layer && n->layer->figure ? figure_spot_place(s, n->layer->figure, spot, m) : 0;
+}
+
 static void place(Scene *s, Node *n) /* its parent's is known */
 {
     const General *g = &s->general;
@@ -1198,10 +1222,18 @@ static void place(Scene *s, Node *n) /* its parent's is known */
             at[c] += g->parallax_amount * (at[c] - s->para[c]) * n->depth[c];
     }
     place_turn_size(own, at, n->angles, n->scale);
-    if (n->parent < 0)
+    if (n->parent < 0) {
         memcpy(n->m, own, sizeof own);
-    else
-        mul4(n->m, s->node[n->parent].m, own);
+    } else {
+        const Node *up = &s->node[n->parent];
+        float spot[16], at_spot[16];
+        if (n->spot != -1 && spot_place(s, up, n->spot, spot)) {
+            mul4(at_spot, up->m, spot);
+            mul4(n->m, at_spot, own);
+        } else {
+            mul4(n->m, up->m, own);
+        }
+    }
     n->shown = (uint8_t)(n->own != 0 && (n->parent < 0 || s->node[n->parent].shown));
     n->stamp = s->stamp;
 }

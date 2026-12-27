@@ -9,7 +9,7 @@
 | `livewall.exe -settings` | **Settings window** | only while open |
 | `livewall.exe -add` | Settings window, opening the file picker | only while open |
 | `livewall.exe -quit` | Stops the engine and waits until it has exited | instant |
-| `livewall.exe -snapshot <id> <out.png> [sec]` | Renders one frame offscreen (testing) | instant |
+| `livewall.exe -snapshot <id> <out.png> [sec] [frames]` | Renders one frame offscreen (testing). With *frames*, a Steam scene first plays on for so many, each handed over as on the desktop | instant |
 | `livewall.exe -check <file> <out.png>` | The gallery's safety check: opens and draws a wallpaper file the way the engine does, saves the frame at 8 s, and writes `<out.png>.txt` (`ok`, `kind`, `us_per_frame` over 30 frames at 960x540, `blank`). Exit code 0 only if it drew. | a second or two |
 | `livewall.exe -bootstill` | Started by the engine 3 s after a change: draws the first frame of the live wallpaper at the size of the whole desktop and gives it to Windows as its own wallpaper (spanned), so the desktop already looks right at sign-in before the engine runs | a second or two |
 | `livewall.exe -decode <share> <kick> <parent>` | **Video helper** (`decoder.c`), started by whichever process shows a video (engine, screen saver, `-snapshot`, `-check`), never by hand. It runs sandboxed (`sandbox.c`): an AppContainer with no capabilities, low integrity, in a job (no child processes, 1.5 GB memory, ends with its parent). | while that video is open and not parked |
