@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 BOOL preview_begin(void); /* creates a GPU device if this process has none */
+extern UINT source_look; /* the look a 3D model is drawn in (gfx.h) */
 void preview_end(void);
 /* Renders id at time `at` (seconds) into bgra (w*h*4, top-down). */
 /* The moment to take a wallpaper's still picture at: `at`, or a better one for

@@ -23,6 +23,12 @@ typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_VIDEO, KIND_GIF, KIND_IMAGE
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: gfx.c, breath_at */
 
+typedef enum { LOOK_STUDIO, LOOK_DOTS, LOOK_LETTERS, LOOK_PENCIL, LOOK_PIXELS, LOOKS } Look; /* how a 3D model is drawn (src_model.c) */
+
+/* What the desktop and the lock screen each have their own of. */
+typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_LOOK, SHOW_TURN, SHOW_KEYS } ShowKey;
+#define SHOW_SAME 0xFFFFFFFFu /* the lock screen has none of its own: it goes with the desktop */
+
 typedef struct {
     const WCHAR *id, *name;
     BOOL interactive;
@@ -51,7 +57,9 @@ typedef struct {
     UINT clock_x, clock_y;   /* its middle, thousandths of its screen; CLOCK_AUTO = the style's own place */
     WCHAR clock_screen[SCREEN_ID_MAX]; /* "" = the main screen */
     BOOL web_internet;       /* web page wallpapers may go online (off: blocked, web.c) */
-    BOOL model_turn;         /* a 3D model turns around slowly */
+    UINT model_turn;         /* 1: a 3D model turns around slowly */
+    UINT model_look;         /* a Look */
+    UINT lock_show[SHOW_KEYS]; /* the lock screen's own of these, or SHOW_SAME */
     BOOL own_sound;          /* a video, scene or web page plays the sound that comes with it */
     BOOL scene_ultra;        /* scenes made for Wallpaper Engine's Ultra get its glow (docs/SCENES.md) */
     BOOL scene_sound;        /* sound-reactive scenes hear what this PC plays (web.c, audio capture) */
@@ -78,6 +86,13 @@ typedef struct {
 
 BOOL config_load(Config *c); /* FALSE if there was no file yet (defaults filled in) */
 void config_save(const Config *c);
+
+/* "pencil" -> LOOK_PENCIL; def if there is no such look. */
+UINT look_named(const WCHAR *name, UINT def);
+/* The desktop's value of what the lock screen can have its own of. */
+UINT *config_show(Config *c, ShowKey k);
+/* Puts the lock screen's own values where the desktop's are, for the program that shows it. Never save c after this. */
+void config_for_lock(Config *c);
 
 Kind kind_of(const WCHAR *id);
 const WCHAR *kind_label(Kind k);

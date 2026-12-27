@@ -10,7 +10,11 @@
  *
  * One with an animation, or that is set to turn slowly (source_turn), is
  * drawn anew for every frame. Its bones' places were worked out by the helper
- * (model.h); here two of them are blended and handed to the card. */
+ * (model.h); here two of them are blended and handed to the card.
+ *
+ * A look (source_look: dots, letters, pencil, pixels) is drawn from the
+ * finished view and from which way and how far each point of the model is
+ * (looks.hlsl). Studio, the first look, needs none of that and makes none. */
 #include "common.h"
 #include "config.h"
 #include "source.h"
@@ -26,6 +30,15 @@
 #include "ps_room.h"
 #include "ps_above.h"
 #include "ps_contact.h"
+#include "ps_seen.h"
+#include "ps_dots_first.h"
+#include "ps_dots.h"
+#include "ps_letters_first.h"
+#include "ps_letters.h"
+#include "ps_pencil_first.h"
+#include "ps_pencil.h"
+#include "ps_pixels_first.h"
+#include "ps_pixels.h"
 
 #define OPEN_WAIT_MS 30000
 #define SMALL_VIEW 640   /* up to this wide (Settings' small pictures), small textures do */
@@ -37,6 +50,9 @@
 #define CONTACT_SIDE 256
 #define SMOOTH_PIXELS (3000u * 1700u) /* past this many, a moving model's edges are smoothed with 2 samples, not 4 */
 #define TURN_S 60.0      /* once around */
+#define LETTERS 32       /* as in looks.hlsl */
+#define SLANT_X 0.92388f /* the dots' slanted grid, as in looks.hlsl */
+#define SLANT_Y 0.38268f
 #define ROOM_RINGS 40
 #define ROOM_STEPS 96
 
@@ -65,12 +81,38 @@ typedef struct {
     ID3D11ShaderResourceView *s;
 } Small;
 
+/* How a look is drawn: its two programs, and the size of a dot, letter or
+   large pixel on a screen 1080 high (0: its first picture is as large as the
+   view and stays the same). */
+typedef struct {
+    const BYTE *first, *ps;
+    UINT first_size, ps_size;
+    float w, h, least;
+    BOOL whole, slanted, letters; /* whole: in whole screen pixels */
+} LookDef;
+#define PROGRAM(n) g_ps_##n##_first, g_ps_##n, sizeof g_ps_##n##_first, sizeof g_ps_##n
+static const LookDef kLook[LOOKS] = {
+    {0}, /* LOOK_STUDIO: the view as it is */
+    {PROGRAM(dots), 6, 6, 3, FALSE, TRUE, FALSE},
+    {PROGRAM(letters), 7, 13, 5, TRUE, FALSE, TRUE},
+    {PROGRAM(pencil), 0, 0, 0, FALSE, FALSE, FALSE},
+    {PROGRAM(pixels), 6, 6, 2, TRUE, FALSE, FALSE},
+};
+
 /* What one screen's view is drawn into. */
 typedef struct {
     UINT x, y, w, h, samples; /* its place in the back buffer */
     ID3D11Texture2D *col, *flat; /* flat: without the extra samples, if there are any */
     ID3D11RenderTargetView *rtv;
     Depth z;
+    /* for a look */
+    ID3D11ShaderResourceView *pic;  /* the finished view */
+    Small seen, first;
+    Depth seen_z;
+    ID3D11ShaderResourceView *letters;
+    UINT fw, fh;           /* first's size */
+    float cw, ch;          /* a dot's, letter's or pixel's size */
+    BOOL first_done;       /* it stays the same, and is there */
 } View;
 
 static struct {
@@ -78,6 +120,7 @@ static struct {
     BOOL loaded;
     BOOL broken;           /* the card couldn't draw it moving */
     BOOL moving, turning;  /* drawn anew each frame; turned around */
+    UINT look;             /* config.h, LOOK_... */
     /* the model: until it is drawn, or if it moves, all the time */
     ModelPart *parts;
     UINT nparts, ntex;
@@ -85,7 +128,7 @@ static struct {
     ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
     ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
     ID3D11VertexShader *vs, *vs_shadow;
-    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact;
+    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact, *ps_seen, *ps_first, *ps_look;
     ID3D11InputLayout *layout;
     ID3D11SamplerState *samp[3];
     ID3D11RasterizerState *one_side, *two_sides;
@@ -509,6 +552,15 @@ static BOOL make_state(void)
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_above, sizeof g_ps_above, NULL, &md.ps_above);
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_contact, sizeof g_ps_contact, NULL, &md.ps_contact);
+    if (md.look) {
+        const LookDef *l = &kLook[md.look];
+        if (SUCCEEDED(hr))
+            hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_seen, sizeof g_ps_seen, NULL, &md.ps_seen);
+        if (SUCCEEDED(hr))
+            hr = ID3D11Device_CreatePixelShader(gfx.dev, l->first, l->first_size, NULL, &md.ps_first);
+        if (SUCCEEDED(hr))
+            hr = ID3D11Device_CreatePixelShader(gfx.dev, l->ps, l->ps_size, NULL, &md.ps_look);
+    }
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateInputLayout(gfx.dev, in, 4, g_vs_model, sizeof g_vs_model, &md.layout);
     if (md.bones) {
@@ -591,6 +643,11 @@ static void free_views(void)
     for (i = 0; i < SCREEN_MAX; i++) {
         View *v = &md.view[i];
         free_depth(&v->z);
+        free_depth(&v->seen_z);
+        free_small(&v->seen);
+        free_small(&v->first);
+        RELEASE(v->letters);
+        RELEASE(v->pic);
         RELEASE(v->flat);
         RELEASE(v->rtv);
         RELEASE(v->col);
@@ -637,6 +694,9 @@ static void unload(void)
     RELEASE(md.ps_room);
     RELEASE(md.ps_above);
     RELEASE(md.ps_contact);
+    RELEASE(md.ps_seen);
+    RELEASE(md.ps_first);
+    RELEASE(md.ps_look);
     RELEASE(md.layout);
     for (i = 0; i < 3; i++)
         RELEASE(md.samp[i]);
@@ -908,16 +968,17 @@ static BOOL make_depth(Depth *o, UINT w, UINT h, UINT samples, BOOL read)
            (!read || SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)o->t, &sd, &o->s)));
 }
 
-/* A small square picture of single numbers. */
-static BOOL make_small(Small *o, UINT side)
+/* A picture to draw into and then read. */
+static BOOL make_small(Small *o, UINT w, UINT h, DXGI_FORMAT format)
 {
     D3D11_TEXTURE2D_DESC d;
     ID3D11Texture2D *t = NULL;
     BOOL ok;
     memset(&d, 0, sizeof d);
-    d.Width = d.Height = side;
+    d.Width = w;
+    d.Height = h;
     d.MipLevels = d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_R16_UNORM;
+    d.Format = format;
     d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)) &&
@@ -1011,6 +1072,130 @@ static void sort_parts(const StageConsts *c)
             swap_parts(k, k - 1);
 }
 
+/* The letters of the Letters look, w x h each, side by side in one picture: a
+   space, then from the emptiest to the fullest. */
+static ID3D11ShaderResourceView *make_letters(int w, int h)
+{
+    enum { FROM = '!', MANY = '~' - '!' + 1 };
+    static UINT ink[MANY];
+    static BYTE pick[LETTERS];
+    static BOOL taken[MANY];
+    BITMAPINFO bi;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_SUBRESOURCE_DATA sd;
+    ID3D11Texture2D *t = NULL;
+    ID3D11ShaderResourceView *s = NULL;
+    TEXTMETRICW tm;
+    HDC dc = CreateCompatibleDC(NULL);
+    HFONT font = CreateFontW(-(h * 24 / 25), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    HBITMAP bmp;
+    HGDIOBJ old_font, old_bmp;
+    BYTE *bits = NULL, *px = (BYTE *)mem_alloc((SIZE_T)w * h * LETTERS);
+    UINT i, k, lo = ~0u, hi = 0;
+    int x, y;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w * MANY;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0) : NULL;
+    if (bmp && font && px) {
+        old_font = SelectObject(dc, font);
+        old_bmp = SelectObject(dc, bmp);
+        SetTextColor(dc, RGB(255, 255, 255));
+        SetBkMode(dc, TRANSPARENT);
+        memset(&tm, 0, sizeof tm);
+        GetTextMetricsW(dc, &tm);
+        for (i = 0; i < MANY; i++) {
+            WCHAR c = (WCHAR)(FROM + i);
+            RECT r;
+            r.left = w * (int)i, r.right = r.left + w, r.top = 0, r.bottom = h;
+            ExtTextOutW(dc, r.left, -(int)((tm.tmHeight - h + 1) / 2), ETO_CLIPPED, &r, &c, 1, NULL);
+        }
+        GdiFlush();
+        for (i = 0; i < MANY; i++) {
+            ink[i] = 0;
+            taken[i] = FALSE;
+            for (y = 0; y < h; y++)
+                for (x = 0; x < w; x++)
+                    ink[i] += bits[(y * w * MANY + (int)i * w + x) * 4];
+            lo = min(lo, ink[i]);
+            hi = max(hi, ink[i]);
+        }
+        for (k = 1; k < LETTERS; k++) { /* even steps of ink, each letter once */
+            UINT want = lo + (hi - lo) * (k - 1) / (LETTERS - 2), best = 0, off = ~0u;
+            for (i = 0; i < MANY; i++) {
+                UINT o = ink[i] > want ? ink[i] - want : want - ink[i];
+                if (!taken[i] && o < off)
+                    best = i, off = o;
+            }
+            taken[best] = TRUE;
+            for (i = k; i > 1 && ink[pick[i - 1]] > ink[best]; i--) /* the nearest one left may be emptier than the last */
+                pick[i] = pick[i - 1];
+            pick[i] = (BYTE)best;
+        }
+        for (y = 0; y < h; y++)
+            for (k = 0; k < LETTERS; k++)
+                for (x = 0; x < w; x++)
+                    px[(y * LETTERS + (int)k) * w + x] = k ? bits[(y * w * MANY + pick[k] * w + x) * 4] : 0;
+        memset(&d, 0, sizeof d);
+        d.Width = (UINT)w * LETTERS;
+        d.Height = (UINT)h;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_IMMUTABLE;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        sd.pSysMem = px;
+        sd.SysMemPitch = d.Width;
+        sd.SysMemSlicePitch = 0;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, &sd, &t)))
+            ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &s);
+        RELEASE(t);
+        SelectObject(dc, old_font);
+        SelectObject(dc, old_bmp);
+    }
+    if (bmp)
+        DeleteObject(bmp);
+    if (font)
+        DeleteObject(font);
+    if (dc)
+        DeleteDC(dc);
+    mem_free(px);
+    return s;
+}
+
+/* What a look needs besides the view itself. */
+static BOOL make_look(View *v)
+{
+    const LookDef *l = &kLook[md.look];
+    float k = v->h / 1080.0f;
+    v->fw = v->w;
+    v->fh = v->h;
+    if (l->w > 0) {
+        v->cw = max(l->w * k, l->least);
+        v->ch = max(l->h * k, l->least * l->h / l->w);
+        if (l->whole) {
+            v->cw = (float)(int)(v->cw + 0.5f);
+            v->ch = (float)(int)(v->ch + 0.5f);
+        }
+        if (l->slanted) { /* room for the corners of the turned view, and one more on each side */
+            v->fw = (UINT)((v->w * SLANT_X + v->h * SLANT_Y) / v->cw) + 4;
+            v->fh = (UINT)((v->w * SLANT_Y + v->h * SLANT_X) / v->ch) + 4;
+        } else {
+            v->fw = (UINT)(v->w / v->cw) + 1;
+            v->fh = (UINT)(v->h / v->ch) + 1;
+        }
+    }
+    return SUCCEEDED(ID3D11Device_CreateShaderResourceView(
+               gfx.dev, (ID3D11Resource *)(v->samples > 1 ? v->flat : v->col), NULL, &v->pic)) &&
+           make_small(&v->seen, v->w, v->h, DXGI_FORMAT_R16G16B16A16_FLOAT) && make_depth(&v->seen_z, v->w, v->h, 1, FALSE) &&
+           make_small(&v->first, v->fw, v->fh, DXGI_FORMAT_R8G8B8A8_UNORM) &&
+           (!l->letters || (v->letters = make_letters((int)v->cw, (int)v->ch)) != NULL);
+}
+
 /* One screen's view, w x h at x, y in the back buffer. */
 static BOOL make_view(View *v, UINT x, UINT y, UINT w, UINT h)
 {
@@ -1033,12 +1218,15 @@ static BOOL make_view(View *v, UINT x, UINT y, UINT w, UINT h)
     d.MipLevels = d.ArraySize = 1;
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = samples;
-    d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | (md.look && samples == 1 ? D3D11_BIND_SHADER_RESOURCE : 0);
     ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->col)) &&
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)v->col, NULL, &v->rtv)) &&
          make_depth(&v->z, w, h, samples, FALSE);
     d.SampleDesc.Count = 1;
-    return ok && (samples == 1 || SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->flat)));
+    if (md.look)
+        d.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
+    return ok && (samples == 1 || SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->flat))) &&
+           (!md.look || make_look(v));
 }
 
 /* A view for each screen, and the shadows' pictures, for the back buffer's size. */
@@ -1063,7 +1251,8 @@ static BOOL make_views(void)
     side = wide <= SMALL_VIEW ? SHADOW_SIDE_SMALL : md.moving ? SHADOW_SIDE_MOVING : SHADOW_SIDE;
     md.shadow_side = side;
     ok = ok && make_depth(&md.lamp, side, side, 1, TRUE) && make_depth(&md.under, side / 4, side / 4, 1, TRUE) &&
-         (!md.moving || (make_small(&md.above, ABOVE_SIDE) && make_small(&md.contact, CONTACT_SIDE)));
+         (!md.moving || (make_small(&md.above, ABOVE_SIDE, ABOVE_SIDE, DXGI_FORMAT_R16_UNORM) &&
+                         make_small(&md.contact, CONTACT_SIDE, CONTACT_SIDE, DXGI_FORMAT_R16_UNORM)));
     if (!ok)
         free_views();
     return ok;
@@ -1086,8 +1275,64 @@ static void turn_of(double share, float o[2])
     o[1] = (float)s;
 }
 
-/* One screen's view, into `to` at its place there. */
-static void draw_view(const View *v, StageConsts *c, ID3D11Texture2D *to)
+/* The finished view, drawn again in the chosen look, into `rtv` at its place there. */
+static void draw_look(View *v, const StageConsts *c, ID3D11RenderTargetView *rtv)
+{
+    static const float kNone[4] = {0, 0, 0, 0};
+    const LookDef *l = &kLook[md.look];
+    ID3D11ShaderResourceView *in[4];
+    PartConsts p;
+    UINT i;
+    memset(in, 0, sizeof in);
+    /* The model again, for how it lies: no light, so it costs little. */
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 4, in);
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->seen.rtv, v->seen_z.z);
+    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, v->seen.rtv, kNone);
+    ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, v->seen_z.z, D3D11_CLEAR_DEPTH, 1, 0);
+    set_model(FALSE);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_seen, NULL, 0);
+    for (i = 0; i < md.nparts; i++)
+        draw_part(&md.parts[i]);
+
+    memset(&p, 0, sizeof p);
+    p.color[0] = (float)v->w;
+    p.color[1] = (float)v->h;
+    p.color[2] = v->cw;
+    p.color[3] = v->ch;
+    p.glow[0] = (float)v->x;
+    p.glow[1] = (float)v->y;
+    p.glow[2] = v->h / 1080.0f;
+    if (l->slanted) { /* the grid's first place, left of and above the view's corners */
+        p.surf[0] = -1;
+        p.surf[1] = -(float)(int)(v->w * SLANT_Y / v->ch) - 2;
+    }
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.part, 0, NULL, &p, 0, 0);
+    ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
+    ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
+    ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
+    in[0] = v->pic;
+    in[1] = v->seen.s;
+    if (!v->first_done) {
+        ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->first.rtv, NULL);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 4, in);
+        ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_first, NULL, 0);
+        set_view(0, 0, (float)v->fw, (float)v->fh);
+        ID3D11DeviceContext_Draw(gfx.ctx, 3, 0);
+        v->first_done = l->w <= 0;
+    }
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &rtv, NULL);
+    in[2] = v->first.s;
+    in[3] = v->letters;
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 4, in);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_look, NULL, 0);
+    set_view((float)v->x, (float)v->y, (float)v->w, (float)v->h);
+    ID3D11DeviceContext_Draw(gfx.ctx, 3, 0);
+    gfx_unbind();
+}
+
+/* One screen's view, into `to` (and its `rtv`) at its place there. */
+static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
 {
     static const float kNoBlend[4] = {0, 0, 0, 0}, kBlack[4] = {0, 0, 0, 1};
     static StageConsts room;
@@ -1135,6 +1380,10 @@ static void draw_view(const View *v, StageConsts *c, ID3D11Texture2D *to)
     if (v->samples > 1)
         ID3D11DeviceContext_ResolveSubresource(gfx.ctx, (ID3D11Resource *)v->flat, 0, (ID3D11Resource *)v->col, 0,
                                                DXGI_FORMAT_B8G8R8A8_UNORM);
+    if (md.look) {
+        draw_look(v, c, rtv);
+        return;
+    }
     box.left = box.top = box.front = 0;
     box.right = v->w;
     box.bottom = v->h;
@@ -1145,7 +1394,7 @@ static void draw_view(const View *v, StageConsts *c, ID3D11Texture2D *to)
 
 /* The model as it is at a moment, on every screen, into `to` (as large as the
    back buffer). FALSE: the card can't. */
-static BOOL draw_model(ID3D11Texture2D *to, double time)
+static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double time)
 {
     static StageConsts c;
     static ID3D11ShaderResourceView *none[7];
@@ -1170,6 +1419,7 @@ static BOOL draw_model(ID3D11Texture2D *to, double time)
         set_stage(&c, (float)md.view[i].w, (float)md.view[i].h);
         if (md.turning)
             turn_of(time / TURN_S, c.turn);
+        c.turn[2] = md.look ? 1.0f : 0.0f;
         if (!i) { /* the lamp sees the same on every screen */
             draw_shadow(&md.lamp, md.shadow_side, &c, c.light);
             draw_shadow(&md.under, md.shadow_side / 4, &c, c.under);
@@ -1177,7 +1427,7 @@ static BOOL draw_model(ID3D11Texture2D *to, double time)
                 draw_contact(&c);
         }
         sort_parts(&c);
-        draw_view(&md.view[i], &c, to);
+        draw_view(&md.view[i], &c, to, rtv);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 7, none);
     }
 
@@ -1215,7 +1465,7 @@ static BOOL make_picture(void)
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, &rtv));
     if (ok) {
         ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, rtv, kBlack);
-        ok = draw_model(t, 0);
+        ok = draw_model(t, rtv, 0);
     }
     if (ok)
         ok = SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &md.pic));
@@ -1244,6 +1494,7 @@ static BOOL md_open(const WCHAR *path, SourceInfo *info)
 {
     memset(&md, 0, sizeof md);
     str_copy(md.path, path, MAX_PATH);
+    md.look = source_look < LOOKS ? source_look : LOOK_STUDIO;
     md.blit = picture_shader();
     if (!md.blit || !load()) {
         md_close();
@@ -1270,7 +1521,7 @@ static BOOL md_draw(const FrameInfo *f, BOOL force)
             gfx_clear(); /* what lies between screens of different sizes */
         md.pw = gfx.bw;
         md.ph = gfx.bh;
-        if (!md.broken && !draw_model(gfx.backbuf, f->time)) {
+        if (!md.broken && !draw_model(gfx.backbuf, gfx.rtv, f->time)) {
             md.broken = TRUE;
             log_line(L"model: the graphics card could not draw it at %ux%u", gfx.bw, gfx.bh);
         }

@@ -32,6 +32,73 @@ static void put_uint(const WCHAR *path, const WCHAR *sec, const WCHAR *key, UINT
     WritePrivateProfileStringW(sec, key, b, path);
 }
 
+static const WCHAR *const kLookName[LOOKS] = {L"studio", L"dots", L"letters", L"pencil", L"pixels"};
+
+/* What the desktop and the lock screen each have their own of: the desktop's
+   place in the file (the lock screen's is [lockscreen], the same key). */
+static const struct {
+    const WCHAR *sec, *key;
+    UINT def, lo, hi;
+    const WCHAR *const *names; /* written as one of these, not as a number */
+} kShow[SHOW_KEYS] = {
+    {L"wallpaper", L"speed", 100, 10, 400, NULL},
+    {L"wallpaper", L"brightness", 100, 10, 100, NULL},
+    {L"wallpaper", L"breathing", BREATH_CALM, 0, BREATHS - 1, NULL},
+    {L"model", L"look", LOOK_STUDIO, 0, LOOKS - 1, kLookName},
+    {L"model", L"turn", 0, 0, 1, NULL},
+};
+
+static UINT named(const WCHAR *const *names, UINT n, const WCHAR *s, UINT def)
+{
+    UINT i;
+    for (i = 0; i < n; i++)
+        if (str_ieq(s, names[i]))
+            return i;
+    return def;
+}
+
+UINT look_named(const WCHAR *name, UINT def) { return named(kLookName, LOOKS, name, def); }
+
+UINT *config_show(Config *c, ShowKey k)
+{
+    UINT *at[SHOW_KEYS];
+    at[SHOW_SPEED] = &c->speed;
+    at[SHOW_BRIGHTNESS] = &c->brightness;
+    at[SHOW_BREATH] = &c->breath;
+    at[SHOW_LOOK] = &c->model_look;
+    at[SHOW_TURN] = &c->model_turn;
+    return at[k];
+}
+
+void config_for_lock(Config *c)
+{
+    UINT k;
+    for (k = 0; k < SHOW_KEYS; k++)
+        if (c->lock_show[k] != SHOW_SAME)
+            *config_show(c, (ShowKey)k) = c->lock_show[k];
+}
+
+static UINT get_show(const WCHAR *path, const WCHAR *sec, UINT k, UINT def)
+{
+    WCHAR b[16];
+    GetPrivateProfileStringW(sec, kShow[k].key, L"", b, 16, path);
+    if (!b[0])
+        return def;
+    if (!kShow[k].names)
+        return get_uint(path, sec, kShow[k].key, def, kShow[k].lo, kShow[k].hi);
+    return named(kShow[k].names, kShow[k].hi + 1, b, def);
+}
+
+static void put_show(const WCHAR *path, const WCHAR *sec, UINT k, UINT v)
+{
+    if (v == SHOW_SAME)
+        WritePrivateProfileStringW(sec, kShow[k].key, NULL, path);
+    else if (kShow[k].names)
+        WritePrivateProfileStringW(sec, kShow[k].key, kShow[k].names[v], path);
+    else
+        put_uint(path, sec, kShow[k].key, v);
+}
+
 BOOL config_load(Config *c)
 {
     WCHAR path[MAX_PATH], key[16];
@@ -43,9 +110,10 @@ BOOL config_load(Config *c)
 
     GetPrivateProfileStringW(L"wallpaper", L"current", g_builtins[0].id, c->current, MAX_PATH, path);
     c->fit = (Fit)get_uint(path, L"wallpaper", L"fit", FIT_COVER, 0, 2);
-    c->speed = get_uint(path, L"wallpaper", L"speed", 100, 10, 400);
-    c->brightness = get_uint(path, L"wallpaper", L"brightness", 100, 10, 100);
-    c->breath = get_uint(path, L"wallpaper", L"breathing", BREATH_CALM, 0, BREATHS - 1);
+    for (i = 0; i < SHOW_KEYS; i++) {
+        *config_show(c, (ShowKey)i) = get_show(path, kShow[i].sec, i, kShow[i].def);
+        c->lock_show[i] = get_show(path, L"lockscreen", i, SHOW_SAME);
+    }
     c->fps = get_uint(path, L"engine", L"fps", 60, 1, 240);
     /* "resolution" replaced the old "scale" key (default half) in 0.1.1, so
        existing installs move to the new default, Auto. */
@@ -67,7 +135,6 @@ BOOL config_load(Config *c)
     GetPrivateProfileStringW(L"clock", L"screen", L"", c->clock_screen, SCREEN_ID_MAX, path);
     c->web_internet = get_uint(path, L"web", L"internet", 0, 0, 1);
     c->own_sound = get_uint(path, L"wallpaper", L"sound", 0, 0, 1);
-    c->model_turn = get_uint(path, L"model", L"turn", 0, 0, 1);
     c->scene_ultra = get_uint(path, L"scene", L"ultra", 0, 0, 1);
     c->scene_sound = get_uint(path, L"scene", L"sound", 0, 0, 1);
     c->scene_media = get_uint(path, L"scene", L"media", 0, 0, 1);
@@ -140,9 +207,10 @@ void config_save(const Config *c)
 
     WritePrivateProfileStringW(L"wallpaper", L"current", c->current, path);
     put_uint(path, L"wallpaper", L"fit", c->fit);
-    put_uint(path, L"wallpaper", L"speed", c->speed);
-    put_uint(path, L"wallpaper", L"brightness", c->brightness);
-    put_uint(path, L"wallpaper", L"breathing", c->breath);
+    for (i = 0; i < SHOW_KEYS; i++) {
+        put_show(path, kShow[i].sec, i, *config_show((Config *)c, (ShowKey)i));
+        put_show(path, L"lockscreen", i, c->lock_show[i]);
+    }
     put_uint(path, L"engine", L"fps", c->fps);
     put_uint(path, L"engine", L"resolution", c->scale);
     WritePrivateProfileStringW(L"engine", L"scale", NULL, path); /* pre-0.1.1 key */
@@ -163,7 +231,6 @@ void config_save(const Config *c)
     WritePrivateProfileStringW(L"clock", L"screen", c->clock_screen, path);
     put_uint(path, L"web", L"internet", c->web_internet ? 1 : 0);
     put_uint(path, L"wallpaper", L"sound", c->own_sound ? 1 : 0);
-    put_uint(path, L"model", L"turn", c->model_turn ? 1 : 0);
     put_uint(path, L"scene", L"ultra", c->scene_ultra ? 1 : 0);
     put_uint(path, L"scene", L"sound", c->scene_sound ? 1 : 0);
     put_uint(path, L"scene", L"media", c->scene_media ? 1 : 0);

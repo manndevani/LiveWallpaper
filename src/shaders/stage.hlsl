@@ -10,7 +10,7 @@ cbuffer Stage : register(b1)
     float4 eye;                // xyz
     float4 sun;                // xyz towards the lamp; w: its strength
     float4 soft;               // x: shadow blur, y: contact blur (in picture units), z: room radius, w: 1 if this is drawn many times a second
-    float4 turn;               // the model turned around its middle: x cosine, y sine
+    float4 turn;               // the model turned around its middle: x cosine, y sine; z: 1 if a look is drawn from this (looks.hlsl)
 };
 cbuffer Part : register(b2)
 {
@@ -235,6 +235,14 @@ float4 ps_model(VsOut i, bool front : SV_IsFrontFace) : SV_Target
     return float4(screen(c), a);
 }
 
+// For the looks: the way the surface faces, and how far it is.
+float4 ps_seen(VsOut i, bool front : SV_IsFrontFace) : SV_Target
+{
+    if (kind.x > 0)
+        clip(color.a * i.color.a * (has.x > 0 ? tBase.Sample(sWrap, i.uv).a : 1) - surf.z);
+    return float4(normalize(i.n) * (front ? 1 : -1), length(eye.xyz - i.pos));
+}
+
 // The floor runs up into the wall without an edge.
 float4 ps_room(VsOut i) : SV_Target
 {
@@ -244,10 +252,12 @@ float4 ps_room(VsOut i) : SV_Target
     float3 c = lerp(float3(0.56, 0.548, 0.535), float3(0.40, 0.392, 0.386), wall);
     c *= 1 - 0.30 * smoothstep(0.02, 0.42, far.y);                 // darker towards the top
     c *= 0.86 + 0.24 * exp(-dot(i.pos.xz, i.pos.xz) * 0.10);       // a pool of light in the middle
+    float shade = 1;
     if (i.pos.y < 0.01 && r < 0.75) {
-        c *= lerp(0.60, 1, lamp(i.pos, i.sv.xy, soft.x));
-        c *= 1 - 0.80 * saturate(soft.w > 0 ? contact_there(i.pos) : contact(i.pos, i.sv.xy));
+        shade = lerp(0.60, 1, lamp(i.pos, i.sv.xy, soft.x));
+        shade *= 1 - 0.80 * saturate(soft.w > 0 ? contact_there(i.pos) : contact(i.pos, i.sv.xy));
+        c *= shade;
     }
     c = screen(c * 1.42);
-    return float4(c + (hash(i.sv.xy) - 0.5) / 255, 1); // no visible steps in the soft slopes
+    return float4(c + (hash(i.sv.xy) - 0.5) / 255, turn.z > 0 ? shade : 1); // no visible steps in the soft slopes
 }

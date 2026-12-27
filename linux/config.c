@@ -93,6 +93,33 @@ void lw_log(const char *fmt, ...)
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+/* The settings the lock screen can have of its own, by ShowKey. */
+static const struct { const char *key; int lo, hi; } kShow[SHOW_KEYS] = {
+    [SHOW_SPEED] = {"speed", 10, 400},
+    [SHOW_BRIGHTNESS] = {"brightness", 10, 100},
+    [SHOW_BREATH] = {"breathing", 0, BREATHS - 1},
+};
+
+int show_clamp(ShowKey k, int v) { return clampi(v, kShow[k].lo, kShow[k].hi); }
+
+int *config_show(Config *c, ShowKey k)
+{
+    return k == SHOW_SPEED ? &c->speed : k == SHOW_BRIGHTNESS ? &c->brightness : &c->breath;
+}
+
+void config_for_lock(Config *c)
+{
+    for (int k = 0; k < SHOW_KEYS; k++)
+        if (c->lock_show[k] != SHOW_SAME) *config_show(c, (ShowKey)k) = c->lock_show[k];
+}
+
+static int show_named(const char *key)
+{
+    int k = 0;
+    while (k < SHOW_KEYS && strcmp(key, kShow[k].key)) k++;
+    return k < SHOW_KEYS ? k : -1;
+}
+
 static void defaults(Config *c)
 {
     memset(c, 0, sizeof *c);
@@ -101,6 +128,7 @@ static void defaults(Config *c)
     c->resolution = 0;
     c->speed = 100;
     c->brightness = 100;
+    for (int k = 0; k < SHOW_KEYS; k++) c->lock_show[k] = SHOW_SAME;
     c->fit = FIT_COVER;
     c->pause_covered = c->pause_battery = c->autostart = true;
     c->rot_every = 60;
@@ -154,13 +182,12 @@ bool config_load(Config *c)
         *eq = 0;
         const char *k = s, *v = eq + 1;
         int n = atoi(v);
+        int show = show_named(k);
         if (!strcmp(section, "wallpaper")) {
             if (!strcmp(k, "current")) snprintf(c->current, sizeof c->current, "%s", v);
             else if (!strcmp(k, "fit")) c->fit = (Fit)clampi(n, 0, 2);
-            else if (!strcmp(k, "speed")) c->speed = clampi(n, 10, 400);
-            else if (!strcmp(k, "brightness")) c->brightness = clampi(n, 10, 100);
+            else if (show >= 0) *config_show(c, (ShowKey)show) = show_clamp((ShowKey)show, n);
             else if (!strcmp(k, "sound")) c->own_sound = n != 0;
-            else if (!strcmp(k, "breathing")) c->breath = clampi(n, 0, BREATHS - 1);
         } else if (!strcmp(section, "engine")) {
             if (!strcmp(k, "fps")) c->fps = clampi(n, 1, 240);
             else if (!strcmp(k, "resolution")) c->resolution = clampi(n, 0, 4);
@@ -169,6 +196,7 @@ bool config_load(Config *c)
             else if (!strcmp(k, "autostart")) c->autostart = n != 0;
         } else if (!strcmp(section, "lockscreen")) {
             if (!strcmp(k, "wallpaper")) snprintf(c->lock, sizeof c->lock, "%s", v);
+            else if (show >= 0) c->lock_show[show] = show_clamp((ShowKey)show, n);
         } else if (!strcmp(section, "library")) {
             if (!strncmp(k, "item", 4) && c->lib_count < LIB_MAX)
                 snprintf(c->lib[c->lib_count++], PATH_LEN, "%s", v);
@@ -250,7 +278,11 @@ void config_save(const Config *c)
             c->current, (int)c->fit, c->speed, c->brightness, c->breath, c->own_sound);
     fprintf(f, "[engine]\nfps=%d\nresolution=%d\npause_when_covered=%d\npause_on_battery=%d\nautostart=%d\n\n",
             c->fps, c->resolution, c->pause_covered, c->pause_battery, c->autostart);
-    if (c->lock[0]) fprintf(f, "[lockscreen]\nwallpaper=%s\n\n", c->lock);
+    fprintf(f, "[lockscreen]\n"); /* only what is its own: the rest goes with the desktop */
+    if (c->lock[0]) fprintf(f, "wallpaper=%s\n", c->lock);
+    for (int k = 0; k < SHOW_KEYS; k++)
+        if (c->lock_show[k] != SHOW_SAME) fprintf(f, "%s=%d\n", kShow[k].key, c->lock_show[k]);
+    fputc('\n', f);
     fprintf(f, "[library]\ncount=%d\n", c->lib_count);
     for (int i = 0; i < c->lib_count; i++) fprintf(f, "item%d=%s\n", i, c->lib[i]);
     fprintf(f, "\n[rotation]\non=%d\nevery=%d\nshuffle=%d\nchanged=%u\ncount=%d\n",

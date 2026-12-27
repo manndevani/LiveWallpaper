@@ -40,6 +40,55 @@ A test program outside the project: a round studio room, one soft shadow, a made
    - The first animation plays, with every later one that moves only other things. A walk and a run in one file: the first. No choice in Settings yet.
    - *Turn slowly* in Settings: the model goes around once a minute; lamp and room stay. Off at first, because a model that stands still costs nothing once it is drawn.
    - Test: `node tools\stage\check.js build\livewall.exe`.
-3. The looks: Studio, Dots, Letters, Pencil, Pixels. Letters needs a calmer background than in the test.
+3. The looks: Studio, Dots, Letters, Pencil, Pixels. **Done 2026-12-27**, with separate settings for the desktop and the lock screen. Described below.
 4. Settings: adding by dropping, the look, the room's colour, turning on or off, the model's size.
 5. The same on Linux.
+
+## The looks (built 2026-12-27)
+
+**What for:** the same model can look like a comic print, coloured text, a pencil drawing or an old video game. The user picked the four from drafts.
+
+**What the user sees:** under a 3D model in the side panel, a choice *Look*: Studio, Dots, Letters, Pencil, Pixels, above *Turn slowly*. It counts for every model and changes at once. Studio stays the look at first.
+
+**The desktop and the lock screen have their own settings** (the user, 2026-12-27). Until now the lock screen took the desktop's.
+
+- Separate: *Look*, *Turn slowly*, *Speed*, *Brightness* and *Breathing*. The *Lock screen* tab gets the same rows as the *Desktop* tab, for the wallpaper it shows.
+- They are separate also with *Same as desktop* on, which is about the wallpaper: one model can be Studio on the desktop and Pencil on the lock screen.
+- Until something is changed on the *Lock screen* tab, it follows the desktop. So nothing changes for anyone after an update.
+- Still shared, as they are about the PC and not the picture: frames a second, resolution, battery, graphics chip. *Fit* stays shared too.
+
+| Look | Background | The model |
+|---|---|---|
+| Dots | cream paper | coloured dots on a slanted grid, larger where it is darker; the shadow is grey dots |
+| Letters | almost black, empty | coloured letters, fuller ones where it is lighter; the shadow is faint marks |
+| Pencil | paper with a little grain | coloured strokes that bend with the shape, a drawn outline; the shadow is grey strokes |
+| Pixels | plain warm grey | large square pixels with fewer shades and a dark outline |
+
+**Rules**
+
+- Everything is drawn at the screen's own size: dots, letters and strokes have sharp edges. Their size follows the height of the screen, so a 4K screen shows the same picture, only sharper.
+- The pattern stays in place on the screen and the model moves behind it, so what doesn't move doesn't flicker.
+- Studio costs nothing extra: no more memory, and no more work for each frame.
+- A model that stands still is drawn once, as now, and the extra pictures are freed.
+- The speed guard stays as it is: fewer frames a second, never a blurry picture.
+
+**Ways to build it**
+
+1. *Work every screen pixel out on its own.* Simplest, but Dots added about 28 ms on Intel.
+2. *First a small picture with one pixel for each dot, letter or large pixel, then the full picture from it.* **Chosen:** Dots added about 6 ms, and looks the same. Pencil has no such grid and is drawn in one go.
+3. *Draw strokes and dots on the model itself.* They would move with it, but they stretch and crowd when the model turns or is far away, and any model from the internet would need to be prepared for it.
+
+**How**
+
+- `stage.hlsl` also gives the shadow of the room, and the direction and distance of the model's surface, which outlines need.
+- One table in `src_model.c` with a row for each look (its name, its shaders, its grid). A new look is a new row and its shader.
+- The letters are drawn once with a Windows font at the size the screen needs, the way the clock draws its digits.
+- `config.ini`: `[model] look=`, a name. An unknown one means Studio. The lock screen's own are `look`, `turn`, `speed`, `brightness` and `breathing` in `[lockscreen]`; one that is missing follows the desktop. Only `saver.c` reads them, and the rows in Settings are the same code for both tabs.
+
+**Measured in the drafts** (Intel, 1920×1080, the moving test robot, about 13 ms without a look): Dots about +6 ms the new way. The others still the first way: Letters about +8, Pencil about +7, Pixels about +5.
+
+**Measured when built** (the same robot and size): on Intel at full load Studio takes 12 to 14 ms a frame, Dots, Letters and Pixels about 14 to 15, Pencil about 16. On the RTX A3000 the difference is lost in the noise (4.5 to 4.8 ms). Memory: about 26 MB more, Pencil about 34. The speed guard takes this robot to 30 frames a second on Intel, also in Studio.
+
+**Checks planned** (what was and wasn't done: STATUS.md): each look standing still and moving, looked at up close at 1920×1080 and 4K; cost on both chips; memory with and without a look; changing the look while it runs; two screens of different sizes; the lock screen with settings other than the desktop's, with none of its own, and with *Same as desktop*; `tools\stage\check.js` still passes, and Studio's pictures are the same as before.
+
+**Not in this step:** the room's colour, a look for each model, settings for dot size. Linux comes in step 5.

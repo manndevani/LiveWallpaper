@@ -33,6 +33,10 @@ typedef enum { MEDIA_NONE, MEDIA_VIDEO, MEDIA_GIF, MEDIA_PICTURE } MediaKind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: config.c, breath_at */
 
+/* What the lock screen can have of its own (as on Windows); what it has none of goes with the desktop. */
+typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_KEYS } ShowKey;
+#define SHOW_SAME (-1)
+
 typedef struct {
     char current[PATH_LEN]; /* "builtin:<name>" or a file path */
     int fps;                /* frame cap while visible */
@@ -43,6 +47,7 @@ typedef struct {
     Fit fit;
     bool pause_covered, pause_battery, autostart;
     char lock[PATH_LEN];    /* lock screen wallpaper; "" = the same as the desktop */
+    int lock_show[SHOW_KEYS]; /* the lock screen's own of these, or SHOW_SAME */
     int lib_count;
     char lib[LIB_MAX][PATH_LEN];
     /* [rotation]: change wallpaper by itself. every: minutes, 0 = at each sign-in.
@@ -88,6 +93,9 @@ extern const int g_builtin_count;
 const char *config_dir(void);           /* ~/.config/livewall (created) */
 bool config_load(Config *c);            /* false if there was no file yet */
 void config_save(const Config *c);
+int *config_show(Config *c, ShowKey k);   /* where the desktop's own is kept */
+int show_clamp(ShowKey k, int v);         /* within what that setting allows */
+void config_for_lock(Config *c);          /* as the lock screen shows it: its own values in the desktop's place */
 /* Load, change and save under a file lock, so the engine and a command never
    lose each other's change. */
 typedef void (*ConfigEditFn)(Config *c, void *arg);

@@ -35,6 +35,8 @@ extern const char icon_start[], icon_end[], entry_start[], entry_end[]; /* docs/
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
 typedef enum { F_ALL, F_ANIMATED, F_VIDEOS, F_PICTURES, F_SCENES, F_STEAM, F_COMMUNITY } Filter;
+/* The settings that the desktop and the lock screen each have. */
+typedef struct { GtkWidget *speed, *speed_v, *breath_box, *breath, *breath_v, *bright, *bright_v; } ShowRows;
 typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_CLOCK, V_APPSET, V_LOCK, VIEWS } View;
 
 static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "Steam", "Community"};
@@ -75,7 +77,9 @@ static struct {
     int nscreens;
     char *lib_sig;              /* the library as the cards show it */
     /* Desktop */
-    GtkWidget *badge, *badge_dot, *type, *title, *pause, *stop, *speed, *speed_v, *breath_box, *breath, *breath_v, *bright, *bright_v;
+    GtkWidget *badge, *badge_dot, *type, *title, *pause, *stop;
+    ShowRows rows[2];           /* the desktop's and the lock screen's (lock_tab) */
+    int show_moved;             /* whose slider moved last */
     GtkWidget *author, *author_rows, *author_reset, *rules_v, *rot_v;
     guint slide;                /* a slider moved: saved when it rests a moment */
     Props props;
@@ -97,7 +101,7 @@ static struct {
     GtkWidget *own;  /* the switch for the wallpaper's own sound */
     GtkWidget *song; /* the same switch as media, on the main panel for scenes with a place for the song */
     GtkWidget *ultra, *sound, *media, *autostart, *updates, *update_v;
-    GtkWidget *lock_title, *lock_same;
+    GtkWidget *lock_title, *lock_same, *lock_follow;
     /* the bottom line */
     GtkWidget *status, *undo_b, *crash_b, *crash_no, *new_b;
     EngineState state;
@@ -1501,14 +1505,26 @@ static GtkWidget *panel(View v, const char *title, int back)
 
 /* ---- Desktop: speed, brightness and the wallpaper's own settings --------- */
 
-static void show_speed(void)
+/* One of the settings that the lock screen can have of its own, as that tab has it. */
+static int show_get(const Config *c, bool lock, ShowKey k)
+{
+    return lock && c->lock_show[k] != SHOW_SAME ? c->lock_show[k] : *config_show((Config *)c, k);
+}
+
+/* The lock screen gets one of its own only where it was changed there. */
+static void show_set(Config *c, bool lock, ShowKey k, int v)
+{
+    if (show_get(c, lock, k) != v) *(lock ? &c->lock_show[k] : config_show(c, k)) = v;
+}
+
+static void show_speed(const ShowRows *r)
 {
     char t[32];
-    int speed = (int)gtk_range_get_value(GTK_RANGE(S.speed)), bright = (int)gtk_range_get_value(GTK_RANGE(S.bright));
+    int speed = (int)gtk_range_get_value(GTK_RANGE(r->speed)), bright = (int)gtk_range_get_value(GTK_RANGE(r->bright));
     snprintf(t, sizeof t, "%d.%02d\xC3\x97", speed / 100, speed % 100);
-    set_label(S.speed_v, t);
+    set_label(r->speed_v, t);
     snprintf(t, sizeof t, "%d%%", bright);
-    set_label(S.bright_v, t);
+    set_label(r->bright_v, t);
 }
 
 static void prop_keep(int i, const char *lit);
@@ -1533,11 +1549,13 @@ static gboolean slid(gpointer d)
         saved(true);
         return G_SOURCE_REMOVE;
     }
-    int speed = (int)gtk_range_get_value(GTK_RANGE(S.speed)), bright = (int)gtk_range_get_value(GTK_RANGE(S.bright));
+    bool lock = S.show_moved;
+    const ShowRows *r = &S.rows[lock];
+    int speed = (int)gtk_range_get_value(GTK_RANGE(r->speed)), bright = (int)gtk_range_get_value(GTK_RANGE(r->bright));
     Config *c = edit();
-    c->speed = speed;
-    c->brightness = bright;
-    saved(true);
+    show_set(c, lock, SHOW_SPEED, speed);
+    show_set(c, lock, SHOW_BRIGHTNESS, bright);
+    saved(!lock); /* the lock screen's are read by the next lock */
     return G_SOURCE_REMOVE;
 }
 
@@ -1550,12 +1568,13 @@ static void slide_flush(void)
 
 static void on_slide(GtkRange *r, gpointer d)
 {
-    (void)d;
+    bool lock = GPOINTER_TO_INT(d);
     if (S.quiet) return;
-    double step = r == GTK_RANGE(S.speed) ? 5 : 1, v = gtk_range_get_value(r), to = round(v / step) * step;
+    double step = r == GTK_RANGE(S.rows[lock].speed) ? 5 : 1, v = gtk_range_get_value(r), to = round(v / step) * step;
     if (fabs(v - to) > 1e-6) { gtk_range_set_value(r, to); return; }
-    show_speed();
-    if (S.prop_moved >= 0 || S.size_moved) slide_flush();
+    show_speed(&S.rows[lock]);
+    if (S.prop_moved >= 0 || S.size_moved || S.show_moved != lock) slide_flush();
+    S.show_moved = lock;
     if (S.slide) g_source_remove(S.slide);
     S.slide = g_timeout_add(120, slid, NULL);
 }
@@ -1895,7 +1914,50 @@ static void on_switch(GtkSwitch *s, GParamSpec *p, gpointer at)
 #define AT(field) GSIZE_TO_POINTER(offsetof(Config, field))
 
 static bool chosen(GtkWidget *b) { return !S.quiet && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b)); }
-static void on_breath(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->breath = GPOINTER_TO_INT(i); saved(true); } }
+static void on_breath(GtkWidget *b, gpointer i)
+{
+    if (!chosen(b)) return;
+    bool lock = lock_tab();
+    show_set(edit(), lock, SHOW_BREATH, GPOINTER_TO_INT(i));
+    saved(!lock);
+}
+
+/* The rows that both tabs have. */
+static void build_show(GtkWidget *p, bool lock)
+{
+    ShowRows *r = &S.rows[lock];
+    r->speed = slider(p, "Speed", 25, 200, 5, &r->speed_v, G_CALLBACK(on_slide), GINT_TO_POINTER(lock));
+    r->breath_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8); /* instead of the speed, for a wallpaper that breathes */
+    GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(h), text_label("Breathing", "faint"), TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(h), r->breath_v = text_label("", NULL), FALSE, FALSE, 0);
+    add(r->breath_box, h);
+    add(r->breath_box, r->breath = segmented(kBreath, COUNT(kBreath), NULL, "Breathing", G_CALLBACK(on_breath)));
+    gtk_widget_show_all(r->breath_box);
+    gtk_widget_set_no_show_all(r->breath_box, TRUE);
+    gtk_widget_show_all(gtk_widget_get_parent(r->speed));
+    gtk_widget_set_no_show_all(gtk_widget_get_parent(r->speed), TRUE);
+    add(p, r->breath_box);
+    r->bright = slider(p, "Brightness", 20, 100, 1, &r->bright_v, G_CALLBACK(on_slide), GINT_TO_POINTER(lock));
+}
+
+static void show_refresh(const Config *c, bool lock, bool sliders)
+{
+    const ShowRows *r = &S.rows[lock];
+    int speed = show_get(c, lock, SHOW_SPEED), bright = show_get(c, lock, SHOW_BRIGHTNESS), rhythm = show_get(c, lock, SHOW_BREATH);
+    if (sliders) {
+        gtk_range_set_range(GTK_RANGE(r->speed), MIN(25, speed), MAX(200, speed)); /* a command may have gone further */
+        gtk_range_set_range(GTK_RANGE(r->bright), MIN(20, bright), 100);
+        gtk_range_set_value(GTK_RANGE(r->speed), speed);
+        gtk_range_set_value(GTK_RANGE(r->bright), bright);
+        show_speed(r);
+    }
+    bool breath = breathes(lock && c->lock[0] ? c->lock : desk_wall());
+    set_shown(r->breath_box, breath);
+    set_shown(gtk_widget_get_parent(r->speed), !breath);
+    segment_set(r->breath, rhythm);
+    set_label(r->breath_v, kBreathSay[rhythm]);
+}
 
 static void build_desktop(void)
 {
@@ -1917,19 +1979,7 @@ static void build_desktop(void)
     gtk_box_pack_start(GTK_BOX(h), S.stop = button("media-playback-stop-symbolic", "Stop", G_CALLBACK(on_stop)), TRUE, TRUE, 0);
     add(p, h);
     line(p);
-    S.speed = slider(p, "Speed", 25, 200, 5, &S.speed_v, G_CALLBACK(on_slide), NULL);
-    S.breath_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8); /* instead of the speed, for a wallpaper that breathes */
-    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(h), text_label("Breathing", "faint"), TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(h), S.breath_v = text_label("", NULL), FALSE, FALSE, 0);
-    add(S.breath_box, h);
-    add(S.breath_box, S.breath = segmented(kBreath, COUNT(kBreath), NULL, "Breathing", G_CALLBACK(on_breath)));
-    gtk_widget_show_all(S.breath_box);
-    gtk_widget_set_no_show_all(S.breath_box, TRUE);
-    gtk_widget_show_all(gtk_widget_get_parent(S.speed));
-    gtk_widget_set_no_show_all(gtk_widget_get_parent(S.speed), TRUE);
-    add(p, S.breath_box);
-    S.bright = slider(p, "Brightness", 20, 100, 1, &S.bright_v, G_CALLBACK(on_slide), NULL);
+    build_show(p, false);
     S.own = toggle(p, "Play its sound", G_CALLBACK(on_switch), AT(own_sound));
     gtk_widget_show_all(gtk_widget_get_parent(S.own));
     gtk_widget_set_no_show_all(gtk_widget_get_parent(S.own), TRUE);
@@ -2729,6 +2779,16 @@ static void on_lock_picture(GtkButton *b, gpointer d)
     g_object_unref(p);
 }
 
+static void on_lock_follow(GtkButton *b, gpointer d)
+{
+    (void)b; (void)d;
+    slide_flush();
+    Config *c = edit();
+    for (int k = 0; k < SHOW_KEYS; k++) c->lock_show[k] = SHOW_SAME;
+    saved(false);
+    gtk_widget_grab_focus(S.lock_same); /* the button is gone now */
+}
+
 static void build_lock(void)
 {
     const char *wl = getenv("WAYLAND_DISPLAY");
@@ -2736,6 +2796,15 @@ static void build_lock(void)
     add(p, S.lock_title = para("", "heading"));
     add(p, para("Click a wallpaper to choose it", "faint"));
     S.lock_same = toggle(p, "Same as desktop", G_CALLBACK(on_lock_same), NULL);
+    line(p);
+    build_show(p, true);
+    S.lock_follow = gtk_button_new_with_label("Use the desktop's settings");
+    gtk_button_set_relief(GTK_BUTTON(S.lock_follow), GTK_RELIEF_NONE);
+    gtk_widget_set_halign(S.lock_follow, GTK_ALIGN_START);
+    css(S.lock_follow, "link");
+    gtk_widget_set_no_show_all(S.lock_follow, TRUE);
+    g_signal_connect(S.lock_follow, "clicked", G_CALLBACK(on_lock_follow), NULL);
+    add(p, S.lock_follow);
     line(p);
     add(p, button("system-lock-screen-symbolic", "Lock now", G_CALLBACK(on_lock_now)));
     add(p, button("image-x-generic-symbolic", "Make a still picture", G_CALLBACK(on_lock_picture)));
@@ -2948,18 +3017,8 @@ static void refresh(void)
     gtk_button_set_label(GTK_BUTTON(S.stop), up ? "Stop" : "Start");
     gtk_image_set_from_icon_name(GTK_IMAGE(gtk_button_get_image(GTK_BUTTON(S.stop))), up ? "media-playback-stop-symbolic" : "media-playback-start-symbolic", GTK_ICON_SIZE_BUTTON);
     css_set(S.stop, "suggested-action", !up);
-    if (!S.slide || S.prop_moved >= 0) { /* not under a finger that is still moving one */
-        gtk_range_set_range(GTK_RANGE(S.speed), MIN(25, c->speed), MAX(200, c->speed)); /* a command may have gone further */
-        gtk_range_set_range(GTK_RANGE(S.bright), MIN(20, c->brightness), 100);
-        gtk_range_set_value(GTK_RANGE(S.speed), c->speed);
-        gtk_range_set_value(GTK_RANGE(S.bright), c->brightness);
-        show_speed();
-    }
-    bool breath = breathes(desk_wall());
-    set_shown(S.breath_box, breath);
-    set_shown(gtk_widget_get_parent(S.speed), !breath);
-    segment_set(S.breath, c->breath);
-    set_label(S.breath_v, kBreathSay[c->breath]);
+    /* Not under a finger that is still moving one. */
+    for (int i = 0; i < 2; i++) show_refresh(c, i, !S.slide || S.prop_moved >= 0 || S.size_moved || S.show_moved != i);
     props_refresh();
     clock_refresh();
     snprintf(t, sizeof t, "%d fps", c->fps);
@@ -3021,6 +3080,9 @@ static void refresh(void)
                S.checking != 1 && (newer() || S.checking != 2));
     set_label(S.lock_title, wall_name(c->lock[0] ? c->lock : c->current));
     set_switch(S.lock_same, !c->lock[0]);
+    bool own = false;
+    for (int i = 0; i < SHOW_KEYS; i++) own |= c->lock_show[i] != SHOW_SAME;
+    set_shown(S.lock_follow, own);
     if (newer()) {
         snprintf(t, sizeof t, "Get version %s", c->update_latest);
         gtk_button_set_label(GTK_BUTTON(S.new_b), t);

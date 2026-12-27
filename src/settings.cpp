@@ -91,6 +91,8 @@ enum {
     ID_CLOCK = 250, ID_CLBACK, ID_CLSIZE, ID_CLMAP, ID_CLRESET, /* the "Clock" panel */
     ID_CLSTYLE = 260, /* + ClockStyle */
     ID_TURN = 225,    /* a 3D model turns around */
+    ID_LOCK_FOLLOW,   /* the lock screen goes with the desktop's settings again */
+    ID_LOOK = 270,    /* + Look */
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
@@ -108,6 +110,7 @@ const WCHAR *const kQualityLabel[] = {L"Auto", L"Full", L"Half"};
 const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
 const WCHAR *const kBreathLabel[] = {L"Calm", L"Box", L"4-7-8"}; /* config.h, Breath */
 const WCHAR *const kBreathSay[] = {L"In 5 s, out 5 s", L"In, hold, out, hold: 4 s each", L"In 4 s, hold 7 s, out 8 s"};
+const WCHAR *const kLookLabel[] = {L"Studio", L"Dots", L"Letters", L"Pencil", L"Pixels"}; /* config.h, Look */
 const WCHAR *const kClockLabel[] = {L"Off", L"Bold", L"Thin", L"Hands", L"Small"}; /* clockface.h, ClockStyle */
 const UINT kEvery[] = {5, 15, 30, 60, 180, 1440, 0}; /* minutes; 0 = at each sign-in */
 const WCHAR *const kEveryLabel[] = {L"5 minutes", L"15 minutes", L"30 minutes", L"1 hour",
@@ -413,6 +416,14 @@ void set_desk_wall(const WCHAR *id)
 }
 
 /* The wallpaper the open tab is about. */
+/* The open tab's value of what the desktop and the lock screen each have their
+   own of. The lock screen's is the desktop's until it is changed there. */
+UINT show_get(ShowKey k)
+{
+    return s.tab == 1 && cfg.lock_show[k] != SHOW_SAME ? cfg.lock_show[k] : *config_show(&cfg, k);
+}
+void show_set(ShowKey k, UINT v) { *(s.tab == 1 ? &cfg.lock_show[k] : config_show(&cfg, k)) = v; }
+
 const WCHAR *shown_id() { return s.tab == 1 && cfg.lock[0] ? cfg.lock : desk_wall(); }
 
 int current_index()
@@ -938,6 +949,8 @@ void seg_label(int base, const WCHAR *label, bool on)
         wsprintfW(t, L"Fit to screen: %s", label);
     else if (base == ID_BREATH)
         wsprintfW(t, L"Breathing: %s", label);
+    else if (base == ID_LOOK)
+        wsprintfW(t, L"Look: %s", label);
     else if (base == ID_CLSTYLE)
         wsprintfW(t, L"Clock: %s", label);
     else if (base == ID_LOCK_WAIT)
@@ -1894,7 +1907,24 @@ void para(const WCHAR *t, D2D1_RECT_F r, D2D1_COLOR_F c)
         n.at = s.nhits;
         str_copy(n.text, t, 240);
     }
+    if (s.iclip && r.bottom > s.ibottom)
+        s.ibottom = r.bottom;
 }
+
+/* How tall a paragraph of f_small is, w wide. */
+float para_height(const WCHAR *t, float w)
+{
+    IDWriteTextLayout *l = nullptr;
+    DWRITE_TEXT_METRICS m = {};
+    if (SUCCEEDED(s.dw->CreateTextLayout(t, (UINT32)str_len(t), s.f_small, w, 1000, &l))) {
+        l->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        l->GetMetrics(&m);
+        l->Release();
+    }
+    return m.height;
+}
+
+float draw_show(float x, float y, float w, const WCHAR *id, bool still);
 
 void draw_lock(float x, float y, float w)
 {
@@ -1913,6 +1943,27 @@ void draw_lock(float x, float y, float w)
              R(x, y, x + w, y + 60), s.th.sub);
         return;
     }
+
+    /* How it looks there. A model that is known to stand still has no speed. */
+    y = draw_show(x, y, w, shown_id(), str_ieq(shown_id(), desk_wall()) && s.engine.status == ST_DRAWN && !show_get(SHOW_TURN));
+    {
+        bool own = false;
+        for (int k = 0; k < SHOW_KEYS; k++)
+            own = own || cfg.lock_show[k] != SHOW_SAME;
+        if (own) {
+            const WCHAR *label = L"Use the desktop's settings";
+            float lw = text_width(label, s.f_small);
+            D2D1_RECT_F r = R(x - 6, y - 4, x + lw + 6, y + 18);
+            if (s.hover == ID_LOCK_FOLLOW)
+                fill(r, s.th.hover, 4);
+            text(label, R(x, r.top, r.right, r.bottom), s.f_small, s.th.link);
+            hit(r, ID_LOCK_FOLLOW);
+            hit_label(RB_BUTTON, L"Use the desktop's speed, brightness and look here too");
+            y += 24;
+        }
+    }
+    line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
+    y += 10;
     toggle(x, y, w, L"Show when idle", l.ours != 0, ID_LOCK_ON);
     y += 30;
     if (l.ours) {
@@ -1956,14 +2007,14 @@ void draw_lock(float x, float y, float w)
                             : L"Windows checks your password, not livewall. When you come back, the normal Windows "
                               L"sign-in screen asks for it.";
     if (note) {
-        para(note, R(x, y, x + w, H - FOOT - 8), s.th.sub);
+        para(note, R(x, y, x + w, y + para_height(note, w)), s.th.sub);
         return;
     }
     static WCHAR warn[200];
     DWORD secs = lock_grace_ms() / 1000;
     wsprintfW(warn, L"For the first %u second%s, a click or key press goes back to the desktop with no PIN. "
                     L"Turn on \"Ask for PIN right away\" to stop that.", secs, secs == 1 ? L"" : L"s");
-    para(warn, R(x, y, x + w, H - FOOT - 8), s.th.link);
+    para(warn, R(x, y, x + w, y + para_height(warn, w)), s.th.link);
 }
 
 /* ---- the Customise panel: a web page's own settings (props.h) ------------ */
@@ -2945,27 +2996,24 @@ void draw_inspector()
         draw_appset(x, 14 + TABS, w);
         return;
     }
-    if (s.tab == 1) {
-        draw_lock(x, 14 + TABS, w);
-        return;
-    }
-    if (s.apps) {
+    bool lock = s.tab == 1;
+    if (!lock && s.apps) {
         draw_apps(x, 14 + TABS, w);
         return;
     }
-    if (s.rot) {
+    if (!lock && s.rot) {
         draw_rot(x, 14 + TABS, w);
         return;
     }
-    if (s.scenes) {
+    if (!lock && s.scenes) {
         draw_scenes(x, 14 + TABS, w);
         return;
     }
-    if (s.clock) {
+    if (!lock && s.clock) {
         draw_clock(x, 14 + TABS, w);
         return;
     }
-    if (s.rules) {
+    if (!lock && s.rules) {
         draw_rules(x, 14 + TABS, w);
         return;
     }
@@ -2977,7 +3025,10 @@ void draw_inspector()
     s.iclip = true;
     s.ibottom = view.top;
     s.rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_ALIASED);
-    draw_desktop(x, view.top - s.iscroll, w);
+    if (lock)
+        draw_lock(x, view.top - s.iscroll, w);
+    else
+        draw_desktop(x, view.top - s.iscroll, w);
     s.rt->PopAxisAlignedClip();
     s.iclip = false;
     float max = s.ibottom + s.iscroll + 12 - view.bottom; /* the last control, and a margin */
@@ -2992,6 +3043,39 @@ void draw_inspector()
         float by = view.top + (vh - bar_h) * (s.iscroll / s.iscroll_max);
         fill(R(W - 6, by + 2, W - 3, by + bar_h - 2), s.th.line, 1.5f);
     }
+}
+
+/* What the desktop and the lock screen each have their own of, for the
+   wallpaper `id` there: how a 3D model looks and turns, speed, brightness.
+   still: a model that doesn't move. Returns where it ends. */
+float draw_show(float x, float y, float w, const WCHAR *id, bool still)
+{
+    if (kind_of(id) == KIND_MODEL) { /* above the speed, which comes and goes with it */
+        text(L"Look", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
+        segmented(x, y + 20, w, kLookLabel, LOOKS, (int)show_get(SHOW_LOOK), ID_LOOK);
+        y += 56;
+        toggle(x, y, w, L"Turn slowly", show_get(SHOW_TURN) != 0, ID_TURN);
+        y += 34;
+    }
+
+    WCHAR v[32];
+    const Builtin *b = builtin_find(id);
+    if (b && b->breathes) { /* its rhythm stands in for the speed */
+        UINT breath = show_get(SHOW_BREATH);
+        text(L"Breathing", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
+        text(kBreathSay[breath], R(x + 70, y, x + w, y + 18), s.f_label, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        segmented(x, y + 22, w, kBreathLabel, BREATHS, (int)breath, ID_BREATH);
+        y += 60;
+    } else if (!still) {
+        UINT speed = show_get(SHOW_SPEED);
+        wsprintfW(v, L"%u.%02u\x00D7", speed / 100, speed % 100);
+        slider(x, y, w, L"Speed", v, (speed - 25.0f) / 175.0f, ID_SPEED, 0);
+        y += 42;
+    }
+    UINT bright = show_get(SHOW_BRIGHTNESS);
+    wsprintfW(v, L"%u%%", bright);
+    slider(x, y, w, L"Brightness", v, (bright - 20.0f) / 80.0f, ID_BRIGHT, 1);
+    return y + 44;
 }
 
 /* The Desktop tab's own view: the wallpaper showing and its settings, from y down. */
@@ -3033,27 +3117,7 @@ void draw_desktop(float x, float y, float w)
     line(x, y + 0.5f, x + w, y + 0.5f, s.th.line);
     y += 12;
 
-    if (kind_of(desk_wall()) == KIND_MODEL) { /* above the speed, which comes and goes with it */
-        toggle(x, y, w, L"Turn slowly", cfg.model_turn != 0, ID_TURN);
-        y += 34;
-    }
-
-    /* Sliders. */
-    WCHAR v[32];
-    const Builtin *b = builtin_find(desk_wall());
-    if (b && b->breathes) { /* its rhythm stands in for the speed */
-        text(L"Breathing", R(x, y, x + w, y + 18), s.f_small, s.th.sub);
-        text(kBreathSay[cfg.breath], R(x + 70, y, x + w, y + 18), s.f_label, s.th.text, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        segmented(x, y + 22, w, kBreathLabel, BREATHS, (int)cfg.breath, ID_BREATH);
-        y += 60;
-    } else if (kind_of(desk_wall()) != KIND_MODEL || st != ST_DRAWN) { /* a model that stands still has no speed */
-        wsprintfW(v, L"%u.%02u\x00D7", cfg.speed / 100, cfg.speed % 100);
-        slider(x, y, w, L"Speed", v, (cfg.speed - 25) / 175.0f, ID_SPEED, 0);
-        y += 42;
-    }
-    wsprintfW(v, L"%u%%", cfg.brightness);
-    slider(x, y, w, L"Brightness", v, (cfg.brightness - 20) / 80.0f, ID_BRIGHT, 1);
-    y += 44;
+    y = draw_show(x, y, w, desk_wall(), kind_of(desk_wall()) == KIND_MODEL && st == ST_DRAWN);
     { /* only where there may be a sound to hear */
         Kind k = kind_of(desk_wall());
         if (k == KIND_VIDEO || k == KIND_WEB || (k == KIND_SCENE && scene_has(desk_wall(), SCENE_HAS_SOUND))) {
@@ -3981,8 +4045,10 @@ void update_lock_picture()
     str_cat(png, L"\\lockscreen.png", MAX_PATH);
     BYTE *px = (BYTE *)mem_alloc((SIZE_T)w * h * 4);
     const WCHAR *id = cfg.lock[0] ? cfg.lock : cfg.current;
+    source_look = cfg.lock_show[SHOW_LOOK] != SHOW_SAME ? cfg.lock_show[SHOW_LOOK] : cfg.model_look;
     bool ok = px && preview_begin() && preview_render(id, w, h, preview_time(id, 8.0), px) &&
               preview_save_png(png, w, h, px);
+    source_look = LOOK_STUDIO; /* as the library's pictures are */
     mem_free(px);
     if (!s.thumb_posted)
         preview_end();
@@ -3994,10 +4060,19 @@ void update_lock_picture()
 
 void lock_changed()
 {
-    config_save(&cfg); /* the engine doesn't use these, so no reload */
+    apply(false); /* the engine doesn't show these, but it saves the file too: it has to know them */
     if (cfg.lock_picture)
         update_lock_picture();
-    invalidate();
+}
+
+/* show_get's k was changed, on the open tab. The still picture on Windows' lock
+   screen only shows a model's look, so it is made again for that alone. */
+void show_changed(ShowKey k)
+{
+    apply(false);
+    if (k == SHOW_LOOK && cfg.lock_picture && (s.tab == 1 || cfg.lock_show[k] == SHOW_SAME) &&
+        kind_of(cfg.lock[0] ? cfg.lock : cfg.current) == KIND_MODEL)
+        update_lock_picture();
 }
 
 void grace_put_back();
@@ -4101,11 +4176,11 @@ void set_slider(int id, float px)
     D2D1_RECT_F t = s.slider[id == ID_SPEED ? 0 : id == ID_CLSIZE ? CLOCK_SLOT : 1];
     float v = clampf((px - t.left) / (t.right - t.left), 0, 1);
     if (id == ID_SPEED)
-        cfg.speed = (UINT)(25 + v * 175 + 0.5f) / 5 * 5; /* 0.25x .. 2.00x in 0.05 steps */
+        show_set(SHOW_SPEED, (UINT)(25 + v * 175 + 0.5f) / 5 * 5); /* 0.25x .. 2.00x in 0.05 steps */
     else if (id == ID_CLSIZE)
         cfg.clock_size = (UINT)(CLOCK_SIZE_MIN + v * (CLOCK_SIZE_MAX - CLOCK_SIZE_MIN) + 2.5f) / 5 * 5;
     else
-        cfg.brightness = (UINT)(20 + v * 80 + 0.5f);
+        show_set(SHOW_BRIGHTNESS, (UINT)(20 + v * 80 + 0.5f));
     invalidate();
 }
 
@@ -4274,6 +4349,7 @@ void activate(int id)
         steam_pick(id - ID_STEAM);
     } else if (id >= ID_TAB && id < ID_TAB + 2) {
         s.tab = id - ID_TAB;
+        s.iscroll = 0;
         refresh_lock();
         invalidate();
     } else if (id == ID_LOCK_SAME) {
@@ -4363,8 +4439,11 @@ void activate(int id)
         cfg.scale = kQuality[id - ID_QUALITY];
         apply(false);
     } else if (id >= ID_BREATH && id < ID_BREATH + BREATHS) {
-        cfg.breath = (UINT)(id - ID_BREATH);
-        apply(false);
+        show_set(SHOW_BREATH, (UINT)(id - ID_BREATH));
+        show_changed(SHOW_BREATH);
+    } else if (id >= ID_LOOK && id < ID_LOOK + LOOKS) {
+        show_set(SHOW_LOOK, (UINT)(id - ID_LOOK));
+        show_changed(SHOW_LOOK);
     } else if (id >= ID_FIT && id < ID_FIT + 3) {
         cfg.fit = (Fit)(id - ID_FIT);
         apply(false);
@@ -4418,8 +4497,12 @@ void activate(int id)
         cfg.own_sound = !cfg.own_sound;
         apply(false);
     } else if (id == ID_TURN) {
-        cfg.model_turn = !cfg.model_turn;
-        apply(false);
+        show_set(SHOW_TURN, !show_get(SHOW_TURN));
+        show_changed(SHOW_TURN);
+    } else if (id == ID_LOCK_FOLLOW) {
+        for (int k = 0; k < SHOW_KEYS; k++)
+            cfg.lock_show[k] = SHOW_SAME;
+        show_changed(SHOW_LOOK);
     } else if (id == ID_WEB_SOUND) {
         cfg.scene_sound = !cfg.scene_sound;
         apply(false);
@@ -4494,7 +4577,7 @@ int row_of(int id)
 {
     static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
                                    {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
-                                   {ID_BREATH, BREATHS}, {ID_CLSTYLE, CLOCK_STYLES}};
+                                   {ID_BREATH, BREATHS}, {ID_LOOK, LOOKS}, {ID_CLSTYLE, CLOCK_STYLES}};
     for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
         if (id >= range[i][0] && id < range[i][0] + range[i][1])
             return range[i][0];
@@ -4608,14 +4691,14 @@ void slider_key(int id, UINT vk)
             v = dir < 0 ? p.min : p.max;
         prop_num_lit(v < p.min ? p.min : v > p.max ? p.max : v, p.step, p.lit);
     } else if (id == ID_SPEED) {
-        int v = (int)cfg.speed + dir * (big ? 25 : 5);
-        cfg.speed = end ? (dir < 0 ? 25 : 200) : (UINT)(v < 25 ? 25 : v > 200 ? 200 : v);
+        int v = (int)show_get(SHOW_SPEED) + dir * (big ? 25 : 5);
+        show_set(SHOW_SPEED, end ? (dir < 0 ? 25 : 200) : (UINT)(v < 25 ? 25 : v > 200 ? 200 : v));
     } else if (id == ID_CLSIZE) {
         int v = (int)cfg.clock_size + dir * (big ? 25 : 5), lo = CLOCK_SIZE_MIN, hi = CLOCK_SIZE_MAX;
         cfg.clock_size = end ? (UINT)(dir < 0 ? lo : hi) : (UINT)(v < lo ? lo : v > hi ? hi : v);
     } else {
-        int v = (int)cfg.brightness + dir * (big ? 20 : 5);
-        cfg.brightness = end ? (dir < 0 ? 20 : 100) : (UINT)(v < 20 ? 20 : v > 100 ? 100 : v);
+        int v = (int)show_get(SHOW_BRIGHTNESS) + dir * (big ? 20 : 5);
+        show_set(SHOW_BRIGHTNESS, end ? (dir < 0 ? 20 : 100) : (UINT)(v < 20 ? 20 : v > 100 ? 100 : v));
     }
     s.key_slider = id; /* saved when the key is let go: one reload, not one per repeat */
     invalidate();
@@ -4851,9 +4934,9 @@ void *uia_alloc(SIZE_T n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
 bool slider_range(int id, double *v, double *lo, double *hi, double *step, double *big)
 {
     if (id == ID_SPEED) {
-        *v = cfg.speed / 100.0, *lo = 0.25, *hi = 2, *step = 0.05, *big = 0.25;
+        *v = show_get(SHOW_SPEED) / 100.0, *lo = 0.25, *hi = 2, *step = 0.05, *big = 0.25;
     } else if (id == ID_BRIGHT) {
-        *v = cfg.brightness, *lo = 20, *hi = 100, *step = 5, *big = 20;
+        *v = show_get(SHOW_BRIGHTNESS), *lo = 20, *hi = 100, *step = 5, *big = 20;
     } else if (id == ID_CLSIZE) {
         *v = cfg.clock_size, *lo = CLOCK_SIZE_MIN, *hi = CLOCK_SIZE_MAX, *step = 5, *big = 25;
     } else if (is_prop_slider(id)) {
@@ -4873,10 +4956,10 @@ void slider_set(int id, double v)
         return;
     v = v < lo ? lo : v > hi ? hi : v;
     if (id == ID_SPEED) {
-        cfg.speed = (UINT)(v * 100 + 0.5);
+        show_set(SHOW_SPEED, (UINT)(v * 100 + 0.5));
         apply(false);
     } else if (id == ID_BRIGHT) {
-        cfg.brightness = (UINT)(v + 0.5);
+        show_set(SHOW_BRIGHTNESS, (UINT)(v + 0.5));
         apply(false);
     } else if (id == ID_CLSIZE) {
         cfg.clock_size = (UINT)(v + 0.5);

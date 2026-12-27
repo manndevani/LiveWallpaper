@@ -6,7 +6,8 @@
 // in the pose the animation should have at one moment, worked out here in
 // plain sums. livewall draws both (-snapshot); the pictures have to be alike.
 // A third one, in the pose at the start, has to differ, so that a case can't
-// pass by not moving. Then come damaged files: livewall has to show them or
+// pass by not moving. The looks (Dots, Letters, Pencil, Pixels) are held to the
+// same, and have to differ from Studio. Then come damaged files: livewall has to show them or
 // refuse them, not crash or hang. More words before livewall.exe are fine
 // (node check.js wine livewall.exe ...: the last .exe ends the command).
 'use strict';
@@ -186,11 +187,11 @@ const damaged = {
 };
 
 // ---- running livewall, and its pictures ----
-function snapshot(file, seconds) {
-  const out = path.join(dir, file + '.' + seconds + '.png');
+function snapshot(file, seconds, look = 'studio') {
+  const out = path.join(dir, file + '.' + seconds + (look === 'studio' ? '' : '.' + look) + '.png');
   fs.rmSync(out, { force: true });
   return new Promise(done => {
-    const p = spawn(command[0], [...command.slice(1), '-snapshot', path.join(dir, file), out, String(seconds)], { stdio: 'ignore' });
+    const p = spawn(command[0], [...command.slice(1), '-snapshot', path.join(dir, file), out, String(seconds), '0', look], { stdio: 'ignore' });
     const t = setTimeout(() => { p.kill('SIGKILL'); done({ hung: true }); }, 20000);
     p.on('error', e => { clearTimeout(t); done({ code: e.message }); });
     p.on('exit', code => { clearTimeout(t); done({ code, out }); });
@@ -231,6 +232,16 @@ function compare(a, b) { // how many of the small picture's points differ clearl
     if (shots.some(s => s.code !== 0)) return say(false, `${name}: not drawn (${shots.map(s => s.hung ? 'hung' : s.code)})`);
     const [now, pose, start] = shots.map(s => read(s.out)), off = compare(now, pose), moved = compare(now, start);
     say(off < 0.5 && moved > 2, `${name}: ${off.toFixed(2)} of 1000 points off, ${moved.toFixed(0)} moved`);
+  });
+  for (const look of ['dots', 'letters', 'pencil', 'pixels']) jobs.push(async () => {
+    const g = model(), file = 'look-' + look, c = cases.skin;
+    c.build(g);
+    g.save(file + '.glb');
+    still(file + '-pose.glb', c.pose(AT));
+    const shots = [await snapshot(file + '.glb', AT, look), await snapshot(file + '-pose.glb', AT, look), await snapshot(file + '.glb', 0, look), await snapshot(file + '.glb', AT)];
+    if (shots.some(s => s.code !== 0)) return say(false, `${look}: not drawn (${shots.map(s => s.hung ? 'hung' : s.code)})`);
+    const [now, pose, start, studio] = shots.map(s => read(s.out)), off = compare(now, pose), moved = compare(now, start), other = compare(now, studio);
+    say(off < 5 && moved > 2 && other > 20, `the look ${look}: ${off.toFixed(2)} of 1000 points off, ${moved.toFixed(0)} moved, ${other.toFixed(0)} unlike Studio`);
   });
   for (const [name, g] of Object.entries(damaged)) jobs.push(async () => {
     g.save('damaged-' + name + '.glb');

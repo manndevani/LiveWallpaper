@@ -296,6 +296,8 @@ void bootstill_sig(const Config *c, WCHAR *out)
 {
     wsprintfW(out, L"%s|%u|%u|%ux%u", c->current, (UINT)c->fit, c->brightness,
               (UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN), (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    if (kind_of(c->current) == KIND_MODEL)
+        wsprintfW(out + str_len(out), L"|%u|%u", c->model_look, c->model_turn);
 }
 
 /* livewall.exe -bootstill: started by the engine. Draws the first frame of
@@ -327,6 +329,8 @@ int bootstill_run(void)
     px = (BYTE *)mem_alloc(size);
     source_fit = cfg.fit;
     source_dim = 0; /* brightness is applied below, the same way for every kind */
+    source_look = cfg.model_look;
+    source_turn = cfg.model_turn;
     source_speed = cfg.speed / 100.0f;
     source_fps = cfg.fps;
     g_no_mouse = TRUE;

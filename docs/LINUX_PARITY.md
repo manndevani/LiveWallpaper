@@ -17,7 +17,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 - A wallpaper per screen (2026-12-14; Linux: `-set <id> -screen <name>`, `-screens`), the same `[screens]` keys and design: one copy of livewall per screen with its own wallpaper. The screen id is the connector name (`DP-1`), which Linux users already know from their desktop's settings; Windows uses the monitor's device path.
 - Custom shaders (2026-12-14): both take `.hlsl` and `.glsl`/`.frag` (Shadertoy-style `mainImage`). Each translates the other language's common names; Windows also rewrites `vec3(x)` into a cast. What still needs a hand edit is in CUSTOM_SHADERS.md.
 - The once-a-day new version check (2026-12-14), the same `[update]` keys. Both show it in Settings; Linux also shows a desktop notification through `notify-send`. Checking right away (2026-12-18): Settings' **Updates › Check now** on Windows, the same on Linux, or `livewall -updates check`.
-- A live lock screen wallpaper (Windows: screen saver; Linux: swaylock-plugin).
+- A live lock screen wallpaper (Windows: screen saver; Linux: swaylock-plugin), with its own speed, brightness and breathing (2026-12-27).
 - Still pictures of any wallpaper (`-snapshot`, `-lock-picture`).
 - Wallpaper Engine and Lively video, GIF and picture wallpapers, as a folder or a `.zip`, `.rar` or `.7z` (2026-12-16, `.rar` and `.7z` 2026-12-20; Linux: `-set <folder|archive>`), with the same rules: only the description and the one file it names are taken out of a `.zip`, the file must be inside the package, and programs are refused with the reason (scenes and web pages are taken since 2026-12-22). `-list` shows the package's title beside its file. Linux needs `unzip` or `bsdtar` for a `.zip`, and `bsdtar` (libarchive-tools) for a `.rar` or `.7z`.
 - Web page wallpapers (2026-12-22): offline unless allowed, their own settings and picked files (`-page`), the mouse, sound (`-react-to-sound`), frame cap, brightness, one per screen, restarted when they stop responding. The page scripts are the same file on both (`src/page_js.h`), and so is the sound analysis (`src/spectrum.c`). Windows uses WebView2, Linux WebKitGTK in `livewall-web`. Windows' frame cap and sound rules are the same; a page fades in on Linux and changes at once on Windows. WebKit's sandbox needs bubblewrap and the system's leave; without it the page runs unsandboxed and livewall says so.
@@ -37,7 +37,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## Missing on Linux, to catch up
 
-- **3D models (`.glb`, 2026-12-24)**: Windows only so far; Linux is step 5 of [STAGE.md](STAGE.md).
+- **3D models (`.glb`, 2026-12-24)** and their looks (2026-12-27): Windows only so far; Linux is step 5 of [STAGE.md](STAGE.md).
 
 - The speed guard: Windows draws a shader smaller, or less often, when it keeps the graphics card more than half busy. Linux has none, so on **Auto** a shader that isn't built in is still drawn smaller above 2560×1600 pixels (found 2026-12-24).
 

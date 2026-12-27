@@ -406,6 +406,7 @@ static void lock_builtin(void)
 static void load_config(void)
 {
     config_load(&E.cfg);
+    if (lock_bg) config_for_lock(&E.cfg);
     if (lock_bg) { /* "same as the desktop" means that screen's own wallpaper, if it has one */
         const char *out = getenv("SWAYLOCK_PLUGIN_OUTPUT_NAME"), *own = out ? screen_wall_of(&E.cfg, out) : NULL;
         if (E.cfg.lock[0]) own = E.cfg.lock;
@@ -1047,6 +1048,15 @@ static bool can_show(const char *id, const char *as_typed)
     return true;
 }
 
+static int breath_named(const char *name)
+{
+    static const char *names[BREATHS] = {"calm", "box", "4-7-8"};
+    for (int i = 0; i < BREATHS; i++)
+        if (!strcasecmp(name, names[i])) return i;
+    if (strcmp(name, "same")) fprintf(stderr, "livewall: the rhythms are calm, box and 4-7-8\n");
+    return -1;
+}
+
 static void usage(void)
 {
     puts("livewall " LW_VERSION " - live wallpaper\n\n"
@@ -1066,6 +1076,7 @@ static void usage(void)
          "  livewall -lock [-f]          lock now, with the live wallpaper if swaylock-plugin is installed\n"
          "                               (-f: return right away; use it from swayidle or hypridle)\n"
          "  livewall -lock-set <id|file|same>   the lock screen wallpaper (same = as the desktop)\n"
+         "  livewall -lock-speed / -lock-brightness / -lock-breathing <value|same>   the lock screen's own (same = as the desktop)\n"
          "  livewall -lock-picture [out.png] [WxH]   a still picture of it, for swaylock -i or hyprlock\n"
          "  livewall -snapshot <id|file> <out.png> [seconds] [WxH]\n"
          "  livewall -check <file>       can this shader be shown? Says why not\n"
@@ -1321,7 +1332,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "updates") && argc > 2 && !strcmp(argv[2], "check")) return update_run(true);
     /* A command that changes settings holds the config lock until it ends (a
        moment), so it never loses a change the engine makes at the same time. */
-    static const char *writers[] = {"set", "lock-set", "speed", "breathing", "brightness", "fps", "resolution", "fit",
+    static const char *writers[] = {"set", "lock-set", "lock-speed", "lock-brightness", "lock-breathing", "speed", "breathing", "brightness", "fps", "resolution", "fit",
                                     "autostart", "change", "pause-apps", "updates", "page", "web-internet",
                                     "react-to-sound", "show-playing", "sound", "ultra", "clock"};
     for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
@@ -1404,20 +1415,31 @@ int main(int argc, char **argv)
         if (!r) puts(out);
         return r;
     }
+    int own = -1; /* one of the lock screen's own settings */
+    if (!strcmp(cmd, "lock-speed")) own = SHOW_SPEED;
+    else if (!strcmp(cmd, "lock-brightness")) own = SHOW_BRIGHTNESS;
+    else if (!strcmp(cmd, "lock-breathing")) own = SHOW_BREATH;
+    if (own >= 0 && argc > 2) {
+        int v = own == SHOW_BREATH ? breath_named(argv[2]) : atoi(argv[2]);
+        bool same = !strcmp(argv[2], "same");
+        if (v < 0 && !same) return 1;
+        config_load(&c);
+        c.lock_show[own] = same ? SHOW_SAME : show_clamp((ShowKey)own, v);
+        config_save(&c); /* read by the next -lock */
+        return 0;
+    }
     if ((!strcmp(cmd, "speed") || !strcmp(cmd, "brightness") || !strcmp(cmd, "fps") || !strcmp(cmd, "resolution")) && argc > 2) {
         config_load(&c);
         int v = atoi(argv[2]);
-        if (!strcmp(cmd, "speed")) c.speed = v < 10 ? 10 : v > 400 ? 400 : v;
-        else if (!strcmp(cmd, "brightness")) c.brightness = v < 10 ? 10 : v > 100 ? 100 : v;
+        if (!strcmp(cmd, "speed")) c.speed = show_clamp(SHOW_SPEED, v);
+        else if (!strcmp(cmd, "brightness")) c.brightness = show_clamp(SHOW_BRIGHTNESS, v);
         else if (!strcmp(cmd, "fps")) c.fps = v < 1 ? 1 : v > 240 ? 240 : v;
         else c.resolution = v < 0 ? 0 : v > 4 ? 4 : v;
         return set_and_reload(&c);
     }
     if (!strcmp(cmd, "breathing") && argc > 2) {
-        static const char *names[BREATHS] = {"calm", "box", "4-7-8"};
-        int i = 0;
-        while (i < BREATHS && strcasecmp(argv[2], names[i])) i++;
-        if (i == BREATHS) { fprintf(stderr, "livewall: the rhythms are calm, box and 4-7-8\n"); return 1; }
+        int i = breath_named(argv[2]);
+        if (i < 0) return 1;
         config_load(&c);
         c.breath = i;
         return set_and_reload(&c);

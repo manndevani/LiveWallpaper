@@ -867,6 +867,7 @@ static void load_source(BOOL fallback)
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
     source_turn = cfg.model_turn;
+    source_look = cfg.model_look;
     source_w = (UINT)(e.has_area ? e.area.right - e.area.left : GetSystemMetrics(SM_CXVIRTUALSCREEN));
     source_h = (UINT)(e.has_area ? e.area.bottom - e.area.top : GetSystemMetrics(SM_CYVIRTUALSCREEN));
 
@@ -1703,7 +1704,8 @@ static void reload(void)
     BOOL low = cfg.low_power, net = cfg.web_internet;
     UINT fps = cfg.fps, rot_every = cfg.rot_every;
     Fit fit = cfg.fit;
-    BOOL moved, rot_was_on = cfg.rot_on, aloud = cfg.own_sound, turn = cfg.model_turn;
+    BOOL moved, rot_was_on = cfg.rot_on, aloud = cfg.own_sound;
+    UINT turn = cfg.model_turn, look = cfg.model_look;
 
     str_copy(prev, cfg.current, MAX_PATH);
     if (!read_config()) {
@@ -1733,6 +1735,7 @@ static void reload(void)
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
     source_turn = cfg.model_turn;
+    source_look = cfg.model_look;
     if (!e.screen[0])
         clock_config(&cfg);
     if (e.web && str_ieq(prev, cfg.current) && !moved && net == cfg.web_internet && fps == cfg.fps) {
@@ -1751,7 +1754,7 @@ static void reload(void)
         rebuild();    /* move to the other GPU */
     } else if (!str_ieq(prev, cfg.current) || (e.error && kind_of(cfg.current) != KIND_UNKNOWN) ||
                (aloud != cfg.own_sound && (e.src == &src_video || e.src == &src_scene)) || /* their helpers are told at the start */
-               (turn != cfg.model_turn && e.src == &src_model)) { /* one that stands still kept only its picture */
+               ((turn != cfg.model_turn || look != cfg.model_look) && e.src == &src_model)) { /* one that stands still kept only its picture */
         if (str_ieq(prev, cfg.current))
             load_source(FALSE);
         else

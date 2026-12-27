@@ -42,7 +42,7 @@ Open **livewall** from the applications menu, or run `livewall -settings`. It lo
 - Add your own with **Add wallpaper**, or drop files or folders on the window. The ✕ on a card (or the Delete key) takes it out of the list; your file stays, and **Undo** brings it back.
 - On the right: pause, stop, speed, brightness, the settings a page or scene comes with, playback rules, and changing the wallpaper by itself.
 - **Community** shows wallpapers shared by others. Each download is checked against a signed list (this needs GnuTLS, which most systems have, and `curl` or `wget`).
-- **Lock screen** chooses the wallpaper for `livewall -lock`, and can make a still picture of it.
+- **Lock screen** chooses the wallpaper for `livewall -lock`, with its own speed and brightness if you like, and can make a still picture of it.
 
 ## Tray icon
 
@@ -74,6 +74,7 @@ Everything can also be done with commands:
 | `livewall -quit` | Stop the wallpaper |
 | `livewall -lock` | Lock now (see [Lock screen](#lock-screen)) |
 | `livewall -lock-set nightsky` | The lock screen wallpaper (`same` = as the desktop) |
+| `livewall -lock-brightness 50` | The lock screen's own brightness; also `-lock-speed` and `-lock-breathing` (`same` = as the desktop) |
 | `livewall -lock-picture` | A still picture of it, for lockers that take a picture |
 
 **Change wallpaper by itself**, from a list you make:

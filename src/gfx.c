@@ -22,6 +22,7 @@ static BOOL time_open; /* begin was issued for times[time_next] */
 float source_speed = 1.0f;
 UINT source_fps = 30;
 UINT source_breath = BREATH_CALM;
+UINT source_look = LOOK_STUDIO;
 BOOL source_ultra, source_sound, source_media, source_aloud, source_turn;
 UINT source_w, source_h;
 
