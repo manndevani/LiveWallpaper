@@ -119,10 +119,11 @@ const WCHAR *const kEveryShort[] = {L"Every 5 min", L"Every 15 min", L"Every 30 
                                     L"Every 3 hours", L"Every day",  L"Each sign-in"};
 const int EVERY = 7;
 const WCHAR *const kOrderLabel[] = {L"In order", L"Shuffle"};
-const WCHAR *const kFilters[] = {L"All", L"Animated", L"Videos", L"Pictures", L"Scenes", L"Steam", L"Community"};
-const int FILTERS = 7;
-const int STEAM = 5;     /* Wallpaper Engine's wallpapers from Steam; hidden without its folder */
-const int COMMUNITY = 6; /* the filter that shows the gallery */
+const WCHAR *const kFilters[] = {L"All", L"Animated", L"Videos", L"Pictures", L"Scenes", L"3D", L"Steam", L"Community"};
+const int FILTERS = 8;
+const int MODELS = 5;    /* 3D models, with an import tile of their own */
+const int STEAM = 6;     /* Wallpaper Engine's wallpapers from Steam; hidden without its folder */
+const int COMMUNITY = 7; /* the filter that shows the gallery */
 const int STEAM_MAX = 2000;
 
 #define WM_APP_ADD (WM_APP + 1)
@@ -440,8 +441,9 @@ bool passes_filter(UINT i)
     switch (s.filter) {
     case 1: return k == KIND_SHADER || k == KIND_CUSTOM_SHADER; /* the interactive ones too */
     case 2: return k == KIND_VIDEO;
-    case 3: return k == KIND_GIF || k == KIND_IMAGE || k == KIND_MODEL;
+    case 3: return k == KIND_GIF || k == KIND_IMAGE;
     case 4: return k == KIND_SCENE;
+    case MODELS: return k == KIND_MODEL;
     default: return true;
     }
 }
@@ -1817,7 +1819,8 @@ void draw_grid()
         s.tile_id[s.tile_n++] = ID_CARD + (int)order[k];
     }
     s.tile_id[s.tile_n++] = ID_ADD;
-    s.tile_id[s.tile_n++] = ID_ADD_DIR;
+    if (s.filter != MODELS) /* a model is one file */
+        s.tile_id[s.tile_n++] = ID_ADD_DIR;
     s.tile_ch = ch;
     UINT rows = (tiles + COLS - 1) / COLS;
     float content = PADG + rows * ch + (rows - 1) * GAP + PADG;
@@ -1838,17 +1841,18 @@ void draw_grid()
                              card.bottom < s.grid.bottom ? card.bottom : s.grid.bottom);
 
         if (k == n) { /* add tile */
-            bool hov = s.hover == ID_ADD;
+            bool hov = s.hover == ID_ADD, model = s.filter == MODELS;
+            const WCHAR *add = model ? L"Import 3D model" : L"Add wallpaper";
             fill(card, hov ? s.th.hover : alpha(s.th.card, 0.5f), 7);
             outline(card, hov ? s.th.sub : s.th.line, 7, 1, s.dash);
             float cy = y + ch / 2;
             text(L"\xE710", R(x, cy - 30, x + cw, cy - 8), s.f_icon, s.th.sub, DWRITE_TEXT_ALIGNMENT_CENTER);
-            text(L"Add wallpaper", R(x, cy - 6, x + cw, cy + 12), s.f_small, s.th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
-            text(L"or drop files or folders here", R(x + 4, cy + 12, x + cw - 4, cy + 28), s.f_small, s.th.faint,
+            text(add, R(x, cy - 6, x + cw, cy + 12), s.f_small, s.th.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(model ? L"or drop .glb files here" : L"or drop files or folders here", R(x + 4, cy + 12, x + cw - 4, cy + 28), s.f_small, s.th.faint,
                  DWRITE_TEXT_ALIGNMENT_CENTER);
             hit(clip, ID_ADD);
-            hit_label(RB_BUTTON, L"Add wallpaper");
-            { /* a wallpaper's folder (Wallpaper Engine, Lively): Windows' file dialog can't pick both */
+            hit_label(RB_BUTTON, add);
+            if (!model) { /* a wallpaper's folder (Wallpaper Engine, Lively): Windows' file dialog can't pick both */
                 const WCHAR *label = L"Choose a folder\x2026";
                 float lw = text_width(label, s.f_small);
                 D2D1_RECT_F r = R(x + (cw - lw) / 2 - 6, cy + 32, x + (cw + lw) / 2 + 6, cy + 52);
@@ -3824,7 +3828,8 @@ bool add_paths(const WCHAR *const *paths, UINT n)
     for (UINT i = 0; i < n; i++)
         add_one(paths[i], r, true);
     if (r.added) {
-        s.filter = 0;
+        if (s.filter != MODELS || kind_of(cfg.lib[cfg.lib_count - 1]) != KIND_MODEL)
+            s.filter = 0;
         s.scroll = 1e6f; /* scroll to the end, where new items are */
         apply(true);
     }
@@ -3961,11 +3966,16 @@ void add_files()
         {L"3D models (GLB)", L"*.glb"},
     };
     FILEOPENDIALOGOPTIONS o = 0;
-    dlg->SetFileTypes(sizeof types / sizeof types[0], types);
-    add_workshop_place(dlg);
+    const UINT count = sizeof types / sizeof types[0];
+    bool model = s.filter == MODELS;
+    dlg->SetFileTypes(count, types);
+    if (model)
+        dlg->SetFileTypeIndex(count); /* the last one: 3D models */
+    else
+        add_workshop_place(dlg);
     dlg->GetOptions(&o);
     dlg->SetOptions(o | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-    dlg->SetTitle(L"Add wallpapers");
+    dlg->SetTitle(model ? L"Import 3D models" : L"Add wallpapers");
     if (SUCCEEDED(dlg->Show(s.hwnd)))
         add_picked(dlg);
     RELEASE(dlg);

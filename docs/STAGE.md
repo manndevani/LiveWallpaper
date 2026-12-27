@@ -41,7 +41,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
    - *Turn slowly* in Settings: the model goes around once a minute; lamp and room stay. Off at first, because a model that stands still costs nothing once it is drawn.
    - Test: `node tools\stage\check.js build\livewall.exe`.
 3. The looks: Studio, Dots, Letters, Pencil, Pixels. **Done 2026-12-27**, with separate settings for the desktop and the lock screen. Described below.
-4. Settings: adding by dropping, the look, the room's colour, turning on or off, the model's size.
+4. Settings: a tab of their own with an import tile (**done 2026-12-27**), adding by dropping, the look, the room's colour, turning on or off, the model's size.
 5. The same on Linux.
 
 ## The looks (built 2026-12-27)
