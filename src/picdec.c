@@ -18,16 +18,6 @@ static struct {
     RECT prev;
 } p;
 
-static UINT64 parse_u64(const WCHAR **s)
-{
-    UINT64 v = 0;
-    while (**s == ' ')
-        (*s)++;
-    for (; **s >= '0' && **s <= '9'; (*s)++)
-        v = v * 10 + (UINT64)(**s - '0');
-    return v;
-}
-
 static UINT meta_uint(IWICMetadataQueryReader *r, const WCHAR *name, UINT def)
 {
     PROPVARIANT v;

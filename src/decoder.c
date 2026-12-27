@@ -214,16 +214,6 @@ static int fail(LONG at, HRESULT hr)
     return 1;
 }
 
-static UINT64 parse_u64(const WCHAR **s)
-{
-    UINT64 v = 0;
-    while (**s == ' ')
-        (*s)++;
-    for (; **s >= '0' && **s <= '9'; (*s)++)
-        v = v * 10 + (UINT64)(**s - '0');
-    return v;
-}
-
 /* The device has to be on the engine's graphics card to share a texture. */
 static HRESULT make_device(void)
 {

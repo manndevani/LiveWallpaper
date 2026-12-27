@@ -4,9 +4,13 @@
 #include "gfx.h"
 #include "pose.h"
 #include "props.h"
+#include "rooms.h"
 
 static const WCHAR *const kMove[MOVES] = {L"still", L"spin", L"mouse"};
 static const WCHAR *const kLight[LIGHTS] = {L"studio", L"soft", L"dramatic", L"night"};
+
+static const WCHAR *const kRoomName[ROOMS + 1] = {L"studio", L"window", L"corner", L"shelf", L"clay", L"blinds", L"leaves",
+                                                  L"podium", L"arch", L"water", L"sand", L"gallery", L"sunset"};
 
 static const struct {
     const WCHAR *key;
@@ -22,10 +26,11 @@ static const struct {
     {L"x", 0, -100, 100, NULL},
     {L"y", 0, -100, 100, NULL},
     {L"light", LIGHT_STUDIO, 0, LIGHTS - 1, kLight},
+    {L"scene", 0, 0, ROOMS, kRoomName},
 };
 
 Pose source_pose = {{MOVE_STATIC, 100, 100}};
-BOOL source_live;
+BOOL source_live, source_patient;
 
 void pose_first(Pose *p)
 {

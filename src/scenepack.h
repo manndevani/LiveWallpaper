@@ -16,9 +16,10 @@ typedef struct {
 } SceneBase;
 BOOL scene_base_open(SceneBase *b);
 
-/* One of the free fonts that come with livewall (src\scene\fonts), a resource of their own, so that only a scene that
-   asks for one unpacks them. NULL: there is none of that name. The caller frees it. */
-BYTE *scene_font(const WCHAR *name, DWORD *size);
+/* One file of such a resource, only unpacked when it is asked for: "FONTS", the free fonts that come with livewall
+   (src\scene\fonts), and "ROOMPS", the programs of the rooms for 3D models (room.c). NULL: there is none of that
+   name. The caller frees it. */
+BYTE *pack_file(const WCHAR *resource, const WCHAR *name, DWORD *size);
 
 #ifdef __cplusplus
 }

@@ -43,8 +43,18 @@ A test program outside the project: a round studio room, one soft shadow, a made
 3. The looks: Studio, Dots, Letters, Pencil, Pixels. **Done 2026-12-27**, with separate settings for the desktop and the lock screen. Described below.
 4. Settings: a tab of their own with an import tile, a preview to drag, movement, size, place and lighting. **Done 2026-12-27.** Described below.
 5. Real glass. **Done 2026-12-27.** Described below. Not done: a real all-round photo as the light and reflections (Poly Haven's are free for any use).
-6. **Scenes (the user's idea, 2026-12-27, not built):** the same model in many different places, like a showcase. The six pictures the user sent are a starting idea, not the list: a plain wall with a table or shelf, and a slanted patch of window light with soft edges.
+6. **Scenes** (the user's idea, 2026-12-27). **Done 2026-12-28.** Described below.
 7. The same on Linux.
+
+## Scenes (built 2026-12-28)
+
+- **What the user sees:** *Scene* under a model's settings (look Studio only): a list of small pictures. The studio room, and twelve places: Window light, Dark corner, Shelf, Clay, Blinds, Leaves, Podium, Arch, Water, Sand, Gallery, Sunset lamp. Saved per model and separately for the lock screen (`scene=`, `pose.c`). A scene has its own light, so *Lighting* is only there for the studio room.
+- **A scene is a few shapes, a window and surfaces**, written as sums, not a picture: sharp on every screen, tall or wide. All twelve are in `rooms.hlsl`, their numbers (eye, sun, where the model stands, how wide it may be) in `rooms.h`.
+- **The light from wall to wall is worked out beforehand**, by `tools/stage/bake.js`, into one small picture per scene (`src/rooms/`). On the Intel chip it would take 0.2 to 3 s for one rough picture.
+- **On the PC the room is drawn once**, 64 pictures added up, a few strips at a time, so that the desktop and livewall itself go on meanwhile; the last picture stays until it is done. Each frame only puts the model, its shadow and its reflection (Water) into the part of the picture that changes. The model is lit by what it would see around it in that room.
+- **After a change to a room's shapes, light or surfaces:** `node tools/stage/bake.js <livewall.exe> <nr> 16 6 src/rooms` (Clay: `3 40 1`; about a minute each, Clay about 8, on the RTX), then build, then `node tools/stage/small.js <livewall.exe>` for the list's pictures, and build again. `BAKE_KEEP` uses a kept result again: delete it when the room changed.
+- **A new room:** a row in `rooms.h`, its parts in `rooms.hlsl`, a name in `pose.c` and `settings.cpp`, `build.bat`, `livewall.rc`.
+- **Limits:** the model doesn't throw coloured light onto the room. Glass is reflected in the water only by its shine. What the model sees of the room is the same wherever it is moved to.
 
 ## Setting up a model (built 2026-12-27, from the user's mockup)
 

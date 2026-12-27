@@ -1,7 +1,7 @@
 /* scenepack.c - see scenepack.h.
  *
  * The resource is LZMS-compressed with Windows' Compression API; cabinet.dll
- * is loaded here only, so the engine never maps it. Inside, per file: name
+ * is loaded here only, and let go again. Inside, per file: name
  * length (2 bytes), the name, size (4 bytes), the bytes (tools\pack.c). */
 #include "common.h"
 #include "scenepack.h"
@@ -95,16 +95,16 @@ BOOL scene_base_open(SceneBase *b)
     return FALSE;
 }
 
-BYTE *scene_font(const WCHAR *name, DWORD *size)
+BYTE *pack_file(const WCHAR *resource, const WCHAR *name, DWORD *size)
 {
     WCHAR is[64];
     const BYTE *data;
-    BYTE *font = NULL, *all;
+    BYTE *file = NULL, *all;
     SIZE_T n, at = 0;
-    all = pack_bytes(L"FONTS", &n);
-    while (all && !font && next_file(all, n, &at, is, 64, &data, size))
-        if (str_ieq(is, name) && (font = (BYTE *)mem_alloc(*size)) != NULL)
-            memcpy(font, data, *size);
+    all = pack_bytes(resource, &n);
+    while (all && !file && next_file(all, n, &at, is, 64, &data, size))
+        if (str_ieq(is, name) && (file = (BYTE *)mem_alloc(*size)) != NULL)
+            memcpy(file, data, *size);
     mem_free(all);
-    return font;
+    return file;
 }

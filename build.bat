@@ -16,12 +16,15 @@ set SH=src\shaders
 rem Shaders are compiled now and embedded, so the app never needs the HLSL compiler
 rem (except for user-supplied .hlsl files).
 fxc /nologo /T vs_4_0 /E vs_main /O3 /Vn g_vs /Fh build\vs.h %SH%\fullscreen.hlsl >nul || exit /b 1
-rem The 3D stage: one file, thirteen programs. And the looks drawn from it, two programs each.
+rem The 3D stage: one file, fifteen programs. And the looks drawn from it, two programs each.
 for %%s in (vs_model vs_shadow vs_moving vs_moving_shadow) do (
     fxc /nologo /T vs_4_0 /E %%s /O3 /Qstrip_reflect /Vn g_%%s /Fh build\%%s.h %SH%\stage.hlsl >nul || exit /b 1
 )
-for %%s in (ps_model ps_room ps_above ps_contact ps_dark ps_fall ps_seen ps_glass ps_behind ps_tint ps_pane) do (
+for %%s in (ps_model ps_room ps_above ps_contact ps_dark ps_fall ps_seen ps_place ps_settle ps_glass ps_behind ps_tint ps_pane) do (
     fxc /nologo /T ps_4_0 /E %%s /O3 /Qstrip_reflect /Vn g_%%s /Fh build\%%s.h %SH%\stage.hlsl >nul || exit /b 1
+)
+for %%s in (0 1 2 3 4 5 6 7 8 9 10 11) do (
+    fxc /nologo /T ps_4_0 /E ps_main /O3 /Qstrip_reflect /D NR=%%s /Fo build\room%%s.cso %SH%\rooms.hlsl >nul || exit /b 1
 )
 for %%s in (ps_dots_first ps_dots ps_letters_first ps_letters ps_pencil_first ps_pencil ps_pixels_first ps_pixels) do (
     fxc /nologo /T ps_4_0 /E %%s /O3 /Qstrip_reflect /Vn g_%%s /Fh build\%%s.h %SH%\looks.hlsl >nul || exit /b 1
@@ -41,6 +44,10 @@ rem /PDBALTPATH puts only its file name in the exe, not this folder. The code is
 rem livewall's own scene files, packed and compressed into one resource. Only the scene helper unpacks it
 rem (scenepack.c); the engine never loads it.
 cl /nologo /O1 /W3 tools\pack.c /Fobuild\ /Fe:build\pack.exe >nul || exit /b 1
+rem The rooms' programs, 540 KB, pack down to a tenth; only the room that shows is unpacked (room.c).
+set ROOMS=
+for %%s in (0 1 2 3 4 5 6 7 8 9 10 11) do call set ROOMS=%%ROOMS%% build\room%%s.cso
+build\pack.exe build\roomps.bin %ROOMS% || exit /b 1
 build\pack.exe build\scenes.bin src\native\base.pkg src\scene\base_random.bin || exit /b 1
 rem The free fonts scenes use, with their licences: unpacked only when a scene asks for one.
 set FONTS=

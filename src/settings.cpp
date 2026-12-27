@@ -13,6 +13,7 @@
 #include "ipc.h"
 #include "preview.h"
 #include "pose.h"
+#include "rooms.h"
 #include "settings.h"
 #include "lock.h"
 #include "gallery.h"
@@ -97,6 +98,8 @@ enum {
     ID_MOVE = 290,    /* + Move */
     ID_VIEW = 300, ID_VIEW_MOVE /* while the right button drags it */, ID_VIEW_RESET, ID_VIEW_SPIN, ID_VIEW_BIG, /* its preview */
     ID_PLACE, ID_PLBACK, ID_LIGHT, /* the "Position & Rotation" panel, and the lighting's menu */
+    ID_ROOMS = 308, ID_ROBACK,     /* the "Scene" panel: the room a 3D model stands in */
+    ID_ROOM = 320,    /* + POSE_ROOM's value */
     ID_NOTE = 230,    /* + index: a paragraph, for screen readers only */
     ID_PROP = 4000,   /* + row */
     ID_GCARD = 3000,  /* + gallery index */
@@ -116,6 +119,9 @@ const WCHAR *const kBreathLabel[] = {L"Calm", L"Box", L"4-7-8"}; /* config.h, Br
 const WCHAR *const kBreathSay[] = {L"In 5 s, out 5 s", L"In, hold, out, hold: 4 s each", L"In 4 s, hold 7 s, out 8 s"};
 const WCHAR *const kLookLabel[] = {L"Studio", L"Dots", L"Letters", L"Pencil", L"Pixels"}; /* config.h, Look */
 const WCHAR *const kMoveLabel[] = {L"Static", L"Spin", L"Mouse"};                         /* pose.h, Move */
+/* pose.h, POSE_ROOM; the small pictures of them are in the same order (tools/stage/small.js) */
+const WCHAR *const kRoomLabel[ROOMS + 1] = {L"Studio room", L"Window light", L"Dark corner", L"Shelf", L"Clay", L"Blinds", L"Leaves",
+                                            L"Podium", L"Arch", L"Water", L"Sand", L"Gallery", L"Sunset lamp"};
 const WCHAR *const kLightLabel[] = {L"Studio", L"Soft", L"Dramatic", L"Night"};           /* pose.h, Light */
 const WCHAR *const kClockLabel[] = {L"Off", L"Bold", L"Thin", L"Hands", L"Small"}; /* clockface.h, ClockStyle */
 const UINT kEvery[] = {5, 15, 30, 60, 180, 1440, 0}; /* minutes; 0 = at each sign-in */
@@ -306,6 +312,9 @@ struct State {
     bool pose_stale;
     bool pose_own;       /* the lock screen has something of its own for it */
     bool place;          /* the "Position & Rotation" panel is open */
+    bool rooms;          /* the "Scene" panel */
+    float rooms_from;    /* how far the settings were scrolled when it opened */
+    ID2D1Bitmap *rooms_bmp; /* its small pictures, one below the other */
 
     /* The preview of a 3D model: it stays open (preview.h, view_open) while
        it is on screen and the window is the one in use. */
@@ -1005,6 +1014,8 @@ void seg_label(int base, const WCHAR *label, bool on)
         wsprintfW(t, L"Look: %s", label);
     else if (base == ID_MOVE)
         wsprintfW(t, L"Movement: %s", label);
+    else if (base == ID_ROOM)
+        wsprintfW(t, L"Scene: %s", label);
     else if (base == ID_CLSTYLE)
         wsprintfW(t, L"Clock: %s", label);
     else if (base == ID_LOCK_WAIT)
@@ -1385,16 +1396,27 @@ void gallery_installed(int i, bool ok)
     }
 }
 
-/* A checked preview picture, as a Direct2D bitmap. */
-ID2D1Bitmap *load_png(const WCHAR *path)
+/* A file that is part of livewall.exe (livewall.rc). */
+bool own_stream(IWICImagingFactory *wic, const WCHAR *name, IWICStream **st)
 {
+    HRSRC res = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    HGLOBAL mem = res ? LoadResource(nullptr, res) : nullptr;
+    return mem && SUCCEEDED(wic->CreateStream(st)) &&
+           SUCCEEDED((*st)->InitializeFromMemory((BYTE *)LockResource(mem), SizeofResource(nullptr, res)));
+}
+
+/* A checked preview picture, or one that comes with livewall (path NULL, its name), as a Direct2D bitmap. */
+ID2D1Bitmap *load_png(const WCHAR *path, const WCHAR *own = nullptr)
+{
+    IWICStream *st = nullptr;
     IWICImagingFactory *wic = nullptr;
     IWICBitmapDecoder *dec = nullptr;
     IWICBitmapFrameDecode *frame = nullptr;
     IWICFormatConverter *conv = nullptr;
     ID2D1Bitmap *bmp = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
-        SUCCEEDED(wic->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        (path ? SUCCEEDED(wic->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))
+              : own_stream(wic, own, &st) && SUCCEEDED(wic->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec))) &&
         SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
         SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
                                    WICBitmapPaletteTypeCustom)))
@@ -1402,6 +1424,7 @@ ID2D1Bitmap *load_png(const WCHAR *path)
     RELEASE(conv);
     RELEASE(frame);
     RELEASE(dec);
+    RELEASE(st);
     RELEASE(wic);
     return bmp;
 }
@@ -3347,6 +3370,54 @@ void draw_place(float x, float y, float w)
     }
 }
 
+/* The "Scene" panel is open. The other looks have a background of their own. */
+bool rooms_here()
+{
+    return s.rooms && kind_of(shown_id()) == KIND_MODEL && show_get(SHOW_LOOK) == LOOK_STUDIO;
+}
+
+/* Its top, with the preview, stays while the pictures scroll. Returns where it ends. */
+float draw_rooms_top(float x, float y, float w)
+{
+    button(R(x, y, x + 84, y + 28), L"\xE72B", L"Back", ID_ROBACK, false);
+    y += 38;
+    text(L"Scene", R(x, y, x + w, y + 24), s.f_title, s.th.text);
+    y += 32;
+    return draw_view_row(x, y, w);
+}
+
+/* The rooms a model can stand in, as pictures. */
+void draw_rooms(float x, float y, float w)
+{
+    const float gap = 8, tw = (w - gap) / 2, th = tw * 9 / 16;
+    int now = pose()->v[POSE_ROOM];
+    y += 4;
+    if (!s.rooms_bmp)
+        s.rooms_bmp = load_png(nullptr, L"ROOMS");
+    for (int i = 0; i <= ROOMS; i++) {
+        D2D1_RECT_F r = R(x + i % 2 * (tw + gap), y, x + i % 2 * (tw + gap) + tw, y + th);
+        if (s.hover == ID_ROOM + i)
+            fill(R(r.left - 3, r.top - 3, r.right + 3, r.bottom + 21), s.th.hover, 4);
+        if (s.rooms_bmp) {
+            D2D1_SIZE_F all = s.rooms_bmp->GetSize();
+            float h = all.height / (ROOMS + 1);
+            s.rt->DrawBitmap(s.rooms_bmp, r, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, R(0, h * i, all.width, h * (i + 1)));
+        } else {
+            fill(r, s.th.blank, 0);
+        }
+        outline(r, s.th.line, 0);
+        if (i == now)
+            outline(r, s.th.accent, 0, 2);
+        text(kRoomLabel[i], R(r.left, r.bottom + 1, r.right, r.bottom + 19), s.f_label, i == now ? s.th.text : s.th.sub);
+        hit(R(r.left, r.top, r.right, r.bottom + 19), ID_ROOM + i);
+        seg_label(ID_ROOM, kRoomLabel[i], i == now);
+        if (i == now)
+            mark_sel();
+        if (i % 2 || i == ROOMS)
+            y += th + 28;
+    }
+}
+
 /* Switches that apply to every scene (config.ini [scene]); the engine
    hands them to its helper (src_scene.c). Each says what it costs, so neither needs a question. */
 void draw_scenes(float x, float y, float w)
@@ -3507,12 +3578,14 @@ void draw_inspector()
 
     /* The wallpaper's settings, under the tabs: they scroll when they don't
        fit, as the library does. */
-    D2D1_RECT_F view = R(x0, 14 + TABS, W, H - FOOT);
+    D2D1_RECT_F view = R(x0, rooms_here() ? draw_rooms_top(x, 14 + TABS, w) : 14 + TABS, W, H - FOOT);
     s.iview = view;
     s.iclip = true;
     s.ibottom = view.top;
     s.rt->PushAxisAlignedClip(view, D2D1_ANTIALIAS_MODE_ALIASED);
-    if (lock)
+    if (rooms_here())
+        draw_rooms(x, view.top - s.iscroll, w);
+    else if (lock)
         draw_lock(x, view.top - s.iscroll, w);
     else
         draw_desktop(x, view.top - s.iscroll, w);
@@ -3576,9 +3649,18 @@ float draw_show(float x, float y, float w, const WCHAR *id)
         y += 56;
         link_row(x, y, w, L"Position & Rotation", pose_placed() ? L"Custom \x203A" : L"Default \x203A", ID_PLACE);
         y += 26;
-        wsprintfW(v, L"%s \x203A", kLightLabel[pose()->v[POSE_LIGHT]]);
-        link_row(x, y, w, L"Lighting", v, ID_LIGHT);
-        y += 32;
+        int room = show_get(SHOW_LOOK) == LOOK_STUDIO ? pose()->v[POSE_ROOM] : 0; /* the other looks have their own background */
+        if (show_get(SHOW_LOOK) == LOOK_STUDIO) {
+            wsprintfW(v, L"%s \x203A", kRoomLabel[room]);
+            link_row(x, y, w, L"Scene", v, ID_ROOMS);
+            y += 26;
+        }
+        if (!room) { /* a scene has its own light */
+            wsprintfW(v, L"%s \x203A", kLightLabel[pose()->v[POSE_LIGHT]]);
+            link_row(x, y, w, L"Lighting", v, ID_LIGHT);
+            y += 26;
+        }
+        y += 6;
     }
     return y;
 }
@@ -4146,6 +4228,7 @@ void drop_target()
     RELEASE(s.clock_bmp);
     RELEASE(s.brush);
     RELEASE(s.view_bmp); /* made for this target */
+    RELEASE(s.rooms_bmp);
     s.view_dirty = true;
     RELEASE(s.rt);
 }
@@ -4837,7 +4920,7 @@ void use_wall(const WCHAR *id)
     } else if (s.rot) {
         rot_toggle(id);
     } else {
-        s.apps = s.scenes = s.rules = s.clock = s.appset = s.place = false;
+        s.apps = s.scenes = s.rules = s.clock = s.appset = s.place = s.rooms = false;
         set_desk_wall(id);
         apply(true);
         if (!cfg.lock[0] && cfg.lock_picture)
@@ -5048,6 +5131,15 @@ void activate(int id)
     } else if (id == ID_PLACE || id == ID_PLBACK) {
         s.place = id == ID_PLACE;
         invalidate();
+    } else if (id == ID_ROOMS || id == ID_ROBACK) {
+        s.rooms = id == ID_ROOMS;
+        if (s.rooms)
+            s.rooms_from = s.iscroll;
+        s.iscroll = s.rooms ? 0 : s.rooms_from;
+        invalidate();
+    } else if (id >= ID_ROOM && id <= ID_ROOM + ROOMS) {
+        pose_set(POSE_ROOM, id - ID_ROOM);
+        pose_changed();
     } else if (id == ID_LIGHT) {
         pick_light();
     } else if (id == ID_LOCK_FOLLOW) {
@@ -5132,7 +5224,7 @@ int row_of(int id)
     static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 2}, {ID_FIT, 3},
                                    {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
                                    {ID_BREATH, BREATHS}, {ID_LOOK, LOOKS}, {ID_CLSTYLE, CLOCK_STYLES},
-                                   {ID_MOVE, MOVES}};
+                                   {ID_MOVE, MOVES}, {ID_ROOM, ROOMS + 1}};
     for (UINT i = 0; i < sizeof range / sizeof range[0]; i++)
         if (id >= range[i][0] && id < range[i][0] + range[i][1])
             return range[i][0];
@@ -5268,7 +5360,8 @@ void slider_key(int id, UINT vk)
 void press(int id)
 {
     static const int pair[][2] = {{ID_APPS, ID_ABACK}, {ID_ROT, ID_RBACK}, {ID_SCENES, ID_SBACK},
-                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}, {ID_CLOCK, ID_CLBACK}, {ID_PLACE, ID_PLBACK}};
+                                   {ID_RULES, ID_RUBACK}, {ID_APPSET, ID_APBACK}, {ID_CLOCK, ID_CLBACK}, {ID_PLACE, ID_PLBACK},
+                                   {ID_ROOMS, ID_ROBACK}};
     activate(id);
     for (UINT i = 0; i < sizeof pair / sizeof pair[0]; i++) {
         if (id == pair[i][0])
@@ -5311,6 +5404,8 @@ bool on_key(UINT vk)
             press(ID_VIEW_BIG);
         else if (s.place && view_here())
             press(ID_PLBACK);
+        else if (rooms_here() && view_here())
+            press(ID_ROBACK);
         else
             DestroyWindow(s.hwnd);
         return true;

@@ -2254,3 +2254,15 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Two layers of glass are not enough for moving models:** glass behind other glass in the same layer vanished, a ball cut in half beside a pane.
 - **Steps along the bent light have to be about a pixel.** With 24 fixed steps, things in and behind glass had ragged edges and missing pieces.
 - A still picture, the mean of 16: about 1 s for one 4K picture on the RTX, starting the program included. Afterwards nothing is drawn; the engine held 75 MB of private memory.
+
+## Scenes for 3D models (2026-12-28, 1920x1080)
+
+- **Light from wall to wall is too slow to work out on the PC.** One rough picture, RTX A3000 / Intel UHD: Window light 19 / 186 ms, Water 27 / 276, Dark corner 47 / 527, Clay 275 / 2972. Worked out beforehand it is a JPEG of 24 to 90 KB per room.
+- **8 bits are too few for that light** in dark rooms: it needs a gain per picture and a little noise when it is stretched, or bands show.
+- **150 steps along a ray were too few for dunes and a far horizon:** rays that pass close along the ground ran out of steps and showed sky. 500 steps cure it; most rays need far fewer, so it hardly costs anything.
+- **Fewer pictures with more looks at the sun each is no gain.** 16 pictures with 4 looks instead of 64 with 1: Window light 1.8 s instead of 1.6, Water 5.3 instead of 2.4, Clay 8.5 instead of 7.4 (Intel). Put back.
+- **Small pieces keep the desktop smooth, not the program.** With the drawing cut into strips the desktop had no late frame, but the engine's own thread stood in the driver for up to 6.7 s. Now it asks the card whether it is done (`D3D11_QUERY_EVENT`) and gives it about 20 ms of work at a time. **Judge the card by time, not by the number of calls:** when the driver holds the call back, every call looks quick; that way it still stood for 0.28 s, by time 0.11 s.
+- **Compiled shaders pack very well together:** the twelve room programs are 537 KB, 20 KB with Windows' LZMS (they are alike). livewall.exe went from 3.88 to 3.35 MB.
+- **Memory grew from 2.8 to 14 MB on every change of set-up** and stayed there, because it was only handed back once after the start. Not the picture reader: a helper process for it gained nothing (3.6 to 3.8 MB against 3.8).
+- **`D3DCompile` takes a macro of three numbers as one argument** in a nested macro; `bake.js` puts the numbers in itself.
+- **A picture taken of a test wall (`PrintWindow`) can show the user's own wallpaper:** two engines' windows lie side by side behind the icons and take turns on top. Check which is on top before believing the picture.

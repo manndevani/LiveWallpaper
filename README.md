@@ -16,7 +16,7 @@
 
 <p align="center"><img src="docs/images/preview.gif" alt="five of livewall's built-in live wallpapers playing: Aurora, Dunes, Night Sky, Ripples and Glow Grid" width="820"><br><sub>Five of the seven built-in wallpapers, shown at 2× speed.</sub></p>
 
-<p align="center"><img src="docs/images/glance.svg" alt="One 2.4 MB file, about 3 MB of memory for a built-in wallpaper, no graphics use when hidden, up to 60 frames a second" width="820"></p>
+<p align="center"><img src="docs/images/glance.svg" alt="One 3.4 MB file, about 3 MB of memory for a built-in wallpaper, no graphics use when hidden, up to 60 frames a second" width="820"></p>
 
 <p align="center"><b>Free forever · no ads · no tracking · no account</b></p>
 
@@ -65,7 +65,7 @@
 |---|---|
 | 🎮 **Wallpaper Engine** | scenes, videos and web pages from the Steam Workshop |
 | 🎬 **Videos** | mp4, mov, mkv, webm, wmv, avi |
-| 🧊 **3D models** | glb, standing still, spinning or following your mouse; turn, move, resize and light them in Settings; also as dots, letters, pencil or pixels (Windows) |
+| 🧊 **3D models** | glb, standing still, spinning or following your mouse; turn, move, resize and light them in Settings; in a studio or one of twelve scenes; also as dots, letters, pencil or pixels (Windows) |
 | 🖼️ **Pictures and GIFs** | gif, png, jpg, webp and more |
 | 🌐 **Web pages** | html, and Lively wallpapers |
 | ✨ **Your own shaders** | HLSL or GLSL, Shadertoy-style ([guide](docs/CUSTOM_SHADERS.md)) |

@@ -60,6 +60,7 @@ void str_copy(WCHAR *dst, const WCHAR *src, int cap);
 void str_cat(WCHAR *dst, const WCHAR *src, int cap);
 BOOL str_ieq(const WCHAR *a, const WCHAR *b);
 BOOL str_starts(const WCHAR *s, const WCHAR *prefix);
+UINT64 parse_u64(const WCHAR **s); /* the next number, and past it (what a helper is started with) */
 const WCHAR *path_file(const WCHAR *path);
 const WCHAR *path_ext(const WCHAR *path); /* includes the dot, "" if none */
 

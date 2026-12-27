@@ -79,6 +79,7 @@ static struct {
 
     BOOL parked;            /* the source freed its decoder during a long pause */
     BOOL trimmed;           /* memory handed back since we last drew */
+    BOOL waiting;           /* the source needs more ticks before it has a picture (Source.waiting) */
     BOOL settled;           /* startup-only memory handed back since drawing began */
     LONGLONG idle_since, trimmed_at, run_since;
 
@@ -253,6 +254,7 @@ static UINT want_scale(void) { return e.info.full_res ? 1 : cfg.scale; }
 #define FADE_WAIT_S 5.0
 
 static void update_state(void);
+static void unsettle(void);
 static void poll(void);
 
 #ifdef LW_TEST_FADE
@@ -362,6 +364,7 @@ static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
     LARGE_INTEGER now;
     FrameInfo f;
     double dt;
+    BOOL drew;
 
     QueryPerformanceCounter(&now);
     *at = now.QuadPart;
@@ -407,7 +410,9 @@ static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
     }
 
     gfx.dimmed = FALSE;
-    if (!e.src->draw(&f, force))
+    drew = e.src->draw(&f, force);
+    e.waiting = !drew && e.src->waiting && e.src->waiting();
+    if (!drew)
         return FALSE;
     gfx_dim(1.0f - cfg.brightness / 100.0f);
     return TRUE;
@@ -416,7 +421,7 @@ static BOOL draw_frame(BOOL advance, BOOL force, LONGLONG *at)
 static void render(BOOL advance, BOOL force)
 {
     LONGLONG now;
-    BOOL fading = gfx.fade != NULL;
+    BOOL fading = gfx.fade != NULL, waited = e.waiting;
 
     if (!e.src || !gfx.sc)
         return;
@@ -426,7 +431,7 @@ static void render(BOOL advance, BOOL force)
         e.last = t.QuadPart;
         return;
     }
-    if (timed(e.src))
+    if (timed(e.src) && !waited) /* what is done once says nothing about a frame */
         gfx_time_begin();
     /* Once the fade has begun every tick draws, also between a video's
        frames (force takes its last one again), so the fade stays smooth. */
@@ -450,8 +455,12 @@ static void render(BOOL advance, BOOL force)
             e.frames++;
     } else {
         gfx_time_end(); /* nothing drawn: the timing covers an empty frame */
-        if (fading && !e.fade_start && (double)(now - e.fade_saved) / (double)e.qpf > FADE_WAIT_S)
+        if (fading && !e.fade_start && !e.waiting && (double)(now - e.fade_saved) / (double)e.qpf > FADE_WAIT_S)
             fade_end(); /* the new one never drew: don't keep the copy */
+    }
+    if (waited && !e.waiting) {
+        unsettle();
+        update_state(); /* one that stands still, or is paused, has its picture now */
     }
 }
 
@@ -546,7 +555,8 @@ static void update_state(void)
     }
     if (e.web && !e.web_told)
         web_tell();
-    run = st == ST_RUNNING && e.src && (e.info.animated || gfx.fade);
+    run = e.src && ((st == ST_RUNNING && (e.info.animated || gfx.fade)) || /* also a paused one gets its first picture */
+                    (e.waiting && e.wall && !e.locked && !e.display_off));
     if (run != e.running) {
         if (run) {
             LARGE_INTEGER now;
@@ -663,10 +673,19 @@ static void trim_now(void)
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
+/* Another wallpaper, or the same one set up differently: what getting it ready took is handed back too. */
+static void unsettle(void)
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    e.run_since = now.QuadPart;
+    e.settled = FALSE;
+}
+
 /* Hands memory back to Windows. Whatever is needed again comes back on the
    next frame (from RAM, if Windows still has it, which it usually does).
 
-   While drawing: once, 5 s after drawing starts. Most of the ~14 MB a fresh
+   While drawing: once, 5 s after drawing starts or something else is shown (unsettle). Most of the ~14 MB a fresh
    D3D device holds (shader compilation, driver setup) is never touched again;
    the per-frame set is ~2-3 MB, and it stays at that (FINDINGS.md).
 
@@ -839,6 +858,8 @@ static void load_source(BOOL fallback)
         e.parked = FALSE;
         e.src = NULL;
     }
+    e.waiting = FALSE;
+    unsettle();
     if (e.web) {
         web_stop();
         e.web = FALSE;
@@ -856,6 +877,7 @@ static void load_source(BOOL fallback)
     source_media = cfg.scene_media;
     source_aloud = cfg.own_sound;
     source_model(id, FALSE, cfg.model_look);
+    source_patient = TRUE;
     source_w = (UINT)(e.has_area ? e.area.right - e.area.left : GetSystemMetrics(SM_CXVIRTUALSCREEN));
     source_h = (UINT)(e.has_area ? e.area.bottom - e.area.top : GetSystemMetrics(SM_CYVIRTUALSCREEN));
 
@@ -1758,6 +1780,7 @@ static void reload(void)
             wall_detach();
         if (e.src && e.src->again)
             e.src->again();
+        unsettle();
         if (speed != cfg.speed && e.running && e.src && e.src->play)
             e.src->play(TRUE); /* applies the new playback rate */
         render(FALSE, TRUE);   /* fit, brightness, quality */

@@ -39,6 +39,8 @@ typedef struct Source {
     BOOL (*next_open)(const WCHAR *path, const LUID *card);
     NextState (*next_step)(double time, UINT *us);
     void (*next_drop)(void);
+    /* optional: draw() returned FALSE because the picture isn't ready yet: it wants to be asked again (source_patient) */
+    BOOL (*waiting)(void);
 } Source;
 
 extern const Source src_shader, src_video, src_image, src_model, src_scene;

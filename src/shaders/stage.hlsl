@@ -19,6 +19,10 @@ cbuffer Stage : register(b1)
     // Glass (ps_glass)
     float4 pane;               // x: a number of its own for each of the pictures a still one is made of (0: one that moves), y: the side of tPane, z: how much higher a screen's whole view is than what is drawn of it, w: how dark its shadow is; 0: there is no glass
     float4 lens;               // xy: the view's size, zw: a depth picture's number -> how far away (away)
+    // Another room than the studio (rooms.hlsl)
+    float4 ray, ray_x, ray_y;  // a pixel -> the way the eye looks through it; ray.w: 1 if there is one
+    float4 sunny_x, sunny_y;   // a place -> tSunny
+    float4 around_;            // x: how soft shadows are, for each unit they fall; y: the wall behind; z: how high water is (-99: none)
 };
 cbuffer Part : register(b2)
 {
@@ -47,6 +51,14 @@ Texture2D tBackN : register(t13);        // with the way the glass faces there
 Texture2D tPane : register(t14);         // how the lamp's light on the floor is after the glass (ps_pane)
 Texture2D tTint : register(t15);         // and the lamp's picture of the glass: the light's colour after it, a: 0 where there is glass
 Texture2D<float> tFall : register(t17);  // moving models: how much of the lamp's light the floor has (ps_fall)
+// The room: roots of light / 2, without the sun's and the sun's; and how far away it is.
+Texture2D tRest : register(t18);
+Texture2D tSunlit : register(t19);
+Texture2D<float> tFar : register(t20);
+Texture2D tAround : register(t21);        // what a model sees all around itself,
+Texture2DArray tBlurred : register(t22);  // and more and more blurred
+Texture2D tSunny : register(t23);         // how much of the sun's light comes to the model
+Texture2D tMirror : register(t24);        // the model upside down, for water; its left is right
 Texture2D<float> tSolidFar : register(t16); // the far side of what tSolid shows (1: none)
 SamplerState sWrap : register(s1);
 SamplerComparisonState sShadow : register(s2);
@@ -110,11 +122,32 @@ float4 vs_moving_shadow(VsIn i, Hang h) : SV_Position
 
 static const float PI = 3.14159265;
 
+// The same of another room, from the pictures worked out beforehand (bake.js): 0, then this rough, the last all of a side.
+float3 seen_around(float3 d, float r)
+{
+    float2 uv = float2(atan2(d.x, -d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1, 1)) / PI);
+    float at = r < 0.25 ? r * 4 : r < 0.4 ? 1 + (r - 0.25) / 0.15 : min(2 + (r - 0.4) * 5, 5);
+    float2 low_ = float2(uv.x, clamp(uv.y, 0.5 / 32, 1 - 0.5 / 32));
+    float3 a, b = tBlurred.SampleLevel(sWrap, float3(low_, max(ceil(at) - 1, 0)), 0).rgb;
+    [branch] if (at < 1)
+        a = tAround.SampleLevel(sWrap, float2(uv.x, clamp(uv.y, 0.5 / 128, 1 - 0.5 / 128)), 0).rgb;
+    else
+        a = tBlurred.SampleLevel(sWrap, float3(low_, floor(at) - 1), 0).rgb;
+    a = lerp(a, b, frac(at));
+    return a * a * 4;
+}
+float3 sunny(float3 p) // what of the sun's light comes through the window to here
+{
+    return ray.w > 0 ? tSunny.SampleLevel(sClamp, float2(dot(p, sunny_x.xyz) + sunny_x.w, dot(p, sunny_y.xyz) + sunny_y.w), 0).rgb : 1;
+}
+
 // What a direction shows of the studio: a big soft window to the left, a slim
 // cool one to the right, a wide soft ceiling, a warm floor. r: how rough the
 // surface asking is (it sees everything blurred).
 float3 studio(float3 d, float r)
 {
+    [branch] if (ray.w > 0)
+        return seen_around(d, r);
     float3 c = lerp(low.rgb, high.rgb, smoothstep(-0.35 - r * 0.6, 0.35 + r * 0.6, d.y));
     float s = 0.05 + r * 0.85;
     c += left.rgb * smoothstep(0.86 - s, 0.92 + s * 0.35, dot(d, normalize(float3(-0.80, 0.50, 0.42)))) * (1 - 0.80 * r);
@@ -230,6 +263,13 @@ float3 screen(float3 c) // light -> screen colour
     return pow(c, 1 / 2.2);
 }
 
+float3 light_of(float3 c) // screen() the other way around
+{
+    c = pow(saturate(c), 2.2);
+    float3 a = 2.51 - 2.43 * c, b = 0.03 - 0.59 * c;
+    return (sqrt(b * b + 0.56 * a * c) - b) / (2 * a) / 0.66;
+}
+
 // The way the surface faces with its bumps: their own axes come from how the picture lies on it here.
 float3 bumped(VsOut i, float3 n)
 {
@@ -275,9 +315,9 @@ float4 shaded(VsOut i, bool front)
     float r2 = max(rough * rough, 0.01), a2 = r2 * r2, k = r2 * 0.5;
     float d = nh * nh * (a2 - 1) + 1;
     float3 shine = (f0 + (1 - f0) * pow(1 - vh, 5)) * (a2 / (PI * d * d) * 0.25 / ((nl * (1 - k) + k) * (nv * (1 - k) + k)));
-    float lit = 0;
+    float3 lit = 0;
     [branch] if (nl > 0) // not a ? b : c, which works out both
-        lit = lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35);
+        lit = lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35) * sunny(i.pos);
     float3 c = (diffuse / PI + shine) * nl * lit * beam.rgb;
     // The room's light: Karis' fit for how much of it a surface throws back.
     float4 q = rough * float4(-1, -0.0275, -0.572, 0.022) + float4(1, 0.0425, 1.04, -0.04);
@@ -367,6 +407,81 @@ float4 ps_room(VsOut i) : SV_Target
     return float4(c + (hash(i.sv.xy) - 0.5) / 255, eye.w > 0 ? shade : 1); // no visible steps in the soft slopes
 }
 
+// ---- another room ----
+
+// How much of the sun's light the model lets through to p: a shadow is the softer the farther it falls.
+float sun_there(float3 p, float2 px)
+{
+    float4 q = mul(float4(p, 1), light);
+    float2 uv = q.xy * float2(0.5, -0.5) + 0.5;
+    float deep = 1 / length(float3(light._13, light._23, light._33)), turn_by = hash(px + 3) * 6.2831853, sum = 0, n = 0;
+    if (any(uv < 0) || any(uv > 1) || q.z < 0)
+        return 1;
+    float reach = around_.x * max(q.z * deep, 0.1) + 0.001; // as if it stood at the very front
+    [loop] for (int i = 0; i < 16; i++) {
+        float a = i * 2.39996323 + turn_by, r = sqrt((i + 0.5) / 16) * reach;
+        float h = tShadow.SampleLevel(sClamp, uv + float2(cos(a), sin(a)) * r, 0);
+        if (h < min(q.z, 0.9999) - 0.002) {
+            sum += h;
+            n++;
+        }
+    }
+    if (n == 0 || n == 16) // all in the light or all in the dark, in a circle wider than the soft edge
+        return n == 0;
+    float edge = around_.x * max((q.z - sum / n) * deep, 0.03), lit = 0;
+    [loop] for (int k = 0; k < 40; k++) {
+        float a = k * 2.39996323 + turn_by, r = sqrt((k + 0.5) / 40) * edge;
+        lit += tShadow.SampleCmpLevelZero(sShadow, uv + float2(cos(a), sin(a)) * r, min(q.z, 0.9999) - 0.002);
+    }
+    return lit / 40;
+}
+
+// The room, from its three pictures (room.c), and what the model does to its light.
+struct Place { float4 c : SV_Target; float z : SV_Depth; };
+Place ps_place(float4 at : SV_Position)
+{
+    Place o;
+    int3 px = int3(at.xy, 0);
+    float3 d = normalize(ray.xyz + at.x * ray_x.xyz + at.y * ray_y.xyz), p = eye.xyz + d * tFar.Load(px);
+    float3 c = tRest.Load(px).rgb, s = tSunlit.Load(px).rgb;
+    c *= c * 4;
+    s *= s * 4;
+    float level = saturate(1 - abs(p.y) * 6);
+    [branch] if (level > 0) // close under it
+        c *= 1 - 0.85 * level * saturate(soft.w > 0 ? contact_there(p) : contact(p, at.xy));
+    [branch] if (any(s > 0)) {
+        s *= sun_there(p, at.xy);
+        if (pane.w > 0 && dot(p - float3(0, 0.5, 0), sun.xyz) < 0.5)
+            s *= through_glass(p);
+    }
+    c += s;
+    [branch] if (abs(p.y - around_.z) < 0.004) { // water: the ripples are those of rooms.hlsl
+        float r = length(p.xz), w = sin(r * 16) * 0.012 * exp(-r * 0.45) * smoothstep(0.75, 1.1, r);
+        float2 q = float2(1 - at.x / lens.x, at.y / lens.y) + float2(-p.x, p.z) / max(r, 0.01) * w * 0.34 * pane.z * float2(lens.y / lens.x, 1);
+        float4 m = tMirror.SampleLevel(sClamp, clamp(q, 0.5 / lens.xy, 1 - 0.5 / lens.xy), 0); // beyond its edges sClamp has white
+        c = lerp(c, light_of(m.rgb / max(m.a, 0.004)) * 0.4, m.a * 0.85);
+    }
+    float4 q = mul(float4(p, 1), view);
+    o.c = float4(screen(c) + (hash(at.xy) - 0.5) / 255, 1);
+    o.z = min(q.z / q.w, 0.99999);
+    return o;
+}
+
+// The sum of a room's many pictures -> what is kept of it: roots, finer than the screen shows.
+Texture2D tSum : register(t1);
+Texture2D tSumSun : register(t2);
+struct Settled { float4 rest : SV_Target0, sun : SV_Target1; };
+Settled ps_settle(float4 at : SV_Position)
+{
+    Settled o;
+    int3 px = int3(at.xy, 0);
+    float fine = (hash(at.xy) - 0.5) / 1023;
+    o.rest = float4(sqrt(tSum.Load(px).rgb) / 2 + fine, 1);
+    float3 s = sqrt(tSumSun.Load(px).rgb) / 2;
+    o.sun = float4(s > 0 ? s + fine : 0, 1);
+    return o;
+}
+
 // ---- glass ----
 // The view is drawn without the glass first (tBehind). Then, for each point of the glass's near side, a ray of
 // light is followed: it bends going in, crosses the glass as far as it is thick there, bends again going out,
@@ -380,17 +495,14 @@ float3 on_screen(float3 p) // x, y: 0..1 in the view; z: how far away
 }
 float away(float depth) { return lens.z / (1 - depth * lens.w); } // a depth picture's number -> as on_screen's z
 
-float3 light_of(float3 c) // screen() the other way around
-{
-    c = pow(saturate(c), 2.2);
-    float3 a = 2.51 - 2.43 * c, b = 0.03 - 0.59 * c;
-    return (sqrt(b * b + 0.56 * a * c) - b) / (2 * a) / 0.66;
-}
-
 // Where a ray from p meets the room: its floor, the curve, or the wall (make_room in src_model.c).
 float3 room_met(float3 p, float3 d)
 {
     static const float FLAT = 5, CURVE = 4;
+    if (ray.w > 0) { // another room: about where its ground and its wall are
+        float down = d.y < -0.001 ? -p.y / d.y : 30, back = d.z < -0.001 ? (-around_.y - p.z) / d.z : 30;
+        return p + d * clamp(min(down, back), 0, 30);
+    }
     [loop] for (int k = 0; k < 24; k++) {
         float r = length(p.xz), s = p.y < CURVE ? (r < FLAT ? p.y : CURVE - length(float2(r - FLAT, CURVE - p.y))) : soft.z - r;
         if (s < 0.002)
@@ -458,6 +570,8 @@ float4 seen_from(float3 p, float3 d, bool solids, bool blurred, float late, out 
 // The room in a direction the view doesn't show.
 float3 room_unseen(float3 at, float2 px)
 {
+    [branch] if (ray.w > 0)
+        return seen_around(normalize(at - float3(0, 1, 0)), 0);
     float3 c = room_at(at, normalize(at - eye.xyz)) * floor_.w;
     if (at.y < 0.01 && length(at.xz) < soft.z * 0.75)
         c *= on_floor(at, px);
@@ -470,6 +584,8 @@ float3 behind(float2 uv, float lod) // tBehind, never beyond its edge
 }
 float3 windows(float3 d, float rough) // of the room, which its walls don't show
 {
+    if (ray.w > 0) // seen_around has them
+        return 0;
     return max(studio(d, rough) - lerp(low.rgb, high.rgb, smoothstep(-0.35 - rough * 0.6, 0.35 + rough * 0.6, d.y)), 0);
 }
 
@@ -605,9 +721,9 @@ float4 ps_glass(VsOut i, bool front : SV_IsFrontFace) : SV_Target
     float3 f0 = lerp(f * f, base.rgb, metal), diffuse = base.rgb * (1 - metal) * (1 - clear);
     float r2 = max(rough * rough, 0.01), a2 = r2 * r2, k2 = r2 * 0.5, dd = nh * nh * (a2 - 1) + 1;
     float3 shine = (f0 + (1 - f0) * pow(1 - vh, 5)) * (a2 / (PI * dd * dd) * 0.25 / ((nl * (1 - k2) + k2) * (nv * (1 - k2) + k2)));
-    float lit = 0;
+    float3 lit = 0;
     [branch] if (nl > 0) // not a ? b : c, which works out both
-        lit = lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35);
+        lit = lamp(i.pos + n * 0.012, i.sv.xy, soft.x * 0.35) * sunny(i.pos);
     float3 thrown = f0 + (max(1 - rough, f0) - f0) * pow(1 - nv, 5); // Schlick
     float3 o = (diffuse / PI + shine) * nl * lit * beam.rgb + diffuse * studio(n, 1) * orm.x;
     o += thrown * studio(reflect(-v, n), rough) + c * clear * (1 - thrown) + light_out;

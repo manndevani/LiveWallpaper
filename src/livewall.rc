@@ -12,6 +12,24 @@
 SCENES RCDATA "scenes.bin"
 FONTS RCDATA "fonts.bin"
 
+// The light in the rooms a 3D model can stand in, worked out by tools\stage\bake.js (room.c).
+ROOMPS RCDATA "roomps.bin"
+ROOM0 RCDATA "rooms/0.jpg"
+ROOM1 RCDATA "rooms/1.jpg"
+ROOM2 RCDATA "rooms/2.jpg"
+ROOM3 RCDATA "rooms/3.jpg"
+ROOM4 RCDATA "rooms/4.jpg"
+ROOM5 RCDATA "rooms/5.jpg"
+ROOM6 RCDATA "rooms/6.jpg"
+ROOM7 RCDATA "rooms/7.jpg"
+ROOM8 RCDATA "rooms/8.jpg"
+ROOM9 RCDATA "rooms/9.jpg"
+ROOM10 RCDATA "rooms/10.jpg"
+ROOM11 RCDATA "rooms/11.jpg"
+
+// Settings' small pictures of them, the studio first (tools\stage\small.js).
+ROOMS RCDATA "rooms/small.jpg"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    LW_VERSION_MAJOR, LW_VERSION_MINOR, LW_VERSION_PATCH, 0
  PRODUCTVERSION LW_VERSION_MAJOR, LW_VERSION_MINOR, LW_VERSION_PATCH, 0

@@ -22,6 +22,7 @@ typedef enum {
     POSE_TURN, POSE_TILT, POSE_LEAN, /* degrees */
     POSE_X, POSE_Y, /* percent of the way from the screen's middle to its edge */
     POSE_LIGHT, /* a Light */
+    POSE_ROOM,  /* 0: the studio, in one of those lights; or a room of rooms.h, + 1, which has its own */
     POSE_KEYS
 } PoseKey;
 
@@ -39,6 +40,9 @@ void pose_words(const WCHAR *s, Pose *p);
 
 /* What the next model that opens looks like (as gfx.h's source_...). */
 extern Pose source_pose;
+/* What takes long is done a little with each draw(), which returns FALSE until then: the engine and the screen saver
+   go on answering meanwhile. FALSE: all of it at once (pictures of it). */
+extern BOOL source_patient;
 extern BOOL source_live;  /* it stays ready to be drawn anew, also if nothing moves: Settings' preview */
 /* For wallpaper id: its pose and this look. id NULL: as every model starts, for the library's pictures. */
 void source_model(const WCHAR *id, BOOL lock, UINT look);

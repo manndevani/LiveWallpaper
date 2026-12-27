@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
 
 ## Done and verified on the user's PC (Windows 11 25H2, hybrid Intel + NVIDIA)
 
@@ -94,6 +94,11 @@ Last updated: 2026-12-27
   - **Not checked:** on Linux live (the player's files are the same); the scenes against Wallpaper Engine itself again.
 - [x] **A trial: one simple Steam scene played in plain C (2026-12-25).** Same picture as today's player, with 18 MB of memory instead of 36 to 61, 83 MB of card memory instead of 138, and about a seventh of the processor time (FINDINGS.md, "A Steam scene played in C"). It is a measurement, not a feature: nothing in livewall uses it. About a quarter of the scenes here (16 of 61) are simple enough to start with, and their own shaders can run in C: all 170 of their shader programs, converted by a prototype, compile and give the same numbers. Still to write for a real C player: the scene reader, the step that finishes the shaders, and the particle parts the trial doesn't have. Not measured yet: memory with the converted shaders.
 - [x] **Wallpaper requests (2026-12-25):** a form in the gallery's repository (`request.yml`), linked from the README, a bot that answers each request, and `tools/requests.mjs add` there for adding one. All of it works once the gallery is pushed.
+- [x] **Twelve scenes for 3D models, step 6 of [STAGE.md](STAGE.md) (2026-12-28)**, Windows only: *Scene* in a model's settings opens a list of small pictures: the studio room, Window light, Dark corner, Shelf, Clay, Blinds, Leaves, Podium, Arch, Water, Sand, Gallery, Sunset lamp. Saved per model, and separately for the lock screen. livewall.exe grew from 2.57 to 3.35 MB.
+  - **Speed on the Intel chip (1920x1080, a moving robot):** a scene costs about what the studio costs, 10.5 to 13.6 ms a frame against 12.2 (Sand and Clay gave 27.5 once, right after they opened; Sand took about 10 in the engine). Opening one takes 1 to 3 s, Sand about 6 and Clay about 8, once. Meanwhile the desktop had no late frame and livewall answered within 0.11 s; before, it didn't answer for up to 6.7 s.
+  - **Memory is handed back after every change of wallpaper or set-up,** not only once after the start: 14 MB went back to about 4 after picking a scene.
+  - **Checked** by eye: all twelve against the drafts; glass (Water, Blinds, Leaves); a wide model, a moved and enlarged one; tall, ultra-wide and 4K pictures. In a test engine on two half screens: still and moving models in Window light, Water, Sand and Blinds; a still one costs nothing afterwards. In a test Settings window: the list, picking, scrolling, Back and Escape, dragging in Window light and Clay on the Intel chip. The studio and the other looks are as before (at most 2 of 255 apart). `tools/stage/check.js` passes.
+  - **Not checked:** the real lock screen with a scene; two real screens; an AMD card; what changing the size costs on the Intel chip; choosing a scene while livewall is paused; a screen reader on the list; hours of running.
 - [x] **livewall never lowers the resolution by itself (2026-12-27, the user's rule)**, Windows, Linux and Android. *Resolution* is now Full or Half; *Auto* is gone (an old `resolution=0` counts as Full). A wallpaper that is too heavy gets fewer frames: 30, 20, then 15 a second.
   - **Checked:** a shader made too heavy, on the Intel chip: 1920×1080 all the time, 30 and then 20 fps. Windows without a graphics driver (`-DLW_FORCE_WARP=1`): full size, but only 5 to 8 fps with Aurora and Dunes, for 60 to 75% of one processor core. Linux in WSL builds and draws Aurora at 3840×2160. The Android app builds.
   - **Not checked:** the Linux Settings window; Android on a virtual phone: Aurora and Ripples were drawn four times smaller there and now cost more.

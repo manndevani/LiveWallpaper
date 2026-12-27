@@ -287,3 +287,13 @@ void allow_dark_menus(void)
     if (flush)
         flush();
 }
+
+UINT64 parse_u64(const WCHAR **s)
+{
+    UINT64 v = 0;
+    while (**s == ' ')
+        (*s)++;
+    for (; **s >= '0' && **s <= '9'; (*s)++)
+        v = v * 10 + (UINT64)(**s - '0');
+    return v;
+}

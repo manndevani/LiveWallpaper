@@ -1721,16 +1721,6 @@ static BOOL read_file(void)
 
 /* ---- main ------------------------------------------------------------------- */
 
-static UINT64 parse_u64(const WCHAR **s)
-{
-    UINT64 v = 0;
-    while (**s == ' ')
-        (*s)++;
-    for (; **s >= '0' && **s <= '9'; (*s)++)
-        v = v * 10 + (UINT64)(**s - '0');
-    return v;
-}
-
 static BOOL measure(void)
 {
     if (!read_file())

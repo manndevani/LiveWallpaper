@@ -215,6 +215,7 @@ static BOOL open_source(void)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_model(id, TRUE, cfg.model_look);
+    source_patient = TRUE;
     source_fps = cfg.fps;
     source_breath = cfg.breath;
     memset(&v.info, 0, sizeof v.info);

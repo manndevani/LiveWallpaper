@@ -156,7 +156,7 @@ static Bytes own_font(const WCHAR *name) /* one that comes with livewall */
 {
     Bytes b = {0};
     DWORD n;
-    b.p = scene_font(name, &n);
+    b.p = pack_file(L"FONTS", name, &n);
     b.n = b.p ? n : 0;
     return b;
 }
