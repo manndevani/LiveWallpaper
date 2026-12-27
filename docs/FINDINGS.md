@@ -2266,3 +2266,10 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Memory grew from 2.8 to 14 MB on every change of set-up** and stayed there, because it was only handed back once after the start. Not the picture reader: a helper process for it gained nothing (3.6 to 3.8 MB against 3.8).
 - **`D3DCompile` takes a macro of three numbers as one argument** in a nested macro; `bake.js` puts the numbers in itself.
 - **A picture taken of a test wall (`PrintWindow`) can show the user's own wallpaper:** two engines' windows lie side by side behind the icons and take turns on top. Check which is on top before believing the picture.
+
+## Shapes that change on 3D models (2026-12-28, 1920x1080)
+
+- **Of a cloth animation's many shapes only two to four count at any moment** (29 in a real file). The vertex shader gets a list of those that are not 0, so the cost doesn't grow with the number of shapes: a model with a 7,421-corner dress took 8.1 ms a frame on the Intel UHD, against 7.9 without (three runs each, 7.6 to 8.4: no difference that can be told).
+- **What it takes on the graphics card:** 16 bytes for each corner and shape, 3.3 MB for that dress.
+- **`md.parts` changes its order for every picture** (see-through parts from far to near), so nothing may be looked up by a part's number after loading. The amounts were at first, and the dress stayed stiff though all the numbers were right.
+- **A box around everything a shape can do:** the sum of the boxes around each whole shape, times how much there is of it, plus the corner's own box for what is left to 1. Adding up how far each shape reaches would give a box many times too large.

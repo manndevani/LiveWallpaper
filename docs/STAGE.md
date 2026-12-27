@@ -33,7 +33,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 ## Steps
 
 1. Read a `.glb` in the helper and show it in the room (Windows), with one made-up model for tests. **Done 2026-12-24;** checked with 13 real models on 2026-12-27. What is still unchecked is in STATUS.md.
-   - Not read yet: shape keys (morph targets), the file's own cameras and lights, points and lines, sparse data, rotated pictures. Refused with a reason: Draco, meshopt and Basis compression, files with parts in other files.
+   - Shape keys (morph targets: cloth, faces) are read since 2026-12-28, moving or for good, up to 4 million corners times shapes (64 MB on the graphics card); a part past that keeps its own shape. Not read yet: the file's own cameras and lights, points and lines, sparse data other than for shape keys, rotated pictures. Refused with a reason: Draco, meshopt and Basis compression, files with parts in other files.
    - The model is drawn once at the screen's size into a picture, and everything else is freed.
 2. Animations from the file, and a slow turn. **Done 2026-12-27.**
    - The helper works the animation out beforehand: the place of every bone, 30 times a second (fewer if that would pass 16 MB, and below 8 a second the model stands still). livewall only blends two of those moments, and the graphics card bends the model.

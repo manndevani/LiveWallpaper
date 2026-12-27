@@ -94,6 +94,10 @@ typedef struct {
     float color[4], glow[4], surf[4], has[4], kind[4], glass[4], stain[4], inside[4];
 } PartConsts;
 
+typedef struct { float shape, much; } ShapeUse; /* shape: counted from the part's first */
+
+typedef struct { UINT corner, shapes, delta, first, count, pad[3]; } ShapeConsts;
+
 typedef struct {
     Sandboxed helper;
     HANDLE kick, done, map;
@@ -219,6 +223,13 @@ static struct {
     UINT *lead;              /* per part: the bone its middle goes with */
     UINT bones, frames;
     float length;
+    float *much;             /* frames x shapes: how much there is of each (model.h) */
+    ShapeUse *use;           /* for each part from its first shape on: those there are at this moment, */
+    UINT *used;              /* and how many of them: also at the part's first shape, for parts change places (sort_parts) */
+    UINT shapes;
+    BOOL shape_set;          /* the vertex shader was told of a part's shapes, not of none */
+    ID3D11Buffer *deltas, *uses, *shape;
+    ID3D11ShaderResourceView *deltas_view, *uses_view;
     ID3D11Buffer *skin, *pose;
     ID3D11ShaderResourceView *pose_view;
     ID3D11VertexShader *vs_moving, *vs_moving_shadow;
@@ -407,6 +418,37 @@ static void pose_now(double time)
     b = a + (SIZE_T)md.bones * 12;
     for (i = 0; i < md.bones * 12; i++)
         o[i] = a[i] + (b[i] - a[i]) * t;
+    if (md.shapes) {
+        a = md.much + (SIZE_T)f * md.shapes;
+        b = a + md.shapes;
+        for (i = 0; i < md.nparts; i++) {
+            const ModelPart *p = &md.parts[i];
+            UINT k, n = 0;
+            for (k = p->shape; k < p->shape + p->shapes; k++) {
+                float m = a[k] + (b[k] - a[k]) * t;
+                if (m > 1e-5f || m < -1e-5f) { /* mostly all but one or two are 0 */
+                    md.use[p->shape + n].shape = (float)(k - p->shape);
+                    md.use[p->shape + n++].much = m;
+                }
+            }
+            if (p->shapes)
+                md.used[p->shape] = n;
+        }
+    }
+}
+
+/* Where a corner of part i is in its shape of this moment. */
+static void shaped(UINT i, const ModelDelta *d, UINT corner, const float pos[3], float o[3])
+{
+    const ModelPart *p = &md.parts[i];
+    UINT k, e;
+    memcpy(o, pos, 3 * sizeof(float));
+    d += p->delta + (SIZE_T)(corner - p->corner) * p->shapes;
+    for (k = 0; k < md.used[p->shape]; k++) {
+        const ShapeUse *u = &md.use[p->shape + k];
+        for (e = 0; e < 3; e++)
+            o[e] += d[(UINT)u->shape].pos[e] * u->much;
+    }
 }
 
 static void moved(const ModelBone *b, const float p[3], float o[3])
@@ -420,17 +462,23 @@ static void moved(const ModelBone *b, const float p[3], float o[3])
 #define REACH_POINTS 60000u /* a model with more: every second, third .. point */
 
 /* The room it takes while it moves: looked up at moments spread over the animation. */
-static void find_reach(const ModelVertex *v, const ModelSkin *s, UINT n)
+static void find_reach(const ModelVertex *v, const ModelSkin *s, const ModelDelta *d, UINT n)
 {
-    UINT i, k, e, step = n / REACH_POINTS + 1;
+    UINT i, k, e, part, step = n / REACH_POINTS + 1;
     for (e = 0; e < REACH_POSES; e++) {
         pose_now(md.length * (e + 0.5) / REACH_POSES);
-        for (i = 0; i < n; i += step) {
-            float p[3] = {0, 0, 0}, one[3];
+        for (i = 0, part = 0; i < n; i += step) {
+            float p[3] = {0, 0, 0}, one[3], at[3];
+            while (part < md.nparts && i >= md.parts[part].corner + md.parts[part].corners) /* they are in order */
+                part++;
+            if (part < md.nparts && md.parts[part].shapes && i >= md.parts[part].corner)
+                shaped(part, d, i, v[i].pos, at);
+            else
+                memcpy(at, v[i].pos, sizeof at);
             for (k = 0; k < 4; k++)
                 if (s[i].weight[k]) {
                     float w = s[i].weight[k] / 255.0f;
-                    moved(&md.now[s[i].bone[k]], v[i].pos, one);
+                    moved(&md.now[s[i].bone[k]], at, one);
                     p[0] += one[0] * w, p[1] += one[1] * w, p[2] += one[2] * w;
                 }
             for (k = 0; k < 3; k++) {
@@ -443,25 +491,32 @@ static void find_reach(const ModelVertex *v, const ModelSkin *s, UINT n)
 
 /* A box that it never leaves (all_lo, all_hi). A point is always between where its bones would take it, and a moment
    between the two frames around it: so the box around each bone's own points, moved as that bone moves, holds them all. */
-static BOOL find_all(const ModelVertex *v, const ModelSkin *s, UINT n)
+static void box_none(float o[6])
 {
-    float (*own)[6] = (float (*)[6])mem_alloc((SIZE_T)md.bones * sizeof *own); /* each bone's points: from, to */
+    o[0] = o[1] = o[2] = 1e30f;
+    o[3] = o[4] = o[5] = -1e30f;
+}
+
+static void box_add(float o[6], const float p[3])
+{
+    UINT k;
+    for (k = 0; k < 3; k++) {
+        o[k] = min(o[k], p[k]);
+        o[k + 3] = max(o[k + 3], p[k]);
+    }
+}
+
+/* own: room for a box for each bone. Only the corners from..to; shape: what their shapes do in each frame, or none:
+   then two boxes a frame, one that holds the corners, and one that holds how far they are from their own place. */
+static void find_box(const ModelVertex *v, const ModelSkin *s, UINT from, UINT to, float (*own)[6], const float (*shape)[12])
+{
     UINT i, j, k, f;
-    if (!own)
-        return FALSE;
     for (i = 0; i < md.bones; i++)
-        for (k = 0; k < 3; k++)
-            own[i][k] = 1e30f, own[i][k + 3] = -1e30f;
-    for (i = 0; i < n; i++)
+        box_none(own[i]);
+    for (i = from; i < to; i++)
         for (j = 0; j < 4; j++)
             if (s[i].weight[j])
-                for (k = 0; k < 3; k++) {
-                    float *o = own[s[i].bone[j]];
-                    o[k] = min(o[k], v[i].pos[k]);
-                    o[k + 3] = max(o[k + 3], v[i].pos[k]);
-                }
-    for (k = 0; k < 3; k++)
-        md.all_lo[k] = md.lo[k], md.all_hi[k] = md.hi[k];
+                box_add(own[s[i].bone[j]], v[i].pos);
     for (f = 0; f < md.frames; f++)
         for (i = 0; i < md.bones; i++) {
             const ModelBone *b = &md.moves[(SIZE_T)f * md.bones + i];
@@ -469,8 +524,13 @@ static BOOL find_all(const ModelVertex *v, const ModelSkin *s, UINT n)
             if (own[i][0] > own[i][3])
                 continue; /* nothing hangs on it */
             for (k = 0; k < 3; k++) {
-                mid[k] = (own[i][k] + own[i][k + 3]) * 0.5f;
-                half[k] = (own[i][k + 3] - own[i][k]) * 0.5f;
+                float lo = own[i][k], hi = own[i][k + 3];
+                if (shape) { /* it is in both */
+                    lo = max(shape[f][k], lo + shape[f][k + 6]);
+                    hi = min(shape[f][k + 3], hi + shape[f][k + 9]);
+                }
+                mid[k] = (lo + hi) * 0.5f;
+                half[k] = (hi - lo) * 0.5f;
             }
             moved(b, mid, at);
             for (k = 0; k < 3; k++) {
@@ -481,16 +541,177 @@ static BOOL find_all(const ModelVertex *v, const ModelSkin *s, UINT n)
                 md.all_hi[k] = max(md.all_hi[k], at[k] + e);
             }
         }
-    mem_free(own);
+}
+
+/* A box around the sum of boxes, each times how much there is of it. */
+static void box_sum(float o[6], const float b[6], float much)
+{
+    UINT k;
+    for (k = 0; k < 3; k++) {
+        o[k] += much * b[much < 0 ? k + 3 : k];
+        o[k + 3] += much * b[much < 0 ? k : k + 3];
+    }
+}
+
+/* What find_box needs of a part that changes its shape. With a the corner itself and b, c .. where its shapes would
+   take it, it is at much of b and of c, and what is left to 1 of a: boxes around those give one around all of it. */
+static BOOL find_shape(const ModelVertex *v, const ModelDelta *d, const ModelPart *p, float (*shape)[12])
+{
+    float (*box)[12] = (float (*)[12])mem_alloc((SIZE_T)p->shapes * sizeof *box), own[6], (*now)[12];
+    UINT i, k, f, e;
+    if (!box)
+        return FALSE;
+    now = (float (*)[12])mem_alloc((SIZE_T)md.frames * sizeof *now);
+    if (!now) {
+        mem_free(box);
+        return FALSE;
+    }
+    box_none(own);
+    for (k = 0; k < p->shapes; k++)
+        box_none(box[k]), box_none(box[k] + 6);
+    d += p->delta;
+    for (i = p->corner; i < p->corner + p->corners; i++) {
+        box_add(own, v[i].pos);
+        for (k = 0; k < p->shapes; k++, d++) {
+            float to[3];
+            for (e = 0; e < 3; e++)
+                to[e] = v[i].pos[e] + d->pos[e];
+            box_add(box[k], to);
+            box_add(box[k] + 6, d->pos);
+        }
+    }
+    for (f = 0; f < md.frames; f++) {
+        const float *much = md.much + (SIZE_T)f * md.shapes + p->shape;
+        float left = 1;
+        memset(now[f], 0, sizeof now[f]);
+        for (k = 0; k < p->shapes; k++)
+            if (much[k] != 0) {
+                box_sum(now[f], box[k], much[k]);
+                box_sum(now[f] + 6, box[k] + 6, much[k]);
+                left -= much[k];
+            }
+        box_sum(now[f], own, left);
+    }
+    for (f = 0; f < md.frames; f++) /* between two frames the bones of one also meet the shape of the other */
+        for (k = 0; k < 12; k++) {
+            const float *a = now[f ? f - 1 : f], *b = now[f + 1 < md.frames ? f + 1 : f];
+            shape[f][k] = k % 6 < 3 ? min(now[f][k], min(a[k], b[k])) : max(now[f][k], max(a[k], b[k]));
+        }
+    mem_free(now);
+    mem_free(box);
     return TRUE;
+}
+
+static BOOL find_all(const ModelVertex *v, const ModelSkin *s, const ModelDelta *d, UINT n)
+{
+    float (*own)[6] = (float (*)[6])mem_alloc((SIZE_T)md.bones * sizeof *own); /* each bone's points: from, to */
+    float (*shape)[12] = md.shapes ? (float (*)[12])mem_alloc((SIZE_T)md.frames * sizeof *shape) : NULL;
+    UINT i, k, from = 0;
+    BOOL ok = own && (shape || !md.shapes);
+    for (k = 0; k < 3; k++)
+        md.all_lo[k] = md.lo[k], md.all_hi[k] = md.hi[k];
+    for (i = 0; ok && i < md.nparts; i++) {
+        const ModelPart *p = &md.parts[i];
+        if (!p->shapes)
+            continue;
+        if (p->corner > from)
+            find_box(v, s, from, p->corner, own, NULL);
+        ok = find_shape(v, d, p, shape);
+        if (ok)
+            find_box(v, s, p->corner, p->corner + p->corners, own, (const float (*)[12])shape);
+        from = p->corner + p->corners;
+    }
+    if (ok && from < n)
+        find_box(v, s, from, n, own, NULL);
+    mem_free(shape);
+    mem_free(own);
+    return ok;
+}
+
+/* A buffer that the vertex shader reads; changing: written anew for every picture. */
+static BOOL view_buffer(const void *data, UINT size, UINT each, DXGI_FORMAT format, ID3D11Buffer **b, ID3D11ShaderResourceView **view)
+{
+    D3D11_BUFFER_DESC d;
+    D3D11_SUBRESOURCE_DATA s;
+    D3D11_SHADER_RESOURCE_VIEW_DESC v;
+    memset(&d, 0, sizeof d);
+    memset(&s, 0, sizeof s);
+    d.ByteWidth = size;
+    d.Usage = data ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    d.CPUAccessFlags = data ? 0 : D3D11_CPU_ACCESS_WRITE;
+    s.pSysMem = data;
+    memset(&v, 0, sizeof v);
+    v.Format = format;
+    v.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+    v.Buffer.NumElements = size / each;
+    return SUCCEEDED(ID3D11Device_CreateBuffer(gfx.dev, &d, data ? &s : NULL, b)) &&
+           SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)*b, &v, view));
+}
+
+static BOOL refresh(ID3D11Buffer *b, const void *data, SIZE_T size)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
+        return FALSE;
+    memcpy(m.pData, data, size);
+    ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)b, 0);
+    return TRUE;
+}
+
+/* The shapes that parts change into. */
+static BOOL take_shapes(const BYTE *block, const ModelShare *sh, const ModelPlaces *at)
+{
+    const ModelDelta *d = (const ModelDelta *)(block + at->deltas);
+    const float *m = (const float *)(block + at->weights);
+    const UINT *index = (const UINT *)(block + at->indices);
+    SIZE_T i, n = (SIZE_T)sh->shapes * sh->frames;
+    UINT k, e, from = 0, shape = 0, next = 0;
+    if (!sh->shapes || !sh->deltas)
+        return TRUE;
+    for (i = 0; i < n; i++)
+        if (!(m[i] >= -1000 && m[i] <= 1000))
+            return FALSE;
+    for (i = 0; i < sh->deltas; i++)
+        for (k = 0; k < 3; k++)
+            if (!(d[i].pos[k] > -1e20f && d[i].pos[k] < 1e20f))
+                return FALSE;
+    for (k = 0; k < md.nparts; k++) {
+        const ModelPart *p = &md.parts[k];
+        if (p->corner < from || p->corner > sh->vertices || p->corners > sh->vertices - p->corner)
+            return FALSE;
+        from = p->corner + p->corners;
+        if (!p->shapes)
+            continue;
+        if (p->shape > sh->shapes || p->shapes > sh->shapes - p->shape || p->delta > sh->deltas ||
+            (UINT64)p->corners * p->shapes > sh->deltas - p->delta)
+            return FALSE;
+        if (p->shape < next && (p->shape != shape || p->shapes != next - shape))
+            return FALSE; /* all of another part's, or none of them */
+        shape = p->shape;
+        next = shape + p->shapes;
+        for (e = p->first; e < p->first + p->count; e++)
+            if (index[e] < p->corner || index[e] - p->corner >= p->corners)
+                return FALSE;
+    }
+    md.shapes = sh->shapes;
+    md.much = (float *)mem_alloc(n * sizeof(float));
+    md.use = (ShapeUse *)mem_alloc((SIZE_T)md.shapes * sizeof(ShapeUse));
+    md.used = (UINT *)mem_alloc((SIZE_T)md.shapes * sizeof(UINT));
+    if (!md.much || !md.use || !md.used)
+        return FALSE;
+    memcpy(md.much, m, n * sizeof(float));
+    md.shape = buffer(NULL, sizeof(ShapeConsts), D3D11_BIND_CONSTANT_BUFFER);
+    return md.shape &&
+           view_buffer(d, sh->deltas * sizeof(ModelDelta), sizeof(ModelDelta), DXGI_FORMAT_R32G32B32A32_UINT, &md.deltas, &md.deltas_view) &&
+           view_buffer(NULL, md.shapes * sizeof(ShapeUse), sizeof(ShapeUse), DXGI_FORMAT_R32G32_FLOAT, &md.uses, &md.uses_view);
 }
 
 static BOOL take_moves(const BYTE *block, const ModelShare *sh, const ModelPlaces *at)
 {
     const ModelSkin *s = (const ModelSkin *)(block + at->skins);
     const float *m = (const float *)(block + at->moves);
-    D3D11_BUFFER_DESC d;
-    D3D11_SHADER_RESOURCE_VIEW_DESC v;
+    const ModelDelta *d = (const ModelDelta *)(block + at->deltas);
     SIZE_T i, n;
     UINT k;
     if (sh->bones > MODEL_MAX_BONES || sh->frames < 2 || !(sh->length > 0.001f && sh->length < 1e6f) ||
@@ -521,22 +742,15 @@ static BOOL take_moves(const BYTE *block, const ModelShare *sh, const ModelPlace
                 best = e;
         md.lead[k] = c->bone[best];
     }
-    find_reach((const ModelVertex *)(block + at->vertices), s, sh->vertices);
-    if (!find_all((const ModelVertex *)(block + at->vertices), s, sh->vertices))
+    if (!take_shapes(block, sh, at))
+        return FALSE;
+    find_reach((const ModelVertex *)(block + at->vertices), s, d, sh->vertices);
+    if (!find_all((const ModelVertex *)(block + at->vertices), s, d, sh->vertices))
         return FALSE;
 
     md.skin = buffer(s, sh->vertices * sizeof(ModelSkin), D3D11_BIND_VERTEX_BUFFER);
-    memset(&d, 0, sizeof d);
-    d.ByteWidth = md.bones * sizeof(ModelBone);
-    d.Usage = D3D11_USAGE_DYNAMIC;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    memset(&v, 0, sizeof v);
-    v.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-    v.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-    v.Buffer.NumElements = md.bones * 3;
-    return md.skin && SUCCEEDED(ID3D11Device_CreateBuffer(gfx.dev, &d, NULL, &md.pose)) &&
-           SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)md.pose, &v, &md.pose_view));
+    return md.skin &&
+           view_buffer(NULL, md.bones * sizeof(ModelBone), sizeof(ModelBone) / 3, DXGI_FORMAT_R32G32B32A32_FLOAT, &md.pose, &md.pose_view);
 }
 
 /* The point that is farthest out in every direction, so that it can be put on
@@ -588,7 +802,8 @@ static BOOL take(const BYTE *block, const ModelShare *sh)
     if (!sh->parts || sh->parts > MODEL_MAX_PARTS || sh->textures > MODEL_MAX_TEXTURES || !sh->vertices ||
         sh->vertices > MODEL_MAX_TRIANGLES * 4 || !sh->indices || sh->indices > MODEL_MAX_TRIANGLES * 3)
         return FALSE;
-    if (sh->bones > MODEL_MAX_BONES || (UINT64)sh->bones * sh->frames * sizeof(ModelBone) > MODEL_MOVES_BUDGET)
+    if (sh->bones > MODEL_MAX_BONES || sh->shapes > MODEL_MAX_SHAPES || sh->deltas > MODEL_MAX_DELTAS || (sh->shapes && !sh->bones) ||
+        (UINT64)sh->frames * ((UINT64)sh->bones * sizeof(ModelBone) + sh->shapes * sizeof(float)) > MODEL_MOVES_BUDGET)
         return FALSE;
     at = model_places(sh);
     if (at.data > sh->size)
@@ -895,6 +1110,18 @@ static void unload(void)
     mem_free(md.moves);
     mem_free(md.now);
     mem_free(md.lead);
+    mem_free(md.much);
+    mem_free(md.use);
+    mem_free(md.used);
+    md.much = NULL;
+    md.use = NULL;
+    md.used = NULL;
+    md.shapes = 0;
+    RELEASE(md.deltas_view);
+    RELEASE(md.deltas);
+    RELEASE(md.uses_view);
+    RELEASE(md.uses);
+    RELEASE(md.shape);
     md.moves = md.now = NULL;
     md.lead = NULL;
     md.bones = md.frames = 0;
@@ -990,7 +1217,7 @@ static BOOL load(void)
         log_line(L"model: %s: %u triangles, %u parts, %u textures, %u KB, read in %u ms", path_file(md.path),
                  got.indices / 3, got.parts, got.textures, (UINT)(got.size >> 10), GetTickCount() - t);
         if (got.bones)
-            log_line(L"model: it moves: %u bones, %u frames, %u ms", got.bones, got.frames, (UINT)(got.length * 1000));
+            log_line(L"model: it moves: %u bones, %u shapes, %u frames, %u ms", got.bones, got.shapes, got.frames, (UINT)(got.length * 1000));
     } else {
         log_line(L"model: cannot show %s: %s", md.path, why_text(why));
     }
@@ -1421,6 +1648,24 @@ static void only_area(StageConsts *c, const View *v)
 
 enum { AS_IT_IS, BEHIND_GLASS, FAR_SIDE, BOTH_SIDES };
 /* room: how many of the room's units one of the model's is. */
+/* Before a part is drawn: the shapes it has at this moment. */
+static void set_shape(const ModelPart *p)
+{
+    ShapeConsts c;
+    if (!md.shapes || (!p->shapes && !md.shape_set))
+        return;
+    md.shape_set = p->shapes != 0;
+    memset(&c, 0, sizeof c);
+    if (p->shapes) {
+        c.corner = p->corner;
+        c.shapes = p->shapes;
+        c.delta = p->delta;
+        c.first = p->shape;
+        c.count = md.used[p->shape];
+    }
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.shape, 0, NULL, &c, 0, 0);
+}
+
 static void draw_part(const ModelPart *p, float room, UINT how)
 {
     ID3D11ShaderResourceView *t[MODEL_SLOTS];
@@ -1462,6 +1707,7 @@ static void draw_part(const ModelPart *p, float room, UINT how)
     ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 8, 1, &t[MODEL_CLEAR]);
     ID3D11DeviceContext_RSSetState(gfx.ctx, how == FAR_SIDE ? md.far_side : how == BOTH_SIDES ? md.two_sides
                                    : (p->flags & (MODEL_TWO_SIDED | MODEL_SOLID)) == MODEL_TWO_SIDED ? md.two_sides : md.one_side);
+    set_shape(p);
     ID3D11DeviceContext_DrawIndexed(gfx.ctx, p->count, p->first, 0);
 }
 
@@ -1480,6 +1726,13 @@ static void set_model(BOOL shadow)
         UINT stride = sizeof(ModelSkin), at = 0;
         ID3D11DeviceContext_IASetVertexBuffers(gfx.ctx, 1, 1, &md.skin, &stride, &at);
         ID3D11DeviceContext_VSSetShaderResources(gfx.ctx, 0, 1, &md.pose_view);
+        if (md.shapes) {
+            ID3D11ShaderResourceView *t[2];
+            t[0] = md.deltas_view;
+            t[1] = md.uses_view;
+            ID3D11DeviceContext_VSSetShaderResources(gfx.ctx, 1, 2, t);
+            ID3D11DeviceContext_VSSetConstantBuffers(gfx.ctx, 3, 1, &md.shape);
+        }
     }
     ID3D11DeviceContext_IASetInputLayout(gfx.ctx, md.bones ? md.layout_moving : md.layout);
     ID3D11DeviceContext_VSSetShader(gfx.ctx, shadow ? (md.bones ? md.vs_moving_shadow : md.vs_shadow)
@@ -1586,8 +1839,10 @@ static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float 
     ID3D11DeviceContext_PSSetShader(gfx.ctx, NULL, NULL, 0);
     ID3D11DeviceContext_RSSetState(gfx.ctx, md.two_sides);
     for (i = 0; i < md.nparts; i++)
-        if (!(md.parts[i].flags & (MODEL_BLEND | MODEL_GLASS))) /* light goes through what is see-through */
+        if (!(md.parts[i].flags & (MODEL_BLEND | MODEL_GLASS))) { /* light goes through what is see-through */
+            set_shape(&md.parts[i]);
             ID3D11DeviceContext_DrawIndexed(gfx.ctx, md.parts[i].count, md.parts[i].first, 0);
+        }
 }
 
 /* The light on the floor after the glass: first the lamp's picture of the glass, then from that. */
@@ -2255,12 +2510,11 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     if (!make_rooms())
         return FALSE;
     if (md.bones) {
-        D3D11_MAPPED_SUBRESOURCE m;
         pose_now(time);
-        if (FAILED(ID3D11DeviceContext_Map(gfx.ctx, (ID3D11Resource *)md.pose, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
+        if (!refresh(md.pose, md.now, (SIZE_T)md.bones * sizeof(ModelBone)) ||
+            (md.shapes && !refresh(md.uses, md.use, (SIZE_T)md.shapes * sizeof(ShapeUse))))
             return FALSE;
-        memcpy(m.pData, md.now, (SIZE_T)md.bones * sizeof(ModelBone));
-        ID3D11DeviceContext_Unmap(gfx.ctx, (ID3D11Resource *)md.pose, 0);
+        md.shape_set = TRUE; /* not known */
     }
     cbs[0] = md.stage;
     cbs[1] = md.part;
@@ -2297,11 +2551,12 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     }
 
     /* Back to what the rest of livewall draws with (gfx_init). */
-    ID3D11DeviceContext_VSSetShaderResources(gfx.ctx, 0, 1, none);
+    ID3D11DeviceContext_VSSetShaderResources(gfx.ctx, 0, 3, none);
     ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
     ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
     set_mesh(NULL, NULL);
     cbs[0] = cbs[1] = NULL;
+    ID3D11DeviceContext_VSSetConstantBuffers(gfx.ctx, 3, 1, cbs);
     ID3D11DeviceContext_IASetVertexBuffers(gfx.ctx, 1, 1, cbs, &stride, &at);
     ID3D11DeviceContext_VSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
     ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
@@ -2435,6 +2690,10 @@ static BOOL step(const FrameInfo *f)
     double dt = first ? 0 : (f->time - md.last) / (source_speed > 0 ? source_speed : 1); /* Speed is for its own animation */
     md.last = f->time;
     dt = dt < 0 ? 0 : dt;
+    if (md.set.v[POSE_MOVE] != MOVE_SPIN && md.spun != 0) { /* it stood turned somewhere on the way around */
+        md.spun = 0;
+        new = TRUE;
+    }
     if (md.set.v[POSE_MOVE] == MOVE_SPIN && md.set.v[POSE_SPEED] && dt > 0) {
         double x = md.spun + dt / TURN_S * md.set.v[POSE_SPEED] / 100.0;
         x -= (double)(LONGLONG)x;

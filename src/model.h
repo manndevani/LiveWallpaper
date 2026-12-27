@@ -19,7 +19,9 @@
  * Movement is worked out here too, not on the other side: the file's first
  * animation is played through once, and where every bone is goes into the
  * block for each of its frames. A bone is a joint of a skeleton, or a part
- * that moves as a whole. Bone 0 never moves: what stands still hangs on it. */
+ * that moves as a whole. Bone 0 never moves: what stands still hangs on it.
+ * A part can also change its shape (cloth, a face): for each of its shapes the block says how far every corner goes,
+ * and for each frame how much of each shape there is. */
 #pragma once
 #include "common.h"
 
@@ -34,6 +36,8 @@
 #define MODEL_MOVES_BUDGET (16u << 20)           /* the movement: past it, fewer frames a second */
 #define MODEL_MOVES_FPS 30u                      /* frames kept a second; what is between is blended */
 #define MODEL_MOVES_MIN_FPS 8u                   /* fewer would show: the model then stands still */
+#define MODEL_MAX_SHAPES 4096u
+#define MODEL_MAX_DELTAS (4u << 20)              /* corners x shapes, 16 bytes each: a part past it keeps its shape */
 #define MODEL_ALIGN(n) (((n) + 15) & ~(UINT64)15)
 
 typedef struct {
@@ -49,6 +53,11 @@ typedef struct {
 } ModelSkin;          /* 12 bytes, one for each vertex */
 
 typedef struct { float m[12]; } ModelBone; /* three rows: a point as it is in ModelVertex -> where it is now */
+
+typedef struct {
+    float pos[3];     /* added to the corner's place, times how much there is of the shape */
+    UINT normal;      /* the same for its normal: 10 bits each, -2..2 (model_turn) */
+} ModelDelta;
 
 enum { MODEL_BASE, MODEL_NORMAL, MODEL_ORM, MODEL_GLOW, MODEL_CLEAR, MODEL_SLOTS }; /* ORM: shade, roughness, metal; CLEAR: where it is glass */
 enum { MODEL_BLEND = 1, MODEL_CUTOUT = 2, MODEL_TWO_SIDED = 4, MODEL_UNLIT = 8,
@@ -67,6 +76,9 @@ typedef struct {
     float stain[3];      /* what is left of white light after `reach` (in the model's units; 0: all of it, however far) */
     float reach, thick;  /* thick: of glass without an inside, as the file says */
     float mid[3];        /* its middle (as its vertices are), to draw see-through parts from far to near */
+    UINT corner, corners; /* its vertices */
+    UINT shape, shapes;  /* its shapes among all of them; 0: it keeps its own */
+    UINT delta;          /* its first ModelDelta; then shape after shape of its first corner, of its second .. */
 } ModelPart;
 
 enum { MODEL_BC1, MODEL_BC3, MODEL_BC5, MODEL_FORMATS };
@@ -90,11 +102,12 @@ typedef struct {
     UINT parts, textures, vertices, indices;
     UINT bones, frames;  /* 0: nothing moves. The first and the last frame are length seconds apart */
     float length;
+    UINT shapes, deltas; /* only of one that moves: it has at least bone 0 then */
 } ModelShare;
 
 /* Where everything in the block starts. */
 typedef struct {
-    UINT64 textures, vertices, skins, indices, moves, data;
+    UINT64 textures, vertices, skins, indices, moves, weights, deltas, data; /* weights: frames x shapes, floats */
 } ModelPlaces;
 
 static __inline ModelPlaces model_places(const ModelShare *s)
@@ -105,7 +118,9 @@ static __inline ModelPlaces model_places(const ModelShare *s)
     p.skins = MODEL_ALIGN(p.vertices + (UINT64)s->vertices * sizeof(ModelVertex));
     p.indices = MODEL_ALIGN(p.skins + (s->bones ? (UINT64)s->vertices * sizeof(ModelSkin) : 0));
     p.moves = MODEL_ALIGN(p.indices + (UINT64)s->indices * sizeof(UINT));
-    p.data = MODEL_ALIGN(p.moves + (UINT64)s->bones * s->frames * sizeof(ModelBone));
+    p.weights = MODEL_ALIGN(p.moves + (UINT64)s->bones * s->frames * sizeof(ModelBone));
+    p.deltas = MODEL_ALIGN(p.weights + (UINT64)s->shapes * s->frames * sizeof(float));
+    p.data = MODEL_ALIGN(p.deltas + (UINT64)s->deltas * sizeof(ModelDelta));
     return p;
 }
 

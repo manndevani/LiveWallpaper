@@ -50,6 +50,11 @@ const normals = tri => tri.map((_, i) => {
   return n.map(x => x / l);
 });
 
+const less = (a, b) => a.map((p, i) => p.map((x, k) => x - b[i][k]));
+// Shapes the arrow can change into: its top higher, its right side further out, and all of it turned.
+const high = arrow.map(p => [p[0], p[1] > 0.5 ? p[1] + 1 : p[1], p[2]]), wide = arrow.map(p => [p[0] > 0.3 ? p[0] + 0.6 : p[0], p[1], p[2]]);
+const between = (...much) => arrow.map((p, i) => p.map((x, k) => x + much[0] * (high[i][k] - x) + (much[1] || 0) * (wide[i][k] - x)));
+
 // ---- .glb ----
 class Glb {
   constructor() {
@@ -70,7 +75,11 @@ class Glb {
     const attributes = { POSITION: this.put(tri, 'VEC3') };
     if (!o.plain) attributes.NORMAL = this.put(normals(tri), 'VEC3');
     if (o.bones) attributes.JOINTS_0 = this.put(o.bones, 'VEC4', 5121), attributes.WEIGHTS_0 = this.put(o.weights, 'VEC4');
-    return this.j.meshes.push({ primitives: [{ attributes, material: 0 }] }) - 1;
+    const prim = { attributes, material: 0 }, mesh = { primitives: [prim] };
+    if (o.clear) prim.material = this.j.materials.push({ alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: o.clear, metallicFactor: 0, roughnessFactor: 0.6 } }) - 1;
+    if (o.shapes) prim.targets = o.shapes.map(to => ({ POSITION: this.put(less(to, tri), 'VEC3'), NORMAL: this.put(less(normals(to), normals(tri)), 'VEC3') }));
+    if (o.much) mesh.weights = o.much;
+    return this.j.meshes.push(mesh) - 1;
   }
   node(n, root) {
     const k = this.j.nodes.push(n) - 1;
@@ -81,6 +90,11 @@ class Glb {
   play(...tracks) {
     const a = { channels: [], samplers: [] };
     for (const [node, p, times, values, way = 'LINEAR', kind = 5126] of tracks) {
+      if (p === 'weights') { // one number after the other
+        a.samplers.push({ input: this.put(times.map(t => [t]), 'SCALAR'), output: this.put(values.flat().map(x => [x]), 'SCALAR'), interpolation: way });
+        a.channels.push({ sampler: a.samplers.length - 1, target: { node, path: p } });
+        continue;
+      }
       const type = p === 'rotation' ? 'VEC4' : 'VEC3';
       const output = this.put(kind === 5122 ? values.map(v => v.map(x => Math.round(x * 32767))) : values, type, kind, kind !== 5126);
       a.samplers.push({ input: this.put(times.map(t => [t]), 'SCALAR'), output, interpolation: way });
@@ -144,21 +158,65 @@ const cases = {
       g.play([b, 'translation', [0, 0.5], [[0.8, 0, 0], [0.8, 1.6, 0]]]);
       g.play([a, 'translation', [0, 2], [[0, 0, 1], [0, 0, 1.4]]]); },
     pose: t => [[arrow, trs([-0.8, t, 0], R0, [1, 1, 1])], [arrow, trs([0.8, 3.2 * (t % 0.5), 0], R0, [1, 1, 1])]] },
+  shape: { // two shapes at once, more than all of one and less than none of the other; a third is never used
+    build: g => { const n = g.node({ mesh: g.mesh(arrow, { shapes: [high, arrow, wide] }) }); g.play([n, 'weights', [0, 1], [[0, 0, 0], [1.6, 0, -0.4]]]); },
+    pose: t => [[between(1.6 * t, -0.4 * t), I]] },
+  shapecurve: { build: g => { const n = g.node({ mesh: g.mesh(arrow, { shapes: [high, wide] }) });
+      g.play([n, 'weights', [0, 1.5], [[0, 0], [0, 1], [4, 0], [0, 0], [0, 0], [2, 0]], 'CUBICSPLINE']); },
+    pose: t => { const u = t / 1.5, a = 2 * u ** 3 - 3 * u * u + 1, b = (u ** 3 - 2 * u * u + u) * 1.5; return [[between(4 * b, a), I]]; } },
+  shapelight: { // its sides face another way in the other shape: light has to fall right; and its place turns, too
+    build: g => { const to = arrow.map(p => point(trs([0, 0.3, 0], axis([1, 0, 1], 50), [1, 1, 1]), p)), n = g.node({ mesh: g.mesh(arrow, { shapes: [to] }), rotation: axis([0, 1, 0], 40), scale: [1.2, 1, 0.8] });
+      g.play([n, 'weights', [0, 0.5, 1], [[0], [1], [1]]]); },
+    pose: () => [[arrow, mul(trs([0, 0, 0], axis([0, 1, 0], 40), [1.2, 1, 0.8]), trs([0, 0.3, 0], axis([1, 0, 1], 50), [1, 1, 1]))]] },
+  shapeclear: { // see-through ones are drawn from far to near, not as they stand in the file: each keeps its own shapes
+    build: g => { const n = g.node({ mesh: g.mesh(arrow, { shapes: [high], clear: [0.1, 0.3, 0.8, 0.6] }), translation: [-0.3, 0, 1] });
+      g.node({ mesh: g.mesh(arrow, { clear: [0.8, 0.3, 0.1, 0.6] }), translation: [0, 0, 0] });
+      const m = g.node({ mesh: g.mesh(arrow, { shapes: [wide], clear: [0.1, 0.8, 0.1, 0.6] }), translation: [0.3, 0, -1] });
+      g.play([n, 'weights', [0, 1], [[0], [1]]], [m, 'weights', [0, 1], [[1], [0]]]); },
+    pose: t => [[between(t), trs([-0.3, 0, 1], R0, [1, 1, 1]), [0.1, 0.3, 0.8, 0.6]], [arrow, I, [0.8, 0.3, 0.1, 0.6]], [between(0, 1 - t), trs([0.3, 0, -1], R0, [1, 1, 1]), [0.1, 0.8, 0.1, 0.6]]] },
+  shapeskin: { // first its shape, then the bones
+    build: g => { const n = g.node({ translation: [0, 0.3, 0] }), to = pillar.map(p => [p[0] * (1 + p[1]), p[1], p[2]]);
+      g.j.skins = [{ joints: [n], inverseBindMatrices: g.put([I], 'MAT4') }];
+      const m = g.node({ mesh: g.mesh(pillar, { bones: pillar.map(() => [0, 0, 0, 0]), weights: pillar.map(() => [1, 0, 0, 0]), shapes: [to] }), skin: 0 });
+      g.play([n, 'rotation', [0, 1], [R0, axis([0, 0, 1], 60)]], [m, 'weights', [0, 0.5, 1], [[0], [1], [1]]]); },
+    pose: t => [[pillar.map(p => [p[0] * (1 + p[1]), p[1], p[2]]), trs([0, 0.3, 0], axis([0, 0, 1], 60 * t), [1, 1, 1])]] },
+  shapekept: { // shapes for good: the mesh says one thing, one of its two nodes another; and only what differs is written down
+    build: g => { const mesh = g.mesh(arrow, { shapes: [high, wide], much: [0.5, 0] }), t = g.j.meshes[mesh].primitives[0].targets[1];
+      const at = arrow.map((p, i) => i).filter(i => arrow[i][0] > 0.3), rows = less(wide, arrow);
+      const which = g.put(at.map(i => [i]), 'SCALAR', 5123), what = g.put(at.map(i => rows[i]), 'VEC3'), view = k => g.j.accessors[k].bufferView;
+      t.POSITION = g.j.accessors.push({ componentType: 5126, count: arrow.length, type: 'VEC3', sparse: { count: at.length, indices: { bufferView: view(which), componentType: 5123 }, values: { bufferView: view(what) } } }) - 1;
+      const a = g.node({ mesh }), b = g.node({ mesh, weights: [0, 1] });
+      g.play([a, 'translation', [0, 1], [[-1, 0, 0], [-1, 0, 1]]], [b, 'translation', [0, 1], [[0.8, 0, 0], [0.8, 1, 0]]]); },
+    pose: t => [[between(0.5), trs([-1, 0, t], R0, [1, 1, 1])], [between(0, 1), trs([0.8, t, 0], R0, [1, 1, 1])]] },
 };
 const still = (name, parts) => {
   const g = model();
-  for (const [tri, m] of parts) {
+  for (const [tri, m, clear] of parts) {
     let p = tri.map(v => point(m, v));
     const flip = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
     if (flip) p = p.map((_, i) => p[i - i % 3 + [0, 2, 1][i % 3]]);
-    g.node({ mesh: g.mesh(p) });
+    g.node({ mesh: g.mesh(p, { clear }) });
   }
   g.save(name);
 };
 
 // ---- damaged ones: from a good one, each with one thing wrong ----
 const good = f => { const g = model(); cases.skin.build(g); f(g, g.j.animations[0]); return g; };
+const goodShape = f => { const g = model(); cases.shape.build(g); f(g, g.j.meshes[1].primitives[0], g.j.animations[0]); return g; };
+const goodKept = f => { const g = model(); cases.shapekept.build(g); f(g, g.j.accessors.find(a => a.sparse).sparse); return g; };
 const damaged = {
+  'shape-missing': goodShape((g, p) => { p.targets[0].POSITION = 9999; p.targets[2] = 7; }),
+  'shape-short': goodShape((g, p) => { g.j.accessors[p.targets[0].POSITION].count = 2; }),
+  'shape-outside': goodShape((g, p) => { g.j.accessors[p.targets[0].POSITION].count = 5e8; }),
+  'shape-huge': goodShape((g, p) => { p.targets[0].POSITION = g.put(arrow.map((_, i) => [i % 2 ? 3e38 : NaN, -3e38, Infinity]), 'VEC3'); }),
+  'shape-weights-short': goodShape((g, p, a) => { g.j.accessors[a.samplers[0].output].count = 4; }),
+  'shape-weights-huge': goodShape((g, p, a) => { a.samplers[0].output = g.put([0, 0, 0, 3e38, NaN, -3e38].map(x => [x]), 'SCALAR'); }),
+  'shapes-none': goodShape((g, p) => { p.targets = []; }),
+  'shapes-many': goodShape((g, p, a) => { p.targets = Array.from({ length: 4000 }, (_, i) => p.targets[i % 3]); a.samplers[0].output = g.put(Array.from({ length: 8000 }, (_, i) => [i > 4000 ? 0.001 : 0]), 'SCALAR'); }),
+  'shapes-too-many': goodShape((g, p, a) => { p.targets = Array.from({ length: 9000 }, (_, i) => p.targets[i % 3]); a.samplers[0].output = g.put(Array.from({ length: 18000 }, () => [1]), 'SCALAR'); }),
+  'sparse-outside': goodKept((g, s) => { s.count = 1e9; }),
+  'sparse-wrong': goodKept((g, s) => { s.indices = { bufferView: 888, componentType: 5126 }; s.values = 3; }),
+  'sparse-beyond': goodKept((g, s) => { s.indices.bufferView = g.j.accessors[g.put(arrow.map((_, i) => [65535 - i]), 'SCALAR', 5123)].bufferView; }),
   'sampler-missing': good((g, a) => { a.channels[0].sampler = 99; }),
   'node-missing': good((g, a) => { a.channels[0].target.node = 1e9; }),
   'values-missing': good((g, a) => { g.j.accessors[a.samplers[0].output].count = 1; }),

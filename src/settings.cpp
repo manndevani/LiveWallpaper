@@ -323,7 +323,8 @@ struct State {
     bool view_want, view_posted, view_failed; /* it has to be opened; is about to be; can't be */
     bool view_dirty;     /* something about it changed */
     bool view_timer;     /* it moves: 30 pictures a second */
-    bool view_spin;      /* it goes around in the preview only, to look at it */
+    bool view_spin;      /* it goes around once in the preview only, to look at it */
+    double view_spun;    /* for so many seconds */
     bool view_big;       /* in the library's place */
     struct { WCHAR id[MAX_PATH]; UINT w, h, look; } view_key; /* what it was opened for */
     WCHAR moves_for[MAX_PATH]; /* the model that view_moves is about */
@@ -3062,6 +3063,16 @@ bool view_live()
     return s.view_moves || s.view_spin || (p.v[POSE_MOVE] == MOVE_SPIN && p.v[POSE_SPEED]);
 }
 
+const double VIEW_ROUND_S = 12;
+
+void view_spin(bool on)
+{
+    s.view_spin = on;
+    s.view_spun = 0;
+    s.view_dirty = true;
+    invalidate();
+}
+
 /* The next picture of it, if there is a new one. */
 bool view_step(bool force)
 {
@@ -3075,9 +3086,11 @@ bool view_step(bool force)
     source_speed = show_get(SHOW_SPEED) / 100.0f;
     s.view_time += (dt > 0.25 ? 0.25 : dt) * source_speed;
     source_pose = *pose();
+    if (s.view_spin && (s.view_spun += dt > 0.25 ? 0.25 : dt) >= VIEW_ROUND_S)
+        view_spin(false);
     if (s.view_spin) {
         source_pose.v[POSE_MOVE] = MOVE_SPIN;
-        source_pose.v[POSE_SPEED] = 300;
+        source_pose.v[POSE_SPEED] = (LONG)(6000 / VIEW_ROUND_S); /* 100: a minute */
     }
     float dpi, dpiy;
     s.rt->GetDpi(&dpi, &dpiy);
@@ -3257,7 +3270,7 @@ void view_face()
     outline(r, s.th.line, 0);
     if (pose_placed())
         view_button(R(r.right - 28, r.top + 4, r.right - 4, r.top + 28), L"\xE7A7", ID_VIEW_RESET, L"Put the model back as it was at first", RB_BUTTON, false);
-    view_button(R(r.right - 56, r.bottom - 28, r.right - 32, r.bottom - 4), L"\xE7AD", ID_VIEW_SPIN, L"Turn it around here, to look at it", RB_TOGGLE,
+    view_button(R(r.right - 56, r.bottom - 28, r.right - 32, r.bottom - 4), L"\xE7AD", ID_VIEW_SPIN, L"Turn it around once, to look at it", RB_TOGGLE,
                 s.view_spin);
     view_button(R(r.right - 28, r.bottom - 28, r.right - 4, r.bottom - 4), s.view_big ? L"\xE73F" : L"\xE740", ID_VIEW_BIG,
                 s.view_big ? L"Make the preview smaller" : L"Make the preview larger", RB_BUTTON, false);
@@ -3305,6 +3318,8 @@ void view_grab(int how, float x, float y)
 {
     if (!view_is_open())
         view_make();
+    if (s.view_spin)
+        view_spin(false);
     s.drag = how;
     s.view_from = *pose();
     s.view_x = x;
@@ -5122,9 +5137,7 @@ void activate(int id)
     } else if (id == ID_VIEW_RESET) {
         pose_reset();
     } else if (id == ID_VIEW_SPIN) {
-        s.view_spin = !s.view_spin;
-        s.view_dirty = true;
-        invalidate();
+        view_spin(!s.view_spin);
     } else if (id == ID_VIEW_BIG) {
         s.view_big = !s.view_big;
         invalidate();

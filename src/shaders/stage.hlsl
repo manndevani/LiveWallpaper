@@ -100,8 +100,30 @@ float3x4 bone_of(Hang h)
     return m;
 }
 
-VsOut vs_moving(VsIn i, Hang h)
+// A part that changes its shape: what each shape adds to a corner (model.h, ModelDelta), and those there are now.
+cbuffer Shape : register(b3)
 {
+    uint shape_corner;         // the part's first corner
+    uint shape_step;           // how many shapes it has
+    uint shape_at;             // its first in tDeltas
+    uint shape_first, shape_count; // in tUses; none: it keeps its own
+};
+Buffer<uint4> tDeltas : register(t1);
+Buffer<float2> tUses : register(t2);
+
+void take_shape(uint corner, inout float3 pos, inout float3 n)
+{
+    [loop] for (uint k = 0; k < shape_count; k++) {
+        float2 use = tUses.Load(shape_first + k);
+        uint4 d = tDeltas.Load(shape_at + (corner - shape_corner) * shape_step + (uint)use.x);
+        pos += asfloat(d.xyz) * use.y;
+        n += (float3(d.w & 1023, d.w >> 10 & 1023, d.w >> 20 & 1023) - 511) / 255.5 * use.y;
+    }
+}
+
+VsOut vs_moving(VsIn i, Hang h, uint corner : SV_VertexID)
+{
+    take_shape(corner, i.pos, i.n.xyz);
     float3x4 m = bone_of(h);
     float3 x = float3(m[0].x, m[1].x, m[2].x), y = float3(m[0].y, m[1].y, m[2].y), z = float3(m[0].z, m[1].z, m[2].z);
     float3 n = cross(y, z) * i.n.x + cross(z, x) * i.n.y + cross(x, y) * i.n.z; // right for stretched bones too
@@ -115,8 +137,9 @@ VsOut vs_moving(VsIn i, Hang h)
     return o;
 }
 
-float4 vs_moving_shadow(VsIn i, Hang h) : SV_Position
+float4 vs_moving_shadow(VsIn i, Hang h, uint corner : SV_VertexID) : SV_Position
 {
+    take_shape(corner, i.pos, i.n.xyz);
     return mul(float4(in_room(mul(bone_of(h), float4(i.pos, 1))), 1), light);
 }
 

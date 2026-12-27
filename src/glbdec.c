@@ -36,6 +36,7 @@ typedef struct {
 typedef struct { float move[3], turn[4], size[3]; } Place;
 
 enum { WAY_LINEAR, WAY_STEP, WAY_CUBIC };
+#define WEIGHTS 10 /* Channel.first: not a place, but how much there is of each of `parts` shapes */
 /* One thing an animation changes: a node's place, turn or size over time. */
 typedef struct {
     UINT node, first, parts; /* first number in Place, how many */
@@ -44,6 +45,9 @@ typedef struct {
     UINT next;               /* another one for the same node, + 1; 0: none */
     View time, value;
 } Channel;
+
+/* What a shape adds to each corner. Often only the few corners that change are written down (at: which, to: what). */
+typedef struct { View base, at, to; } Delta;
 
 typedef struct { UINT node; LONG skin; UINT joint; } Bone; /* skin -1: the node itself */
 
@@ -84,6 +88,11 @@ static struct {
     Bone *bone;
     UINT bones, frames;
     BOOL too_many;       /* bones */
+    UINT *shaping;       /* per node: the channel that changes its mesh's shape, + 1; 0: none */
+    struct Slot { UINT channel, target; } *slot; /* per shape that is ever used */
+    UINT slots, deltas;
+    ModelDelta *delta;
+    struct { Delta *pos, *nor; float *much; UINT count; } form; /* the shapes of what is being written; much: for good */
     BOOL writing;
 
     struct Tex {
@@ -323,14 +332,29 @@ static UINT type_size(UINT t)
     return t == 5120 || t == 5121 ? 1 : t == 5122 || t == 5123 ? 2 : t == 5125 || t == 5126 ? 4 : 0;
 }
 
+/* Whether count of what o describes are inside len bytes, from `at` on. */
+static BOOL lies(View *o, UINT64 at, UINT64 len, UINT64 count)
+{
+    UINT size = type_size(o->type) * o->parts;
+    if (!size || !count || count > 0x7FFFFFFF)
+        return no(MODEL_WHY_DAMAGED);
+    if (!o->stride)
+        o->stride = size;
+    if (at > len || size > len - at || (count - 1) * o->stride > len - at - size)
+        return no(MODEL_WHY_DAMAGED);
+    o->p += at;
+    o->count = (UINT)count;
+    return TRUE;
+}
+
 /* An accessor with at least `parts` numbers each. FALSE without a reason when
    there is none; every element is inside the file when TRUE. */
 static BOOL view_of(LONG accessor, UINT parts, View *o)
 {
     static const struct { const char *name; UINT n; } kTypes[] = {
         {"SCALAR", 1}, {"VEC2", 2}, {"VEC3", 3}, {"VEC4", 4}, {"MAT4", 16}};
-    UINT a, i, size, ty;
-    UINT64 len, at, count;
+    UINT a, i, ty;
+    UINT64 len;
     memset(o, 0, sizeof *o);
     if (accessor < 0 || !g.buffers.count)
         return FALSE;
@@ -343,18 +367,40 @@ static BOOL view_of(LONG accessor, UINT parts, View *o)
             o->parts = kTypes[i].n;
     o->type = (UINT)unum(a, "componentType", 0);
     o->normalized = is(get(a, "normalized"), "true");
-    size = type_size(o->type) * o->parts;
-    at = unum(a, "byteOffset", 0);
-    count = unum(a, "count", 0);
-    if (!size || o->parts < parts || !count || count > 0x7FFFFFFF)
+    if (o->parts < parts)
         return no(MODEL_WHY_DAMAGED);
-    if (!o->stride)
-        o->stride = size;
-    if (at > len || size > len - at || (count - 1) * o->stride > len - at - size)
-        return no(MODEL_WHY_DAMAGED);
-    o->p += at;
-    o->count = (UINT)count;
-    return TRUE;
+    return lies(o, unum(a, "byteOffset", 0), len, unum(a, "count", 0));
+}
+
+/* A shape's accessor, also one that names only what differs. What is broken in it adds nothing. */
+static void delta_of(LONG accessor, Delta *d)
+{
+    UINT a = accessor < 0 ? 0 : g.accessors.tok[accessor], sparse = get(a, "sparse"), at = get(sparse, "indices"), to = get(sparse, "values");
+    UINT64 len, count = unum(sparse, "count", 0);
+    LONG why = g.why;
+    memset(d, 0, sizeof *d);
+    if (!sparse) {
+        if (!view_of(accessor, 3, &d->base))
+            memset(&d->base, 0, sizeof d->base);
+    } else if (is(get(a, "type"), "VEC3")) {
+        BOOL norm = is(get(a, "normalized"), "true");
+        UINT type = (UINT)unum(a, "componentType", 0);
+        d->base.type = d->to.type = type;
+        d->base.normalized = d->to.normalized = norm;
+        d->base.parts = d->to.parts = 3;
+        d->at.type = (UINT)unum(at, "componentType", 0);
+        d->at.parts = 1;
+        if (!view_bytes(ref(a, "bufferView", &g.views), &d->base.p, &len, &d->base.stride) ||
+            !lies(&d->base, unum(a, "byteOffset", 0), len, unum(a, "count", 0)))
+            memset(&d->base, 0, sizeof d->base);
+        if ((d->at.type != 5121 && d->at.type != 5123 && d->at.type != 5125) ||
+            !view_bytes(ref(at, "bufferView", &g.views), &d->at.p, &len, &d->at.stride) ||
+            !lies(&d->at, unum(at, "byteOffset", 0), len, count) ||
+            !view_bytes(ref(to, "bufferView", &g.views), &d->to.p, &len, &d->to.stride) ||
+            !lies(&d->to, unum(to, "byteOffset", 0), len, count))
+            d->at.count = 0;
+    }
+    g.why = why;
 }
 
 static float component(const View *v, UINT i, UINT c)
@@ -391,6 +437,25 @@ static UINT whole(const View *v, UINT i, UINT c)
     }
     memcpy(&u, p, 4);
     return u;
+}
+
+static void delta_at(const Delta *d, UINT i, float o[3])
+{
+    const View *v = &d->base;
+    UINT k, lo = 0, hi = d->at.count;
+    while (lo < hi) { /* they are in order */
+        UINT mid = (lo + hi) / 2;
+        if (whole(&d->at, mid, 0) < i)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo < d->at.count && whole(&d->at, lo, 0) == i) {
+        v = &d->to;
+        i = lo;
+    }
+    for (k = 0; k < 3; k++)
+        o[k] = v->p ? component(v, i, k) : 0;
 }
 
 /* ---- places --------------------------------------------------------------- */
@@ -512,11 +577,10 @@ static void turn_between(const float a[4], const float b[4], float t, float o[4]
     unit4(o);
 }
 
-/* What the channel says at a moment, into the node's place. */
-static void channel_at(Channel *c, float when, Place *p)
+/* The two keys around a moment, how far it is between them (0..1), and how many seconds they are apart. */
+static float key_at(Channel *c, float when, UINT *from, UINT *to, float *apart)
 {
-    float *o = (float *)p + c->first, a[4], b[4], t0, t1, t = 0;
-    UINT k, i, next, per = c->way == WAY_CUBIC ? 3 : 1, at = c->way == WAY_CUBIC ? 1 : 0;
+    float t0, t1;
     const struct Clip *clip = &g.clip[c->clip];
     if (when > clip->length) /* a shorter one starts over while the longest plays */
         when -= clip->length * (float)(UINT)(when / clip->length);
@@ -525,12 +589,27 @@ static void channel_at(Channel *c, float when, Place *p)
         c->key = 0;
     while (c->key + 1 < c->time.count && component(&c->time, c->key + 1, 0) <= when)
         c->key++;
-    i = c->key;
-    next = min(i + 1, c->time.count - 1);
-    t0 = component(&c->time, i, 0);
-    t1 = component(&c->time, next, 0);
-    if (when > t0 && t1 > t0)
-        t = (when - t0) / (t1 - t0);
+    *from = c->key;
+    *to = min(c->key + 1, c->time.count - 1);
+    t0 = component(&c->time, *from, 0);
+    t1 = component(&c->time, *to, 0);
+    *apart = t1 - t0;
+    return when > t0 && t1 > t0 ? (when - t0) / (t1 - t0) : 0;
+}
+
+/* Between a and b as a cubic goes, with their slopes. */
+static float curve(float a, float out, float b, float in, float t, float d)
+{
+    float t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * d * out + (3 * t2 - 2 * t3) * b + (t3 - t2) * d * in;
+}
+
+/* What the channel says at a moment, into the node's place. */
+static void channel_at(Channel *c, float when, Place *p)
+{
+    float *o = (float *)p + c->first, a[4], b[4], d, t;
+    UINT k, i, next, per = c->way == WAY_CUBIC ? 3 : 1, at = c->way == WAY_CUBIC ? 1 : 0;
+    t = key_at(c, when, &i, &next, &d);
     for (k = 0; k < c->parts; k++) {
         a[k] = component(&c->value, i * per + at, k);
         b[k] = component(&c->value, next * per + at, k);
@@ -538,10 +617,8 @@ static void channel_at(Channel *c, float when, Place *p)
     if (c->way == WAY_STEP || t <= 0) {
         memcpy(o, a, c->parts * sizeof(float));
     } else if (c->way == WAY_CUBIC) {
-        float d = t1 - t0, t2 = t * t, t3 = t2 * t;
         for (k = 0; k < c->parts; k++)
-            o[k] = (2 * t3 - 3 * t2 + 1) * a[k] + (t3 - 2 * t2 + t) * d * component(&c->value, i * 3 + 2, k) +
-                   (3 * t2 - 2 * t3) * b[k] + (t3 - t2) * d * component(&c->value, next * 3, k);
+            o[k] = curve(a[k], component(&c->value, i * 3 + 2, k), b[k], component(&c->value, next * 3, k), t, d);
     } else if (c->parts == 4) {
         turn_between(a, b, t, o);
     } else {
@@ -552,10 +629,30 @@ static void channel_at(Channel *c, float when, Place *p)
         unit4(o);
 }
 
+/* How much there is of shape k at a moment. Its numbers lie one after the other, all shapes of a key together. */
+static float weight_at(Channel *c, UINT k, float when)
+{
+    UINT i, next, per = c->way == WAY_CUBIC ? 3 : 1, at = c->way == WAY_CUBIC ? 1 : 0;
+    float d, t = key_at(c, when, &i, &next, &d), a, b;
+    a = component(&c->value, (i * per + at) * c->parts + k, 0);
+    b = component(&c->value, (next * per + at) * c->parts + k, 0);
+    if (c->way == WAY_STEP || t <= 0)
+        return a;
+    if (c->way == WAY_CUBIC)
+        return curve(a, component(&c->value, (i * 3 + 2) * c->parts + k, 0), b, component(&c->value, next * 3 * c->parts + k, 0), t, d);
+    return a + (b - a) * t;
+}
+
 /* Many files write down every joint though few move. */
 static BOOL channel_moves(const Channel *c)
 {
     UINT i, k;
+    if (c->first == WEIGHTS) {
+        for (i = 0; i < c->value.count; i++)
+            if (component(&c->value, i, 0) != component(&c->value, i % c->parts, 0))
+                return TRUE;
+        return FALSE;
+    }
     for (i = 0; i < c->value.count; i++)
         for (k = 0; k < c->parts; k++) {
             float v = component(&c->value, i, k), first = 0, d;
@@ -586,14 +683,25 @@ static void pose_at(float when)
 static const struct { const char *path; UINT first, parts; } kPath[] = {
     {"translation", 0, 3}, {"rotation", 3, 4}, {"scale", 7, 3}};
 
-/* What a channel changes: a number in kPath and the node; 3: nothing livewall moves. */
+/* How many shapes a node's mesh has, besides its own. */
+static UINT shapes_of(UINT node)
+{
+    LONG mesh = ref(g.nodes.tok[node], "mesh", &g.meshes);
+    UINT prims = mesh < 0 ? 0 : get(g.meshes.tok[mesh], "primitives"), t;
+    if (g.t[prims].type != J_ARRAY || !g.t[prims].count)
+        return 0;
+    t = get(prims + 1, "targets");
+    return g.t[t].type == J_ARRAY && g.t[t].count <= MODEL_MAX_SHAPES ? g.t[t].count : 0;
+}
+
+/* What a channel changes: a number in kPath and the node; 3: its shape; 4: nothing livewall moves. */
 static UINT target_of(UINT channel, LONG *node)
 {
     UINT target = get(channel, "target"), path = get(target, "path"), j;
     *node = ref(target, "node", &g.nodes);
     for (j = 0; j < 3 && !is(path, kPath[j].path); j++)
         ;
-    return *node < 0 ? 3 : j;
+    return *node < 0 || (j == 3 && (!is(path, "weights") || !shapes_of((UINT)*node))) ? 4 : j;
 }
 
 /* Adds one animation's channels to what plays. What is broken in it is left
@@ -609,7 +717,7 @@ static void read_animation(UINT number)
     if (g.t[chans].type != J_ARRAY || g.t[samplers].type != J_ARRAY || !g.t[samplers].count)
         return;
     for (i = 0, k = chans + 1; i < g.t[chans].count; i++, k = g.t[k].next)
-        if (target_of(k, &node) < 3 && g.taken[node])
+        if ((j = target_of(k, &node)) < 4 && (j < 3 ? g.taken : g.shaping)[node])
             return; /* another way for the same thing to move */
     sampler = (UINT *)mem_alloc((SIZE_T)g.t[samplers].count * sizeof(UINT));
     if (!sampler)
@@ -621,19 +729,19 @@ static void read_animation(UINT number)
         UINT64 which = unum(k, "sampler", ~(UINT64)0);
         Channel c;
         j = target_of(k, &node);
-        if (j == 3 || which >= g.t[samplers].count)
+        if (j == 4 || which >= g.t[samplers].count)
             continue;
         memset(&c, 0, sizeof c);
         s = sampler[which];
         way = get(s, "interpolation");
         c.node = (UINT)node;
-        c.first = kPath[j].first;
-        c.parts = kPath[j].parts;
+        c.first = j == 3 ? WEIGHTS : kPath[j].first;
+        c.parts = j == 3 ? shapes_of(c.node) : kPath[j].parts;
         c.clip = number;
         c.way = is(way, "STEP") ? WAY_STEP : is(way, "CUBICSPLINE") ? WAY_CUBIC : WAY_LINEAR;
         if (!view_of(ref(s, "input", &g.accessors), 1, &c.time) ||
-            !view_of(ref(s, "output", &g.accessors), c.parts, &c.value) ||
-            c.value.count / (c.way == WAY_CUBIC ? 3 : 1) < c.time.count) {
+            !view_of(ref(s, "output", &g.accessors), j == 3 ? 1 : c.parts, &c.value) ||
+            c.value.count / (j == 3 ? c.parts : 1) / (c.way == WAY_CUBIC ? 3 : 1) < c.time.count) {
             g.why = 0;
             continue;
         }
@@ -652,6 +760,10 @@ static void read_animation(UINT number)
     g.length = max(g.length, to - from);
     for (i = before; i < g.channels; i++) {
         Channel *c = &g.channel[i];
+        if (c->first == WEIGHTS) {
+            g.shaping[c->node] = i + 1;
+            continue;
+        }
         c->next = g.taken[c->node];
         g.taken[c->node] = i + 1;
         if (channel_moves(c))
@@ -664,6 +776,7 @@ static void no_animation(void)
     g.channels = g.frames = 0;
     g.length = 0;
     memset(g.moves, 0, g.nodes.count);
+    memset(g.shaping, 0, (SIZE_T)g.nodes.count * sizeof(UINT));
 }
 
 /* The first animation plays, and with it every later one that moves only what
@@ -680,7 +793,8 @@ static void find_animation(void)
     g.channel = (Channel *)mem_alloc((SIZE_T)all * sizeof(Channel));
     g.clip = (struct Clip *)mem_alloc((SIZE_T)g.animations.count * sizeof(struct Clip));
     g.taken = (UINT *)mem_alloc((SIZE_T)g.nodes.count * sizeof(UINT));
-    for (i = 0; g.channel && g.clip && g.taken && i < g.animations.count; i++)
+    g.slot = (struct Slot *)mem_alloc(MODEL_MAX_SHAPES * sizeof(struct Slot));
+    for (i = 0; g.channel && g.clip && g.taken && g.slot && i < g.animations.count; i++)
         read_animation(i);
 }
 
@@ -708,18 +822,40 @@ static UINT bones_for(LONG node, LONG skin, UINT count)
     return (UINT)*known;
 }
 
+/* The shapes of a node's mesh that are ever used get their numbers. Returns how many. */
+static UINT shapes_for(UINT node)
+{
+    UINT number = g.shaping[node], first = g.slots, i, k;
+    const Channel *c = &g.channel[number - 1];
+    for (k = 0; k < c->parts; k++) {
+        for (i = k; i < c->value.count && component(&c->value, i, 0) == 0; i += c->parts)
+            ;
+        if (i >= c->value.count)
+            continue;
+        if (g.slots == MODEL_MAX_SHAPES) {
+            g.slots = first;
+            return 0;
+        }
+        g.slot[g.slots].channel = number - 1;
+        g.slot[g.slots++].target = k;
+    }
+    if (g.slots > first && !g.bones)
+        g.bones = 1; /* it moves, if only its corners do */
+    return g.slots - first;
+}
+
 /* How many frames are kept; 0: more than fits, even with few a second. */
 static UINT plan_frames(void)
 {
-    UINT most = MODEL_MOVES_BUDGET / (g.bones * (UINT)sizeof(ModelBone)), n = (UINT)(g.length * MODEL_MOVES_FPS) + 2;
+    UINT most = MODEL_MOVES_BUDGET / (g.bones * (UINT)sizeof(ModelBone) + g.slots * (UINT)sizeof(float)), n = (UINT)(g.length * MODEL_MOVES_FPS) + 2;
     n = min(n, most);
-    if (n < 2 || (float)n < g.length * MODEL_MOVES_MIN_FPS || (UINT64)n * (g.reached + g.channels) > 100000000)
+    if (n < 2 || (float)n < g.length * MODEL_MOVES_MIN_FPS || (UINT64)n * (g.reached + g.channels + g.slots) > 100000000)
         return 0;
     return n;
 }
 
-/* Plays the animation through and writes where each bone is. */
-static BOOL write_moves(ModelBone *o)
+/* Plays the animation through and writes where each bone is, and how much of each shape there is. */
+static BOOL write_moves(ModelBone *o, float *much)
 {
     Mat *bind = (Mat *)mem_alloc((SIZE_T)g.bones * sizeof(Mat));
     UINT f, i, r, c;
@@ -734,7 +870,10 @@ static BOOL write_moves(ModelBone *o)
                 bind[i].m[c] = component(&inv, g.bone[i].joint, c);
     }
     for (f = 0; f < g.frames && !g.sh->quit; f++) {
-        pose_at(g.length * (float)f / (float)(g.frames - 1));
+        float when = g.length * (float)f / (float)(g.frames - 1);
+        pose_at(when);
+        for (i = 0; i < g.slots; i++)
+            *much++ = max(-1000.0f, min(1000.0f, weight_at(&g.channel[g.slot[i].channel], g.slot[i].target, when)));
         for (i = 0; i < g.reached; i++) {
             UINT n = g.order[i];
             g.world[n] = g.parent[n] < 0 ? g.local[n] : times(&g.world[g.parent[n]], &g.local[n]);
@@ -883,7 +1022,11 @@ static void corners(UINT mode, UINT k, UINT o[3])
     }
 }
 
-static void write_vertex(ModelVertex *o, UINT i, const Mat *place, const Pose *pose, const View *pos, const View *nor,
+/* -2..2 in 10 bits; 0 stays exactly 0. */
+static UINT bits10(float x) { return (UINT)(511 + (int)((x < -2 ? -2 : x > 2 ? 2 : x) * 255.5f + (x < 0 ? -0.5f : 0.5f))); }
+
+/* d: where its shapes go, if they change (g.form). */
+static void write_vertex(ModelVertex *o, ModelDelta *d, UINT i, const Mat *place, const Pose *pose, const View *pos, const View *nor,
                          const View *uv, const View *col, const View *bones, const View *weights, const float uvm[6])
 {
     Mat m = *place;
@@ -911,6 +1054,14 @@ static void write_vertex(ModelVertex *o, UINT i, const Mat *place, const Pose *p
         p[k] = component(pos, i, k);
         n[k] = nor->p ? component(nor, i, k) : 0;
     }
+    for (e = 0; e < g.form.count && g.form.much; e++) { /* a shape it always has */
+        delta_at(&g.form.pos[e], i, a);
+        delta_at(&g.form.nor[e], i, b);
+        for (k = 0; k < 3; k++) {
+            p[k] += a[k] * g.form.much[e];
+            n[k] += nor->p ? b[k] * g.form.much[e] : 0;
+        }
+    }
     for (k = 0; k < 3; k++)
         o->pos[k] = m.m[k] * p[0] + m.m[4 + k] * p[1] + m.m[8 + k] * p[2] + m.m[12 + k];
     /* A normal turns with the cofactors, right for stretched places too. */
@@ -918,13 +1069,27 @@ static void write_vertex(ModelVertex *o, UINT i, const Mat *place, const Pose *p
     cross(m.m + 8, m.m, b);
     cross(m.m, m.m + 4, c);
     {
-        float r[3];
+        float r[3], size;
         float side = m.m[0] * a[0] + m.m[1] * a[1] + m.m[2] * a[2] < 0 ? -1.0f : 1.0f; /* mirrored */
         for (k = 0; k < 3; k++)
             r[k] = (a[k] * n[0] + b[k] * n[1] + c[k] * n[2]) * side;
+        size = root(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
         unit(r);
         for (k = 0; k < 3; k++)
             o->normal[k] = snorm(r[k]);
+        for (e = 0; d && e < g.form.count; e++, d++) { /* turned as the corner is */
+            float s[3], t[3] = {0, 0, 0};
+            delta_at(&g.form.pos[e], i, s);
+            for (k = 0; k < 3; k++) {
+                float x = m.m[k] * s[0] + m.m[4 + k] * s[1] + m.m[8 + k] * s[2];
+                d->pos[k] = x > -1e15f && x < 1e15f ? x : 0;
+            }
+            if (nor->p && size > 1e-20f)
+                delta_at(&g.form.nor[e], i, t);
+            for (k = 0; k < 3; k++)
+                r[k] = size > 1e-20f ? (a[k] * t[0] + b[k] * t[1] + c[k] * t[2]) * side / size : 0;
+            d->normal = bits10(r[0]) | bits10(r[1]) << 10 | bits10(r[2]) << 20;
+        }
     }
     u = component(uv, i, 0);
     v = component(uv, i, 1);
@@ -1047,7 +1212,56 @@ static void look_for_glass(ModelPart *p, const Mat *place)
 
 /* place: where the mesh is now. bone: the first one it hangs on, 0 if it stands
    still; joints: how many, 0 if it moves as a whole. */
-static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, UINT joints)
+static BOOL primitive_as_is(UINT prim, const Mat *place, const Pose *pose, UINT bone, UINT joints, UINT shape, UINT shapes);
+
+/* Its shapes, before it is written: the `shapes` from number `shape` on, that change; or, if there are none, what the
+   file says it always has of each (much). */
+static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, UINT joints, UINT shape, UINT shapes, UINT much)
+{
+    UINT targets = get(prim, "targets"), i, k, n = 0, all = g.t[targets].type == J_ARRAY ? min(g.t[targets].count, MODEL_MAX_SHAPES) : 0;
+    BOOL ok;
+    memset(&g.form, 0, sizeof g.form);
+    if (!all)
+        shapes = 0;
+    if (g.writing && all && (shapes || (g.t[much].type == J_ARRAY && g.t[much].count))) {
+        UINT most = shapes ? shapes : all, at = much + 1;
+        g.form.pos = (Delta *)mem_alloc((SIZE_T)most * 2 * sizeof(Delta));
+        g.form.much = shapes ? NULL : (float *)mem_alloc((SIZE_T)most * sizeof(float));
+        if (!g.form.pos || (!shapes && !g.form.much)) {
+            mem_free(g.form.pos);
+            return no(MODEL_WHY_MEMORY);
+        }
+        g.form.nor = g.form.pos + most;
+        for (i = 0, k = targets + 1; i < all; i++, k = g.t[k].next) {
+            UINT to = 0;
+            if (shapes) { /* they are in order */
+                if (n == shapes || g.slot[shape + n].target != i)
+                    continue;
+                to = n++;
+            } else {
+                float w;
+                if (i >= g.t[much].count)
+                    break;
+                w = (float)num(at, 0);
+                at = g.t[at].next;
+                if (!(w > 1e-5f && w < 1000) && !(w < -1e-5f && w > -1000))
+                    continue;
+                to = n++;
+                g.form.much[to] = w;
+            }
+            delta_of(ref(k, "POSITION", &g.accessors), &g.form.pos[to]);
+            delta_of(ref(k, "NORMAL", &g.accessors), &g.form.nor[to]);
+        }
+        g.form.count = shapes ? shapes : n;
+    }
+    ok = primitive_as_is(prim, place, pose, bone, joints, shape, shapes);
+    mem_free(g.form.pos);
+    mem_free(g.form.much);
+    memset(&g.form, 0, sizeof g.form);
+    return ok;
+}
+
+static BOOL primitive_as_is(UINT prim, const Mat *place, const Pose *pose, UINT bone, UINT joints, UINT shape, UINT shapes)
 {
     static const char *const kUv[] = {"TEXCOORD_0", "TEXCOORD_1"};
     UINT at = get(prim, "attributes"), mode = (UINT)unum(prim, "mode", 4), n, tris, k, j, base, shift, set;
@@ -1089,6 +1303,14 @@ static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, 
     view_of(ref(at, "WEIGHTS_0", &g.accessors), 4, &weights);
     if (g.why)
         return FALSE;
+    part.corner = g.nv;
+    part.corners = n;
+    if (shapes && (UINT64)n * shapes <= MODEL_MAX_DELTAS - g.deltas) {
+        part.shape = shape;
+        part.shapes = shapes;
+        part.delta = g.deltas;
+        g.deltas += n * shapes;
+    }
     if (!g.writing) {
         g.np++;
         g.nv += n;
@@ -1106,7 +1328,7 @@ static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, 
     part.count = tris * 3;
     if (!flat)
         for (k = 0; k < pos.count; k++)
-            write_vertex(&g.verts[g.nv + k], k, hang(g.nv + k, k, place, &bones, &weights, bone, joints), pose, &pos, &nor,
+            write_vertex(&g.verts[g.nv + k], part.shapes ? &g.delta[part.delta + k * shapes] : NULL, k, hang(g.nv + k, k, place, &bones, &weights, bone, joints), pose, &pos, &nor,
                          &uv, &col, &bones, &weights, uvm);
     for (k = 0; k < tris; k++) {
         UINT c[3];
@@ -1126,7 +1348,7 @@ static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, 
             ModelVertex *v = &g.verts[g.nv + k * 3];
             float e1[3], e2[3], fn[3];
             for (j = 0; j < 3; j++)
-                write_vertex(&v[j], c[j], hang(g.nv + k * 3 + j, c[j], place, &bones, &weights, bone, joints), pose, &pos,
+                write_vertex(&v[j], part.shapes ? &g.delta[part.delta + (k * 3 + j) * shapes] : NULL, c[j], hang(g.nv + k * 3 + j, c[j], place, &bones, &weights, bone, joints), pose, &pos,
                              &nor, &uv, &col, &bones, &weights, uvm);
             for (j = 0; j < 3; j++) {
                 e1[j] = v[1].pos[j] - v[0].pos[j];
@@ -1169,7 +1391,7 @@ static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, 
 static BOOL draw_mesh(LONG mesh, LONG skin, UINT node)
 {
     const Mat *place = &g.world[node];
-    UINT prims = get(g.meshes.tok[mesh], "primitives"), i, k, bone = 0, count = 0;
+    UINT prims = get(g.meshes.tok[mesh], "primitives"), i, k, bone = 0, count = 0, shape = g.slots, shapes = 0, much;
     Pose pose = {NULL, 0};
     BOOL ok = TRUE;
     if (g.t[prims].type != J_ARRAY)
@@ -1214,8 +1436,13 @@ static BOOL draw_mesh(LONG mesh, LONG skin, UINT node)
         if (!bone)
             g.too_many = TRUE;
     }
+    if (g.channels && g.shaping[node])
+        shapes = shapes_for(node);
+    much = get(g.nodes.tok[node], "weights");
+    if (!much)
+        much = get(g.meshes.tok[mesh], "weights");
     for (i = 0, k = prims + 1; ok && i < g.t[prims].count; i++, k = g.t[k].next)
-        ok = primitive(k, place, &pose, bone, bone ? count : 0);
+        ok = primitive(k, place, &pose, bone, bone ? count : 0, shape, shapes, much);
     mem_free(pose.bones);
     return ok;
 }
@@ -1708,9 +1935,10 @@ static BOOL read_file(void)
     g.node_bone = (LONG *)mem_alloc((SIZE_T)g.nodes.count * sizeof(LONG));
     g.skin_bone = (LONG *)mem_alloc((SIZE_T)max(g.skins.count, 1u) * sizeof(LONG));
     g.bone = (Bone *)mem_alloc(MODEL_MAX_BONES * sizeof(Bone));
+    g.shaping = (UINT *)mem_alloc((SIZE_T)g.nodes.count * sizeof(UINT));
     g.visited = (BYTE *)mem_alloc(g.nodes.count);
     g.moves = (BYTE *)mem_alloc(g.nodes.count);
-    if (!g.world || !g.local || !g.parent || !g.order || !g.node_bone || !g.skin_bone || !g.bone || !g.visited || !g.moves)
+    if (!g.world || !g.local || !g.parent || !g.order || !g.node_bone || !g.skin_bone || !g.bone || !g.shaping || !g.visited || !g.moves)
         return no(MODEL_WHY_MEMORY);
     for (i = 0; i < g.nodes.count; i++) {
         g.local[i] = node_place(g.nodes.tok[i]);
@@ -1734,7 +1962,7 @@ static BOOL measure(void)
         g.frames = g.too_many ? 0 : plan_frames();
     if (!g.frames && g.bones) { /* too much to keep: it stands still, and is counted again that way */
         no_animation();
-        g.bones = g.np = g.nv = g.ni = 0;
+        g.bones = g.np = g.nv = g.ni = g.slots = g.deltas = 0;
         if (!walk_scene(1))
             return FALSE;
     }
@@ -1747,6 +1975,8 @@ static BOOL measure(void)
     g.sh->bones = g.bones;
     g.sh->frames = g.frames;
     g.sh->length = g.length;
+    g.sh->shapes = g.slots;
+    g.sh->deltas = g.deltas;
     g.sh->size = plan_textures(model_places(g.sh).data);
     return TRUE;
 }
@@ -1755,17 +1985,19 @@ static BOOL fill(void)
 {
     BYTE *out = (BYTE *)MapViewOfFile((HANDLE)(ULONG_PTR)g.sh->data, FILE_MAP_WRITE, 0, 0, (SIZE_T)g.sh->size);
     ModelPlaces at = model_places(g.sh);
-    UINT ntex = g.ntex, bones = g.bones;
+    UINT ntex = g.ntex, bones = g.bones, slots = g.slots, deltas = g.deltas;
     if (!out)
         return no(MODEL_WHY_MEMORY);
     g.parts = (ModelPart *)out;
     g.verts = (ModelVertex *)(out + at.vertices);
     g.skin = (ModelSkin *)(out + at.skins);
     g.index = (UINT *)(out + at.indices);
+    g.delta = (ModelDelta *)(out + at.deltas);
     memcpy(out + at.textures, g.desc, (SIZE_T)g.ntex * sizeof(ModelTexture));
-    g.np = g.nv = g.ni = 0;
+    g.np = g.nv = g.ni = g.slots = g.deltas = 0;
     g.writing = TRUE;
-    if (!walk_scene(1) || g.ntex != ntex || g.bones != bones || (g.bones && !write_moves((ModelBone *)(out + at.moves))) ||
+    if (!walk_scene(1) || g.ntex != ntex || g.bones != bones || g.slots != slots || g.deltas != deltas ||
+        (g.bones && !write_moves((ModelBone *)(out + at.moves), (float *)(out + at.weights))) ||
         !write_textures(out))
         return no(MODEL_WHY_DAMAGED);
     UnmapViewOfFile(out);
