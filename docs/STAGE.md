@@ -27,7 +27,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 - `.glb` files (glTF 2.0) first: the open format most model sites and Blender can save, with animations inside.
 - The file is opened in the locked-down helper, like videos: it comes from strangers.
 - Limits: pictures shrunk to 2048 pixels and compressed; at most 1,000,000 triangles. Above that livewall says why it can't show it.
-- Edge smoothing is lowered at 4K on a slow card, and the speed guard stays on.
+- Edge smoothing is lowered at 4K on a slow card, and the speed guard stays on. Since 2026-12-27 it never makes a model blurry: fewer frames a second, always at full resolution.
 - A model that doesn't move, with a still camera, is drawn once.
 
 ## Steps

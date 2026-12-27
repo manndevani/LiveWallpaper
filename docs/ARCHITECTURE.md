@@ -41,7 +41,7 @@ Running `livewall.exe` while the engine is already up opens settings instead of 
 ```
 
 IPC uses registered window messages to the engine's hidden window (class `livewall_engine`); see `ipc.c`.
-`livewall.status` returns a packed `LRESULT`: status in bits 0–7, fps in 8–23, width in 24–39, height in 40–55, and the speed guard level in 56–57 (0–3: how far a heavy shader has been lowered).
+`livewall.status` returns a packed `LRESULT`: status in bits 0–7, fps in 8–23, width in 24–39, height in 40–55, and the speed guard level in 56–57 (0–3: how far a heavy shader or 3D model has been lowered; `guard_step` in `engine.c`: a shader is drawn smaller, a model less often).
 
 ## Modules (`src/`)
 

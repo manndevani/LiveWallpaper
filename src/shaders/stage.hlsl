@@ -26,6 +26,7 @@ Texture2D tOrm : register(t3);
 Texture2D tGlow : register(t4);
 Texture2D<float> tShadow : register(t5);
 Texture2D<float> tUnder : register(t6);
+Texture2D<float> tContact : register(t7); // moving models: contact() worked out beforehand (ps_contact)
 SamplerState sWrap : register(s1);
 SamplerComparisonState sShadow : register(s2);
 SamplerState sClamp : register(s3);
@@ -118,9 +119,10 @@ float lamp(float3 p, float2 px, float blur)
         }
         if (sum < 0.001 || sum > 8.999)
             return sum / 9;
-        sum = 0;
     }
-    [loop] for (int i = 0; i < 48; i++) {
+    [loop] for (uint i = 0; i < 48; i++) {
+        if (soft.w > 0 && i >= 7 && i % 5 == 2) // one of the 9
+            continue;
         float a = i * 2.39996323 + turn_by, r = sqrt((i + 0.5) / 48) * blur;
         sum += tShadow.SampleCmpLevelZero(sShadow, uv + float2(cos(a), sin(a)) * r, q.z - 0.002);
     }
@@ -141,6 +143,36 @@ float contact(float3 p, float2 px)
         sum += exp(-h * 9) * (1 - t * t * 0.6);
     }
     return sum / 44.8;
+}
+
+// The same for a model that moves, worked out once a frame in a small picture
+// and not for every point of the screen: it is one wide blur, so nothing is
+// lost. First how close to the floor what is above is, 0 none .. 1 on it, kept
+// the other way around, as the blurred one is (nothing is 1, as sClamp gives outside a picture).
+static const float ABOVE_SIDE = 128, CONTACT_SIDE = 256; // as in src_model.c
+float4 ps_above(float4 at : SV_Position) : SV_Target
+{
+    float2 uv = at.xy / ABOVE_SIDE;
+    float sum = 0;
+    [unroll] for (int i = 0; i < 4; i++)
+        sum += exp(-tUnder.SampleLevel(sClamp, uv + (float2(i & 1, i >> 1) - 0.5) * 0.5 / ABOVE_SIDE, 0) * 9);
+    return 1 - sum / 4;
+}
+// Then the blur; tUnder is ps_above's picture here. It reaches over the edge as far as the blur does.
+float4 ps_contact(float4 at : SV_Position) : SV_Target
+{
+    float2 uv = (at.xy / CONTACT_SIDE - 0.5) * (1 + 2 * soft.y) + 0.5;
+    float sum = 0;
+    [loop] for (int i = 0; i < 64; i++) {
+        float a = i * 2.39996323, t = sqrt((i + 0.5) / 64);
+        sum += (1 - tUnder.SampleLevel(sClamp, uv + float2(cos(a), sin(a)) * t * soft.y, 0)) * (1 - t * t * 0.6);
+    }
+    return 1 - sum / 44.8;
+}
+float contact_there(float3 p)
+{
+    float2 uv = mul(float4(p, 1), under).xy * float2(0.5, -0.5) / (1 + 2 * soft.y) + 0.5;
+    return 1 - tContact.SampleLevel(sClamp, uv, 0);
 }
 
 float3 screen(float3 c) // light -> screen colour
@@ -214,7 +246,7 @@ float4 ps_room(VsOut i) : SV_Target
     c *= 0.86 + 0.24 * exp(-dot(i.pos.xz, i.pos.xz) * 0.10);       // a pool of light in the middle
     if (i.pos.y < 0.01 && r < 0.75) {
         c *= lerp(0.60, 1, lamp(i.pos, i.sv.xy, soft.x));
-        c *= 1 - 0.80 * saturate(contact(i.pos, i.sv.xy));
+        c *= 1 - 0.80 * saturate(soft.w > 0 ? contact_there(i.pos) : contact(i.pos, i.sv.xy));
     }
     c = screen(c * 1.42);
     return float4(c + (hash(i.sv.xy) - 0.5) / 255, 1); // no visible steps in the soft slopes

@@ -24,6 +24,8 @@
 #include "vs_moving_shadow.h"
 #include "ps_model.h"
 #include "ps_room.h"
+#include "ps_above.h"
+#include "ps_contact.h"
 
 #define OPEN_WAIT_MS 30000
 #define SMALL_VIEW 640   /* up to this wide (Settings' small pictures), small textures do */
@@ -31,6 +33,8 @@
 #define SHADOW_SIDE 4096
 #define SHADOW_SIDE_SMALL 1024
 #define SHADOW_SIDE_MOVING 2048
+#define ABOVE_SIDE 128   /* the contact shadow of a moving model, worked out beforehand (stage.hlsl) */
+#define CONTACT_SIDE 256
 #define SMOOTH_PIXELS (3000u * 1700u) /* past this many, a moving model's edges are smoothed with 2 samples, not 4 */
 #define TURN_S 60.0      /* once around */
 #define ROOM_RINGS 40
@@ -56,6 +60,11 @@ typedef struct {
     ID3D11ShaderResourceView *s;
 } Depth;
 
+typedef struct {
+    ID3D11RenderTargetView *rtv;
+    ID3D11ShaderResourceView *s;
+} Small;
+
 /* What one screen's view is drawn into. */
 typedef struct {
     UINT x, y, w, h, samples; /* its place in the back buffer */
@@ -76,7 +85,7 @@ static struct {
     ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
     ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
     ID3D11VertexShader *vs, *vs_shadow;
-    ID3D11PixelShader *ps, *ps_room;
+    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact;
     ID3D11InputLayout *layout;
     ID3D11SamplerState *samp[3];
     ID3D11RasterizerState *one_side, *two_sides;
@@ -93,6 +102,7 @@ static struct {
     ID3D11InputLayout *layout_moving;
     /* what it is drawn into */
     Depth lamp, under;
+    Small above, contact; /* only for a model that moves */
     UINT shadow_side;
     View view[SCREEN_MAX];
     UINT views;
@@ -496,6 +506,10 @@ static BOOL make_state(void)
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_room, sizeof g_ps_room, NULL, &md.ps_room);
     if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_above, sizeof g_ps_above, NULL, &md.ps_above);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_contact, sizeof g_ps_contact, NULL, &md.ps_contact);
+    if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateInputLayout(gfx.dev, in, 4, g_vs_model, sizeof g_vs_model, &md.layout);
     if (md.bones) {
         if (SUCCEEDED(hr))
@@ -564,6 +578,12 @@ static void free_depth(Depth *o)
     RELEASE(o->t);
 }
 
+static void free_small(Small *o)
+{
+    RELEASE(o->s);
+    RELEASE(o->rtv);
+}
+
 /* What it is drawn into. */
 static void free_views(void)
 {
@@ -577,6 +597,8 @@ static void free_views(void)
     }
     free_depth(&md.lamp);
     free_depth(&md.under);
+    free_small(&md.above);
+    free_small(&md.contact);
     memset(md.view, 0, sizeof md.view);
     md.views = 0;
 }
@@ -613,6 +635,8 @@ static void unload(void)
     RELEASE(md.vs_shadow);
     RELEASE(md.ps);
     RELEASE(md.ps_room);
+    RELEASE(md.ps_above);
+    RELEASE(md.ps_contact);
     RELEASE(md.layout);
     for (i = 0; i < 3; i++)
         RELEASE(md.samp[i]);
@@ -884,6 +908,46 @@ static BOOL make_depth(Depth *o, UINT w, UINT h, UINT samples, BOOL read)
            (!read || SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)o->t, &sd, &o->s)));
 }
 
+/* A small square picture of single numbers. */
+static BOOL make_small(Small *o, UINT side)
+{
+    D3D11_TEXTURE2D_DESC d;
+    ID3D11Texture2D *t = NULL;
+    BOOL ok;
+    memset(&d, 0, sizeof d);
+    d.Width = d.Height = side;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R16_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)) &&
+         SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, &o->rtv)) &&
+         SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &o->s));
+    RELEASE(t);
+    return ok;
+}
+
+/* One full pass of `ps` from one picture into another. */
+static void draw_small(const Small *to, UINT side, ID3D11ShaderResourceView *from, ID3D11PixelShader *ps)
+{
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, (ID3D11RenderTargetView **)&to->rtv, NULL);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 6, 1, &from);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, ps, NULL, 0);
+    set_view(0, 0, (float)side, (float)side);
+    ID3D11DeviceContext_Draw(gfx.ctx, 3, 0);
+}
+
+/* The model's contact shadow on the floor, from what the picture from below shows. */
+static void draw_contact(StageConsts *c)
+{
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
+    ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
+    ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
+    ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
+    draw_small(&md.above, ABOVE_SIDE, md.under.s, md.ps_above);
+    draw_small(&md.contact, CONTACT_SIDE, md.above.s, md.ps_contact);
+}
+
 /* The model as `matrix` sees it, only how far away it is. */
 static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float matrix[16])
 {
@@ -998,7 +1062,8 @@ static BOOL make_views(void)
     }
     side = wide <= SMALL_VIEW ? SHADOW_SIDE_SMALL : md.moving ? SHADOW_SIDE_MOVING : SHADOW_SIDE;
     md.shadow_side = side;
-    ok = ok && make_depth(&md.lamp, side, side, 1, TRUE) && make_depth(&md.under, side / 4, side / 4, 1, TRUE);
+    ok = ok && make_depth(&md.lamp, side, side, 1, TRUE) && make_depth(&md.under, side / 4, side / 4, 1, TRUE) &&
+         (!md.moving || (make_small(&md.above, ABOVE_SIDE) && make_small(&md.contact, CONTACT_SIDE)));
     if (!ok)
         free_views();
     return ok;
@@ -1026,7 +1091,7 @@ static void draw_view(const View *v, StageConsts *c, ID3D11Texture2D *to)
 {
     static const float kNoBlend[4] = {0, 0, 0, 0}, kBlack[4] = {0, 0, 0, 1};
     static StageConsts room;
-    ID3D11ShaderResourceView *maps[2];
+    ID3D11ShaderResourceView *maps[3];
     D3D11_BOX box;
     UINT i;
     set_model(FALSE);
@@ -1037,7 +1102,8 @@ static void draw_view(const View *v, StageConsts *c, ID3D11Texture2D *to)
     set_view(0, 0, (float)v->w, (float)v->h);
     maps[0] = md.lamp.s;
     maps[1] = md.under.s;
-    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 2, maps);
+    maps[2] = md.contact.s;
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 3, maps);
     ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
     for (i = 0; i < md.nparts && !(md.parts[i].flags & MODEL_BLEND); i++)
         draw_part(&md.parts[i]);
@@ -1082,7 +1148,7 @@ static void draw_view(const View *v, StageConsts *c, ID3D11Texture2D *to)
 static BOOL draw_model(ID3D11Texture2D *to, double time)
 {
     static StageConsts c;
-    static ID3D11ShaderResourceView *none[6];
+    static ID3D11ShaderResourceView *none[7];
     ID3D11Buffer *cbs[2];
     UINT i, stride = 0, at = 0;
     if (!md.views && !make_views())
@@ -1107,10 +1173,12 @@ static BOOL draw_model(ID3D11Texture2D *to, double time)
         if (!i) { /* the lamp sees the same on every screen */
             draw_shadow(&md.lamp, md.shadow_side, &c, c.light);
             draw_shadow(&md.under, md.shadow_side / 4, &c, c.under);
+            if (md.moving)
+                draw_contact(&c);
         }
         sort_parts(&c);
         draw_view(&md.view[i], &c, to);
-        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 6, none);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 7, none);
     }
 
     /* Back to what the rest of livewall draws with (gfx_init). */
