@@ -756,6 +756,8 @@ static BOOL write_moves(ModelBone *o)
 
 /* ---- materials ------------------------------------------------------------ */
 
+#define GLASS_SPREAD 0.6f /* a file that doesn't say: between window glass and crystal */
+
 /* The picture a texture shows: its number, or -1. */
 static LONG image_of(UINT info)
 {
@@ -788,7 +790,7 @@ static LONG texture(LONG image, LONG shade, UINT role)
 /* Fills in p; returns the base texture's place info (for uv). */
 static UINT material(LONG n, ModelPart *p)
 {
-    UINT m = n < 0 ? 0 : g.materials.tok[n], pbr, ext, base, i, spec;
+    UINT m = n < 0 ? 0 : g.materials.tok[n], pbr, ext, base, i, spec, glass;
     float strength;
     for (i = 0; i < 4; i++)
         p->color[i] = 1;
@@ -834,10 +836,21 @@ static UINT material(LONG n, ModelPart *p)
         p->flags |= MODEL_CUTOUT;
         p->cutoff = fnum(m, "alphaCutoff", 0.5f);
     }
-    /* Glass: light goes through it. Drawn see-through, as there is nothing to bend behind it. */
-    if (fnum(get(ext, "KHR_materials_transmission"), "transmissionFactor", 0) > 0.3f && !(p->flags & MODEL_CUTOUT)) {
-        p->flags |= MODEL_BLEND;
-        p->color[3] = min(p->color[3], 0.35f);
+    p->bend = fnum(get(ext, "KHR_materials_ior"), "ior", 1.5f);
+    p->bend = p->bend >= 1 && p->bend <= 3 ? p->bend : 1.5f;
+    p->spread = fnum(get(ext, "KHR_materials_dispersion"), "dispersion", GLASS_SPREAD);
+    p->spread = p->spread >= 0 && p->spread <= 10 ? p->spread : GLASS_SPREAD;
+    for (i = 0; i < 3; i++)
+        p->stain[i] = 1;
+    glass = get(ext, "KHR_materials_transmission");
+    p->clear = min(fnum(glass, "transmissionFactor", 0), 1);
+    if (p->clear > 0.05f && !(p->flags & MODEL_CUTOUT)) { /* glass: light goes through it */
+        UINT volume = get(ext, "KHR_materials_volume");
+        p->flags = (p->flags & ~(UINT)MODEL_BLEND) | MODEL_GLASS;
+        p->tex[MODEL_CLEAR] = texture(image_of(get(glass, "transmissionTexture")), -1, MODEL_CLEAR);
+        numbers(get(volume, "attenuationColor"), p->stain, 3);
+        p->reach = fnum(volume, "attenuationDistance", 0);
+        p->thick = fnum(volume, "thicknessFactor", 0);
     }
     if (is(get(m, "doubleSided"), "true"))
         p->flags |= MODEL_TWO_SIDED;
@@ -967,6 +980,71 @@ static const Mat *hang(UINT at, UINT i, const Mat *place, const View *bones, con
     return &kSame;
 }
 
+/* Whether triangles close all around, with their outsides out: every edge is
+   then walked once each way. Each walk adds a number made from its two ends,
+   and the walk back takes the same one away, so nothing is left at the end. */
+static UINT64 end_number(const float p[3])
+{
+    UINT64 h = 0x9E3779B97F4A7C15;
+    UINT i, k;
+    for (i = 0; i < 3; i++) {
+        memcpy(&k, &p[i], 4);
+        k = k << 1 ? k : 0; /* -0 is 0 */
+        h = (h ^ k) * 0xBF58476D1CE4E5B9;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+static BOOL is_closed(const UINT *index, UINT count)
+{
+    UINT64 sum = 0;
+    double inside = 0;
+    const float *o = g.verts[index[0]].pos;
+    UINT i, k;
+    for (i = 0; i < count; i += 3) {
+        const float *p[3];
+        UINT64 e[3];
+        float a[3], b[3], c[3], n[3];
+        for (k = 0; k < 3; k++) {
+            p[k] = g.verts[index[i + k]].pos;
+            e[k] = end_number(p[k]);
+        }
+        for (k = 0; k < 3; k++) {
+            UINT64 from = e[k], to = e[(k + 1) % 3];
+            sum += (from ^ (to << 23 | to >> 41)) * 0x94D049BB133111EB - (to ^ (from << 23 | from >> 41)) * 0x94D049BB133111EB;
+            a[k] = p[0][k] - o[k], b[k] = p[1][k] - o[k], c[k] = p[2][k] - o[k];
+        }
+        cross(b, c, n);
+        inside += (double)a[0] * n[0] + (double)a[1] * n[1] + (double)a[2] * n[2];
+    }
+    return !sum && inside > 0;
+}
+
+/* Glass that has an inside, and what is drawn half see-through but is glass by all signs: solid, smooth, one colour. */
+static void look_for_glass(ModelPart *p, const Mat *place)
+{
+    float size = 0;
+    UINT i;
+    BOOL plain = (p->flags & (MODEL_BLEND | MODEL_UNLIT)) == MODEL_BLEND && p->tex[MODEL_BASE] < 0 && p->color[3] < 0.6f &&
+                 p->rough < 0.4f && p->metal < 0.5f;
+    if (!(p->flags & MODEL_GLASS) && !plain)
+        return;
+    if (is_closed(g.index + p->first, p->count))
+        p->flags |= MODEL_SOLID;
+    else if (plain)
+        return;
+    if (plain) { /* as dark and as coloured as it was */
+        p->flags = (p->flags & ~(UINT)MODEL_BLEND) | MODEL_GLASS;
+        p->clear = 1;
+        for (i = 0; i < 3; i++)
+            p->color[i] = 1 + (p->color[i] - 1) * p->color[3];
+    }
+    for (i = 0; i < 3; i++)
+        size = max(size, place->m[i] * place->m[i] + place->m[4 + i] * place->m[4 + i] + place->m[8 + i] * place->m[8 + i]);
+    p->thick *= root(size); /* the file has it in the part's own units; reach is in the scene's already */
+}
+
 /* place: where the mesh is now. bone: the first one it hangs on, 0 if it stands
    still; joints: how many, 0 if it moves as a whole. */
 static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, UINT joints)
@@ -1081,6 +1159,7 @@ static BOOL primitive(UINT prim, const Mat *place, const Pose *pose, UINT bone, 
         for (j = 0; j < 3; j++)
             part.mid[j] = (lo[j] + hi[j]) * 0.5f;
     }
+    look_for_glass(&part, place);
     g.parts[g.np++] = part;
     g.nv += n;
     g.ni += tris * 3;

@@ -16,15 +16,15 @@
 #include <math.h>
 
 const Builtin g_builtins[] = {
-    {"builtin:aurora",   "Aurora",    SRC_AURORA,   false, 4, false},
-    {"builtin:dunes",    "Dunes",     SRC_DUNES,    false, 1, false},
-    {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false, 1, false},
-    {"builtin:wave",     "Wave",      SRC_WAVE,     false, 1, false},
+    {"builtin:aurora",   "Aurora",    SRC_AURORA,   false, false},
+    {"builtin:dunes",    "Dunes",     SRC_DUNES,    false, false},
+    {"builtin:nightsky", "Night Sky", SRC_NIGHTSKY, false, false},
+    {"builtin:wave",     "Wave",      SRC_WAVE,     false, false},
 #ifndef __ANDROID__ /* not there: the app is declared to Google as having no health features (docs/PLAY_STORE.md) */
-    {"builtin:halo",     "Halo",      SRC_HALO,     false, 1, true},
+    {"builtin:halo",     "Halo",      SRC_HALO,     false, true},
 #endif
-    {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true,  4, false},
-    {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true,  1, false},
+    {"builtin:ripples",  "Ripples",   SRC_RIPPLES,  true,  false},
+    {"builtin:glowgrid", "Glow Grid", SRC_GLOWGRID, true,  false},
 };
 const int g_builtin_count = sizeof g_builtins / sizeof g_builtins[0];
 

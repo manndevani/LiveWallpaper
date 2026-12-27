@@ -340,18 +340,10 @@ static void ensure_low(int w, int h)
     }
 }
 
-int pick_scale(int w, int h, int res, const Builtin *b)
+/* As sharp as the screen: a stretched picture looks blurry, so only the user makes it smaller. */
+int pick_scale(int res)
 {
-    if (res == 1) return 1;
-    if (res >= 2) return res;
-    /* Auto: as sharp as the screen, since a stretched picture looks blurry. The built-in ones are
-       light enough for any screen; a shader from elsewhere is only up to 2560x1600, because nothing
-       here steps down one that is too heavy (Windows has its speed guard). */
-    if (b) return 1;
-    long px = (long)w * h, budget = 2560L * 1600L;
-    int s = 1;
-    while (px / ((long)s * s) > budget) s++;
-    return s;
+    return res >= 2 ? res : 1;
 }
 
 /* A pretend cursor, the same as the Windows version's preview.c: it drifts

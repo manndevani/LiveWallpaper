@@ -2220,3 +2220,17 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - Settings holds about 127 MB while the model is open for the preview; it is closed when the window is not in use.
 - **A model with its own animation can change between Static, Spin and Mouse without being opened again.** Opening it stopped the engine for about 250 ms.
 - **Test copies could change the real lock screen.** A test click landed on *Same picture on lock screen* and replaced the user's Windows lock screen picture (put back the same evening, same picture by its hash). Builds with `/DLW_TEST_SCREENS` now only make the picture and write its path in the log. Windows keeps the earlier ones: `LockScreen.OriginalImageFile` names the current file, and `%ProgramData%\Microsoft\Windows\SystemData\<SID>\ReadOnly\LockScreen_*` holds copies.
+
+## Glass for 3D models (2026-12-27, 1920x1080, made-up models)
+
+| Model, moving | Intel UHD | RTX A3000 |
+|---|---|---|
+| Ball between two boxes | 23 to 34 ms a frame | not measured |
+| Bottle and wine glass | 36 to 45 ms | 3.8 to 5.6 ms, 60 fps |
+| Four pieces of glass | about 41 ms with 6 layers, about 35 with 2 | not measured |
+
+- So on the Intel chip the speed guard takes these to 20 fps, at full size. A model without glass takes about 12.5 ms there. One run each, and the times jump in the first seconds.
+- **The light of all three colours was followed one by one at first: 52 ms (ball) and 72 to 82 ms (bottle).** Following only green, and placing red and blue beside where it ended, took it to about 32 and 38, together with working out the glass's shadow once in a small picture. A still picture keeps all three.
+- **Two layers of glass are not enough for moving models:** glass behind other glass in the same layer vanished, a ball cut in half beside a pane.
+- **Steps along the bent light have to be about a pixel.** With 24 fixed steps, things in and behind glass had ragged edges and missing pieces.
+- A still picture, the mean of 16: about 1 s for one 4K picture on the RTX, starting the program included. Afterwards nothing is drawn; the engine held 75 MB of private memory.

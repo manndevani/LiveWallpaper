@@ -43,7 +43,7 @@ static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", 
 static const char *const kTabs[] = {"Desktop", "Lock screen"};
 static const char *const kFpsLabel[] = {"15", "30", "60"};
 static const int kFps[] = {15, 30, 60};
-static const char *const kQuality[] = {"Auto", "Full", "Half"};
+static const char *const kQuality[] = {"Full", "Half"};
 static const char *const kBreath[] = {"Calm", "Box", "4-7-8"}; /* lw.h, Breath */
 static const char *const kBreathSay[] = {"In 5 s, out 5 s", "In, hold, out, hold: 4 s each", "In 4 s, hold 7 s, out 8 s"};
 static const char *const kClock[] = {"Off", "Bold", "Thin", "Hands", "Small"}; /* clockface.h, ClockStyle */
@@ -2328,7 +2328,7 @@ static void clock_refresh(void)
 }
 
 static void on_fps(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->fps = kFps[GPOINTER_TO_INT(i)]; saved(true); } }
-static void on_quality(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->resolution = GPOINTER_TO_INT(i); saved(true); } }
+static void on_quality(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->resolution = GPOINTER_TO_INT(i) + 1; saved(true); } }
 static void on_fit(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->fit = (Fit)GPOINTER_TO_INT(i); saved(true); } }
 static void on_order(GtkWidget *b, gpointer i) { if (chosen(b)) { edit()->rot_shuffle = GPOINTER_TO_INT(i) == 1; saved(true); } }
 
@@ -3032,7 +3032,7 @@ static void refresh(void)
     link_value(S.apps_v, t, true);
     segment_set(S.fps, c->fps <= 15 ? 0 : c->fps <= 30 ? 1 : 2);
     segment_set(S.fit, (int)c->fit);
-    segment_set(S.quality, MIN(c->resolution, 2));
+    segment_set(S.quality, c->resolution >= 2);
     set_shown(S.fit_box, k == KIND_MEDIA);
     set_shown(S.quality_box, k == KIND_SHADER || k == KIND_CUSTOM_SHADER);
     set_shown(S.scenes_row, k == KIND_SCENE);

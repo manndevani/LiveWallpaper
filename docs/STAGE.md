@@ -42,8 +42,9 @@ A test program outside the project: a round studio room, one soft shadow, a made
    - Test: `node tools\stage\check.js build\livewall.exe`.
 3. The looks: Studio, Dots, Letters, Pencil, Pixels. **Done 2026-12-27**, with separate settings for the desktop and the lock screen. Described below.
 4. Settings: a tab of their own with an import tile, a preview to drag, movement, size, place and lighting. **Done 2026-12-27.** Described below.
-   - Next, on its own: real glass for see-through models (light that bends, coloured edges). A real all-round photo as the light and reflections (Poly Haven's are free for any use) belongs with it.
-5. The same on Linux.
+5. Real glass. **Done 2026-12-27.** Described below. Not done: a real all-round photo as the light and reflections (Poly Haven's are free for any use).
+6. **Scenes (the user's idea, 2026-12-27, not built):** the same model in many different places, like a showcase. The six pictures the user sent are a starting idea, not the list: a plain wall with a table or shelf, and a slanted patch of window light with soft edges.
+7. The same on Linux.
 
 ## Setting up a model (built 2026-12-27, from the user's mockup)
 
@@ -53,6 +54,13 @@ A test program outside the project: a round studio room, one soft shadow, a made
 - **Lighting:** Studio, Soft, Dramatic, Night, each with its own lamp and room (`kMood` in `src_model.c`). Dots, Letters, Pencil and Pixels keep their own background and take the lamp.
 - **Saved per model** in `config.ini` (`pose.h`): `[model.<hash of its path>]`, only what differs from the start. The lock screen's own are `lock.<key>` there; what is missing follows the desktop. *Look* and *Speed* are not per model.
 - **How the preview works:** Settings keeps the model open (`preview.h`, `view_open`) while it is on screen and the window is in use, and repaints only that part of the window.
+
+## Glass (built 2026-12-27)
+
+- **What becomes glass:** a part the file marks as light passing through (`KHR_materials_transmission`, with `ior`, `volume` and `dispersion` if given), and a plain, smooth, closed see-through part without pictures on it, since most files mark glass that way (`look_for_glass`, `glbdec.c`). Other see-through parts are drawn as before.
+- **What it does:** light bends going in and coming out, red, green and blue a little differently (coloured edges); thick coloured glass is darker; rough glass blurs what is behind it; its shadow has its colour and a light middle.
+- **How:** the view without the glass is drawn first; the glass then looks up what the bent light meets in it (`ps_glass`, `stage.hlsl`). Glass is drawn in up to 6 layers, the farthest first, so that glass shows through glass. A still model in Studio is the mean of 16 pictures.
+- **Limits:** glass can only show what the view shows. Where bent light meets the hidden side of something, the empty room is drawn there, seen as a small bright patch in a ball beside a box. With more than 6 glass parts, some share a layer and don't show through each other. Light is thrown back inside at most once.
 
 ## The looks (built 2026-12-27)
 

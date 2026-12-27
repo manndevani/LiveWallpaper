@@ -14,6 +14,9 @@
  * drawn anew for every frame. Its bones' places were worked out by the helper
  * (model.h); here two of them are blended and handed to the card.
  *
+ * Glass bends the light that goes through it (stage.hlsl, ps_glass): the view
+ * is drawn without it first, and the glass is then drawn from that picture.
+ *
  * A look (source_look: dots, letters, pencil, pixels) is drawn from the
  * finished view and from which way and how far each point of the model is
  * (looks.hlsl). Studio, the first look, needs none of that and makes none. */
@@ -33,6 +36,10 @@
 #include "ps_above.h"
 #include "ps_contact.h"
 #include "ps_seen.h"
+#include "ps_glass.h"
+#include "ps_behind.h"
+#include "ps_tint.h"
+#include "ps_pane.h"
 #include "ps_dots_first.h"
 #include "ps_dots.h"
 #include "ps_letters_first.h"
@@ -50,7 +57,9 @@
 #define SHADOW_SIDE_MOVING 2048
 #define ABOVE_SIDE 128   /* the contact shadow of a moving model, worked out beforehand (stage.hlsl) */
 #define CONTACT_SIDE 256
+#define PANE_SIDE (md.moving ? 256u : 512u) /* the light on the floor after glass */
 #define SMOOTH_PIXELS (3000u * 1700u) /* past this many, a moving model's edges are smoothed with 2 samples, not 4 */
+#define GLASS_DEEP 3.6f  /* the longest way through a model 2 units large (set_stage), corner to corner */
 #define TURN_S 60.0      /* once around */
 #define MOUSE_TURN 40.0f /* degrees it turns when the pointer is at the screen's side, */
 #define MOUSE_TILT 14.0f /* and tilts when it is at the top or bottom */
@@ -70,9 +79,10 @@ typedef struct {
     float view[16], light[16], under[16];
     float place[4], turn[3][4], eye[4], sun[4], soft[4];
     MoodConsts mood;
+    float pane[4], lens[4];
 } StageConsts;
 typedef struct {
-    float color[4], glow[4], surf[4], has[4], kind[4];
+    float color[4], glow[4], surf[4], has[4], kind[4], glass[4], stain[4], inside[4];
 } PartConsts;
 
 typedef struct {
@@ -148,6 +158,12 @@ typedef struct {
     UINT fw, fh;           /* first's size */
     float cw, ch;          /* a dot's, letter's or pixel's size */
     BOOL first_done;       /* it stays the same, and is there */
+    /* for glass */
+    ID3D11Texture2D *behind;            /* the view without it, with smaller copies */
+    ID3D11ShaderResourceView *behind_s;
+    Depth solid, solid_far;             /* how far away: the rest, and the far side of that, */
+    Depth front, back;                  /* the glass's near side, and where light leaves it */
+    Small back_n;                       /* the way it faces there */
 } View;
 
 static struct {
@@ -164,17 +180,20 @@ static struct {
     /* the model: until it is drawn, or if it moves, all the time */
     ModelPart *parts;
     UINT nparts, ntex;
+    UINT solids, glasses;    /* parts of each kind; the rest is see-through without bending light */
+    float nudge[2];          /* the whole view moved by so much of a pixel, */
+    UINT picture;            /* for picture 1, 2 ... of those a still one is made of (draw_many) */
     float lo[3], hi[3];
     float tips[REACH][3];  /* its outermost points all around, from its middle; 0: none that way */
     ID3D11Buffer *verts, *index, *room_verts, *room_index, *stage, *part;
     ID3D11ShaderResourceView *tex[MODEL_MAX_TEXTURES];
     ID3D11VertexShader *vs, *vs_shadow;
-    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact, *ps_seen, *ps_first, *ps_look;
+    ID3D11PixelShader *ps, *ps_room, *ps_above, *ps_contact, *ps_seen, *ps_first, *ps_look, *ps_glass, *ps_behind, *ps_tint, *ps_pane;
     ID3D11InputLayout *layout;
     ID3D11SamplerState *samp[3];
-    ID3D11RasterizerState *one_side, *two_sides;
+    ID3D11RasterizerState *one_side, *two_sides, *far_side;
     ID3D11DepthStencilState *no_write;
-    ID3D11BlendState *blend;
+    ID3D11BlendState *blend, *times, *add; /* times: what is there times what is drawn; add: a share of it on top */
     /* its movement */
     ModelBone *moves, *now;  /* frames x bones; the bones at this moment */
     UINT *lead;              /* per part: the bone its middle goes with */
@@ -186,6 +205,7 @@ static struct {
     ID3D11InputLayout *layout_moving;
     /* what it is drawn into */
     Depth lamp, under;
+    Small tint, pane;     /* the lamp's picture of the glass, and its light on the floor after it (PANE_SIDE) */
     Small above, contact; /* only for a model that moves */
     UINT shadow_side;
     View view[SCREEN_MAX];
@@ -517,7 +537,15 @@ static BOOL take(const BYTE *block, const ModelShare *sh)
         for (k = 0; k < MODEL_SLOTS; k++)
             if (p->tex[k] < -1 || p->tex[k] >= (LONG)md.ntex)
                 return FALSE;
+        if (p->flags & MODEL_GLASS) {
+            if (!(p->bend >= 1 && p->bend <= 3 && p->clear >= 0 && p->clear <= 1 && p->spread >= 0 && p->spread <= 10))
+                return FALSE;
+            md.glasses++;
+        } else if (!(p->flags & MODEL_BLEND)) {
+            md.solids++;
+        }
     }
+
     for (i = 0; i < sh->indices; i++)
         if (((const UINT *)(block + at.indices))[i] >= sh->vertices)
             return FALSE;
@@ -632,10 +660,18 @@ static BOOL make_state(void)
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_above, sizeof g_ps_above, NULL, &md.ps_above);
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_contact, sizeof g_ps_contact, NULL, &md.ps_contact);
+    if (SUCCEEDED(hr) && (md.look || md.glasses))
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_seen, sizeof g_ps_seen, NULL, &md.ps_seen);
+    if (SUCCEEDED(hr) && md.glasses)
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_glass, sizeof g_ps_glass, NULL, &md.ps_glass);
+    if (SUCCEEDED(hr) && md.glasses)
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_behind, sizeof g_ps_behind, NULL, &md.ps_behind);
+    if (SUCCEEDED(hr) && md.glasses)
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_tint, sizeof g_ps_tint, NULL, &md.ps_tint);
+    if (SUCCEEDED(hr) && md.glasses)
+        hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_pane, sizeof g_ps_pane, NULL, &md.ps_pane);
     if (md.look) {
         const LookDef *l = &kLook[md.look];
-        if (SUCCEEDED(hr))
-            hr = ID3D11Device_CreatePixelShader(gfx.dev, g_ps_seen, sizeof g_ps_seen, NULL, &md.ps_seen);
         if (SUCCEEDED(hr))
             hr = ID3D11Device_CreatePixelShader(gfx.dev, l->first, l->first_size, NULL, &md.ps_first);
         if (SUCCEEDED(hr))
@@ -683,6 +719,9 @@ static BOOL make_state(void)
     r.CullMode = D3D11_CULL_NONE;
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateRasterizerState(gfx.dev, &r, &md.two_sides);
+    r.CullMode = D3D11_CULL_FRONT;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateRasterizerState(gfx.dev, &r, &md.far_side);
     memset(&z, 0, sizeof z); /* see-through parts: hidden by the rest, hide nothing */
     z.DepthEnable = TRUE;
     z.DepthFunc = D3D11_COMPARISON_LESS;
@@ -698,6 +737,15 @@ static BOOL make_state(void)
     b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.blend);
+    b.RenderTarget[0].SrcBlend = D3D11_BLEND_ZERO;
+    b.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_COLOR;
+    b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_SRC_ALPHA;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.times);
+    b.RenderTarget[0].SrcBlend = b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR;
+    b.RenderTarget[0].DestBlend = b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.add);
     md.stage = buffer(NULL, sizeof(StageConsts), D3D11_BIND_CONSTANT_BUFFER);
     md.part = buffer(NULL, sizeof(PartConsts), D3D11_BIND_CONSTANT_BUFFER);
     return SUCCEEDED(hr) && md.stage && md.part;
@@ -726,6 +774,13 @@ static void free_views(void)
         free_depth(&v->seen_z);
         free_small(&v->seen);
         free_small(&v->first);
+        free_depth(&v->solid);
+        free_depth(&v->solid_far);
+        free_depth(&v->front);
+        free_depth(&v->back);
+        free_small(&v->back_n);
+        RELEASE(v->behind_s);
+        RELEASE(v->behind);
         RELEASE(v->letters);
         RELEASE(v->pic);
         RELEASE(v->flat);
@@ -734,6 +789,8 @@ static void free_views(void)
     }
     free_depth(&md.lamp);
     free_depth(&md.under);
+    free_small(&md.tint);
+    free_small(&md.pane);
     free_small(&md.above);
     free_small(&md.contact);
     memset(md.view, 0, sizeof md.view);
@@ -761,7 +818,7 @@ static void unload(void)
     md.parts = NULL;
     for (i = 0; i < md.ntex; i++)
         RELEASE(md.tex[i]);
-    md.nparts = md.ntex = 0;
+    md.nparts = md.ntex = md.solids = md.glasses = 0;
     RELEASE(md.verts);
     RELEASE(md.index);
     RELEASE(md.room_verts);
@@ -777,13 +834,20 @@ static void unload(void)
     RELEASE(md.ps_seen);
     RELEASE(md.ps_first);
     RELEASE(md.ps_look);
+    RELEASE(md.ps_glass);
+    RELEASE(md.ps_behind);
+    RELEASE(md.ps_tint);
+    RELEASE(md.ps_pane);
     RELEASE(md.layout);
     for (i = 0; i < 3; i++)
         RELEASE(md.samp[i]);
     RELEASE(md.one_side);
     RELEASE(md.two_sides);
+    RELEASE(md.far_side);
     RELEASE(md.no_write);
     RELEASE(md.blend);
+    RELEASE(md.times);
+    RELEASE(md.add);
     md.loaded = FALSE;
 }
 
@@ -794,7 +858,7 @@ static BOOL load(void)
     HANDLE theirs = NULL;
     ModelShare got;
     DWORD t = GetTickCount();
-    UINT side = gfx.software || (gfx.bw && gfx.bw <= SMALL_VIEW) ? SMALL_SIDE : MODEL_MAX_SIDE;
+    UINT side = gfx.bw && gfx.bw <= SMALL_VIEW ? SMALL_SIDE : MODEL_MAX_SIDE;
     LONG why = reader_start(&r, md.path, side);
     BOOL ok = !why;
     memset(&got, 0, sizeof got);
@@ -896,6 +960,7 @@ static void project(float m[16], float sx, float sy, float zn, float zf, BOOL ey
 #define HALF_VIEW 0.2867f /* tangent of half the view's height: 32 degrees, a long lens */
 #define FILL 0.66f        /* how much of the view the model takes, at most */
 
+#define PANE_SHADOW 0.75f /* how much of the lamp's light glass takes from the floor under it, at most */
 #define FILL_TURNED 0.88f /* the same for one the user turned: it only goes farther away when it has to */
 
 /* Cosine and sine of a share of a whole turn: a series for an eighth of it,
@@ -1054,11 +1119,18 @@ static void set_stage(StageConsts *c, const View *v)
     for (i = 0; i < 3; i++)
         eye[i] = mid[i] + back[i] * d - top[i] * d * ty * 0.05f;
     look(eye, back, kUp, right, top, c->view);
-    project(c->view, 1 / tx, 1 / ty, max(d * 0.05f, 0.05f), d + 60, TRUE);
+    c->lens[0] = w;
+    c->lens[1] = h;
+    c->lens[2] = max(d * 0.05f, 0.05f);
+    c->lens[3] = (d + 60 - c->lens[2]) / (d + 60);
+    project(c->view, 1 / tx, 1 / ty, c->lens[2], d + 60, TRUE);
+    c->pane[0] = (float)md.picture;
+    c->pane[1] = (float)PANE_SIDE;
+    c->pane[3] = md.glasses ? PANE_SHADOW : 0;
     memcpy(c->eye, eye, sizeof eye);
     for (i = 0; i < 4; i++) { /* where in the view: the whole picture moves with it, as with a shifted lens */
-        c->view[i * 4] += c->view[i * 4 + 3] * md.set.v[POSE_X] / 100.0f;
-        c->view[i * 4 + 1] += c->view[i * 4 + 3] * md.set.v[POSE_Y] / 100.0f;
+        c->view[i * 4] += c->view[i * 4 + 3] * (md.set.v[POSE_X] / 100.0f + md.nudge[0] * 2 / w);
+        c->view[i * 4 + 1] += c->view[i * 4 + 3] * (md.set.v[POSE_Y] / 100.0f + md.nudge[1] * 2 / h);
     }
 
     unit(lamp);
@@ -1082,7 +1154,9 @@ static void set_stage(StageConsts *c, const View *v)
     c->soft[3] = md.moving ? 1.0f : 0.0f;
 }
 
-static void draw_part(const ModelPart *p)
+enum { AS_IT_IS, BEHIND_GLASS, FAR_SIDE, BOTH_SIDES };
+/* room: how many of the room's units one of the model's is. */
+static void draw_part(const ModelPart *p, float room, UINT how)
 {
     ID3D11ShaderResourceView *t[MODEL_SLOTS];
     PartConsts c;
@@ -1096,14 +1170,33 @@ static void draw_part(const ModelPart *p)
     c.surf[2] = p->cutoff;
     for (k = 0; k < MODEL_SLOTS; k++) {
         t[k] = p->tex[k] >= 0 ? md.tex[p->tex[k]] : NULL;
-        c.has[k] = t[k] ? 1.0f : 0.0f;
+        if (k < MODEL_CLEAR)
+            c.has[k] = t[k] ? 1.0f : 0.0f;
     }
     c.kind[0] = p->flags & MODEL_CUTOUT ? 1.0f : 0.0f;
     c.kind[1] = p->flags & MODEL_UNLIT ? 1.0f : 0.0f;
-    c.kind[2] = p->flags & MODEL_BLEND ? 1.0f : 0.0f;
+    c.kind[2] = p->flags & (MODEL_BLEND | MODEL_GLASS) ? 1.0f : 0.0f;
+    if (p->flags & MODEL_GLASS) {
+        c.glass[0] = p->clear;
+        c.glass[1] = p->bend;
+        c.glass[2] = p->spread;
+        c.glass[3] = t[MODEL_CLEAR] ? 1.0f : 0.0f;
+        memcpy(c.stain, p->stain, sizeof p->stain);
+        c.stain[3] = p->reach > 0 && room > 0 ? 1 / (p->reach * room) : 0;
+        c.inside[0] = p->flags & MODEL_SOLID ? 1.0f : 0.0f;
+        c.inside[1] = p->thick * room;
+        c.inside[2] = GLASS_DEEP * md.set.v[POSE_SCALE] / 100.0f;
+        c.inside[3] = md.solids || md.glasses > 1 ? 1.0f : 0.0f;
+        if (how == BEHIND_GLASS) {
+            c.kind[3] = 1;
+            c.color[3] = 1 - p->clear;
+        }
+    }
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.part, 0, NULL, &c, 0, 0);
-    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, MODEL_SLOTS, t);
-    ID3D11DeviceContext_RSSetState(gfx.ctx, p->flags & MODEL_TWO_SIDED ? md.two_sides : md.one_side);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, MODEL_CLEAR, t);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 8, 1, &t[MODEL_CLEAR]);
+    ID3D11DeviceContext_RSSetState(gfx.ctx, how == FAR_SIDE ? md.far_side : how == BOTH_SIDES ? md.two_sides
+                                   : (p->flags & (MODEL_TWO_SIDED | MODEL_SOLID)) == MODEL_TWO_SIDED ? md.two_sides : md.one_side);
     ID3D11DeviceContext_DrawIndexed(gfx.ctx, p->count, p->first, 0);
 }
 
@@ -1165,7 +1258,7 @@ static BOOL make_depth(Depth *o, UINT w, UINT h, UINT samples, BOOL read)
 }
 
 /* A picture to draw into and then read. */
-static BOOL make_small(Small *o, UINT w, UINT h, DXGI_FORMAT format)
+static BOOL make_picture_of(Small *o, UINT w, UINT h, DXGI_FORMAT format, UINT levels)
 {
     D3D11_TEXTURE2D_DESC d;
     ID3D11Texture2D *t = NULL;
@@ -1173,16 +1266,21 @@ static BOOL make_small(Small *o, UINT w, UINT h, DXGI_FORMAT format)
     memset(&d, 0, sizeof d);
     d.Width = w;
     d.Height = h;
-    d.MipLevels = d.ArraySize = 1;
+    d.MipLevels = levels;
+    d.ArraySize = 1;
     d.Format = format;
     d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = levels == 1 ? 0 : D3D11_RESOURCE_MISC_GENERATE_MIPS;
     ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)) &&
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, &o->rtv)) &&
          SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &o->s));
     RELEASE(t);
     return ok;
 }
+static BOOL make_small(Small *o, UINT w, UINT h, DXGI_FORMAT format) { return make_picture_of(o, w, h, format, 1); }
+/* The same with smaller and smaller copies of it (GenerateMips). */
+static BOOL make_mipped(Small *o, UINT w, UINT h, DXGI_FORMAT format) { return make_picture_of(o, w, h, format, 0); }
 
 /* One full pass of `ps` from one picture into another. */
 static void draw_small(const Small *to, UINT side, ID3D11ShaderResourceView *from, ID3D11PixelShader *ps)
@@ -1205,7 +1303,7 @@ static void draw_contact(StageConsts *c)
     draw_small(&md.contact, CONTACT_SIDE, md.above.s, md.ps_contact);
 }
 
-/* The model as `matrix` sees it, only how far away it is. */
+/* What keeps the light out, as `matrix` sees it, only how far away it is. */
 static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float matrix[16])
 {
     static StageConsts one;
@@ -1220,8 +1318,36 @@ static void draw_shadow(const Depth *to, UINT side, StageConsts *c, const float 
     ID3D11DeviceContext_PSSetShader(gfx.ctx, NULL, NULL, 0);
     ID3D11DeviceContext_RSSetState(gfx.ctx, md.two_sides);
     for (i = 0; i < md.nparts; i++)
-        if (!(md.parts[i].flags & MODEL_BLEND)) /* light goes through glass */
+        if (!(md.parts[i].flags & (MODEL_BLEND | MODEL_GLASS))) /* light goes through what is see-through */
             ID3D11DeviceContext_DrawIndexed(gfx.ctx, md.parts[i].count, md.parts[i].first, 0);
+}
+
+/* The light on the floor after the glass: first the lamp's picture of the glass, then from that. */
+static void draw_pane(const StageConsts *c)
+{
+    static const float kWhite[4] = {1, 1, 1, 1};
+    static ID3D11ShaderResourceView *none[1];
+    UINT i, side = md.shadow_side / 8;
+    ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &md.tint.rtv, NULL);
+    ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, md.tint.rtv, kWhite);
+    set_view(0, 0, (float)side, (float)side);
+    set_model(TRUE);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_tint, NULL, 0);
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.times, NULL, 0xFFFFFFFF);
+    for (i = 0; i < md.nparts; i++)
+        if (md.parts[i].flags & MODEL_GLASS)
+            draw_part(&md.parts[i], c->place[3], BOTH_SIDES);
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, NULL, 0xFFFFFFFF);
+
+    ID3D11DeviceContext_IASetInputLayout(gfx.ctx, NULL);
+    ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
+    ID3D11DeviceContext_RSSetState(gfx.ctx, NULL);
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &md.pane.rtv, NULL);
+    ID3D11DeviceContext_GenerateMips(gfx.ctx, md.tint.s);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 15, 1, &md.tint.s);
+    draw_small(&md.pane, PANE_SIDE, NULL, md.ps_pane);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 15, 1, none);
 }
 
 static float far_away(UINT part, const StageConsts *c)
@@ -1250,18 +1376,21 @@ static void swap_parts(UINT a, UINT b)
     }
 }
 
+/* The solid parts, then the glass, then what is see-through and bends nothing. */
+static UINT rank(UINT i) { return md.parts[i].flags & MODEL_GLASS ? 1 : md.parts[i].flags & MODEL_BLEND ? 2 : 0; }
+
 /* See-through parts go last, the farthest first. */
 static void sort_parts(const StageConsts *c)
 {
     UINT i, k, n = 0;
     for (i = 0; i < md.nparts; i++) /* the solid ones first, in their order */
-        if (!(md.parts[i].flags & MODEL_BLEND)) {
+        if (!rank(i)) {
             if (i != n)
                 swap_parts(i, n);
             n++;
         }
     for (i = n + 1; i < md.nparts; i++)
-        for (k = i; k > n && far_away(k - 1, c) < far_away(k, c); k--)
+        for (k = i; k > n && (rank(k - 1) > rank(k) || (rank(k - 1) == rank(k) && far_away(k - 1, c) < far_away(k, c))); k--)
             swap_parts(k, k - 1);
 }
 
@@ -1360,6 +1489,10 @@ static ID3D11ShaderResourceView *make_letters(int w, int h)
     return s;
 }
 
+/* A still picture with glass is the average of many, each moved by a part of a pixel: what is seen in the glass has
+   edges of its own, which the card's smoothing doesn't reach. A look has its own sharp edges. */
+static BOOL one_by_one(void) { return md.glasses && !md.moving && !md.look; }
+
 /* What a look needs besides the view itself. */
 static BOOL make_look(View *v)
 {
@@ -1389,14 +1522,34 @@ static BOOL make_look(View *v)
            (!l->letters || (v->letters = make_letters((int)v->cw, (int)v->ch)) != NULL);
 }
 
+/* What glass needs. */
+static BOOL make_glass(View *v)
+{
+    D3D11_TEXTURE2D_DESC d;
+    memset(&d, 0, sizeof d);
+    d.Width = v->w;
+    d.Height = v->h;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS; /* MipLevels 0: all of them */
+    return SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->behind)) &&
+           SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)v->behind, NULL, &v->behind_s)) &&
+           make_depth(&v->solid, v->w, v->h, 1, TRUE) && make_depth(&v->solid_far, v->w, v->h, 1, TRUE) &&
+           make_depth(&v->front, v->w, v->h, 1, TRUE) &&
+           make_depth(&v->back, v->w, v->h, 1, TRUE) &&
+           make_small(&v->back_n, v->w, v->h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+}
+
 /* One screen's view, w x h at x, y in the back buffer. */
 static BOOL make_view(View *v, UINT x, UINT y, UINT w, UINT h)
 {
     D3D11_TEXTURE2D_DESC d;
     UINT samples, q;
     BOOL ok;
-    /* drawn once: the smoothest edges the card has */
-    for (samples = !md.moving ? 8 : gfx.software ? 1 : (UINT64)w * h > SMOOTH_PIXELS ? 2 : 4; samples > 1; samples /= 2)
+    /* drawn once: the smoothest edges the card has. Glass is drawn many times over instead (make_picture). */
+    for (samples = one_by_one() ? 1 : !md.moving ? 8 : gfx.software ? 1 : (UINT64)w * h > SMOOTH_PIXELS ? 2 : 4; samples > 1; samples /= 2)
         if (SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_B8G8R8A8_UNORM, samples, &q)) && q &&
             SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(gfx.dev, DXGI_FORMAT_D32_FLOAT, samples, &q)) && q)
             break;
@@ -1419,7 +1572,7 @@ static BOOL make_view(View *v, UINT x, UINT y, UINT w, UINT h)
     if (md.look)
         d.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
     return ok && (samples == 1 || SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v->flat))) &&
-           (!md.look || make_look(v));
+           (!md.look || make_look(v)) && (!md.glasses || make_glass(v));
 }
 
 /* A view for each screen, and the shadows' pictures, for the back buffer's size. */
@@ -1444,6 +1597,8 @@ static BOOL make_views(void)
     side = wide <= SMALL_VIEW ? SHADOW_SIDE_SMALL : md.moving ? SHADOW_SIDE_MOVING : SHADOW_SIDE;
     md.shadow_side = side;
     ok = ok && make_depth(&md.lamp, side, side, 1, TRUE) && make_depth(&md.under, side / 4, side / 4, 1, TRUE) &&
+         (!md.glasses || (make_mipped(&md.tint, side / 8, side / 8, DXGI_FORMAT_R8G8B8A8_UNORM) &&
+                          make_small(&md.pane, PANE_SIDE, PANE_SIDE, DXGI_FORMAT_R16G16B16A16_FLOAT))) &&
          (!md.moving || (make_small(&md.above, ABOVE_SIDE, ABOVE_SIDE, DXGI_FORMAT_R16_UNORM) &&
                          make_small(&md.contact, CONTACT_SIDE, CONTACT_SIDE, DXGI_FORMAT_R16_UNORM)));
     if (!ok)
@@ -1470,7 +1625,7 @@ static void draw_look(View *v, const StageConsts *c, ID3D11RenderTargetView *rtv
     set_model(FALSE);
     ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_seen, NULL, 0);
     for (i = 0; i < md.nparts; i++)
-        draw_part(&md.parts[i]);
+        draw_part(&md.parts[i], c->place[3], AS_IT_IS);
 
     memset(&p, 0, sizeof p);
     p.color[0] = (float)v->w;
@@ -1508,27 +1663,104 @@ static void draw_look(View *v, const StageConsts *c, ID3D11RenderTargetView *rtv
     gfx_unbind();
 }
 
+/* What is drawn next lies over what is there (TRUE), or takes its place. */
+static void see_through(BOOL on)
+{
+    static const float kNoBlend[4] = {0, 0, 0, 0};
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, on ? md.blend : NULL, kNoBlend, 0xFFFFFFFF);
+    ID3D11DeviceContext_OMSetDepthStencilState(gfx.ctx, on ? md.no_write : NULL, 0);
+}
+
+/* How far away parts from..to are, or their far side; `face`: and the way they face, NULL if that doesn't matter. */
+static void draw_depth(const Depth *o, const Small *face, UINT from, UINT to, float room, UINT how, BOOL clear)
+{
+    static const float kNone[4] = {0, 0, 0, 0};
+    UINT i;
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, face != NULL, face ? (ID3D11RenderTargetView **)&face->rtv : NULL, o->z);
+    if (clear)
+        ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, o->z, D3D11_CLEAR_DEPTH, 1, 0);
+    if (face)
+        ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, face->rtv, kNone);
+    ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_seen, NULL, 0);
+    for (i = from; i < to; i++)
+        if (how != FAR_SIDE || (md.parts[i].flags & (MODEL_GLASS | MODEL_SOLID)) != MODEL_GLASS) /* a pane has no far side */
+            draw_part(&md.parts[i], room, how);
+}
+
+/* The glass, from the view as it is without it: in a few layers, the farthest first, so that glass is seen through
+   other glass. */
+#define LAYERS 6
+static void draw_glass(View *v, const StageConsts *c)
+{
+    static ID3D11ShaderResourceView *none[6];
+    ID3D11ShaderResourceView *in[5];
+    float room = c->place[3];
+    UINT i, l, layers = min(md.glasses, (UINT)LAYERS);
+    draw_depth(&v->solid, NULL, 0, md.solids, room, AS_IT_IS, TRUE);
+    draw_depth(&v->solid_far, NULL, 0, md.solids, room, FAR_SIDE, TRUE);
+    in[1] = v->solid.s, in[2] = v->front.s, in[3] = v->back.s, in[4] = v->back_n.s;
+    for (l = 0; l < layers; l++) {
+        UINT from = md.solids + md.glasses * l / layers, to = md.solids + md.glasses * (l + 1) / layers;
+        draw_depth(&v->front, NULL, from, to, room, AS_IT_IS, TRUE);
+        draw_depth(&v->back, &v->back_n, from, to, room, FAR_SIDE, TRUE);
+
+        /* What stands behind it: its own other sides, see-through parts. */
+        ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->rtv, v->z.z);
+        in[0] = NULL;
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 9, 5, in);
+        see_through(TRUE);
+        ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_behind, NULL, 0);
+        for (i = from; i < md.nparts; i = i + 1 == to ? md.solids + md.glasses : i + 1)
+            draw_part(&md.parts[i], room, BEHIND_GLASS);
+        see_through(FALSE);
+        gfx_unbind();
+        if (v->samples > 1)
+            ID3D11DeviceContext_ResolveSubresource(gfx.ctx, (ID3D11Resource *)v->behind, 0, (ID3D11Resource *)v->col, 0,
+                                                   DXGI_FORMAT_B8G8R8A8_UNORM);
+        else
+            ID3D11DeviceContext_CopySubresourceRegion(gfx.ctx, (ID3D11Resource *)v->behind, 0, 0, 0, 0,
+                                                      (ID3D11Resource *)v->col, 0, NULL);
+        ID3D11DeviceContext_GenerateMips(gfx.ctx, v->behind_s);
+
+        in[0] = v->behind_s;
+        ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->rtv, v->z.z);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 9, 5, in);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 16, 1, &v->solid_far.s);
+        ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps_glass, NULL, 0);
+        for (i = to; i-- > from;) /* the nearest first: what it hides isn't worked out */
+            draw_part(&md.parts[i], room, AS_IT_IS);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 8, 6, none);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 16, 1, none);
+        if (l + 1 < layers) { /* the next layer's light may meet this one */
+            draw_depth(&v->solid, NULL, from, to, room, AS_IT_IS, FALSE);
+            draw_depth(&v->solid_far, NULL, from, to, room, FAR_SIDE, FALSE);
+        }
+    }
+    ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, &v->rtv, v->z.z);
+}
+
 /* One screen's view, into `to` (and its `rtv`) at its place there. */
 static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
 {
-    static const float kNoBlend[4] = {0, 0, 0, 0}, kBlack[4] = {0, 0, 0, 1};
+    static const float kBlack[4] = {0, 0, 0, 1};
     static StageConsts room;
     ID3D11ShaderResourceView *maps[3];
     D3D11_BOX box;
     UINT i;
     set_model(FALSE);
     ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
+    set_view(0, 0, (float)v->w, (float)v->h);
     ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 1, (ID3D11RenderTargetView **)&v->rtv, v->z.z);
     ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, v->rtv, kBlack);
     ID3D11DeviceContext_ClearDepthStencilView(gfx.ctx, v->z.z, D3D11_CLEAR_DEPTH, 1, 0);
-    set_view(0, 0, (float)v->w, (float)v->h);
     maps[0] = md.lamp.s;
     maps[1] = md.under.s;
     maps[2] = md.contact.s;
     ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 5, 3, maps);
+    ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, &md.pane.s);
     ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
-    for (i = 0; i < md.nparts && !(md.parts[i].flags & MODEL_BLEND); i++)
-        draw_part(&md.parts[i]);
+    for (i = 0; i < md.solids; i++)
+        draw_part(&md.parts[i], c->place[3], AS_IT_IS);
 
     room = *c; /* the room: its own units are the stage's, and it stands still */
     memset(room.place, 0, sizeof room.place);
@@ -1545,13 +1777,13 @@ static void draw_view(View *v, StageConsts *c, ID3D11Texture2D *to, ID3D11Render
     if (i < md.nparts) {
         ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)md.stage, 0, NULL, c, 0, 0);
         set_model(FALSE);
+        if (md.glasses)
+            draw_glass(v, c);
         ID3D11DeviceContext_PSSetShader(gfx.ctx, md.ps, NULL, 0);
-        ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.blend, kNoBlend, 0xFFFFFFFF);
-        ID3D11DeviceContext_OMSetDepthStencilState(gfx.ctx, md.no_write, 0);
-        for (; i < md.nparts; i++)
-            draw_part(&md.parts[i]);
-        ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, kNoBlend, 0xFFFFFFFF);
-        ID3D11DeviceContext_OMSetDepthStencilState(gfx.ctx, NULL, 0);
+        see_through(TRUE);
+        for (i += md.glasses; i < md.nparts; i++)
+            draw_part(&md.parts[i], c->place[3], AS_IT_IS);
+        see_through(FALSE);
     }
     gfx_unbind();
     if (v->samples > 1)
@@ -1598,12 +1830,15 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
         if (!i || md.set.v[POSE_MOVE] == MOVE_MOUSE) { /* the lamp sees the same on every screen, unless it looks at the pointer */
             draw_shadow(&md.lamp, md.shadow_side, &c, c.light);
             draw_shadow(&md.under, md.shadow_side / 4, &c, c.under);
+            if (md.glasses)
+                draw_pane(&c);
             if (md.moving)
                 draw_contact(&c);
         }
         sort_parts(&c);
         draw_view(&md.view[i], &c, to, rtv);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 7, none);
+        ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 14, 1, none);
     }
 
     /* Back to what the rest of livewall draws with (gfx_init). */
@@ -1617,6 +1852,47 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 1, 2, cbs);
     ID3D11DeviceContext_VSSetShader(gfx.ctx, gfx.vs, NULL, 0);
     return TRUE;
+}
+
+/* The average of MANY pictures, each moved by a part of a pixel, into `to` (md.pic shows it). */
+#define MANY 16
+static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
+{
+    static const float kShare[4] = {1.0f / MANY, 1.0f / MANY, 1.0f / MANY, 1.0f / MANY}, kNone[4] = {0, 0, 0, 0};
+    ID3D11RenderTargetView *was = gfx.rtv;
+    Small sum = {NULL, NULL};
+    FrameConsts c;
+    UINT i;
+    BOOL ok = make_small(&sum, gfx.bw, gfx.bh, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    memset(&c, 0, sizeof c);
+    c.res[0] = (float)gfx.bw;
+    c.res[1] = (float)gfx.bh;
+    c.fit[0] = c.fit[1] = 1;
+    if (ok)
+        ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, sum.rtv, kNone);
+    for (i = 0; i < MANY && ok; i++) { /* 4 x 4, each row and column a little further: no two on one line */
+        md.nudge[0] = ((i & 3) + ((i >> 2) + 0.5f) / 4) / 4 - 0.5f;
+        md.nudge[1] = ((i >> 2) + ((i & 3) + 0.5f) / 4) / 4 - 0.5f;
+        md.picture = i + 1;
+        ok = draw_model(to, rtv, 0);
+        gfx.rtv = sum.rtv;
+        ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.add, kShare, 0xFFFFFFFF);
+        gfx_draw(md.blit, md.pic, &c);
+        ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, kNone, 0xFFFFFFFF);
+        gfx.rtv = was;
+        gfx_unbind();
+        ID3D11DeviceContext_Flush(gfx.ctx); /* in pieces, so that the desktop can draw in between */
+    }
+    md.nudge[0] = md.nudge[1] = 0;
+    md.picture = 0;
+    if (ok) {
+        gfx.rtv = rtv;
+        gfx_draw(md.blit, sum.s, &c);
+        gfx.rtv = was;
+    }
+    gfx_unbind();
+    free_small(&sum);
+    return ok;
 }
 
 /* The finished picture for the back buffer's size, a view for each screen. */
@@ -1640,10 +1916,11 @@ static BOOL make_picture(void)
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, &rtv));
     if (ok) {
         ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, rtv, kBlack);
-        ok = draw_model(t, rtv, 0);
+        ok = SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &md.pic)) &&
+             (one_by_one() ? draw_many(t, rtv) : draw_model(t, rtv, 0));
     }
-    if (ok)
-        ok = SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &md.pic));
+    if (!ok)
+        RELEASE(md.pic);
     RELEASE(rtv);
     RELEASE(t);
     unload(); /* it is all in the picture now */

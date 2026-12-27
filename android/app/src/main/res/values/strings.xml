@@ -30,7 +30,6 @@
         <item>60</item>
     </string-array>
     <string-array name="resolution">
-        <item>Auto</item>
         <item>Full</item>
         <item>Half</item>
     </string-array>

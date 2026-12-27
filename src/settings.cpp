@@ -109,8 +109,8 @@ const WCHAR *const kWaitLabel[] = {L"1", L"5", L"10", L"15", L"30"};
 
 const UINT kFps[] = {15, 30, 60};
 const WCHAR *const kFpsLabel[] = {L"15", L"30", L"60"};
-const UINT kQuality[] = {0, 1, 2}; /* config scale: auto, full, half */
-const WCHAR *const kQualityLabel[] = {L"Auto", L"Full", L"Half"};
+const UINT kQuality[] = {1, 2}; /* config scale */
+const WCHAR *const kQualityLabel[] = {L"Full", L"Half"};
 const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
 const WCHAR *const kBreathLabel[] = {L"Calm", L"Box", L"4-7-8"}; /* config.h, Breath */
 const WCHAR *const kBreathSay[] = {L"In 5 s, out 5 s", L"In, hold, out, hold: 4 s each", L"In 4 s, hold 7 s, out 8 s"};
@@ -3734,12 +3734,12 @@ void draw_rules(float x, float y, float w)
         if (s.engine.status != ST_DRAWN) { /* drawn once it is as sharp as the screen: nothing to choose */
             text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
             y += 20;
-            segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
+            segmented(x, y, w, kQualityLabel, 2, cfg.scale > 1, ID_QUALITY);
         }
     } else if (!KIND_IN_HELPER(k)) { /* a web page or scene draws itself at the screen's size */
         text(L"Resolution", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
         y += 20;
-        segmented(x, y, w, kQualityLabel, 3, cfg.scale == 0 ? 0 : cfg.scale == 1 ? 1 : 2, ID_QUALITY);
+        segmented(x, y, w, kQualityLabel, 2, cfg.scale > 1, ID_QUALITY);
     } else if (k != KIND_SCENE) { /* a scene never goes online (web.c); its options are on the main panel */
         toggle(x, y, w, L"Let it use the internet", cfg.web_internet != 0, ID_WEB_NET);
         y += 24;
@@ -3829,8 +3829,8 @@ void draw_footer()
     } else if (e.status == ST_NOT_RUNNING)
         str_copy(t, L"The wallpaper is not running", 128);
     else if (e.status == ST_RUNNING && e.fps && e.eased) {
-        /* the engine's speed guard stepped a heavy shader down */
-        wsprintfW(t, L"%u frames a second at %u\x00D7%u \x00B7 lowered, as it is heavy for your graphics card", e.fps, e.w,
+        /* the engine's speed guard draws a heavy one less often */
+        wsprintfW(t, L"%u frames a second at %u\x00D7%u \x00B7 fewer, as it is heavy for your graphics card", e.fps, e.w,
                   e.h);
         tc = s.th.warn;
     } else {
@@ -4971,7 +4971,7 @@ void activate(int id)
     } else if (id >= ID_FPS && id < ID_FPS + 3) {
         cfg.fps = kFps[id - ID_FPS];
         apply(false);
-    } else if (id >= ID_QUALITY && id < ID_QUALITY + 3) {
+    } else if (id >= ID_QUALITY && id < ID_QUALITY + 2) {
         cfg.scale = kQuality[id - ID_QUALITY];
         apply(false);
     } else if (id >= ID_BREATH && id < ID_BREATH + BREATHS) {
@@ -5129,7 +5129,7 @@ void activate(int id)
 /* A row of choices (filters, frame cap, ...): the id of its first, else 0. */
 int row_of(int id)
 {
-    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 3}, {ID_FIT, 3},
+    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 2}, {ID_FIT, 3},
                                    {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
                                    {ID_BREATH, BREATHS}, {ID_LOOK, LOOKS}, {ID_CLSTYLE, CLOCK_STYLES},
                                    {ID_MOVE, MOVES}};

@@ -152,9 +152,9 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
     else if (E.kind == KIND_SCENE) scene_on(i, w, h, &f, now);
-    else shader_draw(E.shader, w, h, &f, pick_scale(w, h, E.cfg.resolution, builtin_find(E.shown)));
+    else shader_draw(E.shader, w, h, &f, pick_scale(E.cfg.resolution));
     if (!i && !fbo) {
-        int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(w, h, E.cfg.resolution, builtin_find(E.shown));
+        int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(E.cfg.resolution);
         E.frames++;
         E.draw_w = (w + s - 1) / s;
         E.draw_h = (h + s - 1) / s;

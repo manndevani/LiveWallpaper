@@ -41,7 +41,7 @@ extern const UINT g_builtin_count;
 typedef struct {
     WCHAR current[MAX_PATH]; /* "builtin:<name>" or a file path */
     UINT fps;                /* frame cap while visible */
-    UINT scale;              /* shaders render at 1/scale resolution; 0 = auto from the display */
+    UINT scale;              /* shaders render at 1/scale resolution, 0 as 1: only ever what the user chose */
     UINT speed;              /* animation speed, percent */
     UINT brightness;         /* percent */
     UINT breath;             /* the rhythm of a wallpaper that breathes (Breath) */

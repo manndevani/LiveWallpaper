@@ -40,7 +40,7 @@ typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_KEYS } ShowKey;
 typedef struct {
     char current[PATH_LEN]; /* "builtin:<name>" or a file path */
     int fps;                /* frame cap while visible */
-    int resolution;         /* shaders: 0 auto, 1 full, 2 half */
+    int resolution;         /* shaders: 0 and 1 full, 2 half; only ever what the user chose */
     int speed;              /* animation speed, percent */
     int brightness;         /* percent */
     int breath;             /* the rhythm of a wallpaper that breathes (Breath) */
@@ -82,8 +82,6 @@ typedef struct {
 typedef struct {
     const char *id, *name, *src;
     bool interactive;
-    int soft; /* it has no fine detail: drawn this many times smaller and stretched, it differs from
-                 full size by 2 of 255 at most (FINDINGS.md). Android uses it, where stretching is free. */
     bool breathes; /* follows a breathing rhythm in real seconds: Speed doesn't apply */
 } Builtin;
 
@@ -159,8 +157,7 @@ Shader *shader_load(const char *id);    /* builtin:<name> or a .glsl/.frag file 
 const char *shader_why(void);           /* why the last shader_load failed, in a short sentence */
 void shader_draw(Shader *s, int w, int h, const Frame *f, int scale);
 void shader_free(Shader *s);
-int  pick_scale(int w, int h, int res, const Builtin *b); /* how many times smaller to draw, for the resolution
-                                                             setting; b: the built-in, NULL for another shader */
+int  pick_scale(int res);                /* how many times smaller to draw, for the resolution setting */
 void fake_mouse(Frame *f, int w, int h, double at); /* for pictures of an interactive wallpaper */
 void dim_draw(float brightness);        /* darkens what is already drawn */
 /* For a pass of a caller's own over the whole surface: fs is a fragment shader

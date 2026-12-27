@@ -50,8 +50,10 @@ typedef struct {
 
 typedef struct { float m[12]; } ModelBone; /* three rows: a point as it is in ModelVertex -> where it is now */
 
-enum { MODEL_BASE, MODEL_NORMAL, MODEL_ORM, MODEL_GLOW, MODEL_SLOTS }; /* ORM: shade, roughness, metal */
-enum { MODEL_BLEND = 1, MODEL_CUTOUT = 2, MODEL_TWO_SIDED = 4, MODEL_UNLIT = 8 };
+enum { MODEL_BASE, MODEL_NORMAL, MODEL_ORM, MODEL_GLOW, MODEL_CLEAR, MODEL_SLOTS }; /* ORM: shade, roughness, metal; CLEAR: where it is glass */
+enum { MODEL_BLEND = 1, MODEL_CUTOUT = 2, MODEL_TWO_SIDED = 4, MODEL_UNLIT = 8,
+       MODEL_GLASS = 16,   /* light goes through and bends */
+       MODEL_SOLID = 32 }; /* glass with an inside: its surface is closed all around, so how thick it is can be seen */
 
 /* One draw: some of the triangles, with one material. */
 typedef struct {
@@ -60,6 +62,10 @@ typedef struct {
     LONG tex[MODEL_SLOTS]; /* -1: none */
     float color[4], glow[3];
     float rough, metal, bump, cutoff;
+    float clear, bend;   /* glass: how much light goes through, 0..1; how much it bends (1.5: window glass) */
+    float spread;        /* how differently for red and blue: 1 as in cut crystal */
+    float stain[3];      /* what is left of white light after `reach` (in the model's units; 0: all of it, however far) */
+    float reach, thick;  /* thick: of glass without an inside, as the file says */
     float mid[3];        /* its middle (as its vertices are), to draw see-through parts from far to near */
 } ModelPart;
 

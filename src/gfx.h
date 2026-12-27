@@ -48,7 +48,6 @@ typedef struct {
     UINT parts;            /* 0: just one */
     UINT fix_w, fix_h; /* back buffer size a source asked for (gfx_content_size), 0 = none */
     BOOL dimmed;       /* this frame was drawn with source_dim applied: gfx_dim has nothing to do */
-    UINT ease;       /* extra resolution divider from the speed guard (0 or 1 = none) */
     double gpu_sum;  /* GPU seconds of the frames timed since the engine last reset it */
     UINT gpu_n;      /* how many frames that is */
     int card;        /* the Card asked for */

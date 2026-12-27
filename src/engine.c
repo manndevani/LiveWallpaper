@@ -224,26 +224,15 @@ static void arm_timer(LONGLONG due)
     SetWaitableTimerEx(e.timer, &rel, 0, NULL, NULL, NULL, 0);
 }
 
-/* What the speed guard does to a wallpaper that is too heavy, step by step. A shader is drawn smaller first. A 3D
-   model is never: its edges would look blurry, so it moves in fewer steps instead (the user, 2026-12-27). */
-#define GUARD_STEPS 4
-typedef struct {
-    UINT fps, scale; /* at most so many frames a second (0: as set); the picture's sides divided by this */
-    const WCHAR *say;
-} GuardStep;
-static const GuardStep *guard_step(UINT level)
-{
-    static const GuardStep shader[GUARD_STEPS] = {{0, 1, L""}, {0, 2, L"half resolution"},
-                                                  {15, 2, L"half resolution and 15 fps"},
-                                                  {15, 4, L"quarter resolution and 15 fps"}};
-    static const GuardStep model[GUARD_STEPS] = {{0, 1, L""}, {30, 1, L"30 fps"}, {20, 1, L"20 fps"}, {15, 1, L"15 fps"}};
-    return &(e.src == &src_model ? model : shader)[level];
-}
+/* What the speed guard does to a wallpaper that is too heavy, step by step: at most so many frames a second (0: as
+   set). Never a smaller picture: that looks blurry, and is the user's own choice in Settings (the user, 2026-12-27). */
+static const UINT kGuardFps[] = {0, 30, 20, 15};
+#define GUARD_STEPS (sizeof kGuardFps / sizeof kGuardFps[0])
 
 static void update_interval(void)
 {
     UINT fps = e.info.tick_fps ? max(e.info.tick_fps, cfg.fps) : cfg.fps;
-    UINT most = guard_step(e.ease)->fps;
+    UINT most = kGuardFps[e.ease];
     if (most && fps > most)
         fps = most;
     e.interval = e.qpf / (fps ? fps : 30);
@@ -935,7 +924,6 @@ static void load_source(BOOL fallback)
     }
     str_copy(e.ease_for, timed(s) && !e.error ? cfg.current : L"", MAX_PATH);
     e.heavy = 0;
-    gfx.ease = guard_step(e.ease)->scale;
     gfx.gpu_sum = 0;
     gfx.gpu_n = 0;
     update_interval();
@@ -1033,7 +1021,7 @@ static void start_quiet(BOOL attached)
 
 /* Speed guard, once a second: a shader or moving model that keeps the graphics card busy
    more than GUARD_BUSY_PCT of the time for GUARD_SECS seconds in a row is
-   stepped down (guard_step).
+   drawn less often (kGuardFps).
    It drains the battery and spins up the fans otherwise, and a wallpaper
    should never be what makes the PC feel slow.
    The limit is high on purpose: a lightly loaded card lowers its own clock,
@@ -1236,7 +1224,6 @@ static void scene_guard(void)
 
 static void speed_guard(void)
 {
-    const GuardStep *was, *now;
     UINT level;
     UINT n = gfx.gpu_n, us, pct;
     double per;
@@ -1267,19 +1254,14 @@ static void speed_guard(void)
     if (++e.heavy < GUARD_SECS || e.ease >= GUARD_STEPS - 1)
         return;
     e.heavy = 0;
-    level = e.ease;
-    was = now = guard_step(level);
-    while (level < GUARD_STEPS - 1 && now->scale == was->scale && (!now->fps || now->fps >= cfg.fps))
-        now = guard_step(++level); /* past those that change nothing: 30 fps when that is what is set */
-    if (now->scale == was->scale && now->fps >= cfg.fps)
+    for (level = e.ease + 1; level < GUARD_STEPS - 1 && kGuardFps[level] >= cfg.fps; level++)
+        ; /* past those that change nothing: 30 fps when that is what is set */
+    if (kGuardFps[level] >= cfg.fps)
         return;
     e.ease = level;
-    gfx.ease = now->scale;
-    log_line(L"%s keeps the graphics card %u%% busy (%u us per frame at %ux%u); now drawing at %s",
-             cfg.current, pct, us, gfx.bw, gfx.bh, now->say);
+    log_line(L"%s keeps the graphics card %u%% busy (%u us per frame at %ux%u); now drawing at %u fps",
+             cfg.current, pct, us, gfx.bw, gfx.bh, kGuardFps[level]);
     update_interval();
-    if (now->scale != was->scale && gfx.sc && !gfx_resize(gfx.ww, gfx.wh, want_scale()))
-        wall_detach();
     e.gpu_logged = FALSE; /* log the cost at the new level too */
 }
 

@@ -347,23 +347,17 @@ void gfx_free(void)
     RELEASE(gfx.dev);
 }
 
-/* scale 0 means "Auto": as sharp as the screen, whatever its size (a stretched
-   picture looks blurry). The engine's speed guard steps down a shader that is
-   too heavy for the card. Two cases draw smaller and let the compositor scale:
-   - software rendering, where every pixel costs CPU (1080p -> 640x360);
-   - a desktop wider than the largest picture a card can hold. */
-#define AUTO_MAX_PIXELS_SOFTWARE (640u * 360u)
+/* As sharp as the screen (0 or 1), whatever its size and however slow the
+   card: a stretched picture looks blurry, so only the user makes it smaller.
+   A wallpaper that is too heavy gets fewer frames (engine.c, speed_guard).
+   The one exception is a desktop wider than the largest picture a card can hold. */
 static UINT pick_scale(UINT w, UINT h, UINT scale)
 {
-    UINT ease = gfx.ease > 1 ? gfx.ease : 1; /* the speed guard's extra step */
-    if (!scale) {
+    if (!scale)
         scale = 1;
-        while (scale < 4 && ((gfx.software && (ULONGLONG)(w / scale) * (h / scale) > AUTO_MAX_PIXELS_SOFTWARE) ||
-                             max(w, h) / scale >= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION))
-            scale++;
-    }
-    scale *= ease;
-    return scale > 8 ? 8 : scale;
+    while (scale < 8 && (max(w, h) + scale - 1) / scale > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+        scale++;
+    return scale;
 }
 
 static void set_sizes(UINT w, UINT h, UINT scale)
