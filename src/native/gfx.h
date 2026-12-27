@@ -96,6 +96,7 @@ Gfx *gfx_open_d3d11(void *device, void *context, void *wic); /* ID3D11Device and
 void *gfx_device(Gfx *g); /* the ID3D11Device */
 int gfx_compiled(Gfx *g, const Str *hlsl, int half, const uint8_t **p, uint32_t *n, Str *why); /* a shader's code ("wl_entry"; half: 0 vertex, 1 pixel), kept between runs */
 GfxTex *gfx_wrap(Gfx *g, void *texture); /* an ID3D11Texture2D made elsewhere, to draw into; it keeps its own hold on it */
+void gfx_handed_over(GfxTex *t); /* after its keyed mutex was released: Windows has taken t off the card, to draw into or to read */
 #endif
 #ifdef NAT_GLES
 Gfx *gfx_open_gles(void); /* on the OpenGL ES 3.0 context that is current, which nothing else may use */

@@ -235,6 +235,13 @@ static void aim(Gfx *g, GfxTex *t, GfxTex *depth, const uint16_t *part)
     g->parted = some;
 }
 
+void gfx_handed_over(GfxTex *t)
+{
+    unread(t->g, t);
+    if (t->g->to == t)
+        aim(t->g, NULL, NULL, NULL); /* the next drawing into it binds it again */
+}
+
 void gfx_drop(GfxTex *t)
 {
     if (!t)

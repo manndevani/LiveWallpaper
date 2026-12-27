@@ -480,6 +480,7 @@ static HRESULT put(Clip *c, IMFSample *s) /* the scene lends its picture for a m
     HRESULT hr;
     if (c->taken)
         IDXGIKeyedMutex_ReleaseSync(c->scene_lock, 0);
+    gfx_handed_over(c->tex);
     c->taken = 0;
     hr = IDXGIKeyedMutex_AcquireSync(c->lock, 0, 2000);
     if (hr != S_OK)

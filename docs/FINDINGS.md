@@ -2160,3 +2160,11 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **A change of card took up to 0.5 s longer than needed:** its window was only made at the next look, twice a second. Now at once.
 - **The fade was sometimes left out** when the old scene's helper was just drawing: its last picture couldn't be had. The engine waits for that frame now.
 - **On Linux a video's first frame isn't enough:** the helper then starts over with pictures in the size of the screen, 0.25 s without one. The change waits for three frames.
+
+## Windows takes a shared picture off the card when it is handed over (2026-12-27, Windows 11, Intel UHD and RTX A3000)
+
+- **`IDXGIKeyedMutex::ReleaseSync` unbinds the texture**, as a render target and as a shader resource, without an error. Measured with `OMGetRenderTargets` and `PSGetShaderResources` right before and after the call: bound, then not.
+- The scene player remembers what is bound, to save calls. It went on believing the finished picture was still bound, so from the second frame on everything drawn before the first change of target went nowhere: the bottom layers were missing and the clear colour showed. `gfx_handed_over` now tells it. The same goes for a video inside a scene (`clip_mf.c`), though no scene here showed it.
+- **Who had it:** scenes without bloom whose first layers have no effects, 25 of the 61 here (the cat in 2935186600, the backgrounds of 973101892, 1948961570, 3444535389 and others). OpenGL doesn't do this, so Linux never had it.
+- **Why no test saw it:** `-snapshot`, `natscene` and the comparison with Wallpaper Engine hand over one frame only, or none, and the first frame was right. A change to the drawing code must also be looked at after several handed-over frames.
+- **Capturing the wallpaper's window (`PrintWindow`) while other windows cover it can give an old picture**, even of a wallpaper that has ended. Check the clock in the picture, or read the shared picture itself.

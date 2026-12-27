@@ -407,6 +407,7 @@ static HRESULT draw(void)
     hr = card_done();
     if (SUCCEEDED(hr) && km)
         hr = IDXGIKeyedMutex_ReleaseSync(km, 1);
+    gfx_handed_over(out);
     return FAILED(hr) ? hr : ID3D11Device_GetDeviceRemovedReason(dev);
 }
 
