@@ -2292,3 +2292,9 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **The first few of the 64 have to be spread out.** Taken in order, the first 8 look only at the middle of the sun. Every 11th leaves the smallest gaps for 8, 16 and 32, in the sun and inside the pixel (tried by sums: 2.7 times the ideal gap, against 16.5 in order).
 - **Once something is shown, the card's answer says nothing about the work:** it came after about 33 ms for one strip as for sixteen, so the pieces shrank to one strip and Blinds took 10 to 22 s. The size learned before anything shows is now the lower limit (half of it): 6 s for Blinds, with the model moving meanwhile; Clay 26.
 - **Two screens:** each gets its first picture before any gets finer, and they get finer one after the other.
+
+## Reading a 3D model on Linux and Windows (2026-12-28)
+
+- **The same reader gives the same result:** 72 test models (made up, 33 of them damaged) come out equal to the last byte, though MSVC builds it with /fp:fast and GCC doesn't. With GCC's address and undefined-behaviour checks: nothing found.
+- **Pictures** made smaller or larger differ a little, as Windows has its own way (WIC, Fant): 0.2 to 1 of 255 on average, more right at hard edges. At their own size PNG is the same.
+- **WIC turns see-through points black when it resizes a picture.** Our smaller copies then mix that black into the edge of leaves and hair: a thin dark rim can show. Linux keeps their colour. Not fixed on Windows yet, and not yet looked at in a real model.

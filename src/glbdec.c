@@ -3,11 +3,15 @@
  * Reads glTF 2.0's binary form (.glb), after the Khronos specification:
  * meshes, their nodes' places, skins (without an animation in the pose the file rests in),
  * materials and textures, and animations (find_animation says which). Not
- * read: morph targets, cameras, lights, points and lines. */
+ * read: cameras, lights, points and lines.
+ *
+ * Linux builds this file too; what it needs of the system is at its end, and in linux/modelread.c. */
 #include "common.h"
 #include "model.h"
+#ifdef _WIN32
 #include <wincodec.h>
 #include <intrin.h>
+#endif
 
 #define MAX_DEPTH 64          /* of nested JSON, and of nodes inside nodes */
 #define MAX_DRAWS 100000u     /* nodes visited: a file can point at the same one again and again */
@@ -102,7 +106,6 @@ static struct {
     } tex[MODEL_MAX_TEXTURES];
     ModelTexture desc[MODEL_MAX_TEXTURES];
     UINT ntex;
-    IWICImagingFactory *wic;
 } g;
 
 static BOOL no(LONG why)
@@ -473,7 +476,11 @@ static Mat times(const Mat *a, const Mat *b)
     return r;
 }
 
+#ifdef _WIN32
 static float root(float x) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x > 0 ? x : 0))); }
+#else
+static float root(float x) { return sqrtf(x > 0 ? x : 0); }
+#endif
 
 static void unit(float v[3])
 {
@@ -1497,64 +1504,22 @@ static BOOL walk_scene(int step)
 
 /* ---- textures --------------------------------------------------------------- */
 
-static IWICBitmapFrameDecode *open_image(LONG image, UINT *w, UINT *h)
+/* The bytes of one of the file's pictures. */
+static BOOL image_bytes(LONG image, const BYTE **p, UINT64 *len)
 {
-    IWICStream *st = NULL;
-    IWICBitmapDecoder *dec = NULL;
-    IWICBitmapFrameDecode *f = NULL;
-    const BYTE *p;
-    UINT64 len;
-    HRESULT hr;
     if (image < 0 || !g.buffers.count ||
-        !view_bytes(ref(g.images.tok[image], "bufferView", &g.views), &p, &len, NULL) || !len) {
+        !view_bytes(ref(g.images.tok[image], "bufferView", &g.views), p, len, NULL) || !*len) {
         g.why = 0; /* a picture that isn't in the file: the plain colour instead */
-        return NULL;
+        return FALSE;
     }
-    hr = IWICImagingFactory_CreateStream(g.wic, &st);
-    if (SUCCEEDED(hr))
-        hr = IWICStream_InitializeFromMemory(st, (BYTE *)p, (DWORD)len);
-    if (SUCCEEDED(hr))
-        hr = IWICImagingFactory_CreateDecoderFromStream(g.wic, (IStream *)st, NULL, WICDecodeMetadataCacheOnDemand, &dec);
-    if (SUCCEEDED(hr))
-        hr = IWICBitmapDecoder_GetFrame(dec, 0, &f);
-    if (SUCCEEDED(hr))
-        hr = IWICBitmapFrameDecode_GetSize(f, w, h);
-    if (SUCCEEDED(hr) && (!*w || !*h || *w > 32768 || *h > 32768))
-        hr = E_FAIL;
-    if (FAILED(hr))
-        RELEASE(f);
-    RELEASE(dec);
-    RELEASE(st);
-    return f;
+    return TRUE;
 }
 
-/* The picture at w x h, 32-bit BGRA; FALSE leaves dst as it was. */
 static BOOL pixels(LONG image, UINT w, UINT h, BYTE *dst)
 {
-    IWICBitmapScaler *sc = NULL;
-    IWICFormatConverter *c = NULL;
-    IWICBitmapSource *src;
-    UINT iw, ih;
-    IWICBitmapFrameDecode *f = open_image(image, &iw, &ih);
-    HRESULT hr = f ? S_OK : E_FAIL;
-    src = (IWICBitmapSource *)f;
-    if (f && (iw != w || ih != h)) {
-        hr = IWICImagingFactory_CreateBitmapScaler(g.wic, &sc);
-        if (SUCCEEDED(hr))
-            hr = IWICBitmapScaler_Initialize(sc, src, w, h, WICBitmapInterpolationModeFant);
-        src = (IWICBitmapSource *)sc;
-    }
-    if (SUCCEEDED(hr))
-        hr = IWICImagingFactory_CreateFormatConverter(g.wic, &c);
-    if (SUCCEEDED(hr))
-        hr = IWICFormatConverter_Initialize(c, src, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0,
-                                            WICBitmapPaletteTypeCustom);
-    if (SUCCEEDED(hr))
-        hr = IWICFormatConverter_CopyPixels(c, NULL, w * 4, w * h * 4, dst);
-    RELEASE(c);
-    RELEASE(sc);
-    RELEASE(f);
-    return SUCCEEDED(hr);
+    const BYTE *p;
+    UINT64 len;
+    return image_bytes(image, &p, &len) && picture_pixels(p, len, w, h, dst);
 }
 
 /* The nearest power of two, 4..side. */
@@ -1575,12 +1540,13 @@ static UINT64 plan_textures(UINT64 at)
     UINT64 total;
     for (i = 0; i < g.ntex; i++) {
         UINT w = 4, h = 4;
-        IWICBitmapFrameDecode *f = open_image(g.tex[i].image >= 0 ? g.tex[i].image : g.tex[i].shade, &w, &h);
-        if (!f)
+        const BYTE *p;
+        UINT64 len;
+        if (!image_bytes(g.tex[i].image >= 0 ? g.tex[i].image : g.tex[i].shade, &p, &len) ||
+            !picture_size(p, len, &w, &h) || !w || !h || w > 32768 || h > 32768)
             w = h = 4;
         size[i][0] = w;
         size[i][1] = h;
-        RELEASE(f);
     }
     for (;; side /= 2) {
         total = at;
@@ -1754,7 +1720,7 @@ typedef struct {
     volatile LONG row;
 } PackJob;
 
-static DWORD WINAPI pack_rows(void *arg)
+static void pack_rows(void *arg)
 {
     PackJob *j = (PackJob *)arg;
     UINT bw = (j->w + 3) / 4, bh = (j->h + 3) / 4, size = j->format == MODEL_BC1 ? 8 : 16, x, i;
@@ -1763,7 +1729,7 @@ static DWORD WINAPI pack_rows(void *arg)
         UINT y = (UINT)InterlockedIncrement(&j->row) - 1;
         BYTE *o = j->out + (SIZE_T)y * bw * size;
         if (y >= bh)
-            return 0;
+            return;
         for (x = 0; x < bw; x++, o += size) {
             for (i = 0; i < 16; i++) {
                 UINT sx = min(x * 4 + (i & 3), j->w - 1), sy = min(y * 4 + (i >> 2), j->h - 1);
@@ -1787,19 +1753,7 @@ static DWORD WINAPI pack_rows(void *arg)
 static void pack_level(const BYTE *px, UINT w, UINT h, UINT format, BYTE *out)
 {
     PackJob j = {px, out, w, h, format, 0};
-    HANDLE t[PACK_THREADS - 1];
-    SYSTEM_INFO si;
-    UINT n = 0;
-    GetSystemInfo(&si);
-    if ((SIZE_T)w * h >= 128 * 128)
-        while (n < PACK_THREADS - 1 && n + 1 < si.dwNumberOfProcessors &&
-               (t[n] = CreateThread(NULL, 0, pack_rows, &j, 0, NULL)) != NULL)
-            n++;
-    pack_rows(&j);
-    if (n)
-        WaitForMultipleObjects(n, t, TRUE, INFINITE);
-    while (n)
-        CloseHandle(t[--n]);
+    work_together(pack_rows, &j, (SIZE_T)w * h >= 128 * 128 ? PACK_THREADS : 1);
 }
 
 /* Halves the picture in place. */
@@ -1877,21 +1831,12 @@ static BOOL extension_ok(UINT t)
 
 static BOOL read_file(void)
 {
-    LARGE_INTEGER n;
-    HANDLE map;
     UINT64 at = 12, end;
     UINT i, k, need, pos = 0;
-    if (!GetFileSizeEx((HANDLE)(ULONG_PTR)g.sh->file, &n))
-        return no(MODEL_WHY_DAMAGED);
-    g.size = (UINT64)n.QuadPart;
     if (g.size > MODEL_MAX_FILE)
         return no(MODEL_WHY_BIG_FILE);
     if (g.size < 20)
         return no(MODEL_WHY_NOT_GLB);
-    map = CreateFileMappingW((HANDLE)(ULONG_PTR)g.sh->file, NULL, PAGE_READONLY, 0, 0, NULL);
-    g.file = map ? (const BYTE *)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : NULL;
-    if (map)
-        CloseHandle(map);
     if (!g.file)
         return no(MODEL_WHY_MEMORY);
     if (u32(0) != 0x46546C67 || u32(4) != 2) /* "glTF", version 2 */
@@ -1981,13 +1926,10 @@ static BOOL measure(void)
     return TRUE;
 }
 
-static BOOL fill(void)
+BOOL model_fill(BYTE *out)
 {
-    BYTE *out = (BYTE *)MapViewOfFile((HANDLE)(ULONG_PTR)g.sh->data, FILE_MAP_WRITE, 0, 0, (SIZE_T)g.sh->size);
     ModelPlaces at = model_places(g.sh);
     UINT ntex = g.ntex, bones = g.bones, slots = g.slots, deltas = g.deltas;
-    if (!out)
-        return no(MODEL_WHY_MEMORY);
     g.parts = (ModelPart *)out;
     g.verts = (ModelVertex *)(out + at.vertices);
     g.skin = (ModelSkin *)(out + at.skins);
@@ -2000,8 +1942,138 @@ static BOOL fill(void)
         (g.bones && !write_moves((ModelBone *)(out + at.moves), (float *)(out + at.weights))) ||
         !write_textures(out))
         return no(MODEL_WHY_DAMAGED);
-    UnmapViewOfFile(out);
     return TRUE;
+}
+
+BOOL model_measure(ModelShare *s, const BYTE *file, UINT64 size)
+{
+    g.sh = s;
+    g.file = file;
+    g.size = size;
+    if (measure())
+        return TRUE;
+    s->why = g.why;
+    return FALSE;
+}
+
+/* ---- Windows ---------------------------------------------------------------- */
+#ifdef _WIN32
+static IWICImagingFactory *wic;
+
+static IWICBitmapFrameDecode *open_picture(const BYTE *p, UINT64 len, UINT *w, UINT *h)
+{
+    IWICStream *st = NULL;
+    IWICBitmapDecoder *dec = NULL;
+    IWICBitmapFrameDecode *f = NULL;
+    HRESULT hr = IWICImagingFactory_CreateStream(wic, &st);
+    if (SUCCEEDED(hr))
+        hr = IWICStream_InitializeFromMemory(st, (BYTE *)p, (DWORD)len);
+    if (SUCCEEDED(hr))
+        hr = IWICImagingFactory_CreateDecoderFromStream(wic, (IStream *)st, NULL, WICDecodeMetadataCacheOnDemand, &dec);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapDecoder_GetFrame(dec, 0, &f);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameDecode_GetSize(f, w, h);
+    if (SUCCEEDED(hr) && (!*w || !*h || *w > 32768 || *h > 32768))
+        hr = E_FAIL;
+    if (FAILED(hr))
+        RELEASE(f);
+    RELEASE(dec);
+    RELEASE(st);
+    return f;
+}
+
+BOOL picture_size(const BYTE *p, UINT64 len, UINT *w, UINT *h)
+{
+    IWICBitmapFrameDecode *f = open_picture(p, len, w, h);
+    BOOL ok = f != NULL;
+    RELEASE(f);
+    return ok;
+}
+
+BOOL picture_pixels(const BYTE *p, UINT64 len, UINT w, UINT h, BYTE *dst)
+{
+    IWICBitmapScaler *sc = NULL;
+    IWICFormatConverter *c = NULL;
+    IWICBitmapSource *src;
+    UINT iw, ih;
+    IWICBitmapFrameDecode *f = open_picture(p, len, &iw, &ih);
+    HRESULT hr = f ? S_OK : E_FAIL;
+    src = (IWICBitmapSource *)f;
+    if (f && (iw != w || ih != h)) {
+        hr = IWICImagingFactory_CreateBitmapScaler(wic, &sc);
+        if (SUCCEEDED(hr))
+            hr = IWICBitmapScaler_Initialize(sc, src, w, h, WICBitmapInterpolationModeFant);
+        src = (IWICBitmapSource *)sc;
+    }
+    if (SUCCEEDED(hr))
+        hr = IWICImagingFactory_CreateFormatConverter(wic, &c);
+    if (SUCCEEDED(hr))
+        hr = IWICFormatConverter_Initialize(c, src, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0,
+                                            WICBitmapPaletteTypeCustom);
+    if (SUCCEEDED(hr))
+        hr = IWICFormatConverter_CopyPixels(c, NULL, w * 4, w * h * 4, dst);
+    RELEASE(c);
+    RELEASE(sc);
+    RELEASE(f);
+    return SUCCEEDED(hr);
+}
+
+typedef struct {
+    void (*work)(void *);
+    void *arg;
+} Together;
+
+static DWORD WINAPI one_of_them(void *arg)
+{
+    ((Together *)arg)->work(((Together *)arg)->arg);
+    return 0;
+}
+
+void work_together(void (*work)(void *arg), void *arg, UINT most)
+{
+    Together j = {work, arg};
+    HANDLE t[8];
+    SYSTEM_INFO si;
+    UINT n = 0;
+    GetSystemInfo(&si);
+    while (n < sizeof t / sizeof t[0] && n + 1 < most && n + 1 < si.dwNumberOfProcessors &&
+           (t[n] = CreateThread(NULL, 0, one_of_them, &j, 0, NULL)) != NULL)
+        n++;
+    work(arg);
+    if (n)
+        WaitForMultipleObjects(n, t, TRUE, INFINITE);
+    while (n)
+        CloseHandle(t[--n]);
+}
+
+static BOOL open_and_measure(void)
+{
+    LARGE_INTEGER n;
+    HANDLE map;
+    const BYTE *file;
+    if (!GetFileSizeEx((HANDLE)(ULONG_PTR)g.sh->file, &n))
+        return no(MODEL_WHY_DAMAGED);
+    if ((UINT64)n.QuadPart > MODEL_MAX_FILE)
+        return no(MODEL_WHY_BIG_FILE);
+    if (n.QuadPart < 20)
+        return no(MODEL_WHY_NOT_GLB);
+    map = CreateFileMappingW((HANDLE)(ULONG_PTR)g.sh->file, NULL, PAGE_READONLY, 0, 0, NULL);
+    file = map ? (const BYTE *)MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0) : NULL;
+    if (map)
+        CloseHandle(map);
+    if (!file)
+        return no(MODEL_WHY_MEMORY);
+    return model_measure(g.sh, file, (UINT64)n.QuadPart);
+}
+
+static BOOL open_and_fill(void)
+{
+    BYTE *out = (BYTE *)MapViewOfFile((HANDLE)(ULONG_PTR)g.sh->data, FILE_MAP_WRITE, 0, 0, (SIZE_T)g.sh->size);
+    BOOL ok = out ? model_fill(out) : no(MODEL_WHY_MEMORY);
+    if (out)
+        UnmapViewOfFile(out);
+    return ok;
 }
 
 static void answer(BOOL ok, LONG state, HANDLE done)
@@ -2024,10 +2096,20 @@ int glbdec_run(const WCHAR *args)
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     ok = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED)) &&
          SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
-                                    (void **)&g.wic));
-    ok = ok && measure();
+                                    (void **)&wic));
+    ok = ok && open_and_measure();
     answer(ok, MODEL_SIZED, done);
     if (ok && WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 && !g.sh->quit && g.sh->data)
-        answer(fill(), MODEL_READY, done);
+        answer(open_and_fill(), MODEL_READY, done);
     return 0;
 }
+
+#ifdef LW_READ_TEST /* tools/stage/read.c */
+BOOL read_pictures(void)
+{
+    return SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED)) &&
+           SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
+                                      (void **)&wic));
+}
+#endif
+#endif /* _WIN32 */

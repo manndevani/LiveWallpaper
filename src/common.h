@@ -1,5 +1,8 @@
 /* common.h - shared by every module (C and C++). */
 #pragma once
+#ifndef _WIN32
+#include "plain.h"
+#else
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef COBJMACROS
@@ -76,3 +79,4 @@ void allow_dark_menus(void); /* popup menus follow the system dark mode */
 #ifdef __cplusplus
 }
 #endif
+#endif /* _WIN32 */

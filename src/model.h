@@ -140,5 +140,18 @@ static __inline UINT64 model_texture_size(UINT w, UINT h, UINT levels, UINT form
     return n;
 }
 
+/* Reading it, wherever that is done: first how large the result is (s: side in, the rest out; FALSE: s->why says why),
+   then the result, into out, of s->size bytes. The file has to stay where it is until then. */
+BOOL model_measure(ModelShare *s, const BYTE *file, UINT64 size);
+BOOL model_fill(BYTE *out);
+
+/* What that needs of the system (glbdec.c on Windows, linux/modelread.c): a picture in the file, its size and its
+   pixels, 32-bit BGRA, at w x h (FALSE leaves dst as it was), and work(arg) on up to `most` threads at once. */
+BOOL picture_size(const BYTE *p, UINT64 len, UINT *w, UINT *h);
+BOOL picture_pixels(const BYTE *p, UINT64 len, UINT w, UINT h, BYTE *dst);
+void work_together(void (*work)(void *arg), void *arg, UINT most);
+
+#ifdef _WIN32
 /* The helper's main: "-model <share> <kick> <done> <parent>". */
 int glbdec_run(const WCHAR *args);
+#endif

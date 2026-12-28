@@ -44,7 +44,27 @@ A test program outside the project: a round studio room, one soft shadow, a made
 4. Settings: a tab of their own with an import tile, a preview to drag, movement, size, place and lighting. **Done 2026-12-27.** Described below.
 5. Real glass. **Done 2026-12-27.** Described below. Not done: a real all-round photo as the light and reflections (Poly Haven's are free for any use).
 6. **Scenes** (the user's idea, 2026-12-27). **Done 2026-12-28.** Described below.
-7. The same on Linux.
+7. The same on Linux. **Begun 2026-12-28,** see below.
+
+## On Linux (begun 2026-12-28)
+
+**One copy of the code, not two.** `glbdec.c`, `src_model.c`, `room.c`, `pose.c` and the shaders are built on both systems, so that a later change counts for both.
+
+- **Where it runs:** in one locked-down helper program of its own, `livewall-model`, as scenes do (`livewall-scene`): it reads the file, draws it, and hands finished pictures to livewall (`helper.h`, `frames.c`). On Windows the helper only reads and livewall draws.
+- **Drawing:** `src_model.c` and `room.c` use about 45 calls of Direct3D. A small layer answers those with OpenGL ES 3. Pictures lie in memory as on Windows, first row on top, so no code has to know which way is up; only the finished one is turned over.
+- **Shaders:** worked out beforehand on the developer's PC, HLSL -> SPIR-V (glslc) -> GLSL ES (spirv-cross), and kept in the repository, so building livewall needs neither tool. glslc takes all 39 as they are. What the drivers in WSL lack: buffers read in a shader (`Buffer<float4>`: the bones and shapes), so those become pictures.
+
+| Part | State |
+|---|---|
+| 1. Reading the file | **Done.** `glbdec.c` with `linux/modelread.c` for pictures (PNG, JPEG; WebP through the system's libwebp) and threads. Not yet part of a program |
+| 2. The shaders as GLSL ES | next |
+| 3. The drawing layer, a model that stands still in the studio | |
+| 4. Movement, glass, the looks | |
+| 5. The twelve scenes | |
+| 6. `livewall -set`, the lock screen, a wallpaper per screen, `-snapshot` | |
+| 7. Settings: the 3D tab, the preview, all choices | |
+
+**Test for part 1:** `tools/stage/read.c` writes down what the reader makes of a file, on either system, and `tools/stage/blocks.js` compares.
 
 ## Scenes (built 2026-12-28)
 
@@ -119,4 +139,4 @@ A test program outside the project: a round studio room, one soft shadow, a made
 
 **Checks planned** (what was and wasn't done: STATUS.md): each look standing still and moving, looked at up close at 1920×1080 and 4K; cost on both chips; memory with and without a look; changing the look while it runs; two screens of different sizes; the lock screen with settings other than the desktop's, with none of its own, and with *Same as desktop*; `tools\stage\check.js` still passes, and Studio's pictures are the same as before.
 
-**Not in this step:** the room's colour, a look for each model, settings for dot size. Linux comes in step 5.
+**Not in this step:** the room's colour, a look for each model, settings for dot size. Linux comes in step 7.
