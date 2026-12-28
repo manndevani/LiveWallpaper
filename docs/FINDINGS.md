@@ -2330,3 +2330,8 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **GTK 3 keeps a finished copy of what is in a scrolled list,** larger than what is seen. What a card draws outside its own place (the glow of the chosen one) stays in that copy when the card goes; `gtk_widget_queue_draw` on the list or on what holds it doesn't help, only `gdk_window_invalidate_rect` on `gtk_viewport_get_bin_window`.
 - **The preview in Settings** (WSL, Intel chip): Settings 52 MB, its model program 274 MB with a glass model, most of it the driver's; at rest both 0%, spinning about 3% of one core each. Both are gone from memory (but Settings) once another window is used.
 - **First picture in WSL,** 1280 x 720, from the start of the program: studio 1.4 to 1.7 s, a scene on the lock screen 2.6 to 3.6 s.
+
+## Timing a shader on the Intel chip (2026-12-28)
+
+- **The first "graphics card: N us per frame" lines in the log can be several times too high.** The chip changes its own speed: Aurora read 12.4 ms in its first second and 3 to 9 ms after that in a test copy, against 1.5 ms in the installed livewall the same evening. Compare wallpapers with many frames in a row: a test copy whose `-check` drew 200 frames to warm up and then 300 at 1920x1080 gave the same number within 3% at first, and up to 15% apart once the chip was warm.
+- In that test (about 2.1 ms of it is reading the picture back) Veil took 9 to 10.5 ms. Of its cost, stepping into the picture was a little over half. Working out the folds once instead of at every step saved under 1 ms; skipping body parts that are far away, and the light outside the figure, saved nothing that could be measured.
