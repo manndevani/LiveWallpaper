@@ -62,7 +62,7 @@ Everything can also be done with commands:
 | `livewall -set dunes` | Switch to a built-in wallpaper |
 | `livewall -set ~/Videos/rain.mp4` | Use your own video, GIF, picture or shader (`.glsl`, or a `.hlsl` made for Windows) |
 | `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively wallpaper (scene, web page, video, GIF or picture): its folder, its `project.json` or `LivelyInfo.json`, or its `.zip`, `.rar` or `.7z` (a `.zip` needs `unzip` or `bsdtar`, the others `bsdtar`) |
-| `livewall -set ~/robot.glb` | A 3D model |
+| `livewall -set ~/robot.glb` | A 3D model. The *3D* tab in Settings has all its settings and a preview you can drag |
 | `livewall -model` | How this model is set up, and what each setting can be |
 | `livewall -model scene water` | Change one: `move` (still, spin, mouse), `spin` (how fast), `scale`, `turn`, `tilt`, `lean`, `x`, `y`, `light`, `scene`. `default` puts one back, `-model reset` all |
 | `livewall -look pencil` | How every model is drawn: studio, dots, letters, pencil, pixels |
@@ -200,7 +200,7 @@ sudo apt install libgtk-3-dev   # for the Settings window (comes with the line a
 make -C linux
 ```
 
-The result is `linux/build/livewall` (about 270 KB), `linux/build/livewall-scene` (about 3.2 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-model` (about 2 MB, for 3D models), `linux/build/livewall-playing` (about 31 KB, reads the playing song for scenes; needs `libglib2.0-dev`, which comes with the lines above), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
+The result is `linux/build/livewall` (about 270 KB), `linux/build/livewall-scene` (about 3.2 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-model` (about 2 MB, for 3D models), `linux/build/livewall-playing` (about 31 KB, reads the playing song for scenes; needs `libglib2.0-dev`, which comes with the lines above), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 590 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
 
 ## Uninstall
 

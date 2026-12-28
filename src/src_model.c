@@ -397,6 +397,8 @@ BOOL model_problem(const WCHAR *path, WCHAR *out, int max)
         str_copy(out, why_text(why), max);
     return why != 0;
 }
+#else
+const WCHAR *model_wrong; /* linux/modelhelp.c: why the last one couldn't be opened */
 #endif
 
 /* ---- to the graphics card ------------------------------------------------ */
@@ -1263,6 +1265,9 @@ static BOOL load(void)
             log_line(L"model: it moves: %u bones, %u shapes, %u frames, %u ms", got.bones, got.shapes, got.frames, (UINT)(got.length * 1000));
     } else {
         log_line(L"model: cannot show %s: %s", md.path, why_text(why));
+#ifndef _WIN32
+        model_wrong = why_text(why);
+#endif
     }
     if (!ok)
         unload();

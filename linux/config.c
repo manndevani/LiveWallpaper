@@ -408,6 +408,24 @@ void model_words(const Config *c, const char *path, bool lock, char *out, size_t
         }
 }
 
+bool model_lock_own(const Config *c, const char *path)
+{
+    char *end, *s = page_section(c, path, &end);
+    for (; s && s < end; s += strcspn(s, "\n") + 1) if (!strncmp(s, "lock.", 5)) return true;
+    return false;
+}
+
+void model_forget(Config *c, const char *path, bool lock)
+{
+    char *end, *s = page_section(c, path, &end);
+    while (s && s < end) {
+        char *nl = memchr(s, '\n', (size_t)(end - s)), *next = nl ? nl + 1 : end;
+        if (!strncmp(s, "path=", 5) || !strncmp(s, "lock.", 5) != lock) { s = next; continue; }
+        memmove(s, next, strlen(next) + 1);
+        end -= next - s;
+    }
+}
+
 int config_lock(void)
 {
     char path[PATH_LEN + 16];

@@ -121,10 +121,8 @@ bool page_put(Config *c, const char *page, const char *key, const char *lit); /*
 /* How the user set a 3D model up, "turn=30,light=night" (../src/pose.h): only what differs from how every model starts. */
 #define MODEL_WORDS 200
 void model_words(const Config *c, const char *path, bool lock, char *out, size_t cap);
-/* modelset.c */
-int  model_set_ok(const char *key, const char *value); /* 1: a model can be set to that; 0: not to that; -1: there is no such setting */
-const char *model_set_key(int i);       /* NULL: no more; good until the next call */
-void model_set_show(const char *words);  /* prints every setting: its value, and what it can be */
+bool model_lock_own(const Config *c, const char *path);          /* the lock screen has something of its own */
+void model_forget(Config *c, const char *path, bool lock);       /* the desktop's settings of it, or the lock screen's own */
 const Builtin *builtin_find(const char *id);
 bool breathes(const char *id);          /* a built-in that follows a breathing rhythm */
 float breath_at(double t, int rhythm);  /* 0..1, breathed out .. in, t seconds into it */
@@ -243,6 +241,7 @@ int  scene_fds(struct pollfd *pf);      /* room for SCREEN_MAX; how many */
 SceneEvent scene_service(void); /* when one of them is readable */
 void scene_again(const Config *c);      /* config.ini changed */
 bool scene_snapshot(const Config *c, const char *path, double at, int w, int h, int fbo);
+bool model_check(const char *path, char *why, size_t cap); /* can this 3D model be shown? */
 int  scene_font_run(int argc, char **argv); /* livewall -scene-font, started by scene.c */
 
 /* png.c */

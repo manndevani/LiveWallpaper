@@ -11,13 +11,17 @@
  * the side panels, the bottom line, the window. */
 #include "props.h"
 #include "gallery.h"
+#include "modelset.h"
+#include "frames.h"
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
+#include <glib-unix.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
 #endif
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -31,15 +35,20 @@
 #define THUMB_W 320 /* as rendered: twice the size shown, for sharp screens */
 #define THUMB_H 200
 #define RELEASES_PAGE "https://github.com/manndevani/LiveWallpaper/releases/latest"
-extern const char icon_start[], icon_end[], entry_start[], entry_end[]; /* docs/images/logo.png and livewall-settings.desktop (files.S) */
+extern const char icon_start[], icon_end[], entry_start[], entry_end[], rooms_start[], rooms_end[]; /* docs/images/logo.png, livewall-settings.desktop and src/rooms/small.jpg (files.S) */
 #define COUNT(a) ((int)(sizeof(a) / sizeof *(a)))
 
-typedef enum { F_ALL, F_ANIMATED, F_VIDEOS, F_PICTURES, F_SCENES, F_STEAM, F_COMMUNITY } Filter;
+typedef enum { F_ALL, F_ANIMATED, F_VIDEOS, F_PICTURES, F_SCENES, F_MODELS, F_STEAM, F_COMMUNITY } Filter;
 /* The settings that the desktop and the lock screen each have. */
-typedef struct { GtkWidget *speed, *speed_v, *breath_box, *breath, *breath_v, *bright, *bright_v; } ShowRows;
-typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_CLOCK, V_APPSET, V_LOCK, VIEWS } View;
+typedef struct {
+    GtkWidget *speed, *speed_v, *breath_box, *breath, *breath_v, *bright, *bright_v;
+    GtkWidget *view_at, *model, *move, *spin, *spin_v, *scale, *scale_v, *model2, *look, *place_v, *room_v, *light_v; /* a 3D model's */
+} ShowRows;
+/* How a 3D model is set up: as shown, and as config.ini has it. own: some of it is the lock screen's alone. */
+typedef struct { char id[PATH_LEN]; int v[SET_KEYS], kept[SET_KEYS]; bool own; } ModelPose;
+typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_CLOCK, V_PLACE, V_ROOMS, V_APPSET, V_LOCK, VIEWS } View;
 
-static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "Steam", "Community"};
+static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "3D", "Steam", "Community"};
 static const char *const kTabs[] = {"Desktop", "Lock screen"};
 static const char *const kFpsLabel[] = {"15", "30", "60"};
 static const int kFps[] = {15, 30, 60};
@@ -57,6 +66,7 @@ typedef struct {
     GtkWidget *box, *pic, *dot, *check, *remove, *name, *kind, *sub;
     char id[PATH_LEN];  /* a wallpaper; "" for the add and share tiles */
     int g;              /* community cards: which item, else -1 */
+    bool model;         /* the add tile for 3D models */
 } Card;
 
 /* What the desktop shows: kept for undoing a removal. */
@@ -69,9 +79,9 @@ static struct {
     GtkApplication *app;
     GtkWidget *win, *side, *left, *library, *lib_scroll, *community, *com_scroll, *com_text, *com_retry, *com_hint;
     GtkWidget *steam, *steam_scroll, *steam_text, *steam_hint; /* Wallpaper Engine's wallpapers from Steam */
-    GtkWidget *filter[7], *tab[2], *gear, *screens;
+    GtkWidget *filter[COUNT(kFilters)], *tab[2], *gear, *screens;
     Filter show;
-    View view, before_appset;
+    View view, before_appset, before_model; /* before_model: the tab that "Position & Rotation" or "Scene" was opened from */
     int screen;                 /* 0: all, else S.ids[screen - 1] */
     char ids[SCREEN_MAX][SCREEN_ID];
     int nscreens;
@@ -87,6 +97,10 @@ static struct {
     guint props_sig;
     GtkWidget **prop_row, **prop_val;
     int prop_moved;             /* the author's slider waiting to be saved, or -1 */
+    /* a 3D model, for the desktop and for the lock screen */
+    ModelPose pose[2];
+    bool pose_moved, pose_keys, pose_lock; /* a slider moved, or the keys turn it: saved when that rests. pose_lock: for the lock screen */
+    GtkWidget *place[5], *place_v[5], *place_reset, *place_at, *rooms, *rooms_at;
     /* Clock */
     GtkWidget *clock_v, *clock_style, *clock_box, *clock_map, *clock_reset, *clock_size, *clock_size_v;
     bool size_moved;            /* its size waits to be saved (slide) */
@@ -101,7 +115,7 @@ static struct {
     GtkWidget *own;  /* the switch for the wallpaper's own sound */
     GtkWidget *song; /* the same switch as media, on the main panel for scenes with a place for the song */
     GtkWidget *ultra, *sound, *media, *autostart, *updates, *update_v;
-    GtkWidget *lock_title, *lock_same, *lock_follow;
+    GtkWidget *lock_title, *lock_hint, *lock_same, *lock_follow;
     /* the bottom line */
     GtkWidget *status, *undo_b, *crash_b, *crash_no, *new_b;
     EngineState state;
@@ -124,6 +138,31 @@ static struct {
     bool steam_busy, steam_more; /* being read; to be read again after that */
     bool adding;
 } S = {.prop_moved = -1, .installing = -1};
+
+/* The preview of a 3D model: livewall-model draws it (view_sync). */
+static struct {
+    GtkWidget *box, *frame, *area, *icon, *reset, *spin, *big, *hint, *wide;
+    GtkWidget *at;              /* the panel, or the library's place (wide), that it is in now; NULL: no model is shown */
+    bool large;
+    Frames f;
+    guint watch, tick;
+    char id[PATH_LEN], words[MODEL_WORDS]; /* what it shows, and how */
+    int look, speed, w, h;
+    bool on, failed, dirty, waiting; /* dirty: the picture is out of date; waiting: a new one was asked for */
+    int asked;
+    double time;
+    gint64 last;
+    float mouse[2];
+    cairo_surface_t *pic;
+    char moves_of[PATH_LEN];    /* the model that "moves" is about: it has an animation of its own */
+    bool moves, told;
+    bool round;                 /* once around, to look at it */
+    double spun;
+    int held;                   /* the mouse button that turns or moves it */
+    bool moving;
+    double x, y;                /* where it was pressed, and how the model stood then */
+    ModelPose from;
+} P = {.f = FRAMES_NONE};
 
 static void refresh(void);
 static void show_view(View v);
@@ -256,7 +295,14 @@ static const char *desk_wall(void)
     const char *w = screen_id() ? screen_wall_of(&S.c, screen_id()) : NULL;
     return w ? w : S.c.current;
 }
-static bool lock_tab(void) { return S.view == V_LOCK || (S.view == V_APPSET && S.before_appset == V_LOCK); }
+/* The tab a view belongs to. */
+static View tab_of(View v)
+{
+    if (v == V_APPSET) v = S.before_appset;
+    if (v == V_PLACE || v == V_ROOMS) v = S.before_model;
+    return v;
+}
+static bool lock_tab(void) { return tab_of(S.view) == V_LOCK; }
 static const char *shown_wall(void) { return lock_tab() && S.c.lock[0] ? S.c.lock : desk_wall(); }
 
 /* ---- the engine ---------------------------------------------------------- */
@@ -446,7 +492,7 @@ static void thumb_next(void)
                 char *tmp = g_strconcat(file, ".new", NULL);
                 const char *at = breathes(src) ? "4.5" : kind_of(src) != KIND_MEDIA ? "9" : media_kind(src) == MEDIA_VIDEO ? "1" : "0";
                 GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL,
-                                                  sibling("livewall"), "-snapshot", src, tmp, at, G_STRINGIFY(THUMB_W) "x" G_STRINGIFY(THUMB_H), NULL);
+                                                  sibling("livewall"), "-snapshot", src, tmp, at, G_STRINGIFY(THUMB_W) "x" G_STRINGIFY(THUMB_H), "first", NULL);
                 if (p) {
                     ThumbJob *j = g_new(ThumbJob, 1);
                     *j = (ThumbJob){g_strdup(id), file};
@@ -683,6 +729,18 @@ static void undo(void)
    does it; the questions and the changes come after, here. */
 typedef struct { GPtrArray *paths, *files; int skipped; char what[256], why[256]; } AddJob;
 
+/* Said now, not after it was chosen. */
+static bool model_ok(const char *path, char *why, size_t cap)
+{
+    char *argv[] = {(char *)sibling("livewall"), "-check", (char *)path, NULL}, *out = NULL;
+    int status = 0;
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, &status, NULL)) return true; /* the wallpaper itself will say */
+    bool ok = WIFEXITED(status) && !WEXITSTATUS(status);
+    if (!ok) g_strlcpy(why, out && *out ? g_strchomp(out) : "it couldn't be read", cap);
+    g_free(out);
+    return ok;
+}
+
 static void add_look(AddJob *j, const char *path, bool deeper)
 {
     char file[PATH_LEN], why[256];
@@ -699,10 +757,11 @@ static void add_look(AddJob *j, const char *path, bool deeper)
         return;
     }
     if (r == IMPORT_OK) g_ptr_array_add(j->files, g_strdup(file));
-    else if (r == IMPORT_NONE && kind_of(path) != KIND_UNKNOWN && strlen(path) < PATH_LEN && !strpbrk(path, "\r\n")) g_ptr_array_add(j->files, g_strdup(path));
+    else if (r == IMPORT_NONE && kind_of(path) != KIND_UNKNOWN && strlen(path) < PATH_LEN && !strpbrk(path, "\r\n")
+             && (kind_of(path) != KIND_MODEL || model_ok(path, why, sizeof why))) g_ptr_array_add(j->files, g_strdup(path));
     else if (!j->skipped++) {
         g_strlcpy(j->what, file_name(path), sizeof j->what);
-        g_strlcpy(j->why, r == IMPORT_NONE ? "it isn't a kind of file livewall can show" : why, sizeof j->why);
+        g_strlcpy(j->why, r == IMPORT_NONE && kind_of(path) != KIND_MODEL ? "it isn't a kind of file livewall can show" : why, sizeof j->why);
     }
 }
 
@@ -779,7 +838,7 @@ static void add_done(GObject *o, GAsyncResult *r, gpointer data)
     else if (added) g_strlcpy(c->lock, first, sizeof c->lock);
     if (added) {
         saved(true);
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S.filter[F_ALL]), TRUE);
+        if (S.show != F_MODELS || kind_of(first) != KIND_MODEL) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S.filter[F_ALL]), TRUE);
         g_timeout_add(100, scroll_end, NULL); /* where the new ones are, once they have a place */
         if (!lock_tab()) engine_start();
     } else { config_unlock(S.lock); refresh(); }
@@ -787,8 +846,9 @@ static void add_done(GObject *o, GAsyncResult *r, gpointer data)
     if (j->skipped) {
         char *t = j->skipped == 1 ? g_strdup_printf("livewall can't show %s", j->what)
                                   : g_strdup_printf("%d of these can't be shown. The first is %s", j->skipped, j->what);
-        char *b = g_strdup_printf("%c%s.%s\n\nlivewall shows video, GIF, picture, web page and scene wallpapers from Wallpaper Engine and Lively.",
-                                  g_ascii_toupper(j->why[0]), j->why + 1, added ? "\n\nThe others were added." : "");
+        char *b = g_strdup_printf("%c%s.%s%s", g_ascii_toupper(j->why[0]), j->why + 1, added ? "\n\nThe others were added." : "",
+                                  kind_of(j->what) == KIND_MODEL ? "" /* else a package from another app */
+                                  : "\n\nlivewall shows video, GIF, picture, web page and scene wallpapers from Wallpaper Engine and Lively.");
         tell(t, b);
         g_free(t);
         g_free(b);
@@ -831,21 +891,24 @@ static void add_filter(GtkFileChooser *d, const char *name, const char *const *e
 
 static void choose(bool folder)
 {
-    GtkFileChooserNative *n = gtk_file_chooser_native_new(folder ? "Add a wallpaper's folder" : "Add wallpapers", GTK_WINDOW(S.win),
+    bool model = !folder && S.show == F_MODELS;
+    GtkFileChooserNative *n = gtk_file_chooser_native_new(folder ? "Add a wallpaper's folder" : model ? "Import 3D models" : "Add wallpapers", GTK_WINDOW(S.win),
                                                           folder ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN, "_Add", "_Cancel");
     GtkFileChooser *d = GTK_FILE_CHOOSER(n);
     char ws[PATH_LEN];
     gtk_file_chooser_set_select_multiple(d, TRUE);
-    if (import_workshop_dir(ws, sizeof ws)) gtk_file_chooser_add_shortcut_folder(d, ws, NULL);
+    if (!model && import_workshop_dir(ws, sizeof ws)) gtk_file_chooser_add_shortcut_folder(d, ws, NULL);
+    if (model) add_filter(d, "3D models (GLB)", (const char *const[]){".glb", NULL}); /* the first one is the one in use */
     if (!folder) {
         add_filter(d, "Wallpapers", (const char *const[]){".mp4", ".m4v", ".mov", ".mkv", ".webm", ".wmv", ".avi", ".gif", ".png", ".jpg", ".jpeg", ".bmp",
-                                                          ".webp", ".avif", ".jxl", ".hlsl", ".fx", ".glsl", ".frag", ".html", ".htm", "project.json",
+                                                          ".webp", ".avif", ".jxl", ".hlsl", ".fx", ".glsl", ".frag", ".html", ".htm", ".glb", "project.json",
                                                           "LivelyInfo.json", ".zip", ".rar", ".7z", NULL});
         add_filter(d, "Videos", (const char *const[]){".mp4", ".m4v", ".mov", ".mkv", ".webm", ".wmv", ".avi", NULL});
         add_filter(d, "Pictures and GIFs", (const char *const[]){".gif", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".avif", ".jxl", NULL});
         add_filter(d, "Shaders (GLSL, HLSL)", (const char *const[]){".glsl", ".frag", ".hlsl", ".fx", NULL});
         add_filter(d, "Wallpaper Engine and Lively", (const char *const[]){"project.json", "LivelyInfo.json", ".zip", ".rar", ".7z", NULL});
         add_filter(d, "Web pages", (const char *const[]){".html", ".htm", NULL});
+        if (!model) add_filter(d, "3D models (GLB)", (const char *const[]){".glb", NULL});
     }
     if (gtk_native_dialog_run(GTK_NATIVE_DIALOG(n)) == GTK_RESPONSE_ACCEPT) {
         GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
@@ -917,13 +980,15 @@ static gboolean passes_filter(GtkFlowBoxChild *child, gpointer d)
 {
     (void)d;
     Card *c = card_of(GTK_WIDGET(child));
-    if (!c || !c->id[0]) return TRUE; /* the add tile */
+    if (c && !c->id[0]) return c->model == (S.show == F_MODELS); /* the two add tiles */
+    if (!c) return TRUE;
     Kind k = kind_of(c->id);
     switch (S.show) {
     case F_ANIMATED: return k == KIND_SHADER || k == KIND_CUSTOM_SHADER;
     case F_VIDEOS: return media_kind(c->id) == MEDIA_VIDEO;
     case F_PICTURES: return k == KIND_MEDIA && media_kind(c->id) != MEDIA_VIDEO;
     case F_SCENES: return k == KIND_SCENE;
+    case F_MODELS: return k == KIND_MODEL;
     default: return TRUE;
     }
 }
@@ -952,32 +1017,39 @@ static void library_card(const char *id)
     gtk_container_add(GTK_CONTAINER(S.library), c->box);
 }
 
-static void add_tile(void)
+/* The last one of the library; or the first among the 3D models, where it is about those. */
+static void add_tile(bool model)
 {
     Card *c = g_new0(Card, 1);
     c->g = -1;
+    c->model = model;
     c->box = gtk_flow_box_child_new();
     g_object_set_data_full(G_OBJECT(c->box), "card", c, card_free);
     css(c->box, "card");
     css(c->box, "tile");
-    GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *b = gtk_button_new_with_label("Choose a folder\xE2\x80\xA6"), *l;
+    GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *l;
+    const char *say = model ? "Import 3D model" : "Add wallpaper";
     gtk_widget_set_valign(v, GTK_ALIGN_CENTER);
     add(v, gtk_image_new_from_icon_name("list-add-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR));
-    add(v, gtk_label_new("Add wallpaper"));
-    l = gtk_label_new("or drop files or folders here");
+    add(v, gtk_label_new(say));
+    l = gtk_label_new(model ? "or drop .glb files here" : "or drop files or folders here");
     gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(l), 18);
     gtk_label_set_justify(GTK_LABEL(l), GTK_JUSTIFY_CENTER);
     css(l, "faint");
     add(v, l);
-    gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
-    gtk_widget_set_halign(b, GTK_ALIGN_CENTER);
-    css(b, "link");
-    set_name(b, "Add a wallpaper's folder");
-    g_signal_connect(b, "clicked", G_CALLBACK(on_choose_folder), NULL);
-    add(v, b);
+    if (!model) { /* a model is one file */
+        GtkWidget *b = gtk_button_new_with_label("Choose a folder\xE2\x80\xA6");
+        gtk_button_set_relief(GTK_BUTTON(b), GTK_RELIEF_NONE);
+        gtk_widget_set_halign(b, GTK_ALIGN_CENTER);
+        css(b, "link");
+        set_name(b, "Add a wallpaper's folder");
+        g_signal_connect(b, "clicked", G_CALLBACK(on_choose_folder), NULL);
+        add(v, b);
+    }
     gtk_container_add(GTK_CONTAINER(c->box), v);
-    set_name(c->box, "Add wallpaper");
+    if (model) gtk_widget_set_size_request(c->box, -1, THUMB_H / 2 + 38); /* as a card with a picture, also when it is alone */
+    set_name(c->box, say);
     gtk_container_add(GTK_CONTAINER(S.library), c->box);
 }
 
@@ -991,9 +1063,10 @@ static void rebuild_library(void)
     GtkWidget *had = gtk_container_get_focus_child(GTK_CONTAINER(S.library));
     int focus = had ? gtk_flow_box_child_get_index(GTK_FLOW_BOX_CHILD(had)) : -1;
     gtk_container_foreach(GTK_CONTAINER(S.library), (GtkCallback)(void (*)(void))gtk_widget_destroy, NULL);
+    add_tile(true);
     for (int i = 0; i < g_builtin_count; i++) library_card(g_builtins[i].id);
     for (int i = 0; i < S.c.lib_count; i++) if (S.c.lib[i][0]) library_card(S.c.lib[i]);
-    add_tile();
+    add_tile(false);
     gtk_widget_show_all(S.library);
     for (GtkFlowBoxChild *n; focus >= 0; focus--) /* the same place, or the nearest before it */
         if ((n = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(S.library), focus)) && gtk_widget_get_child_visible(GTK_WIDGET(n))) {
@@ -1188,7 +1261,13 @@ static void steam_load(void)
 }
 
 /* Back at this window, perhaps from Steam: a folder may be there that wasn't. */
-static void on_active(GObject *w, GParamSpec *p, gpointer d) { (void)p; (void)d; if (gtk_window_is_active(GTK_WINDOW(w))) steam_load(); }
+static void view_sync(void);
+static void on_active(GObject *w, GParamSpec *p, gpointer d)
+{
+    (void)p; (void)d;
+    if (gtk_window_is_active(GTK_WINDOW(w))) { steam_load(); P.failed = false; }
+    view_sync();
+}
 
 /* A click: into the library, as wallpapers in use are, and used. Steam's file stays where it is. */
 static void on_steam(GtkFlowBox *f, GtkFlowBoxChild *child, gpointer d)
@@ -1479,17 +1558,27 @@ static GtkWidget *slider(GtkWidget *box, const char *label, double min, double m
     return s;
 }
 
-static void on_back(GtkButton *b, gpointer to) { (void)b; show_view(to == GINT_TO_POINTER(-1) ? S.before_appset : (View)GPOINTER_TO_INT(to)); }
+/* to: a View, or where it was opened from: -1 App settings, -2 a 3D model's panels. */
+static void on_back(GtkButton *b, gpointer to)
+{
+    int v = GPOINTER_TO_INT(to);
+    (void)b;
+    show_view(v == -1 ? S.before_appset : v == -2 ? S.before_model : (View)v);
+}
 static void on_go(GtkButton *b, gpointer to) { (void)b; show_view((View)GPOINTER_TO_INT(to)); }
 
-/* A new side panel; with a title, one that was opened from another. */
-static GtkWidget *panel(View v, const char *title, int back)
+static GtkWidget *scrolled(GtkWidget *w)
 {
-    char name[8];
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *scroll = gtk_scrolled_window_new(NULL, NULL);
+    GtkWidget *s = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_container_add(GTK_CONTAINER(s), w);
+    return s;
+}
+
+static GtkWidget *panel_top(const char *title, int back)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_container_set_border_width(GTK_CONTAINER(box), 16);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_container_add(GTK_CONTAINER(scroll), box);
     if (title) {
         GtkWidget *b = gtk_button_new_with_label("Back");
         gtk_button_set_image(GTK_BUTTON(b), gtk_image_new_from_icon_name("go-previous-symbolic", GTK_ICON_SIZE_BUTTON));
@@ -1497,10 +1586,25 @@ static GtkWidget *panel(View v, const char *title, int back)
         gtk_widget_set_halign(b, GTK_ALIGN_START);
         g_signal_connect(b, "clicked", G_CALLBACK(on_back), GINT_TO_POINTER(back));
         add(box, b);
-        add(box, text_label(title, "heading"));
-    }
+        gtk_box_pack_start(GTK_BOX(head), text_label(title, "heading"), TRUE, TRUE, 0);
+        add(box, head);
+        g_object_set_data(G_OBJECT(box), "head", head); /* for a button beside the title */
+    } else gtk_widget_destroy(head);
+    return box;
+}
+
+static void panel_put(View v, GtkWidget *w)
+{
+    char name[8];
     snprintf(name, sizeof name, "%d", (int)v);
-    gtk_stack_add_named(GTK_STACK(S.side), scroll, name);
+    gtk_stack_add_named(GTK_STACK(S.side), w, name);
+}
+
+/* A new side panel; with a title, one that was opened from another. */
+static GtkWidget *panel(View v, const char *title, int back)
+{
+    GtkWidget *box = panel_top(title, back);
+    panel_put(v, scrolled(box));
     return box;
 }
 
@@ -1529,12 +1633,18 @@ static void show_speed(const ShowRows *r)
 }
 
 static void prop_keep(int i, const char *lit);
+static void pose_keep(bool lock);
 
 /* Saves what the sliders say, once they rest. */
 static gboolean slid(gpointer d)
 {
     (void)d;
     S.slide = 0;
+    if (S.pose_moved) {
+        S.pose_moved = false;
+        pose_keep(S.pose_lock);
+        return G_SOURCE_REMOVE;
+    }
     if (S.prop_moved >= 0) {
         int i = S.prop_moved;
         char v[64], lit[PROP_LIT], why[64];
@@ -1574,7 +1684,7 @@ static void on_slide(GtkRange *r, gpointer d)
     double step = r == GTK_RANGE(S.rows[lock].speed) ? 5 : 1, v = gtk_range_get_value(r), to = round(v / step) * step;
     if (fabs(v - to) > 1e-6) { gtk_range_set_value(r, to); return; }
     show_speed(&S.rows[lock]);
-    if (S.prop_moved >= 0 || S.size_moved || S.show_moved != lock) slide_flush();
+    if (S.pose_moved || S.prop_moved >= 0 || S.size_moved || S.show_moved != lock) slide_flush();
     S.show_moved = lock;
     if (S.slide) g_source_remove(S.slide);
     S.slide = g_timeout_add(120, slid, NULL);
@@ -1923,10 +2033,719 @@ static void on_breath(GtkWidget *b, gpointer i)
     saved(!lock);
 }
 
+/* ---- a 3D model: how it is set up ------------------------------------------ */
+
+static const struct { int k; const char *label; int step, big; } kPose[] = { /* the sliders of "Position & Rotation" */
+    {SET_TURN, "Turn", 1, 15}, {SET_TILT, "Tilt", 1, 15}, {SET_LEAN, "Lean", 1, 15}, {SET_X, "Left or right", 1, 10}, {SET_Y, "Up or down", 1, 10}};
+static const char *const kMove[] = {"Static", "Spin", "Mouse"}; /* as ../src/pose.h has these three */
+static const char *const kLight3D[] = {"Studio", "Soft", "Dramatic", "Night"};
+static const char *const kRoom[] = {"Studio room", "Window light", "Dark corner", "Shelf", "Clay", "Blinds", "Leaves",
+                                    "Podium", "Arch", "Water", "Sand", "Gallery", "Sunset lamp"};
+static const char *const kLook[LOOKS] = {"Studio", "Dots", "Letters", "Pencil", "Pixels"}; /* lw.h, Look */
+
+static ModelPose *pose(void) { return &S.pose[lock_tab()]; }
+static bool is_model(const char *id) { return kind_of(id) == KIND_MODEL; }
+
+static bool pose_placed(const ModelPose *p) /* turned or moved by the user */
+{
+    for (int k = SET_TURN; k <= SET_Y; k++) if (p->v[k]) return true;
+    return false;
+}
+
+static void pose_text(int k, int v, char *out, size_t cap)
+{
+    int a = abs(v);
+    const char *sign = v < 0 ? "\xE2\x88\x92" : v > 0 && k != SET_SCALE ? "+" : "";
+    if (k == SET_SPIN) snprintf(out, cap, "%s%d.%d\xC3\x97", sign, a / 100, a / 10 % 10);
+    else snprintf(out, cap, "%s%d%s", sign, a, k == SET_TURN || k == SET_TILT || k == SET_LEAN ? "\xC2\xB0" : "%");
+}
+
+static void view_sync(void);
+
+/* Everything that says how the model of this tab is set up. */
+static void pose_show(bool lock)
+{
+    const ModelPose *p = &S.pose[lock];
+    const ShowRows *r = &S.rows[lock];
+    char t[32], say[160];
+    bool was = S.quiet, studio = show_get(&S.c, lock, SHOW_LOOK) == SET_STUDIO;
+    int room = studio ? p->v[SET_ROOM] : 0; /* the other looks have their own background */
+    S.quiet = true;
+    segment_set(r->move, p->v[SET_MOVE]);
+    segment_set(r->look, show_get(&S.c, lock, SHOW_LOOK));
+    set_shown(gtk_widget_get_parent(r->spin), p->v[SET_MOVE] == SET_SPINS);
+    gtk_range_set_value(GTK_RANGE(r->spin), p->v[SET_SPIN]);
+    gtk_range_set_value(GTK_RANGE(r->scale), p->v[SET_SCALE]);
+    pose_text(SET_SPIN, p->v[SET_SPIN], t, sizeof t);
+    set_label(r->spin_v, t);
+    pose_text(SET_SCALE, p->v[SET_SCALE], t, sizeof t);
+    set_label(r->scale_v, t);
+    link_value(r->place_v, pose_placed(p) ? "Custom" : "Default", true);
+    link_value(r->room_v, kRoom[room], true);
+    link_value(r->light_v, kLight3D[p->v[SET_LIGHT]], true);
+    set_shown(g_object_get_data(G_OBJECT(r->room_v), "row"), studio);
+    set_shown(g_object_get_data(G_OBJECT(r->light_v), "row"), !room); /* a scene has its own light */
+    if (lock == lock_tab()) {
+        for (int i = 0; i < COUNT(kPose); i++) {
+            gtk_range_set_value(GTK_RANGE(S.place[i]), p->v[kPose[i].k]);
+            pose_text(kPose[i].k, p->v[kPose[i].k], t, sizeof t);
+            set_label(S.place_v[i], t);
+        }
+        set_shown(S.place_reset, pose_placed(p));
+        set_shown(P.reset, pose_placed(p));
+        GList *all = gtk_container_get_children(GTK_CONTAINER(S.rooms));
+        int i = 0;
+        for (GList *l = all; l; l = l->next, i++) {
+            css_set(l->data, "current", i == room);
+            snprintf(say, sizeof say, "%s%s", kRoom[i], i == room ? ", in use" : "");
+            set_name(l->data, say);
+        }
+        g_list_free(all);
+        char tilt[32];
+        pose_text(SET_TURN, p->v[SET_TURN], t, sizeof t);
+        pose_text(SET_TILT, p->v[SET_TILT], tilt, sizeof tilt);
+        snprintf(say, sizeof say, "The model, turned %s, tilted %s. The arrow keys turn it, with Shift they move it", t, tilt);
+        set_name(P.area, say);
+    }
+    S.quiet = was;
+}
+
+static void pose_set(int k, int v)
+{
+    int lo, hi;
+    model_set_range(k, &lo, &hi);
+    pose()->v[k] = CLAMP(v, lo, hi);
+}
+
+/* Shows it at once; the file has it once it rests (pose_keep). */
+static void pose_moved(void) { pose_show(lock_tab()); view_sync(); }
+
+/* What was changed is saved, and the desktop shows it. */
+static void pose_keep(bool lock)
+{
+    ModelPose p = S.pose[lock];
+    int first[SET_KEYS];
+    char key[32], v[32];
+    bool room = true;
+    if (!p.id[0] || !memcmp(p.v, p.kept, sizeof p.v)) return;
+    model_set_read("", first);
+    Config *c = edit();
+    for (int k = 0; k < SET_KEYS; k++) {
+        if (p.v[k] == p.kept[k]) continue;
+        snprintf(key, sizeof key, "%s%s", lock ? "lock." : "", model_set_key(k));
+        model_set_value(k, p.v[k], v, sizeof v);
+        room &= page_put(c, p.id, key, !lock && p.v[k] == first[k] ? NULL : v);
+    }
+    saved(!lock); /* the lock screen's are read by the next lock */
+    if (!room) tell("This couldn't be saved", "livewall's settings file is full. Remove a wallpaper you don't use, then try again.");
+}
+
+/* config.ini says how the model is set up; not under a hand that is just changing it. */
+static void pose_refresh(bool lock)
+{
+    ModelPose *p = &S.pose[lock];
+    const char *id = lock && S.c.lock[0] ? S.c.lock : desk_wall();
+    char words[MODEL_WORDS];
+    if (!strcmp(p->id, id) && lock == lock_tab() && (S.pose_moved || S.pose_keys || P.held)) return;
+    g_strlcpy(p->id, id, sizeof p->id);
+    words[0] = 0;
+    if (is_model(id)) model_words(&S.c, id, lock, words, sizeof words);
+    model_set_read(words, p->v);
+    memcpy(p->kept, p->v, sizeof p->v);
+    p->own = is_model(id) && model_lock_own(&S.c, id);
+    pose_show(lock);
+}
+
+static void on_pose(GtkRange *r, gpointer key)
+{
+    int k = GPOINTER_TO_INT(key), step = k == SET_SPIN ? 10 : k == SET_SCALE ? 5 : 1;
+    if (S.quiet) return;
+    double v = gtk_range_get_value(r), to = round(v / step) * step;
+    if (fabs(v - to) > 1e-6) { gtk_range_set_value(r, to); return; }
+    if (S.slide && !S.pose_moved) slide_flush();
+    pose_set(k, (int)to);
+    S.pose_moved = true;
+    S.pose_lock = lock_tab();
+    if (S.slide) g_source_remove(S.slide);
+    S.slide = g_timeout_add(400, slid, NULL); /* a still one is drawn anew for the desktop each time; the preview shows it meanwhile */
+    pose_moved();
+}
+
+static void view_round(bool on);
+
+static void pose_pick(int k, int v)
+{
+    slide_flush();
+    pose_set(k, v);
+    pose_moved();
+    pose_keep(lock_tab());
+}
+
+static void on_move(GtkWidget *b, gpointer i) { if (chosen(b)) { view_round(false); pose_pick(SET_MOVE, GPOINTER_TO_INT(i)); } }
+static void on_look(GtkWidget *b, gpointer i)
+{
+    if (!chosen(b)) return;
+    bool lock = lock_tab();
+    show_set(edit(), lock, SHOW_LOOK, GPOINTER_TO_INT(i));
+    saved(!lock);
+}
+static void on_pose_reset(GtkButton *b, gpointer d)
+{
+    (void)b; (void)d;
+    slide_flush();
+    for (int k = SET_TURN; k <= SET_Y; k++) pose_set(k, 0);
+    pose_moved();
+    pose_keep(lock_tab());
+    gtk_widget_grab_focus(P.area); /* the button is gone now */
+}
+static void on_room(GtkFlowBox *f, GtkFlowBoxChild *child, gpointer d) { (void)f; (void)d; pose_pick(SET_ROOM, gtk_flow_box_child_get_index(child)); }
+static void on_light_pick(GtkMenuItem *m, gpointer i) { if (gtk_check_menu_item_get_active(GTK_CHECK_MENU_ITEM(m))) pose_pick(SET_LIGHT, GPOINTER_TO_INT(i)); }
+static void on_light(GtkButton *b, gpointer d)
+{
+    (void)d;
+    GtkWidget *m = gtk_menu_new(), *now = NULL;
+    GSList *group = NULL;
+    for (int i = 0; i < COUNT(kLight3D); i++) {
+        GtkWidget *item = gtk_radio_menu_item_new_with_label(group, kLight3D[i]);
+        group = gtk_radio_menu_item_get_group(GTK_RADIO_MENU_ITEM(item));
+        if (i == pose()->v[SET_LIGHT]) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(now = item), TRUE);
+        gtk_menu_shell_append(GTK_MENU_SHELL(m), item);
+        g_object_set_data(G_OBJECT(item), "i", GINT_TO_POINTER(i));
+    }
+    GList *all = gtk_container_get_children(GTK_CONTAINER(m));
+    for (GList *l = all; l; l = l->next) g_signal_connect(l->data, "toggled", G_CALLBACK(on_light_pick), g_object_get_data(l->data, "i"));
+    g_list_free(all);
+    gtk_menu_attach_to_widget(GTK_MENU(m), GTK_WIDGET(b), NULL);
+    g_signal_connect(m, "selection-done", G_CALLBACK(gtk_widget_destroy), NULL);
+    gtk_widget_show_all(m);
+    gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
+    if (now) gtk_menu_shell_select_item(GTK_MENU_SHELL(m), now);
+}
+
+/* ---- its preview: livewall-model draws it, as for the desktop ---------------- */
+
+#define VIEW_MS 33       /* between two pictures of one that moves */
+#define VIEW_ROUND_S 12  /* once around */
+#define VIEW_SMALL 640   /* up to this wide it is opened with small textures (../src/src_model.c, SMALL_VIEW) */
+
+static void view_stop(void)
+{
+    if (P.tick) g_source_remove(P.tick);
+    if (P.watch) g_source_remove(P.watch);
+    P.tick = P.watch = 0;
+    frames_close(&P.f);
+    P.on = P.waiting = false;
+}
+
+static void view_forget(void)
+{
+    if (P.pic) cairo_surface_destroy(P.pic);
+    P.pic = NULL;
+    set_shown(P.icon, true);
+    gtk_widget_queue_draw(P.area);
+}
+
+static bool view_message(void *with, const DecMsg *m, const int *fds, int nfds)
+{
+    (void)with; (void)fds; (void)nfds;
+    if (m->type == SCN_READY) { P.moves = m->count != 0; g_strlcpy(P.moves_of, P.id, sizeof P.moves_of); P.told = true; }
+    else if (m->type == MDL_SAME) P.waiting = false;
+    return true;
+}
+
+static void view_take(void)
+{
+    const uint8_t *from = frames_pixels(&P.f);
+    if (!from) return;
+    if (P.pic && (cairo_image_surface_get_width(P.pic) != P.f.w || cairo_image_surface_get_height(P.pic) != P.f.h)) { cairo_surface_destroy(P.pic); P.pic = NULL; }
+    if (!P.pic) P.pic = cairo_image_surface_create(CAIRO_FORMAT_RGB24, P.f.w, P.f.h);
+    if (cairo_surface_status(P.pic) != CAIRO_STATUS_SUCCESS) return;
+    cairo_surface_flush(P.pic);
+    unsigned char *to = cairo_image_surface_get_data(P.pic);
+    int row = cairo_image_surface_get_stride(P.pic);
+    for (int y = 0; y < P.f.h; y++) {
+        uint32_t *o = (uint32_t *)(void *)(to + (size_t)y * row);
+        for (int x = 0; x < P.f.w; x++, from += 4) o[x] = (uint32_t)from[0] << 16 | (uint32_t)from[1] << 8 | from[2];
+    }
+    cairo_surface_mark_dirty(P.pic);
+    set_shown(P.icon, false);
+    gtk_widget_queue_draw(P.area);
+}
+
+static gboolean view_heard(gint fd, GIOCondition c, gpointer d)
+{
+    (void)fd; (void)c; (void)d;
+    bool on = frames_service(&P.f, view_message, NULL);
+    if (P.f.fresh) { P.f.fresh = P.waiting = false; view_take(); }
+    if (!on) {
+        P.watch = 0;
+        P.failed = true;
+        view_stop();
+        if (P.pic) view_forget();
+        return G_SOURCE_REMOVE;
+    }
+    if (P.told) { P.told = false; refresh(); } /* Speed is there for one with an animation */
+    else view_sync();
+    return P.watch ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+/* How it is set up now, as livewall-model takes it. */
+static void view_words(char *out, size_t cap)
+{
+    const ModelPose *p = pose();
+    size_t n = 0;
+    char v[32];
+    for (int k = 0; k < SET_KEYS; k++) {
+        model_set_value(k, k == SET_MOVE && P.round ? SET_SPINS : k == SET_SPIN && P.round ? 6000 / VIEW_ROUND_S : p->v[k], v, sizeof v); /* 100: a minute */
+        n += (size_t)snprintf(out + n, n < cap ? cap - n : 0, "%s%s=%s", k ? "," : "", model_set_key(k), v);
+        if (n >= cap) return;
+    }
+}
+
+static int view_speed(void) { return (int)gtk_range_get_value(GTK_RANGE(S.rows[lock_tab()].speed)); }
+
+static bool view_start(void)
+{
+    char prog[PATH_LEN + 32];
+    DecMsg start = {.type = MDL_OPEN, .value = P.look, .count = P.speed, .planes = 1, .index = MDL_LIVE, .w = P.w, .h = P.h}, plain = {.type = DEC_NO_IMPORT},
+           size = {.type = DEC_SIZE, .w = P.w, .h = P.h};
+    int file = g_open(P.id, O_RDONLY | O_CLOEXEC | O_NONBLOCK, 0);
+    GStatBuf st;
+    if (file >= 0 && (fstat(file, &st) || !S_ISREG(st.st_mode))) { close(file); file = -1; }
+    g_strlcpy(start.text, P.words, sizeof start.text);
+    g_strlcpy(prog, sibling("livewall-model"), sizeof prog);
+    char *argv[] = {prog, LW_VERSION, NULL};
+    P.f = (Frames)FRAMES_NONE;
+    P.on = file >= 0 && frames_start(&P.f, "model helper", argv, file) && frames_send(&P.f, &start, NULL, 0, NULL, 0) &&
+           frames_send(&P.f, &plain, NULL, 0, NULL, 0) && frames_send(&P.f, &size, NULL, 0, NULL, 0);
+    if (file >= 0) close(file);
+    P.failed = !P.on;
+    if (P.on) P.watch = g_unix_fd_add(P.f.sock, G_IO_IN | G_IO_HUP | G_IO_ERR, view_heard, NULL);
+    else view_stop();
+    return P.on;
+}
+
+static void view_ask(void)
+{
+    DecMsg m = {.type = SCN_ASK, .t = P.time, .value = P.asked + 1, .x = P.mouse[0], .y = P.mouse[1]};
+    if (!P.on || P.waiting || !frames_send(&P.f, &m, NULL, 0, NULL, 0)) return;
+    P.asked++;
+    P.waiting = true;
+    P.dirty = false;
+}
+
+static bool view_live(void) /* it goes on moving */
+{
+    const int *v = pose()->v;
+    return P.round || (P.moves && !strcmp(P.moves_of, P.id)) || (v[SET_MOVE] == SET_SPINS && v[SET_SPIN]) || v[SET_MOVE] == SET_MOUSE;
+}
+
+static gboolean view_tick(gpointer d)
+{
+    (void)d;
+    gint64 now = g_get_monotonic_time();
+    double dt = MIN((double)(now - P.last) / G_USEC_PER_SEC, 0.25);
+    P.last = now;
+    P.time += dt * P.speed / 100;
+    if (P.round && (P.spun += dt) >= VIEW_ROUND_S) view_round(false);
+    if (pose()->v[SET_MOVE] == SET_MOUSE && !P.held) { /* it doesn't follow the hand that turns it */
+        GdkWindow *w = gtk_widget_get_window(P.area);
+        GdkSeat *seat = gdk_display_get_default_seat(gtk_widget_get_display(P.area));
+        int x, y, wide = gtk_widget_get_allocated_width(P.area), tall = gtk_widget_get_allocated_height(P.area);
+        if (w && seat && gdk_seat_get_pointer(seat)) {
+            gdk_window_get_device_position(w, gdk_seat_get_pointer(seat), &x, &y, NULL);
+            P.mouse[0] = (float)x / (float)MAX(wide, 1);
+            P.mouse[1] = (float)y / (float)MAX(tall, 1);
+        }
+    }
+    view_ask();
+    return P.tick ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE; /* view_round may have ended it */
+}
+
+/* Brings the preview to what is wanted now: the right model, set up as the
+   panel says. Its program runs while the window is in use, and is gone with
+   its memory when it isn't; the last picture stays. */
+static void view_sync(void)
+{
+    if (!S.win || !P.area) return;
+    GdkWindow *top = gtk_widget_get_window(S.win);
+    bool lock = lock_tab(), seen = P.at && gtk_widget_get_mapped(P.area) && !(top && gdk_window_get_state(top) & GDK_WINDOW_STATE_ICONIFIED);
+    bool active = gtk_window_is_active(GTK_WINDOW(S.win));
+    int px = gtk_widget_get_scale_factor(P.area), w = gtk_widget_get_allocated_width(P.area) * px, h = gtk_widget_get_allocated_height(P.area) * px;
+    int look = show_get(&S.c, lock, SHOW_LOOK), speed = view_speed();
+    const char *id = shown_wall();
+    char words[MODEL_WORDS];
+    if (!seen || w < 32 || h < 32 || w > HELPER_SIDE || h > HELPER_SIDE) { view_stop(); return; }
+    if (strcmp(P.id, id)) {
+        view_stop();
+        view_forget();
+        g_strlcpy(P.id, id, sizeof P.id);
+        P.failed = P.round = false;
+        P.dirty = true;
+        P.time = P.spun = 0;
+    }
+    view_words(words, sizeof words);
+    if (look != P.look) { view_stop(); P.look = look; P.dirty = true; }
+    if (w != P.w || h != P.h) {
+        if (P.on && w > VIEW_SMALL && P.w <= VIEW_SMALL) view_stop(); /* larger textures */
+        P.w = w;
+        P.h = h;
+        P.dirty = true;
+        if (P.on) frames_send(&P.f, &(DecMsg){.type = DEC_SIZE, .w = w, .h = h}, NULL, 0, NULL, 0);
+    }
+    if (strcmp(words, P.words) || speed != P.speed) {
+        g_strlcpy(P.words, words, sizeof P.words);
+        P.speed = speed;
+        P.dirty = true;
+        if (P.on) {
+            DecMsg m = {.type = MDL_SET, .count = speed};
+            g_strlcpy(m.text, words, sizeof m.text);
+            frames_send(&P.f, &m, NULL, 0, NULL, 0);
+        }
+    }
+    bool live = active && view_live();
+    if (P.failed) return;
+    if (!P.on && !(P.dirty || live)) return;
+    if (!P.on && !view_start()) return;
+    if (P.dirty) view_ask();
+    if (live && !P.tick) {
+        P.last = g_get_monotonic_time();
+        P.tick = g_timeout_add(VIEW_MS, view_tick, NULL);
+    } else if (!live && P.tick) {
+        g_source_remove(P.tick);
+        P.tick = 0;
+    }
+    if (!active && !P.dirty && !P.waiting) view_stop();
+}
+
+static void view_round(bool on)
+{
+    P.spun = 0;
+    if (P.round == on) return;
+    P.round = on;
+    bool was = S.quiet;
+    S.quiet = true;
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(P.spin), on);
+    S.quiet = was;
+    view_sync();
+}
+
+static void left_show(void);
+static void view_place(void);
+static void on_round(GtkToggleButton *b, gpointer d) { (void)d; if (!S.quiet) view_round(gtk_toggle_button_get_active(b)); }
+static void on_big(GtkButton *b, gpointer d)
+{
+    (void)d;
+    P.large = !P.large;
+    view_place();
+    gtk_widget_grab_focus(GTK_WIDGET(b));
+}
+
+static gboolean view_draw(GtkWidget *w, cairo_t *g, gpointer d)
+{
+    (void)d;
+    GtkStyleContext *st = gtk_widget_get_style_context(w);
+    int x = gtk_widget_get_allocated_width(w), y = gtk_widget_get_allocated_height(w);
+    GdkRGBA blank = {0.1, 0.1, 0.1, 1}, edge = {0.5, 0.5, 0.5, 1};
+    gtk_style_context_lookup_color(st, "lw_blank", &blank);
+    gtk_style_context_lookup_color(st, "lw_line", &edge);
+    if (P.pic) {
+        cairo_save(g);
+        cairo_scale(g, (double)x / cairo_image_surface_get_width(P.pic), (double)y / cairo_image_surface_get_height(P.pic));
+        cairo_set_source_surface(g, P.pic, 0, 0);
+        cairo_pattern_set_extend(cairo_get_source(g), CAIRO_EXTEND_PAD);
+        cairo_paint(g);
+        cairo_restore(g);
+    } else {
+        gdk_cairo_set_source_rgba(g, &blank);
+        cairo_paint(g);
+    }
+    gdk_cairo_set_source_rgba(g, &edge);
+    cairo_set_line_width(g, 1);
+    cairo_rectangle(g, 0.5, 0.5, x - 1, y - 1);
+    cairo_stroke(g);
+    if (gtk_widget_has_visible_focus(w)) gtk_render_focus(st, g, 0, 0, x, y);
+    return FALSE;
+}
+
+/* The left button turns it, half around from side to side; the right one (or Shift) moves it with the pointer. */
+static gboolean view_press(GtkWidget *w, GdkEventButton *e, gpointer d)
+{
+    (void)d;
+    if (e->type != GDK_BUTTON_PRESS || P.held || (e->button != GDK_BUTTON_PRIMARY && e->button != GDK_BUTTON_SECONDARY)) return FALSE;
+    gtk_widget_grab_focus(w);
+    slide_flush();
+    view_round(false);
+    P.held = (int)e->button;
+    P.dirty = true; /* so that it is ready when the hand moves */
+    view_sync();
+    P.moving = e->button == GDK_BUTTON_SECONDARY || (e->state & GDK_SHIFT_MASK);
+    P.from = *pose();
+    P.x = e->x;
+    P.y = e->y;
+    return TRUE;
+}
+
+static int around(int d) { return d > 180 ? d - 360 : d < -180 ? d + 360 : d; }
+
+static gboolean view_motion(GtkWidget *w, GdkEventMotion *e, gpointer d)
+{
+    (void)d;
+    if (!P.held) return FALSE;
+    double dx = (e->x - P.x) / gtk_widget_get_allocated_width(w), dy = (e->y - P.y) / gtk_widget_get_allocated_height(w);
+    const int *v = P.from.v;
+    if (P.moving) {
+        pose_set(SET_X, v[SET_X] + (int)lround(dx * 200));
+        pose_set(SET_Y, v[SET_Y] - (int)lround(dy * 200));
+    } else {
+        pose_set(SET_TURN, around(v[SET_TURN] + (int)lround(dx * 180) % 360));
+        pose_set(SET_TILT, v[SET_TILT] + (int)lround(dy * 120));
+    }
+    pose_moved();
+    return TRUE;
+}
+
+static gboolean view_release(GtkWidget *w, GdkEventButton *e, gpointer d)
+{
+    (void)w; (void)d;
+    if (!P.held || (int)e->button != P.held) return FALSE;
+    P.held = 0;
+    pose_keep(lock_tab());
+    return TRUE;
+}
+
+/* The arrow keys: 5 degrees, or with Shift 2 % of the way to the edge. Saved when the key is let go. */
+static gboolean view_key(GtkWidget *w, GdkEventKey *e, gpointer d)
+{
+    (void)w; (void)d;
+    int dx = 0, dy = 0;
+    guint mods = e->state & gtk_accelerator_get_default_mod_mask();
+    if (mods & ~(guint)GDK_SHIFT_MASK) return FALSE;
+    switch (e->keyval) {
+    case GDK_KEY_Left: case GDK_KEY_KP_Left: dx = -1; break;
+    case GDK_KEY_Right: case GDK_KEY_KP_Right: dx = 1; break;
+    case GDK_KEY_Up: case GDK_KEY_KP_Up: dy = -1; break;
+    case GDK_KEY_Down: case GDK_KEY_KP_Down: dy = 1; break;
+    default: return FALSE;
+    }
+    if (!S.pose_keys) slide_flush();
+    view_round(false);
+    const int *v = pose()->v;
+    if (mods) {
+        pose_set(SET_X, v[SET_X] + dx * 2);
+        pose_set(SET_Y, v[SET_Y] - dy * 2);
+    } else {
+        pose_set(SET_TURN, around(v[SET_TURN] + dx * 5));
+        pose_set(SET_TILT, v[SET_TILT] + dy * 5);
+    }
+    S.pose_keys = true;
+    pose_moved();
+    return TRUE;
+}
+static gboolean view_keep(GtkWidget *w, GdkEvent *e, gpointer d)
+{
+    (void)w; (void)e; (void)d;
+    if (S.pose_keys) { S.pose_keys = false; pose_keep(lock_tab()); }
+    return FALSE;
+}
+
+static void view_moved(GtkWidget *w, GdkRectangle *r, gpointer d) { (void)w; (void)r; (void)d; view_sync(); }
+static void view_mapped(GtkWidget *w, gpointer d) { (void)w; (void)d; view_sync(); }
+static gboolean view_later(gpointer d) { (void)d; view_sync(); return G_SOURCE_REMOVE; }
+static gboolean view_state(GtkWidget *w, GdkEvent *e, gpointer d) { (void)w; (void)e; (void)d; g_idle_add(view_later, NULL); return FALSE; }
+
+static GtkWidget *view_button(const char *icon, const char *say, bool toggles, GCallback fn)
+{
+    GtkWidget *b = toggles ? gtk_toggle_button_new() : gtk_button_new();
+    gtk_button_set_image(GTK_BUTTON(b), gtk_image_new_from_icon_name(icon, GTK_ICON_SIZE_MENU));
+    gtk_widget_set_tooltip_text(b, say);
+    set_name(b, say);
+    css(b, "onpic");
+    g_signal_connect(b, toggles ? "toggled" : "clicked", fn, NULL);
+    return b;
+}
+
+/* As the screen is shaped, so that it shows the same there. */
+static double screen_shape(void)
+{
+    GdkDisplay *d = gdk_display_get_default();
+    GdkMonitor *m = gdk_display_get_primary_monitor(d);
+    GdkRectangle r = {0, 0, 16, 9};
+    if (!m) m = gdk_display_get_monitor(d, 0);
+    if (m) gdk_monitor_get_geometry(m, &r);
+    return r.width > 0 && r.height > 0 ? (double)r.width / r.height : 16.0 / 9;
+}
+
+/* The one preview there is: it moves between the panels and the library's place (view_place). */
+static void build_view(void)
+{
+    static const char hint[] = "Drag to rotate \xC2\xB7 Right-drag to move";
+    P.box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    P.frame = gtk_aspect_frame_new(NULL, 0.5, 0.5, (float)screen_shape(), FALSE);
+    gtk_frame_set_shadow_type(GTK_FRAME(P.frame), GTK_SHADOW_NONE);
+    GtkWidget *over = gtk_overlay_new(), *corner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    P.area = gtk_drawing_area_new();
+    gtk_widget_set_can_focus(P.area, TRUE);
+    gtk_widget_add_events(P.area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_BUTTON1_MOTION_MASK | GDK_BUTTON3_MOTION_MASK | GDK_KEY_PRESS_MASK | GDK_KEY_RELEASE_MASK);
+    g_signal_connect(P.area, "draw", G_CALLBACK(view_draw), NULL);
+    g_signal_connect(P.area, "button-press-event", G_CALLBACK(view_press), NULL);
+    g_signal_connect(P.area, "motion-notify-event", G_CALLBACK(view_motion), NULL);
+    g_signal_connect(P.area, "button-release-event", G_CALLBACK(view_release), NULL);
+    g_signal_connect(P.area, "key-press-event", G_CALLBACK(view_key), NULL);
+    g_signal_connect(P.area, "key-release-event", G_CALLBACK(view_keep), NULL);
+    g_signal_connect(P.area, "focus-out-event", G_CALLBACK(view_keep), NULL);
+    g_signal_connect_after(P.area, "size-allocate", G_CALLBACK(view_moved), NULL);
+    g_signal_connect_after(P.area, "map", G_CALLBACK(view_mapped), NULL);
+    g_signal_connect_after(P.area, "unmap", G_CALLBACK(view_mapped), NULL);
+    gtk_container_add(GTK_CONTAINER(over), P.area);
+    P.icon = gtk_image_new_from_icon_name("applications-graphics-symbolic", GTK_ICON_SIZE_DND);
+    css(P.icon, "faint");
+    gtk_overlay_add_overlay(GTK_OVERLAY(over), P.icon);
+    gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(over), P.icon, TRUE);
+    P.reset = view_button("edit-undo-symbolic", "Put the model back as it was at first", false, G_CALLBACK(on_pose_reset));
+    P.spin = view_button("object-rotate-right-symbolic", "Turn it around once, to look at it", true, G_CALLBACK(on_round));
+    P.big = view_button("view-fullscreen-symbolic", "Make the preview larger", false, G_CALLBACK(on_big));
+    add(corner, P.spin);
+    add(corner, P.big);
+    GtkWidget *on[] = {P.reset, corner};
+    for (int i = 0; i < 2; i++) {
+        gtk_widget_set_halign(on[i], GTK_ALIGN_END);
+        gtk_widget_set_valign(on[i], i ? GTK_ALIGN_END : GTK_ALIGN_START);
+        g_object_set(on[i], "margin", 4, NULL);
+        gtk_overlay_add_overlay(GTK_OVERLAY(over), on[i]);
+    }
+    gtk_container_add(GTK_CONTAINER(P.frame), over);
+    gtk_box_pack_start(GTK_BOX(P.box), P.frame, TRUE, TRUE, 0);
+    P.hint = gtk_label_new(hint);
+    gtk_label_set_line_wrap(GTK_LABEL(P.hint), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(P.hint), 36);
+    css(P.hint, "faint");
+    css(P.hint, "small");
+    gtk_box_pack_end(GTK_BOX(P.box), P.hint, FALSE, FALSE, 0);
+    gtk_widget_show_all(P.box);
+    gtk_widget_set_no_show_all(P.reset, TRUE);
+    gtk_widget_set_no_show_all(P.icon, TRUE);
+    g_object_ref_sink(P.box);
+    P.look = -1;
+    P.mouse[0] = P.mouse[1] = 0.5f;
+}
+
+/* A place in a panel for it: there while it is in it. */
+static GtkWidget *view_holder(void)
+{
+    GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_no_show_all(b, TRUE);
+    return b;
+}
+
+static void view_place(void)
+{
+    bool lock = lock_tab(), panel = S.view == V_DESKTOP || S.view == V_LOCK || S.view == V_PLACE || S.view == V_ROOMS;
+    GtkWidget *to = !panel || !is_model(shown_wall()) ? NULL : P.large ? P.wide : S.view == V_PLACE ? S.place_at : S.view == V_ROOMS ? S.rooms_at : S.rows[lock].view_at;
+    if (to != P.at) {
+        GtkWidget *focus = S.win ? gtk_window_get_focus(GTK_WINDOW(S.win)) : NULL;
+        bool had = focus && gtk_widget_is_ancestor(focus, P.box);
+        if (P.at) { gtk_container_remove(GTK_CONTAINER(P.at), P.box); set_shown(P.at, false); }
+        if (to) { gtk_box_pack_start(GTK_BOX(to), P.box, TRUE, TRUE, 0); set_shown(to, true); }
+        P.at = to;
+        if (had && to) gtk_widget_grab_focus(focus);
+    }
+    if (!to) P.large = false;
+    double shape = screen_shape();
+    gtk_aspect_frame_set(GTK_ASPECT_FRAME(P.frame), 0.5, 0.5, (float)(P.large ? shape : MIN(shape, 240.0 / 110)), FALSE);
+    gtk_widget_set_size_request(P.area, -1, P.large ? 110 : (int)CLAMP(240 / shape, 110, 150));
+    gtk_button_set_image(GTK_BUTTON(P.big), gtk_image_new_from_icon_name(P.large ? "view-restore-symbolic" : "view-fullscreen-symbolic", GTK_ICON_SIZE_MENU));
+    gtk_widget_set_tooltip_text(P.big, P.large ? "Make the preview smaller" : "Make the preview larger");
+    set_name(P.big, P.large ? "Make the preview smaller" : "Make the preview larger");
+    left_show();
+    view_sync();
+}
+
+static void build_place(void)
+{
+    GtkWidget *p = panel(V_PLACE, "Position & Rotation", -2);
+    S.place_reset = gtk_button_new_with_label("Reset");
+    gtk_button_set_relief(GTK_BUTTON(S.place_reset), GTK_RELIEF_NONE);
+    css(S.place_reset, "link");
+    set_name(S.place_reset, "Put the model back as it was at first");
+    g_signal_connect(S.place_reset, "clicked", G_CALLBACK(on_pose_reset), NULL);
+    GtkWidget *head = g_object_get_data(G_OBJECT(p), "head");
+    gtk_box_pack_end(GTK_BOX(head), S.place_reset, FALSE, FALSE, 0);
+    gtk_widget_show_all(head);
+    int tall;
+    gtk_widget_get_preferred_height(S.place_reset, NULL, &tall);
+    gtk_widget_set_size_request(head, -1, tall); /* as tall without Reset: nothing under it moves */
+    gtk_widget_set_no_show_all(S.place_reset, TRUE);
+    add(p, S.place_at = view_holder());
+    for (int i = 0; i < COUNT(kPose); i++) {
+        int lo, hi;
+        model_set_range(kPose[i].k, &lo, &hi);
+        S.place[i] = slider(p, kPose[i].label, lo, hi, kPose[i].step, &S.place_v[i], G_CALLBACK(on_pose), GINT_TO_POINTER(kPose[i].k));
+        gtk_range_set_increments(GTK_RANGE(S.place[i]), kPose[i].step, kPose[i].big);
+    }
+}
+
+/* The rooms a model can stand in, as pictures: rooms_start has them one below the other, in the order of kRoom. */
+static void build_rooms(void)
+{
+    enum { ACROSS = 100 }; /* two beside each other */
+    GtkWidget *p = panel_top("Scene", -2), *whole = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *pics;
+    add(p, S.rooms_at = view_holder());
+    S.rooms = grid_new(G_CALLBACK(on_room));
+    set_name(S.rooms, "Scenes for the model");
+    gtk_container_set_border_width(GTK_CONTAINER(S.rooms), 1);
+    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(S.rooms), 2);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(S.rooms), 2);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(S.rooms), 8);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(S.rooms), 8);
+    GdkPixbuf *all = NULL;
+    GdkPixbufLoader *l = gdk_pixbuf_loader_new_with_type("jpeg", NULL);
+    if (l && gdk_pixbuf_loader_write(l, (const guchar *)rooms_start, (gsize)(rooms_end - rooms_start), NULL) && gdk_pixbuf_loader_close(l, NULL)) all = gdk_pixbuf_loader_get_pixbuf(l);
+    for (int i = 0; i < COUNT(kRoom); i++) {
+        GtkWidget *c = gtk_flow_box_child_new(), *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *t = gtk_label_new(kRoom[i]);
+        if (all) {
+            int w = gdk_pixbuf_get_width(all), h = gdk_pixbuf_get_height(all) / COUNT(kRoom);
+            GdkPixbuf *one = gdk_pixbuf_new_subpixbuf(all, 0, i * h, w, h);
+            cairo_surface_t *s = gdk_cairo_surface_create_from_pixbuf(one, 1, NULL);
+            cairo_surface_set_device_scale(s, (double)w / ACROSS, (double)w / ACROSS); /* for sharp screens too */
+            add(v, gtk_image_new_from_surface(s));
+            cairo_surface_destroy(s);
+            g_object_unref(one);
+        }
+        gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+        add(v, t);
+        gtk_container_add(GTK_CONTAINER(c), v);
+        css(c, "card");
+        css(c, "room");
+        gtk_container_add(GTK_CONTAINER(S.rooms), c);
+    }
+    if (l) g_object_unref(l);
+    pics = scrolled(S.rooms);
+    gtk_widget_set_margin_start(pics, 15);
+    gtk_widget_set_margin_end(pics, 15);
+    gtk_box_pack_start(GTK_BOX(whole), p, FALSE, FALSE, 0); /* it stays while the pictures scroll */
+    gtk_box_pack_start(GTK_BOX(whole), pics, TRUE, TRUE, 0);
+    panel_put(V_ROOMS, whole);
+}
+
+static void on_model_go(GtkButton *b, gpointer to) { (void)b; S.before_model = lock_tab() ? V_LOCK : V_DESKTOP; show_view((View)GPOINTER_TO_INT(to)); }
+
 /* The rows that both tabs have. */
 static void build_show(GtkWidget *p, bool lock)
 {
     ShowRows *r = &S.rows[lock];
+    int lo, hi;
+    r->model = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    add(r->model, r->move = segmented(kMove, COUNT(kMove), NULL, "Movement", G_CALLBACK(on_move)));
+    model_set_range(SET_SPIN, &lo, &hi);
+    r->spin = slider(r->model, "Spin speed", lo, hi, 10, &r->spin_v, G_CALLBACK(on_pose), GINT_TO_POINTER(SET_SPIN));
+    gtk_range_set_increments(GTK_RANGE(r->spin), 10, 50);
+    model_set_range(SET_SCALE, &lo, &hi);
+    r->scale = slider(r->model, "Scale", lo, hi, 5, &r->scale_v, G_CALLBACK(on_pose), GINT_TO_POINTER(SET_SCALE));
+    gtk_range_set_increments(GTK_RANGE(r->scale), 5, 25);
+    gtk_widget_show_all(r->model);
+    gtk_widget_set_no_show_all(r->model, TRUE);
+    add(p, r->model);
     r->speed = slider(p, "Speed", 25, 200, 5, &r->speed_v, G_CALLBACK(on_slide), GINT_TO_POINTER(lock));
     r->breath_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8); /* instead of the speed, for a wallpaper that breathes */
     GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1940,6 +2759,18 @@ static void build_show(GtkWidget *p, bool lock)
     gtk_widget_set_no_show_all(gtk_widget_get_parent(r->speed), TRUE);
     add(p, r->breath_box);
     r->bright = slider(p, "Brightness", 20, 100, 1, &r->bright_v, G_CALLBACK(on_slide), GINT_TO_POINTER(lock));
+    r->model2 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    line(r->model2);
+    add(r->model2, text_label("Look", "faint"));
+    r->look = segmented(kLook, LOOKS, NULL, "Look", G_CALLBACK(on_look));
+    css(r->look, "tight");
+    add(r->model2, r->look);
+    add(r->model2, link_row("Position & Rotation", &r->place_v, G_CALLBACK(on_model_go), GINT_TO_POINTER(V_PLACE)));
+    add(r->model2, link_row("Scene", &r->room_v, G_CALLBACK(on_model_go), GINT_TO_POINTER(V_ROOMS)));
+    add(r->model2, link_row("Lighting", &r->light_v, G_CALLBACK(on_light), NULL));
+    gtk_widget_show_all(r->model2);
+    gtk_widget_set_no_show_all(r->model2, TRUE);
+    add(p, r->model2);
 }
 
 static void show_refresh(const Config *c, bool lock, bool sliders)
@@ -1953,9 +2784,13 @@ static void show_refresh(const Config *c, bool lock, bool sliders)
         gtk_range_set_value(GTK_RANGE(r->bright), bright);
         show_speed(r);
     }
-    bool breath = breathes(lock && c->lock[0] ? c->lock : desk_wall());
+    const char *id = lock && c->lock[0] ? c->lock : desk_wall();
+    bool breath = breathes(id), model = is_model(id);
     set_shown(r->breath_box, breath);
-    set_shown(gtk_widget_get_parent(r->speed), !breath);
+    set_shown(gtk_widget_get_parent(r->speed), !breath && (!model || (P.moves && !strcmp(P.moves_of, id)))); /* one without an animation has no speed */
+    set_shown(r->model, model);
+    set_shown(r->model2, model);
+    pose_refresh(lock);
     segment_set(r->breath, rhythm);
     set_label(r->breath_v, kBreathSay[rhythm]);
 }
@@ -1974,6 +2809,7 @@ static void build_desktop(void)
     gtk_box_pack_end(GTK_BOX(h), S.type, FALSE, FALSE, 0);
     add(p, h);
     add(p, S.title = para("", "heading"));
+    add(p, S.rows[0].view_at = view_holder());
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_set_homogeneous(GTK_BOX(h), TRUE);
     gtk_box_pack_start(GTK_BOX(h), S.pause = button("media-playback-pause-symbolic", "Pause", G_CALLBACK(on_pause)), TRUE, TRUE, 0);
@@ -2786,6 +3622,7 @@ static void on_lock_follow(GtkButton *b, gpointer d)
     slide_flush();
     Config *c = edit();
     for (int k = 0; k < SHOW_KEYS; k++) c->lock_show[k] = SHOW_SAME;
+    if (is_model(shown_wall())) model_forget(c, shown_wall(), true);
     saved(false);
     gtk_widget_grab_focus(S.lock_same); /* the button is gone now */
 }
@@ -2795,7 +3632,8 @@ static void build_lock(void)
     const char *wl = getenv("WAYLAND_DISPLAY");
     GtkWidget *p = panel(V_LOCK, NULL, 0);
     add(p, S.lock_title = para("", "heading"));
-    add(p, para("Click a wallpaper to choose it", "faint"));
+    add(p, S.lock_hint = para("Click a wallpaper to choose it", "faint"));
+    add(p, S.rows[1].view_at = view_holder());
     S.lock_same = toggle(p, "Same as desktop", G_CALLBACK(on_lock_same), NULL);
     line(p);
     build_show(p, true);
@@ -2855,7 +3693,7 @@ static void on_folder(GtkButton *b, gpointer d) { (void)b; (void)d; open_folder(
 static void refresh(void);
 static void status_refresh(void);
 
-/* ---- why a shader can't be shown -------------------------------------------- */
+/* ---- why a shader or a 3D model can't be shown -------------------------------------------- */
 
 /* livewall -check says it, once per version of the file. Known even while the
    wallpaper is paused, when the engine wouldn't notice a file that broke. */
@@ -2881,7 +3719,7 @@ static const char *why_not(void)
 {
     const char *id = S.c.current;
     GStatBuf st;
-    if (kind_of(id) != KIND_CUSTOM_SHADER) return NULL;
+    if (kind_of(id) != KIND_CUSTOM_SHADER && (kind_of(id) != KIND_MODEL || S.state != ENGINE_ERROR)) return NULL; /* reading a model takes a moment: only when livewall couldn't show it */
     gint64 stamp = g_stat(id, &st) ? -1 : (gint64)st.st_mtime * 31 + st.st_size;
     if (!Why.asking && (strcmp(id, Why.path) || stamp != Why.stamp)) {
         g_strlcpy(Why.path, id, sizeof Why.path);
@@ -2936,6 +3774,7 @@ static void status_refresh(void)
 static gboolean tick(gpointer d)
 {
     (void)d;
+    if (!S.win) return G_SOURCE_REMOVE; /* closed, with a file picker of it still open */
     EngineState was = S.state;
     pid_t pid = engine_pid(&S.state);
     engine_rate(&S.drawn_fps, &S.draw_w, &S.draw_h);
@@ -2997,6 +3836,10 @@ static void refresh(void)
     const Config *c = &S.c;
     char t[128];
     bool was = S.quiet;
+    if ((S.view == V_PLACE || S.view == V_ROOMS) && (!is_model(shown_wall()) || (S.view == V_ROOMS && show_get(c, lock_tab(), SHOW_LOOK) != SET_STUDIO))) {
+        show_view(S.before_model); /* what the panel was about is gone */
+        return;
+    }
     S.quiet = true;
     rebuild_library();
     mark_cards(S.library);
@@ -3020,6 +3863,7 @@ static void refresh(void)
     css_set(S.stop, "suggested-action", !up);
     /* Not under a finger that is still moving one. */
     for (int i = 0; i < 2; i++) show_refresh(c, i, !S.slide || S.prop_moved >= 0 || S.size_moved || S.show_moved != i);
+    view_place();
     props_refresh();
     clock_refresh();
     snprintf(t, sizeof t, "%d fps", c->fps);
@@ -3035,7 +3879,8 @@ static void refresh(void)
     segment_set(S.fit, (int)c->fit);
     segment_set(S.quality, c->resolution >= 2);
     set_shown(S.fit_box, k == KIND_MEDIA);
-    set_shown(S.quality_box, k == KIND_SHADER || k == KIND_CUSTOM_SHADER);
+    set_shown(S.quality_box, k == KIND_SHADER || k == KIND_CUSTOM_SHADER || /* a model that stands still is always as sharp as the screen */
+              (k == KIND_MODEL && ((P.moves && !strcmp(P.moves_of, desk_wall())) || S.pose[0].v[SET_MOVE] != SET_STILL)));
     set_shown(S.scenes_row, k == KIND_SCENE);
     if (k == KIND_SCENE) set_shown(gtk_widget_get_parent(S.song), scene_has(desk_wall(), SCENE_HAS_SONG)); /* its whole row */
     set_shown(S.web_box, k == KIND_WEB);
@@ -3083,7 +3928,8 @@ static void refresh(void)
     set_switch(S.lock_same, !c->lock[0]);
     bool own = false;
     for (int i = 0; i < SHOW_KEYS; i++) own |= c->lock_show[i] != SHOW_SAME;
-    set_shown(S.lock_follow, own);
+    set_shown(S.lock_follow, own || S.pose[1].own);
+    set_shown(S.lock_hint, !P.large); /* the library is there to click on */
     if (newer()) {
         snprintf(t, sizeof t, "Get version %s", c->update_latest);
         gtk_button_set_label(GTK_BUTTON(S.new_b), t);
@@ -3109,6 +3955,11 @@ static void refresh(void)
     set_shown(S.screens, S.nscreens > 1 && !lock_tab());
     status_refresh();
     S.quiet = was;
+}
+
+static void left_show(void)
+{
+    gtk_stack_set_visible_child_name(GTK_STACK(S.left), P.large ? "view" : S.show == F_COMMUNITY ? "community" : S.show == F_STEAM ? "steam" : "library");
 }
 
 static void show_view(View v)
@@ -3138,14 +3989,19 @@ static void on_filter(GtkWidget *b, gpointer i)
 {
     if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(b))) return;
     S.show = (Filter)GPOINTER_TO_INT(i);
-    gtk_stack_set_visible_child_name(GTK_STACK(S.left), S.show == F_COMMUNITY ? "community" : S.show == F_STEAM ? "steam" : "library");
+    left_show();
     if (S.show == F_COMMUNITY) { if (!S.gstate) community_load(); }
     else if (S.show == F_STEAM) steam_moved(NULL, NULL);
     else {
         gtk_flow_box_invalidate_filter(GTK_FLOW_BOX(S.library));
+        GdkWindow *all = gtk_viewport_get_bin_window(GTK_VIEWPORT(gtk_bin_get_child(GTK_BIN(S.lib_scroll))));
+        if (all) gdk_window_invalidate_rect(all, NULL, TRUE); /* the glow around the one in use reaches past its card */
         gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(S.lib_scroll)), 0);
     }
 }
+
+/* A click on any of them, also the one that is on: the large preview makes way for the wallpapers. */
+static void on_filter_click(GtkWidget *b, gpointer d) { (void)b; (void)d; if (P.large) { P.large = false; refresh(); } }
 
 static void on_screen(GtkComboBox *b, gpointer d)
 {
@@ -3191,8 +4047,10 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
     guint key = gdk_keyval_to_lower(e->keyval);
     if (key == GDK_KEY_Escape && plain) {
         static const View back[VIEWS] = {[V_RULES] = V_DESKTOP, [V_ROT] = V_RULES, [V_APPS] = V_RULES, [V_SCENES] = V_DESKTOP, [V_CLOCK] = V_DESKTOP};
+        if (P.held) return TRUE;
+        if (P.large && (S.view == V_DESKTOP || S.view == V_LOCK || S.view == V_PLACE || S.view == V_ROOMS)) { P.large = false; refresh(); return TRUE; }
         if (S.view == V_DESKTOP || S.view == V_LOCK) gtk_window_close(GTK_WINDOW(S.win));
-        else show_view(S.view == V_APPSET ? S.before_appset : back[S.view]);
+        else show_view(S.view == V_APPSET ? S.before_appset : S.view == V_PLACE || S.view == V_ROOMS ? S.before_model : back[S.view]);
         return TRUE;
     }
     if (ctrl && key == GDK_KEY_z && S.undo.on) { undo(); return TRUE; }
@@ -3283,6 +4141,8 @@ static const char kCss[] =
     ".card:hover { border-color: @lw_sub; background-color: @lw_card; color: @lw_text; }"
     ".card.current { border-color: @lw_accent; box-shadow: inset 0 0 0 1px @lw_accent, 0 0 0 2px alpha(@lw_accent, 0.35); background-color: @lw_card; color: @lw_text; }"
     ".card:focus { outline: 2px solid @lw_text; outline-offset: -2px; -gtk-outline-radius: 7px; }"
+    ".card.room { padding: 2px; }"
+    ".small { font-size: 0.86em; }"
     ".card.tile { border-style: dashed; }"
     ".card.tile label { color: @lw_text; }"
     ".card.tile .faint { color: @lw_sub; }"
@@ -3333,6 +4193,10 @@ static const char kControls[] =
     ".lw .linked > button { background-color: transparent; border: none; border-radius: 4px; color: @lw_sub; padding: 2px 4px; min-height: 20px; }"
     ".lw .linked > button:hover { background-color: @lw_hover; }"
     ".lw .linked > button:checked { background-color: @lw_accent; color: @lw_on_accent; }"
+    ".lw .linked.tight > button { padding: 2px 1px; font-size: 0.92em; }"
+    ".lw button.onpic { min-width: 20px; min-height: 20px; padding: 1px; border: 1px solid transparent; border-radius: 4px; background-color: @lw_scrim; color: @lw_on_scrim; }"
+    ".lw button.onpic:hover { border-color: @lw_on_scrim; }"
+    ".lw button.onpic:checked { background-color: @lw_accent; color: @lw_on_accent; }"
     ".lw .linked.pills { background-color: transparent; border: none; padding: 0; }"
     ".lw .linked.pills > button { border: 1px solid transparent; border-radius: 5px; padding: 1px 9px; margin-right: 4px; }"
     ".lw .linked.pills > button:checked { background-color: @lw_card; border-color: @lw_line; color: @lw_text; }"
@@ -3442,18 +4306,11 @@ static void follow_portal(void)
                                G_DBUS_CALL_FLAGS_NONE, 2000, NULL, portal_read, (gpointer)kPortal[i]);
 }
 
-static GtkWidget *scrolled(GtkWidget *w)
-{
-    GtkWidget *s = gtk_scrolled_window_new(NULL, NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_container_add(GTK_CONTAINER(s), w);
-    return s;
-}
-
 static GtkWidget *build_left(void)
 {
     GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *seg, *com;
     seg = segmented(kFilters, COUNT(kFilters), S.filter, "Show", G_CALLBACK(on_filter));
+    for (int i = 0; i < COUNT(kFilters); i++) g_signal_connect(S.filter[i], "clicked", G_CALLBACK(on_filter_click), NULL);
     gtk_box_pack_start(GTK_BOX(bar), seg, FALSE, FALSE, 0);
     S.screens = combo_new();
     set_name(S.screens, "Screen");
@@ -3520,6 +4377,9 @@ static GtkWidget *build_left(void)
     GtkAdjustment *sa = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(S.steam_scroll));
     g_signal_connect(sa, "value-changed", G_CALLBACK(steam_moved), NULL);
     g_signal_connect(sa, "changed", G_CALLBACK(steam_moved), NULL);
+    P.wide = view_holder(); /* for the large preview */
+    gtk_container_set_border_width(GTK_CONTAINER(P.wide), 14);
+    gtk_stack_add_named(GTK_STACK(S.left), P.wide, "view");
     gtk_box_pack_start(GTK_BOX(v), S.left, TRUE, TRUE, 0);
     return v;
 }
@@ -3541,12 +4401,15 @@ static GtkWidget *build_right(void)
     add(v, bar);
     S.side = gtk_stack_new();
     gtk_stack_set_vhomogeneous(GTK_STACK(S.side), FALSE);
+    build_view();
     build_desktop();
     build_rules();
     build_apps();
     build_rot();
     build_scenes();
     build_clock();
+    build_place();
+    build_rooms();
     build_appset();
     build_lock();
     gtk_box_pack_start(GTK_BOX(v), S.side, TRUE, TRUE, 0);
@@ -3587,7 +4450,7 @@ static void menu_entry(void)
     g_free(self);
 }
 
-static void on_destroy(GtkWidget *w, gpointer d) { (void)w; (void)d; slide_flush(); S.win = NULL; }
+static void on_destroy(GtkWidget *w, gpointer d) { (void)w; (void)d; slide_flush(); view_stop(); S.win = NULL; }
 
 static void activate(GtkApplication *app, gpointer d)
 {
@@ -3640,6 +4503,7 @@ static void activate(GtkApplication *app, gpointer d)
     ask_screens();
     steam_load();
     g_signal_connect(S.win, "notify::is-active", G_CALLBACK(on_active), NULL);
+    g_signal_connect(S.win, "window-state-event", G_CALLBACK(view_state), NULL);
     g_timeout_add_seconds(1, tick, NULL);
     if (first) engine_start();
 }

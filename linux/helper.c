@@ -361,7 +361,7 @@ bool helper_no_import(void)
 {
     if (g_frames.shm) return false;
     g_frames.shm = true;
-    helper_say(DEC_LOG, "%s: the engine can't use the shared frames; using shared memory", g_name);
+    if (g_frames.w > 0) helper_say(DEC_LOG, "%s: the engine can't use the shared frames; using shared memory", g_name);
     return g_frames.w > 0;
 }
 

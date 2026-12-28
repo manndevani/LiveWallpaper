@@ -44,9 +44,9 @@ A test program outside the project: a round studio room, one soft shadow, a made
 4. Settings: a tab of their own with an import tile, a preview to drag, movement, size, place and lighting. **Done 2026-12-27.** Described below.
 5. Real glass. **Done 2026-12-27.** Described below. Not done: a real all-round photo as the light and reflections (Poly Haven's are free for any use).
 6. **Scenes** (the user's idea, 2026-12-27). **Done 2026-12-28.** Described below.
-7. The same on Linux. **Begun 2026-12-28,** see below.
+7. The same on Linux. **Done 2026-12-28,** see below.
 
-## On Linux (begun 2026-12-28)
+## On Linux (built 2026-12-28)
 
 **One copy of the code, not two.** `glbdec.c`, `src_model.c`, `room.c`, `pose.c` and the shaders are built on both systems, so that a later change counts for both.
 
@@ -62,7 +62,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 | 4. Movement, glass, the looks | **Done.** Frames drawn one after another are the same to the last bit as each drawn alone. Glass takes 16 pictures instead of 18 (`LW_GLES` in `room_unseen`), as many as every card has. The Letters look has Monofur, made bolder, where Windows has Consolas, so its letters are others |
 | 5. The twelve scenes | **Done.** All twelve look as on Windows, see below; also drawn a little at a time and shown early, as the desktop and the lock screen do. Each picture's share of the sum is now taken in the shader, on both systems |
 | 6. `livewall -set`, the lock screen, a wallpaper per screen, `-snapshot` | **Done.** `scene.c` starts `livewall-model` as it does `livewall-scene`, one for each size of screen, and it is locked in the same way. A model that stands still is one picture: once that is here, the program ends. All settings from the command line: `-model`, `-look`, `-lock-model`, `-lock-look` |
-| 7. Settings: the 3D tab, the preview, all choices | |
+| 7. Settings: the 3D tab, the preview, all choices | **Done.** The same rows, words and buttons as on Windows. Settings starts a `livewall-model` of its own for the preview and gets its pictures in shared memory, so the window needs no OpenGL. It runs while the window is in use and ends when another one is; the last picture stays |
 
 **Test for part 3:** `livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [turn=30,light=night,...] [look, 0..4] [frames] [pieces or early]` (with more than one frame it says how long they take; `pieces` and `early` draw a scene as the desktop and the lock screen do), beside `livewall.exe -snapshot` of the same (always 960 x 540). Compared 2026-12-28: 15 pictures (four kinds of light, turned, moved, bones, shapes, files up to 26 MB), also two at 3840 x 2160: about 0.3 of 255 apart on average. More only at the rims of see-through pictures (decoded differently, part 1), and where a model's flat underside lies exactly in the floor: there both flicker between the two, each its own way.
 

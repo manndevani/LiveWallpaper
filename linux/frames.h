@@ -14,6 +14,7 @@ typedef struct {
     int gen, w, h, shown; /* the buffers' generation and size; the buffer held now (-1: none) */
     bool aloud;          /* the user wants to hear it: its sound is played, else refused */
     int lines;           /* it has written to the log */
+    char why[200];       /* what it said when it gave up */
     bool shm;
     GLuint tex[HELPER_BUFFERS]; /* dma-bufs: one texture each; shared memory: tex[0] only */
     EGLImageKHR img[HELPER_BUFFERS];
@@ -32,7 +33,11 @@ bool frames_send(Frames *f, const DecMsg *m, const void *more, size_t size, cons
    helper has ended; the frames already here stay. */
 typedef bool (*FramesOther)(void *with, const DecMsg *m, const int *fds, int nfds);
 bool frames_service(Frames *f, FramesOther other, void *with);
+#ifndef FRAMES_PIXELS
 GLuint frames_tex(const Frames *f);     /* the newest frame, 0 if there is none; its first row is the top */
+#else /* in Settings, which has no OpenGL: always from shared memory, so send DEC_NO_IMPORT before the first DEC_SIZE */
+const uint8_t *frames_pixels(const Frames *f); /* w x h RGBA, the top row first; until the next frames_service */
+#endif
 void frames_stop(Frames *f);            /* ends the helper; the frame stays */
 void frames_settle(Frames *f);          /* the same, and what else it had for frames goes */
 void frames_close(Frames *f);           /* and drops the frame */

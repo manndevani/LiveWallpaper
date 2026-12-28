@@ -16,6 +16,7 @@
  * The running engine re-reads config.ini on SIGHUP; the commands above write
  * the file and then send it. */
 #include "lw.h"
+#include "modelset.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -819,7 +820,8 @@ static int snapshot_page(const char *id, const char *out, double at, int w, int 
     return r;
 }
 
-static int snapshot(const char *id, const char *out, double at, int w, int h)
+/* first: a 3D model as every one starts, not as the user set it up: its picture in the library */
+static int snapshot(const char *id, const char *out, double at, int w, int h, bool first)
 {
     Kind k = kind_of(id);
     if (k == KIND_UNKNOWN) { fprintf(stderr, "livewall: unknown wallpaper %s\n", id); return 1; }
@@ -858,6 +860,11 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
         }
     } else if (KIND_PLAYED(k)) {
         config_load(&E.cfg); /* as the user set it up */
+        if (first) {
+            E.cfg.pages[0] = 0;
+            E.cfg.speed = 100;
+            E.cfg.look = E.cfg.resolution = 0;
+        }
         if (lock_bg) config_for_lock(&E.cfg);
         ok = scene_snapshot(&E.cfg, id, at, w, h, (int)fbo);
         if (!ok) fprintf(stderr, "livewall: it can't be shown (see ~/.config/livewall/livewall.log)\n");
@@ -892,11 +899,17 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
     return ok ? 0 : 1;
 }
 
-/* livewall -check <shader file>: can it be shown? Prints why not, for its
+/* livewall -check <shader or 3D model>: can it be shown? Prints why not, for its
    author and for Settings. */
 static int check(const char *file)
 {
-    if (kind_of(file) != KIND_CUSTOM_SHADER) { puts("not a shader file"); return 1; }
+    char why[200];
+    if (kind_of(file) == KIND_MODEL) {
+        if (model_check(file, why, sizeof why)) return 0;
+        puts(why);
+        return 1;
+    }
+    if (kind_of(file) != KIND_CUSTOM_SHADER) { puts("not a shader or a 3D model"); return 1; }
     if (!egl_offscreen()) {
         puts("the graphics driver isn't available");
         return 1;
@@ -1260,12 +1273,8 @@ static int model_cmd(Config *c, int argc, char **argv, bool lock)
         argc -= 2;
     }
     if (kind_of(model) != KIND_MODEL) { fprintf(stderr, "livewall: the wallpaper isn't a 3D model\n"); return 1; }
-    if (argc == 3 && !strcmp(argv[2], "reset")) {
-        for (int i = 0; model_set_key(i); i++) {
-            snprintf(key, sizeof key, "%s%s", lock ? "lock." : "", model_set_key(i));
-            page_put(c, model, key, NULL);
-        }
-    } else if (argc == 4) {
+    if (argc == 3 && !strcmp(argv[2], "reset")) model_forget(c, model, lock);
+    else if (argc == 4) {
         int ok = !strcmp(argv[3], back) ? model_set_ok(argv[2], NULL) : model_set_ok(argv[2], argv[3]);
         if (ok < 1) {
             fprintf(stderr, ok ? "livewall: a 3D model has no setting \"%s\". These it has:\n" : "livewall: \"%s\" can't be that. What it can be:\n", argv[2]);
@@ -1357,7 +1366,7 @@ static int clock_cmd(Config *c, int argc, char **argv)
     return set_and_reload(c);
 }
 
-int main(int argc, char **argv)
+static int run(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "";
     while (*cmd == '-') cmd++;
@@ -1478,7 +1487,7 @@ int main(int argc, char **argv)
         if (w < 16 || h < 16 || w > 7680 || h > 4320) { fprintf(stderr, "livewall: size must be between 16x16 and 7680x4320\n"); return 1; }
         const char *wall = c.lock[0] ? c.lock : c.current;
         lock_bg = true;
-        int r = snapshot(wall, out, breathes(wall) ? 4.5 : 8.0, w, h);
+        int r = snapshot(wall, out, breathes(wall) ? 4.5 : 8.0, w, h, false);
         if (!r) puts(out);
         return r;
     }
@@ -1529,8 +1538,15 @@ int main(int argc, char **argv)
         if (!resolve_id(argv[2], id, sizeof id)) return 1;
         int w = 960, h = 540;
         if (argc > 5) sscanf(argv[5], "%dx%d", &w, &h);
-        return snapshot(id, argv[3], argc > 4 ? atof(argv[4]) : 9.0, w, h);
+        return snapshot(id, argv[3], argc > 4 ? atof(argv[4]) : 9.0, w, h, argc > 6 && !strcmp(argv[6], "first"));
     }
     usage();
     return 1;
+}
+
+int main(int argc, char **argv)
+{
+    int r = run(argc, argv);
+    fflush(NULL);
+    _exit(r); /* not exit(): a graphics driver can crash while it is taken down, with threads of its own still running (Mesa's D3D12) */
 }

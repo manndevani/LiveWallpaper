@@ -154,6 +154,7 @@ void model_read_end(void)
 
 /* ---- the rooms' light and shaders --------------------------------------------------- */
 
+extern const WCHAR *model_wrong; /* ../src/src_model.c */
 extern const struct { const BYTE *from, *to; } room_light[], room_text[]; /* build/rooms.S */
 
 BOOL room_unpack(int nr, BYTE *px)
@@ -373,7 +374,7 @@ static struct {
     ID3D11Texture2D *tex[HELPER_BUFFERS];
     ID3D11RenderTargetView *rtv[HELPER_BUFFERS];
     int smaller, w, h;
-    BOOL open, force, told; /* force: nothing of this size has been handed over; told: what went wrong is in the log */
+    BOOL open, live, force, told; /* force: nothing of this size has been handed over; told: what went wrong is in the log */
 } pl;
 
 /* False: livewall is gone. */
@@ -398,14 +399,19 @@ static BOOL open_model(const DecMsg *m)
 {
     set_up(m);
     source_look = m->value >= 0 && m->value < LOOKS ? (UINT)m->value : LOOK_STUDIO;
-    source_patient = TRUE;
-    source_early = m->index != 0;
+    pl.live = (m->index & MDL_LIVE) != 0;
+    source_patient = !pl.live;
+    source_early = (m->index & MDL_EARLY) != 0;
     pl.smaller = min(max(m->planes, 1), 4);
+    if (m->w > 0 && m->w <= HELPER_SIDE)
+        gfx.bw = (UINT)m->w; /* how large its pictures have to be */
+    source_live = pl.live;
     pl.open = start() && src_model.open(L"the 3D model", &pl.info);
+    source_live = FALSE;
     if (pl.open)
-        helper_send(&(DecMsg){.type = SCN_READY}, NULL, 0);
+        helper_send(&(DecMsg){.type = SCN_READY, .count = pl.info.moves}, NULL, 0);
     else
-        helper_say(DEC_ERROR, "the 3D model can't be opened");
+        helper_say(DEC_ERROR, "%ls", model_wrong ? model_wrong : L"the graphics card can't draw it");
     return pl.open;
 }
 
@@ -509,7 +515,7 @@ static int play(void)
                 break;
             case MDL_SET:
                 set_up(&m);
-                if (!pl.info.animated || (!pl.info.moves && source_pose.v[POSE_MOVE] == MOVE_STATIC)) { /* as on Windows (engine.c, model_anew) */
+                if (!pl.live && (!pl.info.animated || (!pl.info.moves && source_pose.v[POSE_MOVE] == MOVE_STATIC))) { /* as on Windows (engine.c, model_anew) */
                     helper_send(&(DecMsg){.type = SCN_AGAIN}, NULL, 0);
                 } else if (pl.open) {
                     src_model.again();

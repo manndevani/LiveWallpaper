@@ -348,7 +348,7 @@ static bool model_start(Copy *c)
 {
     char prog[PATH_LEN + 32];
     int file = model_file();
-    DecMsg open = {.type = MDL_OPEN, .value = S.look, .count = S.speed, .planes = S.smaller, .index = S.early}, size = {.type = DEC_SIZE, .w = c->w, .h = c->h};
+    DecMsg open = {.type = MDL_OPEN, .value = S.look, .count = S.speed, .planes = S.smaller, .index = S.early ? MDL_EARLY : 0, .w = c->w, .h = c->h}, size = {.type = DEC_SIZE, .w = c->w, .h = c->h};
     memcpy(open.text, S.words, sizeof S.words);
     snprintf(prog, sizeof prog, "%s", sibling(MODEL_PROGRAM));
     char *argv[] = {prog, LW_VERSION, NULL};
@@ -721,6 +721,31 @@ bool scene_snapshot(const Config *cfg, const char *path, double at, int w, int h
             break;
         }
     }
+    scene_close();
+    return ok;
+}
+
+/* Can this 3D model be shown? It is read as when it is shown, by the same locked-in program. */
+bool model_check(const char *path, char *why, size_t cap)
+{
+    double until = now_s() + STUCK_S;
+    scene_close();
+    snprintf(S.path, sizeof S.path, "%s", path);
+    S.open = S.model = true;
+    S.speed = 100;
+    S.smaller = 1;
+    snprintf(why, cap, "the program that shows 3D models (" MODEL_PROGRAM ") couldn't do it");
+    Copy *c = &S.copy[0];
+    bool here = copy_start(c, 64, 64);
+    if (!here && access(path, R_OK)) snprintf(why, cap, "the file can't be found or opened");
+    while (here && !c->ready && now_s() < until) {
+        struct pollfd pf = {c->f.sock, POLLIN, 0};
+        poll(&pf, 1, 100);
+        if (frames_service(&c->f, on_message, c) || c->ready) continue;
+        if (c->f.why[0]) snprintf(why, cap, "%s", c->f.why);
+        break;
+    }
+    bool ok = here && c->ready;
     scene_close();
     return ok;
 }

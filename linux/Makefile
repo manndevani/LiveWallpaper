@@ -58,7 +58,7 @@ MODEL_OBJ    := $(BUILD)/model/src_model.o $(BUILD)/model/room.o $(BUILD)/model/
                 $(BUILD)/modelread.o $(BUILD)/d3d.o $(BUILD)/png.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/rooms.o $(FREETYPE:%=$(BUILD)/freetype/%.o)
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
-           $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
+           $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o $(BUILD)/modelset.o $(BUILD)/model/pose.o $(BUILD)/pixels.o
 
 all: $(BUILD)/livewall $(BUILD)/livewall-scene $(BUILD)/livewall-model $(if $(HAVE_SONG),$(BUILD)/livewall-playing) $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
 ifneq ($(HAVE_WEB),yes)
@@ -97,9 +97,13 @@ $(BUILD)/livewall-settings: $(SET_OBJ)
 
 $(BUILD)/settings.o $(BUILD)/gallery.o: CFLAGS += $(shell pkg-config --cflags $(SET_PKGS)) -Wno-deprecated-declarations
 $(BUILD)/settings.o $(BUILD)/gallery.o: gallery.h
-$(BUILD)/settings.o: props.h ../src/clockface.h
-$(BUILD)/files.S: ../docs/images/logo.png livewall-settings.desktop | $(BUILD)
-	{ echo '.section .rodata'; echo '.global icon_start, icon_end, entry_start, entry_end'; \
+$(BUILD)/settings.o: props.h modelset.h ../src/clockface.h
+$(BUILD)/pixels.o: frames.c frames.h helper.h | $(BUILD) # Settings' preview of a 3D model: GTK draws its frames
+	$(CC) $(CFLAGS) -DFRAMES_PIXELS -c -o $@ $<
+$(BUILD)/settings.o: CFLAGS += -DFRAMES_PIXELS
+$(BUILD)/files.S: ../docs/images/logo.png livewall-settings.desktop ../src/rooms/small.jpg Makefile | $(BUILD)
+	{ echo '.section .rodata'; echo '.global icon_start, icon_end, entry_start, entry_end, rooms_start, rooms_end'; \
+	  echo 'rooms_start: .incbin "../src/rooms/small.jpg"'; echo 'rooms_end:'; \
 	  echo 'icon_start: .incbin "../docs/images/logo.png"'; echo 'icon_end:'; \
 	  echo 'entry_start: .incbin "livewall-settings.desktop"'; echo 'entry_end:'; \
 	  echo '.section .note.GNU-stack,"",%progbits'; } > $@
@@ -133,7 +137,8 @@ $(BUILD)/stage/%.h: ../shaders/stage/%.glsl
 $(BUILD)/model/%.o: ../src/%.c $(wildcard ../src/*.h) d3d.h $(STAGE) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(APART) -Wno-missing-field-initializers -I$(BUILD)/stage -c -o $@ $<
-$(BUILD)/modelset.o: ../src/pose.h ../src/plain.h
+$(BUILD)/modelset.o: modelset.h ../src/pose.h ../src/plain.h
+$(BUILD)/main.o: modelset.h
 $(BUILD)/modelhelp.o $(BUILD)/d3d.o: d3d.h $(STAGE) $(wildcard ../src/*.h)
 $(BUILD)/modelhelp.o: CFLAGS := $(FT) $(CFLAGS)
 $(BUILD)/modelhelp.o: CFLAGS += -I$(BUILD)/stage -Wno-format-truncation

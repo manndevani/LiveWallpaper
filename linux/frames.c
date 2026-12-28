@@ -13,9 +13,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef FRAMES_PIXELS
 static PFNEGLCREATEIMAGEKHRPROC create_image;
 static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
 static PFNGLEGLIMAGETARGETTEXTURE2DOESPROC image_target;
+#endif
 
 bool frames_send(Frames *f, const DecMsg *m, const void *more, size_t size, const int *fds, int nfds)
 {
@@ -39,12 +41,14 @@ bool frames_send(Frames *f, const DecMsg *m, const void *more, size_t size, cons
 
 static void drop_buffers(Frames *f)
 {
+#ifndef FRAMES_PIXELS
     for (int i = 0; i < HELPER_BUFFERS; i++) {
         if (f->img[i] && destroy_image) destroy_image(g_egl_dpy, f->img[i]);
         if (f->tex[i]) glDeleteTextures(1, &f->tex[i]);
         f->img[i] = NULL;
         f->tex[i] = 0;
     }
+#endif
     if (f->map) munmap(f->map, f->map_size);
     f->map = NULL;
     f->shown = -1;
@@ -61,6 +65,7 @@ void frames_stop(Frames *f)
     f->pid = 0;
 }
 
+#ifndef FRAMES_PIXELS
 void frames_settle(Frames *f)
 {
     GLuint t = f->shm ? 0 : frames_tex(f);
@@ -77,6 +82,7 @@ void frames_settle(Frames *f)
     f->tex[i] = t;
     f->img[i] = img;
 }
+#endif
 
 void frames_close(Frames *f)
 {
@@ -109,6 +115,8 @@ bool frames_start(Frames *f, const char *name, char *const argv[], int file)
     f->name = name;
     f->gen = -1;
     f->lines = 0;
+    f->why[0] = 0;
+#ifndef FRAMES_PIXELS
     if (!create_image) {
         const char *ext = eglQueryString(g_egl_dpy, EGL_EXTENSIONS);
         if (ext && strstr(ext, "EGL_EXT_image_dma_buf_import")) {
@@ -117,9 +125,11 @@ bool frames_start(Frames *f, const char *name, char *const argv[], int file)
             image_target = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
         }
     }
+#endif
     return true;
 }
 
+#ifndef FRAMES_PIXELS
 static GLuint new_texture(void)
 {
     GLuint t;
@@ -169,6 +179,7 @@ static bool import(Frames *f, const DecMsg *m, const int *fds, int nfds)
     f->img[m->index] = img;
     return true;
 }
+#endif
 
 /* Shared memory of this size, that can't be made smaller under us: reading past its end would end the engine. */
 static bool holds(int fd, size_t size)
@@ -203,6 +214,9 @@ static bool buffers(Frames *f, const DecMsg *m, const int *fds, int nfds)
         if (p == MAP_FAILED) return false;
         f->map = p;
         f->map_size = size;
+#ifdef FRAMES_PIXELS
+    }
+#else
         f->tex[0] = new_texture();
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, f->w, f->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     } else if (f->map || (m->index >= 0 && m->index < HELPER_BUFFERS && f->tex[m->index])) {
@@ -213,6 +227,7 @@ static bool buffers(Frames *f, const DecMsg *m, const int *fds, int nfds)
         DecMsg no = {.type = DEC_NO_IMPORT};
         frames_send(f, &no, NULL, 0, NULL, 0);
     }
+#endif
     return true;
 }
 
@@ -220,6 +235,11 @@ static void frame(Frames *f, const DecMsg *m)
 {
     if (m->gen != f->gen || m->index < 0 || m->index >= HELPER_BUFFERS) return;
     if (f->want >= 0 && m->value != f->want) { release(f, m->gen, m->index); return; } /* unseen */
+#ifdef FRAMES_PIXELS
+    if (!f->map) return;
+    if (f->shown >= 0 && f->shown != m->index) release(f, f->gen, f->shown);
+    f->shown = m->index;
+#else
     if (f->shm) {
         if (!f->map || !f->tex[0]) return;
         glBindTexture(GL_TEXTURE_2D, f->tex[0]);
@@ -230,6 +250,7 @@ static void frame(Frames *f, const DecMsg *m)
         if (f->shown >= 0 && f->shown != m->index) release(f, f->gen, f->shown);
         f->shown = m->index;
     }
+#endif
     f->value = m->value;
     f->fresh = f->ready = true;
 }
@@ -263,10 +284,12 @@ bool frames_service(Frames *f, FramesOther other, void *with)
         } else if (r == (ssize_t)sizeof m) {
             m.text[sizeof m.text - 1] = 0;
             if (m.type == DEC_LOG) { if (f->lines++ < LINES_MOST) lw_log("%s", m.text); }
-            else if (m.type == DEC_ERROR) { lw_log("can't show it: %s", m.text); ok = false; }
+            else if (m.type == DEC_ERROR) { lw_log("can't show it: %s", m.text); memcpy(f->why, m.text, sizeof f->why); ok = false; }
             else if (m.type == DEC_BUFFER || m.type == DEC_SHM) ok = buffers(f, &m, fds, nfds);
             else if (m.type == DEC_FRAME) frame(f, &m);
+#ifndef FRAMES_PIXELS
             else if (m.type == DEC_SOUND) { if (f->aloud && nfds == 1) sound_play(fds[0]); }
+#endif
             else if (other) ok = other(with, &m, fds, nfds);
         }
         for (int k = 0; k < nfds; k++) close(fds[k]); /* an imported or mapped buffer keeps its own reference */
@@ -275,4 +298,8 @@ bool frames_service(Frames *f, FramesOther other, void *with)
     return f->sock >= 0;
 }
 
+#ifdef FRAMES_PIXELS
+const uint8_t *frames_pixels(const Frames *f) { return f->ready && f->map && f->shown >= 0 ? f->map + (size_t)f->shown * f->w * f->h * 4 : NULL; }
+#else
 GLuint frames_tex(const Frames *f) { return !f->ready ? 0 : f->shm ? f->tex[0] : f->shown >= 0 ? f->tex[f->shown] : 0; }
+#endif

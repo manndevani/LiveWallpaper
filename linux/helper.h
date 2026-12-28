@@ -30,7 +30,7 @@ enum {
     DEC_ERROR,      /* helper: text says why it stopped */
     DEC_LOG,        /* helper: a line for livewall.log (the helper can't write files) */
     SCN_READY,      /* scene helper: loaded; value 1: it moves with sound, index 1: it shows the playing song. Again, when
-                       it starts to only while it plays */
+                       it starts to only while it plays. Model helper: loaded; count 1: the model has an animation of its own */
     SCN_CANNOT,     /* scene helper: text says what of the scene isn't shown */
     SCN_AGAIN,      /* scene helper: a changed setting takes opening the scene again */
     SCN_SHADERS,    /* scene helper: compiled shaders to keep for the next time, as a file in memory */
@@ -56,9 +56,13 @@ enum {
     SCN_ASK,        /* engine: draw the frame at t seconds and send it as value; index 1: play up to it from the start;
                        count 1: the left mouse button is down */
     MDL_OPEN,       /* engine, to the model helper: text: how the user set the model up (pose.h, pose_words), value: its look,
-                       count: the speed in percent, planes: a moving one is drawn so many times smaller; index 1: shown early,
-                       still grainy, on the lock screen */
+                       count: the speed in percent, planes: a moving one is drawn so many times smaller; index:
+                       MDL_EARLY, MDL_LIVE; w x h: the size of the first frame, if known (small ones need less of its pictures) */
     MDL_SET,        /* engine: text and count have changed */
+};
+enum {
+    MDL_EARLY = 1,  /* shown while still grainy: the lock screen, which has nothing else to show */
+    MDL_LIVE = 2,   /* the preview in Settings: it stays ready to be set up another way, also if nothing moves */
 };
 typedef struct {
     int type, gen, index, count, w, h, planes, value;
