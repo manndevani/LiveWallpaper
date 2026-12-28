@@ -2305,3 +2305,10 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Unoptimised SPIR-V (-O0) is best:** 577 KB of text against 659 KB with -O (104 and 134 KB packed), as spirv-opt puts everything into one function. -Os fails in spirv-cross ("Push constant block").
 - **Time to compile** (Mesa 26.2 in WSL, no cache): 84 ms (d3d12) and 69 ms (llvmpipe) for the slowest, `ps_glass`. The driver may do more at the first drawing; not measured.
 - Both drivers allow 32 textures in a pixel shader; `ps_glass` uses 18, and OpenGL ES 3.0 promises only 16. **A card with 16 couldn't draw glass.**
+
+## Direct3D code on OpenGL ES 3 (2026-12-28, `linux/d3d.c`)
+
+- **A missing constant buffer reads as 0 in Direct3D; OpenGL says nothing about it.** `src_model.c` draws a model without any for one of the blocks a shader names. The layer first skipped such draws, and the model was simply not there, without an error. Now a block of zeros is bound.
+- **OpenGL ES 3 can't read a depth picture smoothly** unless it compares: by the standard it gives black, without an error (not tried). The layer keeps a copy as plain numbers for that, made again only after the picture was drawn into.
+- **A texture and a renderbuffer can have the same number.** A list of framebuffers by those numbers must tell them apart.
+- **WSL shuts down when nothing runs in it, and `/tmp` is empty afterwards.** Test builds belong in the home folder.

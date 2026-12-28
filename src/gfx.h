@@ -3,8 +3,12 @@
 #pragma once
 #include "common.h"
 #include "config.h"
+#ifdef _WIN32
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#else
+#include "../linux/d3d.h"
+#endif
 
 #define PERIOD_S 120.0 /* built-in shaders loop seamlessly every PERIOD_S seconds */
 

@@ -37,9 +37,9 @@ uint shape_first;
 uint shape_count;
 } _226;
 
-uniform highp sampler2D t2s15;
-uniform highp usampler2D t1s15;
-uniform highp sampler2D t0s15;
+uniform highp sampler2D vt2s15;
+uniform highp usampler2D vt1s15;
+uniform highp sampler2D vt0s15;
 
 layout(location = 0) in vec3 i_pos;
 layout(location = 1) in vec4 i_n;
@@ -63,8 +63,8 @@ vec3 _864;
 vec3 _888;
 for (uint _1090 = 0u; _1090 < _226.shape_count; _1092 = _888, _1091 = _864, _1090++)
 {
-vec2 _744 = vec2(texelFetch(t2s15, ivec3(int((_226.shape_first + _1090) % 1024u), int((_226.shape_first + _1090) / 1024u), 0).xy, 0).xy);
-uvec4 _856 = texelFetch(t1s15, ivec3(int(((_226.shape_at + ((uint(gl_VertexID) - _226.shape_corner) * _226.shape_step)) + uint(_744.x)) % 1024u), int(((_226.shape_at + ((uint(gl_VertexID) - _226.shape_corner) * _226.shape_step)) + uint(_744.x)) / 1024u), 0).xy, 0);
+vec2 _744 = vec2(texelFetch(vt2s15, ivec3(int((_226.shape_first + _1090) % 1024u), int((_226.shape_first + _1090) / 1024u), 0).xy, 0).xy);
+uvec4 _856 = texelFetch(vt1s15, ivec3(int(((_226.shape_at + ((uint(gl_VertexID) - _226.shape_corner) * _226.shape_step)) + uint(_744.x)) % 1024u), int(((_226.shape_at + ((uint(gl_VertexID) - _226.shape_corner) * _226.shape_step)) + uint(_744.x)) / 1024u), 0).xy, 0);
 uvec4 _745 = _856;
 _864 = _1091 + (uintBitsToFloat(_856.xyz) * _744.y);
 _888 = _1092 + (((vec3(float(_745.w & 1023u), float((_745.w >> uint(10)) & 1023u), float((_745.w >> uint(20)) & 1023u)) - vec3(511.0)) * vec3(0.00391389429569244384765625)) * _744.y);
@@ -75,13 +75,13 @@ _1077.z = _1092.z;
 uvec4 _1035 = h_bone;
 vec4 _1036 = h_weight;
 uint _906 = _1035.x * 3u;
-mat3x4 _988 = mat3x4(texelFetch(t0s15, ivec3(int(_906 % 1024u), int(_906 / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_906 + 1u) % 1024u), int((_906 + 1u) / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_906 + 2u) % 1024u), int((_906 + 2u) / 1024u), 0).xy, 0)) * _1036.x;
+mat3x4 _988 = mat3x4(texelFetch(vt0s15, ivec3(int(_906 % 1024u), int(_906 / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_906 + 1u) % 1024u), int((_906 + 1u) / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_906 + 2u) % 1024u), int((_906 + 2u) / 1024u), 0).xy, 0)) * _1036.x;
 uint _1107 = _1035.y * 3u;
-mat3x4 _1176 = mat3x4(texelFetch(t0s15, ivec3(int(_1107 % 1024u), int(_1107 / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_1107 + 1u) % 1024u), int((_1107 + 1u) / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_1107 + 2u) % 1024u), int((_1107 + 2u) / 1024u), 0).xy, 0)) * _1036.y;
+mat3x4 _1176 = mat3x4(texelFetch(vt0s15, ivec3(int(_1107 % 1024u), int(_1107 / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_1107 + 1u) % 1024u), int((_1107 + 1u) / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_1107 + 2u) % 1024u), int((_1107 + 2u) / 1024u), 0).xy, 0)) * _1036.y;
 uint _1197 = _1035.z * 3u;
-mat3x4 _1266 = mat3x4(texelFetch(t0s15, ivec3(int(_1197 % 1024u), int(_1197 / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_1197 + 1u) % 1024u), int((_1197 + 1u) / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_1197 + 2u) % 1024u), int((_1197 + 2u) / 1024u), 0).xy, 0)) * _1036.z;
+mat3x4 _1266 = mat3x4(texelFetch(vt0s15, ivec3(int(_1197 % 1024u), int(_1197 / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_1197 + 1u) % 1024u), int((_1197 + 1u) / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_1197 + 2u) % 1024u), int((_1197 + 2u) / 1024u), 0).xy, 0)) * _1036.z;
 uint _1287 = _1035.w * 3u;
-mat3x4 _1356 = mat3x4(texelFetch(t0s15, ivec3(int(_1287 % 1024u), int(_1287 / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_1287 + 1u) % 1024u), int((_1287 + 1u) / 1024u), 0).xy, 0), texelFetch(t0s15, ivec3(int((_1287 + 2u) % 1024u), int((_1287 + 2u) / 1024u), 0).xy, 0)) * _1036.w;
+mat3x4 _1356 = mat3x4(texelFetch(vt0s15, ivec3(int(_1287 % 1024u), int(_1287 / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_1287 + 1u) % 1024u), int((_1287 + 1u) / 1024u), 0).xy, 0), texelFetch(vt0s15, ivec3(int((_1287 + 2u) % 1024u), int((_1287 + 2u) / 1024u), 0).xy, 0)) * _1036.w;
 mat3x4 _1366 = mat3x4(((_988[0] + _1176[0]) + _1266[0]) + _1356[0], ((_988[1] + _1176[1]) + _1266[1]) + _1356[1], ((_988[2] + _1176[2]) + _1266[2]) + _1356[2]);
 mat3x4 _620 = _1366;
 vec3 _656 = vec3(_620[0].x, _620[1].x, _620[2].x);

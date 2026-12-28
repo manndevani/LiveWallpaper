@@ -51,10 +51,15 @@ NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c %/clip
 SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(THIRD_OBJ) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
 OBJ          += $(BUILD)/native/voice_mpv.o $(BUILD)/native/mpv_lib.o # a video's own sound
 
+# livewall-model: 3D models (../src/src_model.c), drawn by the code Windows draws them with, on OpenGL ES (d3d.c). Its
+# shaders are made by tools/stage/glsl.js. Not installed yet: livewall doesn't start it so far (docs/STAGE.md, "On Linux").
+MODEL_OBJ    := $(BUILD)/model/src_model.o $(BUILD)/model/room.o $(BUILD)/model/pose.o $(BUILD)/model/glbdec.o $(BUILD)/modelhelp.o \
+                $(BUILD)/modelread.o $(BUILD)/d3d.o $(BUILD)/png.o $(BUILD)/egl.o $(BUILD)/rooms.o
+
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
 
-all: $(BUILD)/livewall $(BUILD)/livewall-scene $(if $(HAVE_SONG),$(BUILD)/livewall-playing) $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
+all: $(BUILD)/livewall $(BUILD)/livewall-scene $(BUILD)/livewall-model $(if $(HAVE_SONG),$(BUILD)/livewall-playing) $(if $(HAVE_WEB),$(BUILD)/livewall-web) $(if $(HAVE_SET),$(BUILD)/livewall-settings)
 ifneq ($(HAVE_WEB),yes)
 	@echo "livewall-web (web pages) was not built: it needs the development files of webkit2gtk-4.1 and gtk-layer-shell"
 endif
@@ -70,6 +75,11 @@ $(BUILD)/livewall: $(OBJ)
 $(BUILD)/livewall-scene: $(SCENE_OBJ)
 	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(SCENE_OBJ) $(shell pkg-config --libs egl glesv2) -ldl -lm -lpthread
 	objcopy --only-keep-debug $@ $(BUILD)/livewall-scene.debug
+	strip $@
+
+$(BUILD)/livewall-model: $(MODEL_OBJ)
+	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(MODEL_OBJ) $(shell pkg-config --libs egl glesv2) -ldl -lm -lpthread
+	objcopy --only-keep-debug $@ $(BUILD)/livewall-model.debug
 	strip $@
 
 $(BUILD)/livewall-playing: $(BUILD)/songhelp.o $(BUILD)/playing.o
@@ -114,6 +124,21 @@ $(BUILD)/freetype/%.o: ../third_party/freetype/src/%.c $(wildcard ../tools/freet
 	$(CC) $(FT) $(CFLAGS) -std=gnu11 -Os $(APART) -w -DFT2_BUILD_LIBRARY -c -o $@ $<
 $(BUILD)/scenehelp.o: $(wildcard ../src/native/*.h) Makefile
 $(BUILD)/scenehelp.o: CFLAGS += -DNAT_GLES -Wno-missing-field-initializers $(APART)
+# The shaders as the .h files that fxc makes on Windows, and what comes with each room.
+STAGE := $(patsubst ../shaders/stage/%.glsl,$(BUILD)/stage/%.h,$(filter-out ../shaders/stage/room%,$(wildcard ../shaders/stage/*.glsl)))
+$(BUILD)/stage/%.h: ../shaders/stage/%.glsl
+	@mkdir -p $(@D)
+	@{ echo 'static const BYTE g_$*[] = {'; od -An -v -tu1 $< | sed 's/[0-9][0-9]*/&,/g'; echo '};'; } > $@
+$(BUILD)/model/%.o: ../src/%.c $(wildcard ../src/*.h) d3d.h $(STAGE) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(APART) -Wno-missing-field-initializers -I$(BUILD)/stage -c -o $@ $<
+$(BUILD)/modelhelp.o $(BUILD)/d3d.o: d3d.h $(STAGE) $(wildcard ../src/*.h)
+$(BUILD)/modelhelp.o: CFLAGS += -I$(BUILD)/stage -Wno-format-truncation
+$(BUILD)/modelread.o: ../src/model.h ../src/plain.h
+$(BUILD)/rooms.S: rooms.sh $(wildcard ../src/rooms/*.jpg) $(wildcard ../shaders/stage/room*.glsl) | $(BUILD)
+	sh rooms.sh > $@
+$(BUILD)/rooms.o: $(BUILD)/rooms.S
+	$(CC) -c -o $@ $<
 OWN_FONTS := $(addprefix ../src/scene/fonts/, 8bitOperatorPlus8-Regular.ttf Monofur-PK7og.ttf PermanentMarker-Regular.ttf PoiretOne-Regular.ttf Segment7Standard.otf livewall-round.ttf livewall-segment.ttf LICENSES.txt monof_tt-be11.txt) # as tools/pack.c joins them: the length of the name, the name, the size, the bytes
 $(BUILD)/scenebase.S: ../src/native/base.pkg ../src/scene/base_random.bin $(OWN_FONTS) | $(BUILD)
 	{ echo '.section .rodata'; echo '.global scene_base, scene_base_end, scene_random, scene_random_end'; echo '.balign 4096'; \

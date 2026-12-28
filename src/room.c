@@ -2,17 +2,19 @@
 #include "room.h"
 #include "rooms.h"
 #include "scenepack.h"
+#ifdef _WIN32
 #include <wincodec.h>
+#endif
 #include "ps_settle.h"
 
 #define DEF(n) {{ROOM##n##_EYE}, {ROOM##n##_AT}, ROOM##n##_ZOOM, {ROOM##n##_SUN}, ROOM##n##_SOFT, {ROOM##n##_BEAM}, {ROOM##n##_BASE}, {ROOM##n##_FITS}}
 const RoomDef kRoom[ROOMS] = {DEF(0), DEF(1), DEF(2), DEF(3), DEF(4), DEF(5), DEF(6), DEF(7), DEF(8), DEF(9), DEF(10), DEF(11)};
 
 /* The picture of its light, as tools/stage/bake.js lays it out. */
-#define LIGHT_W 768
+#define LIGHT_W ROOM_LIGHT_W
 #define LIGHT_H 432
-#define ALL_H 560
-#define LIGHT_BYTES (LIGHT_W * ALL_H * 4)
+#define ALL_H ROOM_LIGHT_H
+#define LIGHT_BYTES ROOM_LIGHT_BYTES
 #define AROUND_W 256
 #define AROUND_H 128
 #define BLUR_W 64
@@ -89,8 +91,9 @@ static BOOL fixed(const BYTE *px, UINT w, UINT h, UINT n, UINT apart, ID3D11Shad
     return ok;
 }
 
-/* The picture that comes with livewall (livewall.rc), as pixels of 4 bytes. */
-static BOOL unpack(int nr, BYTE *px)
+#ifdef _WIN32
+/* The picture that comes with livewall (livewall.rc). */
+BOOL room_unpack(int nr, BYTE *px)
 {
     WCHAR name[16];
     HRSRC res;
@@ -133,6 +136,7 @@ static BOOL unpack(int nr, BYTE *px)
         CoUninitialize();
     return SUCCEEDED(hr);
 }
+#endif
 
 /* One pass of the room's program over rows y0..y1 of the picture that is drawn into. */
 static void pass(RoomConsts *c, int what, UINT time, UINT times, UINT w, UINT h, UINT y0, UINT y1)
@@ -219,7 +223,7 @@ BOOL room_open(int nr)
         return TRUE;
     room_close();
     px = (BYTE *)mem_alloc(LIGHT_BYTES);
-    if (!px || !unpack(nr, px)) {
+    if (!px || !room_unpack(nr, px)) {
         mem_free(px);
         return FALSE;
     }

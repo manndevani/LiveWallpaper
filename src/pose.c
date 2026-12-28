@@ -45,11 +45,14 @@ void pose_range(PoseKey k, int *lo, int *hi)
     *hi = kPose[k].hi;
 }
 
+#ifdef _WIN32 /* Linux keeps them in a file of its own kind */
 static void key_of(WCHAR *out, UINT k, BOOL lock)
 {
     str_copy(out, lock ? L"lock." : L"", 32);
     str_cat(out, kPose[k].key, 32);
 }
+
+#endif
 
 /* v as the text says, or as it was if that is empty or nonsense. */
 static void read(UINT k, const WCHAR *t, int *v)
@@ -74,6 +77,7 @@ static void read(UINT k, const WCHAR *t, int *v)
         *v = n;
 }
 
+#ifdef _WIN32
 static void get(const WCHAR *ini, const WCHAR *sec, UINT k, BOOL lock, int *v)
 {
     WCHAR key[32], b[32];
@@ -81,6 +85,8 @@ static void get(const WCHAR *ini, const WCHAR *sec, UINT k, BOOL lock, int *v)
     GetPrivateProfileStringW(sec, key, L"", b, 32, ini);
     read(k, b, v);
 }
+
+#endif
 
 void pose_words(const WCHAR *s, Pose *p)
 {
@@ -104,6 +110,7 @@ void pose_words(const WCHAR *s, Pose *p)
     }
 }
 
+#ifdef _WIN32
 void pose_load(const WCHAR *id, BOOL lock, Pose *p)
 {
     WCHAR ini[MAX_PATH], sec[32];
@@ -165,3 +172,4 @@ void source_model(const WCHAR *id, BOOL lock, UINT look)
     else
         pose_first(&source_pose);
 }
+#endif /* _WIN32 */

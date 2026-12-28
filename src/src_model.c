@@ -23,12 +23,14 @@
 #include "common.h"
 #include "config.h"
 #include "source.h"
-#include "sandbox.h"
 #include "model.h"
 #include "preview.h"
 #include "room.h"
 #include "rooms.h"
+#ifdef _WIN32
+#include "sandbox.h"
 #include <intrin.h>
+#endif
 #include "vs_model.h"
 #include "vs_shadow.h"
 #include "vs_moving.h"
@@ -99,12 +101,6 @@ typedef struct {
 typedef struct { float shape, much; } ShapeUse; /* shape: counted from the part's first */
 
 typedef struct { UINT corner, shapes, delta, first, count, pad[3]; } ShapeConsts;
-
-typedef struct {
-    Sandboxed helper;
-    HANDLE kick, done, map;
-    ModelShare *sh;
-} Reader;
 
 typedef struct {
     ID3D11Texture2D *t;
@@ -256,7 +252,14 @@ static struct {
     UINT pw, ph;
 } md;
 
+#ifdef _WIN32
 /* ---- the helper -------------------------------------------------------- */
+
+typedef struct {
+    Sandboxed helper;
+    HANDLE kick, done, map;
+    ModelShare *sh;
+} Reader;
 
 static void reader_end(Reader *r)
 {
@@ -327,6 +330,46 @@ static LONG reader_start(Reader *r, const WCHAR *path, UINT side)
     return (why >= 0 && why < MODEL_WHYS ? why : MODEL_WHY_STOPPED) + 1;
 }
 
+static Reader reading;
+static const BYTE *block_read;
+
+LONG model_read(const WCHAR *path, UINT side, ModelShare *got, const BYTE **block)
+{
+    HANDLE theirs = NULL;
+    LONG why = reader_start(&reading, path, side);
+    BOOL ok;
+    memset(got, 0, sizeof *got);
+    if (why)
+        return why;
+    *got = *reading.sh; /* from here on, only this copy counts */
+    ok = got->size && got->size <= ((UINT64)1 << 30);
+    if (ok)
+        reading.map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, (DWORD)(got->size >> 32), (DWORD)got->size, NULL);
+    ok = reading.map && DuplicateHandle(GetCurrentProcess(), reading.map, reading.helper.process, &theirs, FILE_MAP_WRITE, FALSE, 0);
+    if (!ok)
+        return MODEL_WHY_STOPPED + 1;
+    reading.sh->data = (UINT64)(ULONG_PTR)theirs;
+    SetEvent(reading.kick);
+    ok = reader_wait(&reading, MODEL_READY);
+    if (ok) {
+        TerminateProcess(reading.helper.process, 0); /* its work is done: nothing changes the block from here */
+        ok = WaitForSingleObject(reading.helper.process, 5000) == WAIT_OBJECT_0;
+    }
+    if (ok)
+        block_read = (const BYTE *)MapViewOfFile(reading.map, FILE_MAP_READ, 0, 0, (SIZE_T)got->size);
+    *block = block_read;
+    return block_read ? 0 : MODEL_WHY_DAMAGED + 1;
+}
+
+void model_read_end(void)
+{
+    if (block_read)
+        UnmapViewOfFile(block_read);
+    block_read = NULL;
+    reader_end(&reading);
+}
+#endif /* _WIN32 */
+
 static const WCHAR *why_text(LONG why)
 {
     switch (why - 1) {
@@ -343,6 +386,7 @@ static const WCHAR *why_text(LONG why)
     return L"it couldn't be read";
 }
 
+#ifdef _WIN32
 BOOL model_problem(const WCHAR *path, WCHAR *out, int max)
 {
     Reader r;
@@ -353,6 +397,7 @@ BOOL model_problem(const WCHAR *path, WCHAR *out, int max)
         str_copy(out, why_text(why), max);
     return why != 0;
 }
+#endif
 
 /* ---- to the graphics card ------------------------------------------------ */
 
@@ -1196,43 +1241,21 @@ static void unload(void)
 
 static BOOL load(void)
 {
-    Reader r;
-    BYTE *block = NULL;
-    HANDLE theirs = NULL;
+    const BYTE *block = NULL;
     ModelShare got;
     DWORD t = GetTickCount();
     UINT side = gfx.bw && gfx.bw <= SMALL_VIEW ? SMALL_SIDE : MODEL_MAX_SIDE;
-    LONG why = reader_start(&r, md.path, side);
+    LONG why = model_read(md.path, side, &got, &block);
     BOOL ok = !why;
-    memset(&got, 0, sizeof got);
     if (ok) {
-        got = *r.sh; /* from here on, only this copy counts */
-        ok = got.size && got.size <= ((UINT64)1 << 30);
-        if (ok)
-            r.map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, (DWORD)(got.size >> 32),
-                                       (DWORD)got.size, NULL);
-        ok = r.map && DuplicateHandle(GetCurrentProcess(), r.map, r.helper.process, &theirs, FILE_MAP_WRITE, FALSE, 0);
-        if (ok) {
-            r.sh->data = (UINT64)(ULONG_PTR)theirs;
-            SetEvent(r.kick);
-            ok = reader_wait(&r, MODEL_READY);
-            why = MODEL_WHY_DAMAGED + 1; /* if it isn't what it said it would be, from here on */
-        }
-        if (ok) {
-            TerminateProcess(r.helper.process, 0); /* its work is done: nothing changes the block from here */
-            ok = WaitForSingleObject(r.helper.process, 5000) == WAIT_OBJECT_0;
-        }
-        if (ok)
-            block = (BYTE *)MapViewOfFile(r.map, FILE_MAP_READ, 0, 0, (SIZE_T)got.size);
-        ok = block && take(block, &got);
+        why = MODEL_WHY_DAMAGED + 1; /* if it isn't what it said it would be */
+        ok = take(block, &got);
         if (ok && !(make_state() && make_room())) {
             ok = FALSE;
             why = MODEL_WHY_MEMORY + 1; /* the card's */
         }
-        if (block)
-            UnmapViewOfFile(block);
     }
-    reader_end(&r);
+    model_read_end();
     if (ok) {
         log_line(L"model: %s: %u triangles, %u parts, %u textures, %u KB, read in %u ms", path_file(md.path),
                  got.indices / 3, got.parts, got.textures, (UINT)(got.size >> 10), GetTickCount() - t);
@@ -1250,7 +1273,11 @@ static BOOL load(void)
 /* ---- drawing ------------------------------------------------------------- */
 
 static float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+#ifdef _WIN32
 static float root(float x) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x > 0 ? x : 0))); }
+#else
+static float root(float x) { return sqrtf(x > 0 ? x : 0); }
+#endif
 static void unit(float v[3])
 {
     float l = root(dot3(v, v));
@@ -1974,28 +2001,21 @@ static void sort_parts(const StageConsts *c)
             swap_parts(k, k - 1);
 }
 
-/* The letters of the Letters look, w x h each, side by side in one picture: a
-   space, then from the emptiest to the fullest. */
-static ID3D11ShaderResourceView *make_letters(int w, int h)
+enum { FROM = '!', MANY = '~' - '!' + 1 }; /* the letters to choose from */
+
+/* All of them, white on black, w x h each, side by side: a byte for each pixel. */
+#ifdef _WIN32
+static BOOL write_letters(int w, int h, BYTE *px)
 {
-    enum { FROM = '!', MANY = '~' - '!' + 1 };
-    static UINT ink[MANY];
-    static BYTE pick[LETTERS];
-    static BOOL taken[MANY];
     BITMAPINFO bi;
-    D3D11_TEXTURE2D_DESC d;
-    D3D11_SUBRESOURCE_DATA sd;
-    ID3D11Texture2D *t = NULL;
-    ID3D11ShaderResourceView *s = NULL;
     TEXTMETRICW tm;
     HDC dc = CreateCompatibleDC(NULL);
     HFONT font = CreateFontW(-(h * 24 / 25), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
     HBITMAP bmp;
     HGDIOBJ old_font, old_bmp;
-    BYTE *bits = NULL, *px = (BYTE *)mem_alloc((SIZE_T)w * h * LETTERS);
-    UINT i, k, lo = ~0u, hi = 0;
-    int x, y;
+    BYTE *bits = NULL;
+    int i;
     memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = w * MANY;
@@ -2003,7 +2023,7 @@ static ID3D11ShaderResourceView *make_letters(int w, int h)
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0) : NULL;
-    if (bmp && font && px) {
+    if (bmp && font) {
         old_font = SelectObject(dc, font);
         old_bmp = SelectObject(dc, bmp);
         SetTextColor(dc, RGB(255, 255, 255));
@@ -2013,16 +2033,48 @@ static ID3D11ShaderResourceView *make_letters(int w, int h)
         for (i = 0; i < MANY; i++) {
             WCHAR c = (WCHAR)(FROM + i);
             RECT r;
-            r.left = w * (int)i, r.right = r.left + w, r.top = 0, r.bottom = h;
+            r.left = w * i, r.right = r.left + w, r.top = 0, r.bottom = h;
             ExtTextOutW(dc, r.left, -(int)((tm.tmHeight - h + 1) / 2), ETO_CLIPPED, &r, &c, 1, NULL);
         }
         GdiFlush();
+        for (i = 0; i < w * MANY * h; i++)
+            px[i] = bits[i * 4];
+        SelectObject(dc, old_font);
+        SelectObject(dc, old_bmp);
+    }
+    if (bmp)
+        DeleteObject(bmp);
+    if (font)
+        DeleteObject(font);
+    if (dc)
+        DeleteDC(dc);
+    return bmp && font;
+}
+#else
+static BOOL write_letters(int w, int h, BYTE *px) { return (void)w, (void)h, (void)px, FALSE; } /* not yet: docs/STAGE.md, "On Linux" */
+#endif
+
+/* The letters of the Letters look, w x h each, side by side in one picture: a
+   space, then from the emptiest to the fullest. */
+static ID3D11ShaderResourceView *make_letters(int w, int h)
+{
+    static UINT ink[MANY];
+    static BYTE pick[LETTERS];
+    static BOOL taken[MANY];
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_SUBRESOURCE_DATA sd;
+    ID3D11Texture2D *t = NULL;
+    ID3D11ShaderResourceView *s = NULL;
+    BYTE *all = (BYTE *)mem_alloc((SIZE_T)w * h * MANY), *px = (BYTE *)mem_alloc((SIZE_T)w * h * LETTERS);
+    UINT i, k, lo = ~0u, hi = 0;
+    int x, y;
+    if (all && px && write_letters(w, h, all)) {
         for (i = 0; i < MANY; i++) {
             ink[i] = 0;
             taken[i] = FALSE;
             for (y = 0; y < h; y++)
                 for (x = 0; x < w; x++)
-                    ink[i] += bits[(y * w * MANY + (int)i * w + x) * 4];
+                    ink[i] += all[y * w * MANY + (int)i * w + x];
             lo = min(lo, ink[i]);
             hi = max(hi, ink[i]);
         }
@@ -2041,7 +2093,7 @@ static ID3D11ShaderResourceView *make_letters(int w, int h)
         for (y = 0; y < h; y++)
             for (k = 0; k < LETTERS; k++)
                 for (x = 0; x < w; x++)
-                    px[(y * LETTERS + (int)k) * w + x] = k ? bits[(y * w * MANY + pick[k] * w + x) * 4] : 0;
+                    px[(y * LETTERS + (int)k) * w + x] = k ? all[y * w * MANY + pick[k] * w + x] : 0;
         memset(&d, 0, sizeof d);
         d.Width = (UINT)w * LETTERS;
         d.Height = (UINT)h;
@@ -2056,15 +2108,8 @@ static ID3D11ShaderResourceView *make_letters(int w, int h)
         if (SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, &sd, &t)))
             ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &s);
         RELEASE(t);
-        SelectObject(dc, old_font);
-        SelectObject(dc, old_bmp);
     }
-    if (bmp)
-        DeleteObject(bmp);
-    if (font)
-        DeleteObject(font);
-    if (dc)
-        DeleteDC(dc);
+    mem_free(all);
     mem_free(px);
     return s;
 }
@@ -2642,11 +2687,11 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
     return TRUE;
 }
 
-/* The average of MANY pictures, each moved by a part of a pixel, into `to` (md.pic shows it). */
-#define MANY 16
+/* The average of AVERAGE pictures, each moved by a part of a pixel, into `to` (md.pic shows it). */
+#define AVERAGE 16
 static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
 {
-    static const float kShare[4] = {1.0f / MANY, 1.0f / MANY, 1.0f / MANY, 1.0f / MANY}, kNone[4] = {0, 0, 0, 0};
+    static const float kShare[4] = {1.0f / AVERAGE, 1.0f / AVERAGE, 1.0f / AVERAGE, 1.0f / AVERAGE}, kNone[4] = {0, 0, 0, 0};
     ID3D11RenderTargetView *was = gfx.rtv;
     Small sum = {NULL, NULL};
     FrameConsts c;
@@ -2658,7 +2703,7 @@ static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
     c.fit[0] = c.fit[1] = 1;
     if (ok)
         ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, sum.rtv, kNone);
-    for (i = 0; i < MANY && ok; i++) { /* 4 x 4, each row and column a little further: no two on one line */
+    for (i = 0; i < AVERAGE && ok; i++) { /* 4 x 4, each row and column a little further: no two on one line */
         md.nudge[0] = ((i & 3) + ((i >> 2) + 0.5f) / 4) / 4 - 0.5f;
         md.nudge[1] = ((i >> 2) + ((i & 3) + 0.5f) / 4) / 4 - 0.5f;
         md.picture = i + 1;

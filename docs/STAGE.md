@@ -51,18 +51,20 @@ A test program outside the project: a round studio room, one soft shadow, a made
 **One copy of the code, not two.** `glbdec.c`, `src_model.c`, `room.c`, `pose.c` and the shaders are built on both systems, so that a later change counts for both.
 
 - **Where it runs:** in one locked-down helper program of its own, `livewall-model`, as scenes do (`livewall-scene`): it reads the file, draws it, and hands finished pictures to livewall (`helper.h`, `frames.c`). On Windows the helper only reads and livewall draws.
-- **Drawing:** `src_model.c` and `room.c` use about 45 calls of Direct3D. A small layer answers those with OpenGL ES 3. Pictures lie in memory as on Windows, first row on top, so no code has to know which way is up; only the finished one is turned over.
-- **Shaders:** worked out beforehand on the developer's PC, HLSL -> SPIR-V (glslc) -> GLSL ES (spirv-cross), and kept in the repository, so building livewall needs neither tool. `node tools/stage/glsl.js` writes them to `shaders/stage`: **run it after every change to `stage.hlsl`, `looks.hlsl`, `rooms.hlsl` or `rooms.h`.** What the d3d12 driver in WSL lacks is buffers read in a shader (the bones and shapes), so there those are pictures 1024 numbers wide (`LIST`, `ITEM` in `stage.hlsl`). In what it writes, `t5s2` is texture t5 seen through sampler s2, `b1` the constants at b1; the vertex shaders turn the picture over and change the depth to OpenGL's.
+- **Drawing:** `src_model.c` and `room.c` use about 45 calls of Direct3D. A small layer, `linux/d3d.h` and `d3d.c`, answers those with OpenGL ES 3. Pictures lie in memory as on Windows, first row on top, so no code has to know which way is up; only the finished one is turned over.
+- **Shaders:** worked out beforehand on the developer's PC, HLSL -> SPIR-V (glslc) -> GLSL ES (spirv-cross), and kept in the repository, so building livewall needs neither tool. `node tools/stage/glsl.js` writes them to `shaders/stage`: **run it after every change to `stage.hlsl`, `looks.hlsl`, `rooms.hlsl` or `rooms.h`.** What the d3d12 driver in WSL lacks is buffers read in a shader (the bones and shapes), so there those are pictures 1024 numbers wide (`LIST`, `ITEM` in `stage.hlsl`). In what it writes, `t5s2` is texture t5 seen through sampler s2 (`vt1s15`: the vertex shader's own; s15: only read point by point), `b1` the constants at b1; the vertex shaders turn the picture over and change the depth to OpenGL's.
 
 | Part | State |
 |---|---|
 | 1. Reading the file | **Done.** `glbdec.c` with `linux/modelread.c` for pictures (PNG, JPEG; WebP through the system's libwebp) and threads. Not yet part of a program |
-| 2. The shaders as GLSL ES | **Done.** All 39 compile and link on two drivers in WSL (d3d12, llvmpipe). What they draw is not checked before part 3 |
-| 3. The drawing layer, a model that stands still in the studio | next |
-| 4. Movement, glass, the looks | |
+| 2. The shaders as GLSL ES | **Done.** All 41 compile on two drivers in WSL (d3d12, llvmpipe) |
+| 3. The drawing layer, a model that stands still in the studio | **Done.** `livewall-model` (`linux/modelhelp.c`) makes pictures; nothing starts it yet and it isn't installed. The same picture as on Windows, see below |
+| 4. Movement, glass, the looks | next. One moment of an animation is right already. To do: drawing on and on, glass (18 textures in one shader, ES 3.0 promises 16), the looks, the letters (`write_letters` is empty on Linux) |
 | 5. The twelve scenes | |
 | 6. `livewall -set`, the lock screen, a wallpaper per screen, `-snapshot` | |
 | 7. Settings: the 3D tab, the preview, all choices | |
+
+**Test for part 3:** `livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [turn=30,light=night,...] [look]`, beside `livewall.exe -snapshot` of the same (always 960 x 540). Compared 2026-12-28: 15 pictures (four kinds of light, turned, moved, bones, shapes, files up to 26 MB), also two at 3840 x 2160: about 0.3 of 255 apart on average. More only at the rims of see-through pictures (decoded differently, part 1), and where a model's flat underside lies exactly in the floor: there both flicker between the two, each its own way.
 
 **Test for part 1:** `tools/stage/read.c` writes down what the reader makes of a file, on either system, and `tools/stage/blocks.js` compares.
 

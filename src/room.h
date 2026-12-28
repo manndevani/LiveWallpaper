@@ -43,3 +43,9 @@ BOOL room_sun(ID3D11ShaderResourceView **o, const float mid[3], const float x[3]
 /* What the model sees all around itself: as it is, and more and more blurred (an array). */
 ID3D11ShaderResourceView *room_around(void);
 ID3D11ShaderResourceView *room_blurred(void);
+
+/* A room's light, as tools/stage/bake.js laid it out: ROOM_LIGHT_BYTES, 4 a pixel. In room.c on Windows, in linux/modelhelp.c. */
+#define ROOM_LIGHT_W 768
+#define ROOM_LIGHT_H 560
+#define ROOM_LIGHT_BYTES (ROOM_LIGHT_W * ROOM_LIGHT_H * 4)
+BOOL room_unpack(int nr, BYTE *px);

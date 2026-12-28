@@ -151,6 +151,12 @@ BOOL picture_size(const BYTE *p, UINT64 len, UINT *w, UINT *h);
 BOOL picture_pixels(const BYTE *p, UINT64 len, UINT w, UINT h, BYTE *dst);
 void work_together(void (*work)(void *arg), void *arg, UINT most);
 
+/* For src_model.c: the file, read with textures no larger than `side`: 0, and what it is and its block, or MODEL_WHY_* + 1.
+   On Windows the helper reads it, and has ended when this returns; on Linux all of this is in one (linux/modelhelp.c).
+   Always followed by model_read_end(), which lets go of the block. */
+LONG model_read(const WCHAR *path, UINT side, ModelShare *got, const BYTE **block);
+void model_read_end(void);
+
 #ifdef _WIN32
 /* The helper's main: "-model <share> <kick> <done> <parent>". */
 int glbdec_run(const WCHAR *args);

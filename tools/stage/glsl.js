@@ -7,7 +7,7 @@
 // SPIRV_CROSS: the same for spirv-cross; on Windows it is taken from WSL.
 //
 // The names in what it writes tell the drawing layer (linux/d3d.c) what goes where: t5s2 is texture t5 seen through
-// sampler s2 (s15: it is only ever read point by point), and the block b1 is what HLSL has at register b1.
+// sampler s2 (s15: it is only ever read point by point), vt0s15 is one of the vertex shader's, and the block b1 is what HLSL has at register b1.
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os');
 const { spawnSync } = require('child_process');
@@ -36,6 +36,8 @@ for (const e of ['ps_model', 'ps_room', 'ps_above', 'ps_contact', 'ps_dark', 'ps
 for (const l of ['dots', 'letters', 'pencil', 'pixels']) for (const e of [`ps_${l}_first`, `ps_${l}`]) jobs.push({ name: e, file: 'looks', entry: e, stage: 'frag' });
 for (let n = 0; n < 12; n++) jobs.push({ name: 'room' + n, file: 'rooms', entry: 'ps_main', stage: 'frag', define: '-DNR=' + n });
 
+jobs.push({ name: 'vs_full', file: 'fullscreen', entry: 'vs_main', stage: 'vert' }, { name: 'ps_blit', file: 'blit', entry: 'ps_main', stage: 'frag' });
+
 // register(t5) and the like, by the name they have in HLSL.
 function registers(text) {
   const r = {};
@@ -49,7 +51,7 @@ fs.mkdirSync(out, { recursive: true });
 for (const f of fs.readdirSync(out)) if (f.endsWith('.glsl')) fs.unlinkSync(path.join(out, f));
 let bytes = 0;
 for (const j of jobs) {
-  const hlsl = path.join(src, j.file + '.hlsl'), spv = path.join(tmp, 'a.spv'), reg = registers(fs.readFileSync(hlsl, 'utf8'));
+  const hlsl = path.join(src, j.file + '.hlsl'), spv = path.join(tmp, 'a.spv'), reg = registers(['common.hlsli', j.file + '.hlsl'].map(f => fs.readFileSync(path.join(src, f), 'utf8')).join('\n'));
   run(glslc, ['-x', 'hlsl', `-fshader-stage=${j.stage}`, `-fentry-point=${j.entry}`, '--target-env=opengl', '-O0', '-g', '-fauto-map-locations', '-fauto-bind-uniforms',
     '-DLW_GLES', ...(j.define ? [j.define] : []), hlsl, '-o', spv]);
   let s = run(cross[0], [...cross.slice(1), '-', '--version', '300', '--es', '--stage', j.stage, ...(j.stage === 'vert' ? ['--flip-vert-y', '--fixup-clipspace'] : [])], fs.readFileSync(spv));
@@ -58,7 +60,7 @@ for (const j of jobs) {
     const t = Object.keys(reg).filter(n => reg[n][0] === 't' && both.startsWith(n)).sort((a, b) => b.length - a.length)
       .find(n => both.slice(n.length) === 'SPIRV_Cross_DummySampler' || (reg[both.slice(n.length)] || '')[0] === 's');
     if (!t) throw new Error(`${j.name}: what is ${all}?`);
-    return reg[t] + (reg[both.slice(t.length)] || 's15');
+    return (j.stage === 'vert' ? 'v' : '') + reg[t] + (reg[both.slice(t.length)] || 's15');
   });
   s = s.replace(/(uniform )(?:type_)?(\w+)(\s*\{)/g, (all, a, n, c) => { if (!reg[n]) throw new Error(`${j.name}: what is the block ${n}?`); return a + reg[n] + c; });
   // What goes from one half to the other goes by its name, which the two halves' own words for it hide.
