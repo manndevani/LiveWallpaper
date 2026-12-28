@@ -52,13 +52,13 @@ A test program outside the project: a round studio room, one soft shadow, a made
 
 - **Where it runs:** in one locked-down helper program of its own, `livewall-model`, as scenes do (`livewall-scene`): it reads the file, draws it, and hands finished pictures to livewall (`helper.h`, `frames.c`). On Windows the helper only reads and livewall draws.
 - **Drawing:** `src_model.c` and `room.c` use about 45 calls of Direct3D. A small layer answers those with OpenGL ES 3. Pictures lie in memory as on Windows, first row on top, so no code has to know which way is up; only the finished one is turned over.
-- **Shaders:** worked out beforehand on the developer's PC, HLSL -> SPIR-V (glslc) -> GLSL ES (spirv-cross), and kept in the repository, so building livewall needs neither tool. glslc takes all 39 as they are. What the drivers in WSL lack: buffers read in a shader (`Buffer<float4>`: the bones and shapes), so those become pictures.
+- **Shaders:** worked out beforehand on the developer's PC, HLSL -> SPIR-V (glslc) -> GLSL ES (spirv-cross), and kept in the repository, so building livewall needs neither tool. `node tools/stage/glsl.js` writes them to `shaders/stage`: **run it after every change to `stage.hlsl`, `looks.hlsl`, `rooms.hlsl` or `rooms.h`.** What the d3d12 driver in WSL lacks is buffers read in a shader (the bones and shapes), so there those are pictures 1024 numbers wide (`LIST`, `ITEM` in `stage.hlsl`). In what it writes, `t5s2` is texture t5 seen through sampler s2, `b1` the constants at b1; the vertex shaders turn the picture over and change the depth to OpenGL's.
 
 | Part | State |
 |---|---|
 | 1. Reading the file | **Done.** `glbdec.c` with `linux/modelread.c` for pictures (PNG, JPEG; WebP through the system's libwebp) and threads. Not yet part of a program |
-| 2. The shaders as GLSL ES | next |
-| 3. The drawing layer, a model that stands still in the studio | |
+| 2. The shaders as GLSL ES | **Done.** All 39 compile and link on two drivers in WSL (d3d12, llvmpipe). What they draw is not checked before part 3 |
+| 3. The drawing layer, a model that stands still in the studio | next |
 | 4. Movement, glass, the looks | |
 | 5. The twelve scenes | |
 | 6. `livewall -set`, the lock screen, a wallpaper per screen, `-snapshot` | |

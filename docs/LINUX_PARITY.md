@@ -37,7 +37,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## Missing on Linux, to catch up
 
-- **3D models (`.glb`, 2026-12-24)** their looks, their tab in Settings, and the preview, movement, size, place and lighting, and drawing only the part that moves (2026-12-27), the twelve scenes, and shapes that change (cloth, faces) and shadows of see-through parts, and a scene that shows early on the lock screen (2026-12-28): Windows only so far. Linux is step 7 of [STAGE.md](STAGE.md), begun 2026-12-28: the file is read, nothing is drawn yet.
+- **3D models (`.glb`, 2026-12-24)** their looks, their tab in Settings, and the preview, movement, size, place and lighting, and drawing only the part that moves (2026-12-27), the twelve scenes, and shapes that change (cloth, faces) and shadows of see-through parts, and a scene that shows early on the lock screen (2026-12-28): Windows only so far. Linux is step 7 of [STAGE.md](STAGE.md), begun 2026-12-28: the file is read and the shaders are translated, nothing is drawn yet.
 
 - The speed guard: Windows draws a shader less often when it keeps the graphics card more than half busy. Linux has none, so a shader that is too heavy runs as fast as the card can; the user can lower the frame limit or choose Half. The resolution is never lowered by itself on either (2026-12-27).
 

@@ -88,7 +88,16 @@ float4 vs_shadow(VsIn i) : SV_Position
 }
 
 // A model that moves: each vertex hangs on up to four bones (model.h), three rows each.
-Buffer<float4> tBones : register(t0);
+// Lists of numbers. OpenGL ES 3.0 has no such thing: there they are pictures, LIST_WIDE numbers wide (tools/stage/glsl.js).
+#ifdef LW_GLES
+#define LIST(type) Texture2D<type>
+#define LIST_WIDE 1024
+#define ITEM(list, i) list.Load(int3((i) % LIST_WIDE, (i) / LIST_WIDE, 0))
+#else
+#define LIST(type) Buffer<type>
+#define ITEM(list, i) list.Load(i)
+#endif
+LIST(float4) tBones : register(t0);
 struct Hang { uint4 bone : BLENDINDICES; float4 weight : BLENDWEIGHT; };
 
 float3x4 bone_of(Hang h)
@@ -96,7 +105,7 @@ float3x4 bone_of(Hang h)
     float3x4 m = 0;
     [unroll] for (int k = 0; k < 4; k++) {
         uint at = h.bone[k] * 3;
-        m += h.weight[k] * float3x4(tBones.Load(at), tBones.Load(at + 1), tBones.Load(at + 2));
+        m += h.weight[k] * float3x4(ITEM(tBones, at), ITEM(tBones, at + 1), ITEM(tBones, at + 2));
     }
     return m;
 }
@@ -109,14 +118,14 @@ cbuffer Shape : register(b3)
     uint shape_at;             // its first in tDeltas
     uint shape_first, shape_count; // in tUses; none: it keeps its own
 };
-Buffer<uint4> tDeltas : register(t1);
-Buffer<float2> tUses : register(t2);
+LIST(uint4) tDeltas : register(t1);
+LIST(float2) tUses : register(t2);
 
 void take_shape(uint corner, inout float3 pos, inout float3 n)
 {
     [loop] for (uint k = 0; k < shape_count; k++) {
-        float2 use = tUses.Load(shape_first + k);
-        uint4 d = tDeltas.Load(shape_at + (corner - shape_corner) * shape_step + (uint)use.x);
+        float2 use = ITEM(tUses, shape_first + k);
+        uint4 d = ITEM(tDeltas, shape_at + (corner - shape_corner) * shape_step + (uint)use.x);
         pos += asfloat(d.xyz) * use.y;
         n += (float3(d.w & 1023, d.w >> 10 & 1023, d.w >> 20 & 1023) - 511) / 255.5 * use.y;
     }
@@ -530,7 +539,7 @@ Place ps_place(float4 at : SV_Position)
 // The sum of a room's many pictures -> what is kept of it: roots, finer than the screen shows.
 Texture2D tSum : register(t1);
 Texture2D tSumSun : register(t2);
-cbuffer Sum : register(b3) { float4 sum_ : packoffset(c6); } // rooms.hlsl's step_; x: 1 / how much of it is there
+cbuffer Sum : register(b3) { float4 sum_before[6], sum_; } // rooms.hlsl's step_; x: 1 / how much of it is there
 struct Settled { float4 rest : SV_Target0, sun : SV_Target1; };
 Settled ps_settle(float4 at : SV_Position)
 {

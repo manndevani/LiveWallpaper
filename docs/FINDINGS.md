@@ -2298,3 +2298,10 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **The same reader gives the same result:** 72 test models (made up, 33 of them damaged) come out equal to the last byte, though MSVC builds it with /fp:fast and GCC doesn't. With GCC's address and undefined-behaviour checks: nothing found.
 - **Pictures** made smaller or larger differ a little, as Windows has its own way (WIC, Fant): 0.2 to 1 of 255 on average, more right at hard edges. At their own size PNG is the same.
 - **WIC turns see-through points black when it resizes a picture.** Our smaller copies then mix that black into the edge of leaves and hair: a thin dark rim can show. Linux keeps their colour. Not fixed on Windows yet, and not yet looked at in a real model.
+
+## Our 3D shaders as GLSL ES (2026-12-28)
+
+- **glslc then spirv-cross takes all 39 HLSL shaders,** after two changes in `stage.hlsl`: lists read as pictures, and no `packoffset`.
+- **Unoptimised SPIR-V (-O0) is best:** 577 KB of text against 659 KB with -O (104 and 134 KB packed), as spirv-opt puts everything into one function. -Os fails in spirv-cross ("Push constant block").
+- **Time to compile** (Mesa 26.2 in WSL, no cache): 84 ms (d3d12) and 69 ms (llvmpipe) for the slowest, `ps_glass`. The driver may do more at the first drawing; not measured.
+- Both drivers allow 32 textures in a pixel shader; `ps_glass` uses 18, and OpenGL ES 3.0 promises only 16. **A card with 16 couldn't draw glass.**
