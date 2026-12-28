@@ -27,14 +27,16 @@
 #define SCREEN_MAX 8 /* screens with a wallpaper of their own (as on Windows) */
 #define SCREEN_ID 64 /* a screen's connector name: "DP-1", "HDMI-A-1" */
 
-typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_WEB, KIND_SCENE, KIND_UNKNOWN } Kind;
+typedef enum { KIND_SHADER, KIND_CUSTOM_SHADER, KIND_MEDIA, KIND_WEB, KIND_SCENE, KIND_MODEL, KIND_UNKNOWN } Kind;
 #define KIND_IN_PAGE(k) ((k) == KIND_WEB || (k) == KIND_SCENE) /* they come with a preview picture and settings of their own */
 typedef enum { MEDIA_NONE, MEDIA_VIDEO, MEDIA_GIF, MEDIA_PICTURE } MediaKind;
 typedef enum { FIT_COVER, FIT_CONTAIN, FIT_STRETCH } Fit;
 typedef enum { BREATH_CALM, BREATH_BOX, BREATH_478, BREATHS } Breath; /* the rhythms: config.c, breath_at */
 
+enum { LOOKS = 5 };     /* how a 3D model is drawn: g_looks */
+
 /* What the lock screen can have of its own (as on Windows); what it has none of goes with the desktop. */
-typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_KEYS } ShowKey;
+typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_LOOK, SHOW_KEYS } ShowKey;
 #define SHOW_SAME (-1)
 
 typedef struct {
@@ -44,6 +46,8 @@ typedef struct {
     int speed;              /* animation speed, percent */
     int brightness;         /* percent */
     int breath;             /* the rhythm of a wallpaper that breathes (Breath) */
+    int look;               /* [model] look; the rest a 3D model has is its own (model_words) */
+    bool for_lock;          /* config_for_lock: not in the file */
     Fit fit;
     bool pause_covered, pause_battery, autostart;
     char lock[PATH_LEN];    /* lock screen wallpaper; "" = the same as the desktop */
@@ -73,7 +77,7 @@ typedef struct {
     int clock, clock_size, clock_x, clock_y;
     char clock_screen[SCREEN_ID];
     /* [web] and [scene], as on Windows. sound: pages and scenes may move with
-       the sound this PC plays. media: scenes may show what another app is playing. pages: the [page.…] sections as text (page_next). */
+       the sound this PC plays. media: scenes may show what another app is playing. pages: the [page.…] and [model.…] sections as text (page_next, model_words). */
     bool web_internet, scene_ultra, scene_sound, scene_media;
     bool own_sound; /* [wallpaper] sound, as on Windows: a video, scene or web page plays the sound that comes with it */
     char pages[32768];
@@ -93,6 +97,8 @@ bool config_load(Config *c);            /* false if there was no file yet */
 void config_save(const Config *c);
 int *config_show(Config *c, ShowKey k);   /* where the desktop's own is kept */
 int show_clamp(ShowKey k, int v);         /* within what that setting allows */
+extern const char *const g_looks[LOOKS];
+int look_named(const char *name);         /* -1: there is no such look */
 void config_for_lock(Config *c);          /* as the lock screen shows it: its own values in the desktop's place */
 /* Load, change and save under a file lock, so the engine and a command never
    lose each other's change. */
@@ -111,7 +117,14 @@ const char *screen_wall_of(const Config *c, const char *id); /* the screen's own
 Kind kind_of(const char *id);
 bool path_any_case(const char *root, const char *rel, char *out, size_t cap); /* rel under root, capitals ignored */
 bool page_next(const Config *c, const char *page, size_t *at, char *key, size_t kcap, char *lit, size_t lcap);
-bool page_put(Config *c, const char *page, const char *key, const char *lit);
+bool page_put(Config *c, const char *page, const char *key, const char *lit); /* also a 3D model's: "turn" and "30" */
+/* How the user set a 3D model up, "turn=30,light=night" (../src/pose.h): only what differs from how every model starts. */
+#define MODEL_WORDS 200
+void model_words(const Config *c, const char *path, bool lock, char *out, size_t cap);
+/* modelset.c */
+int  model_set_ok(const char *key, const char *value); /* 1: a model can be set to that; 0: not to that; -1: there is no such setting */
+const char *model_set_key(int i);       /* NULL: no more; good until the next call */
+void model_set_show(const char *words);  /* prints every setting: its value, and what it can be */
 const Builtin *builtin_find(const char *id);
 bool breathes(const char *id);          /* a built-in that follows a breathing rhythm */
 float breath_at(double t, int rhythm);  /* 0..1, breathed out .. in, t seconds into it */
@@ -205,7 +218,8 @@ int decoder_run(void);                  /* livewall -decode */
 void tex_draw(unsigned tex, int tw, int th, int w, int h, Fit fit, bool flip_y); /* gl.c: a texture, fitted */
 
 /* scene.c - Wallpaper Engine scenes, played in C by a helper program of their
-   own, livewall-scene (scenehelp.c). */
+   own, livewall-scene (scenehelp.c), and 3D models, by livewall-model (modelhelp.c). */
+#define KIND_PLAYED(k) ((k) == KIND_SCENE || (k) == KIND_MODEL)
 typedef enum { SCENE_PLAYS, SCENE_ENDED } SceneEvent; /* ENDED: open the wallpaper again */
 struct pollfd;
 int scenefold_pack(const char *project); /* scenefold.c: a scene kept as loose files, as a package in memory; -1: it can't be */
@@ -216,6 +230,8 @@ void scene_want(int w, int h);          /* a screen of this size shows it */
 bool scene_ready(void);                 /* there is a picture for every screen it started with */
 bool scene_fresh(void);                 /* a new one, since scene_drawn() */
 void scene_drawn(void);
+void scene_mouse(int w, int h, float mx, float my); /* where scene_draw's mouse is, when there is nothing to draw */
+bool scene_moves(void);                 /* more frames will come; no: a 3D model that stands still is there, and its program gone */
 void scene_let_go(void);                /* the screens changed: no button is held any more */
 void scene_draw(int w, int h, float mx, float my, double clicked, bool held, int who); /* into the viewport as it is; the mouse as a part of
                                            it, y down; clicked: when its button was pressed there (CLOCK_MONOTONIC), 0: not lately;

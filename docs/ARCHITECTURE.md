@@ -180,7 +180,7 @@ livewall never draws its own lock screen and never checks passwords. It plugs in
 
 ## Linux (`linux/`, since 2026-11-20)
 
-A separate, small C program (~245 KB) with the same ideas as the Windows engine, `livewall-scene`, which plays Steam scenes in C, `livewall-web`, one for web pages, and `livewall-settings`, the Settings window. From `src/` they use the page scripts (`page_js.h`), the sound analysis (`spectrum.c`) and the scene player (`native/`, `scene/`); the rest is only the same config format and shaders.
+A separate, small C program (~270 KB) with the same ideas as the Windows engine, `livewall-scene`, which plays Steam scenes in C, `livewall-model`, which draws 3D models, `livewall-web`, one for web pages, and `livewall-settings`, the Settings window. From `src/` they use the page scripts (`page_js.h`), the sound analysis (`spectrum.c`) and the scene player (`native/`, `scene/`); the rest is only the same config format and shaders.
 
 | File | Responsibility |
 |---|---|
@@ -192,6 +192,8 @@ A separate, small C program (~245 KB) with the same ideas as the Windows engine,
 | `frames.c/.h` | The engine's side of any helper: starts the program with only its file (fd 3) and a `SOCK_SEQPACKET` socket (fd 4), imports the frame buffers it sends (dma-bufs through `EGL_EXT_image_dma_buf_import`, or a shared memory block copied into one texture; the block must be sealed against shrinking) and keeps the newest. It trusts nothing it is told: sizes, indexes and repeats are checked, at most 64 messages at a time are taken and 200 log lines |
 | `helper.c/.h` | The helpers' own side: the lock-in (below, with `decoder.c`), the messages (`DecMsg`) and the 3 frame buffers |
 | `scene.c` | Steam scenes, the engine's side, the twin of `src_scene.c`: one `livewall-scene` for each size of screen, one frame asked ahead, settings and *Ultra* live, the sound the PC plays while a scene that hears it is seen. Like on Windows, a helper that stops is started once more, then Aurora shows. The compiled shaders are kept in `~/.cache/livewall/scenes`. For a scene that shows the playing song, with that switch on, it starts `livewall-playing` and passes its news on to every copy |
+| `modelhelp.c`, `d3d.c/.h`, `modelread.c` | `livewall-model`: 3D models, with Windows' own `src_model.c`, `room.c`, `pose.c` and `glbdec.c` on a small layer that answers their Direct3D calls with OpenGL ES 3. Started by `scene.c` with the same messages as `livewall-scene` (`MDL_OPEN`, `MDL_SET`; `MDL_SAME`: nothing changed since the last frame; `MDL_DONE`: it stands still, and this was its only picture, so the program ends). Everything is in [STAGE.md](STAGE.md), "On Linux" |
+| `modelset.c` | `livewall -model`: the names and limits of a model's settings, from `src/pose.c`. `config.c` keeps them as text in `[model.<hash>]` |
 | `songhelp.c` | `livewall-playing` (31 KB): tells `scene.c` the playing song over the helpers' socket, each change as a file in memory. A program of its own because `playing.c` needs GLib, which the engine doesn't load. Without it scenes play, but show no song |
 | `scenehelp.c` | `livewall-scene`: `src/native` with OpenGL ES 3, locked in like the video helper. Draws only when asked. `scenebase.S` (made by the Makefile) puts the shared scene files inside |
 | `egl.c` | EGL setup, for every program that draws |

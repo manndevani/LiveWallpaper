@@ -8,7 +8,7 @@
 # What can't be built is left out, and said.
 #
 #   make            -> build/livewall (and build/livewall.debug, for reading crash reports)
-#                      build/livewall-scene (scenes), build/livewall-playing, build/livewall-web and build/livewall-settings
+#                      build/livewall-scene (scenes), build/livewall-model (3D models), build/livewall-playing, build/livewall-web and build/livewall-settings
 #   make install    -> ~/.local/bin (PREFIX=/usr/local for everyone)
 
 CC      ?= cc
@@ -34,7 +34,7 @@ GEN := $(BUILD)/builtin_shaders.h \
        $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
        $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c \
        $(BUILD)/xdg-output-client-protocol.h $(BUILD)/xdg-output-protocol.c
-SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c egl.c frames.c gl.c helper.c import.c json.c kwin.c media.c page.c png.c props.c scene.c scenefold.c tray.c wayland.c x11.c
+SRC := main.c bus.c config.c ctl.c apps.c clock.c clocktext.c crash.c decoder.c egl.c frames.c gl.c helper.c import.c json.c kwin.c media.c modelset.c page.c png.c props.c scene.c scenefold.c tray.c wayland.c x11.c
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/clockface.o $(BUILD)/wlr-layer-shell-unstable-v1-protocol.o $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-output-protocol.o
 WEB_OBJ := $(BUILD)/web.o $(BUILD)/playing.o $(BUILD)/sound.o $(BUILD)/spectrum.o $(BUILD)/config.o $(BUILD)/json.o $(BUILD)/props.o
 
@@ -50,11 +50,12 @@ APART        := -ffunction-sections -fdata-sections # so the linker can leave ou
 NATIVE       := $(patsubst ../src/native/%.c,%,$(filter-out %/gfx_d3d11.c %/clip_mf.c %/voice_mf.c,$(wildcard ../src/native/*.c)))
 SCENE_OBJ    := $(NATIVE:%=$(BUILD)/native/%.o) $(THIRD_OBJ) $(BUILD)/scenehelp.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/scenebase.o
 OBJ          += $(BUILD)/native/voice_mpv.o $(BUILD)/native/mpv_lib.o # a video's own sound
+OBJ          += $(BUILD)/model/pose.o # a 3D model's settings
 
 # livewall-model: 3D models (../src/src_model.c), drawn by the code Windows draws them with, on OpenGL ES (d3d.c). Its
-# shaders are made by tools/stage/glsl.js. Not installed yet: livewall doesn't start it so far (docs/STAGE.md, "On Linux").
+# shaders are made by tools/stage/glsl.js.
 MODEL_OBJ    := $(BUILD)/model/src_model.o $(BUILD)/model/room.o $(BUILD)/model/pose.o $(BUILD)/model/glbdec.o $(BUILD)/modelhelp.o \
-                $(BUILD)/modelread.o $(BUILD)/d3d.o $(BUILD)/png.o $(BUILD)/egl.o $(BUILD)/rooms.o $(FREETYPE:%=$(BUILD)/freetype/%.o)
+                $(BUILD)/modelread.o $(BUILD)/d3d.o $(BUILD)/png.o $(BUILD)/helper.o $(BUILD)/egl.o $(BUILD)/rooms.o $(FREETYPE:%=$(BUILD)/freetype/%.o)
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
@@ -132,6 +133,7 @@ $(BUILD)/stage/%.h: ../shaders/stage/%.glsl
 $(BUILD)/model/%.o: ../src/%.c $(wildcard ../src/*.h) d3d.h $(STAGE) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(APART) -Wno-missing-field-initializers -I$(BUILD)/stage -c -o $@ $<
+$(BUILD)/modelset.o: ../src/pose.h ../src/plain.h
 $(BUILD)/modelhelp.o $(BUILD)/d3d.o: d3d.h $(STAGE) $(wildcard ../src/*.h)
 $(BUILD)/modelhelp.o: CFLAGS := $(FT) $(CFLAGS)
 $(BUILD)/modelhelp.o: CFLAGS += -I$(BUILD)/stage -Wno-format-truncation
@@ -153,7 +155,7 @@ $(BUILD)/scenebase.o: $(BUILD)/scenebase.S
 	$(CC) -c -o $@ $<
 
 # Small rather than fast: these only answer now and then, or pass on what others drew.
-NOW_AND_THEN := tray kwin bus config import props json crash apps ctl page decoder helper frames scene sound
+NOW_AND_THEN := tray kwin bus config import props json crash apps ctl page decoder helper frames modelset scene sound
 $(NOW_AND_THEN:%=$(BUILD)/%.o): CFLAGS += -Os -Wno-format-truncation # a name that is too long is cut on purpose
 $(BUILD)/tray.o $(BUILD)/kwin.o $(BUILD)/bus.o: bus.h
 $(BUILD)/playing.o $(BUILD)/songhelp.o: CFLAGS += -Os $(shell pkg-config --cflags $(SONG_PKGS)) -Wno-pedantic
@@ -198,6 +200,7 @@ $(BUILD):
 install: all
 	install -Dm755 $(BUILD)/livewall $(DESTDIR)$(PREFIX)/bin/livewall
 	install -Dm755 $(BUILD)/livewall-scene $(DESTDIR)$(PREFIX)/bin/livewall-scene
+	install -Dm755 $(BUILD)/livewall-model $(DESTDIR)$(PREFIX)/bin/livewall-model
 	$(if $(HAVE_SONG),install -Dm755 $(BUILD)/livewall-playing $(DESTDIR)$(PREFIX)/bin/livewall-playing)
 	$(if $(HAVE_WEB),install -Dm755 $(BUILD)/livewall-web $(DESTDIR)$(PREFIX)/bin/livewall-web)
 ifeq ($(HAVE_SET),yes)

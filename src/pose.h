@@ -30,6 +30,10 @@ typedef struct { int v[POSE_KEYS]; } Pose;
 
 void pose_first(Pose *p);                               /* as every model starts */
 void pose_range(PoseKey k, int *lo, int *hi);
+#ifndef _WIN32
+const WCHAR *pose_key(PoseKey k);                       /* its name in config.ini */
+const WCHAR *pose_name(PoseKey k, int v);               /* v's name there; NULL: it is a number */
+#endif
 void pose_load(const WCHAR *id, BOOL lock, Pose *p);    /* lock: as the lock screen shows it */
 void pose_save(const WCHAR *id, BOOL lock, const Pose *p, const Pose *was); /* what differs from was */
 BOOL pose_lock_own(const WCHAR *id);                    /* the lock screen has something of its own */

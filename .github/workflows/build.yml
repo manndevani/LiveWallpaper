@@ -94,7 +94,7 @@ jobs:
         run: |
           size=$(stat -c %s linux/build/livewall)
           echo "livewall: $size bytes"
-          [ "$size" -le 286720 ] || { echo "livewall grew past 280 KB"; exit 1; } # 266,912 on 2026-12-27
+          [ "$size" -le 286720 ] || { echo "livewall grew past 280 KB"; exit 1; } # 271,136 on 2026-12-28
           for w in aurora dunes nightsky wave halo ripples glowgrid; do
             linux/build/livewall -snapshot $w /tmp/$w.png 9 320x180
             [ -s /tmp/$w.png ] || { echo "$w did not render"; exit 1; }
@@ -109,6 +109,10 @@ jobs:
           node tools/native/tinyscene.js /tmp/tiny
           linux/build/livewall -snapshot /tmp/tiny/project.json /tmp/tiny.png 1 320x180 || true
           [ -s /tmp/tiny.png ] || { echo "the scene did not render"; cat ~/.config/livewall/livewall.log; exit 1; }
+          # A 3D model, through livewall-model.
+          node tools/stage/tinymodel.js /tmp/tiny.glb
+          linux/build/livewall -snapshot /tmp/tiny.glb /tmp/model.png 1 320x180 || true
+          [ -s /tmp/model.png ] || { echo "the 3D model did not render"; cat ~/.config/livewall/livewall.log; exit 1; }
           # A web page, through livewall-web.
           echo '<body style="background:#06c"></body>' > /tmp/page.html
           xvfb-run -a linux/build/livewall -snapshot /tmp/page.html /tmp/page.png 1 320x180 || true
@@ -124,7 +128,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=dev-${GITHUB_SHA::7}; fi
           dir=build/package/livewall
           mkdir -p $dir/examples
-          cp linux/build/livewall linux/build/livewall-scene linux/build/livewall-playing linux/build/livewall-web linux/build/livewall-settings README.md LICENSE $dir
+          cp linux/build/livewall linux/build/livewall-scene linux/build/livewall-model linux/build/livewall-playing linux/build/livewall-web linux/build/livewall-settings README.md LICENSE $dir
           cp -r examples/plasma.glsl examples/ridgeline examples/lakeside examples/columns $dir/examples
           tar=livewall-$version-linux-x64.tar.gz
           tar -C build/package -czf build/$tar livewall
@@ -132,7 +136,7 @@ jobs:
           # The debug file, kept with the release (not in the download): with it,
           # addr2line -f -e livewall.debug <offset> reads a crash report's "livewall+0x...".
           sym=livewall-$version-linux-x64-symbols.tar.gz
-          tar -C linux/build -czf build/$sym livewall.debug livewall-scene.debug
+          tar -C linux/build -czf build/$sym livewall.debug livewall-scene.debug livewall-model.debug
           echo "sym=$sym" >> $GITHUB_OUTPUT
 
       - name: Upload build

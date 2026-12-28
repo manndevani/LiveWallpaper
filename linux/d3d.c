@@ -42,6 +42,7 @@ struct Thing {
     GLsizei w, h, levels, samples;
     GLuint readable;         /* a depth picture's copy that can be read smoothly, */
     BOOL stale;              /* and it is older than the picture */
+    BOOL lent;               /* it is somebody else's: not ours to delete */
     GLuint list;             /* BUFFER: the picture that holds the list */
     UINT size;
     int bind;
@@ -195,7 +196,8 @@ void d3d_release(Thing *t)
         if (t->samples > 1) {
             glDeleteRenderbuffers(1, &t->name);
         } else {
-            glDeleteTextures(1, &t->name);
+            if (!t->lent)
+                glDeleteTextures(1, &t->name);
             if (t->readable) {
                 drop_target(t->readable);
                 glDeleteTextures(1, &t->readable);
@@ -323,6 +325,20 @@ static void fill_list(Thing *b)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     int items = (int)(b->size / (UINT)kFormat[b->format].bytes); /* only the rows that hold something */
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, LIST_WIDE, (items + LIST_WIDE - 1) / LIST_WIDE, kFormat[b->format].order, kFormat[b->format].type, b->memory);
+}
+
+HRESULT d3d_wrap(GLuint name, UINT w, UINT h, Thing **o)
+{
+    Thing *t = thing(TEXTURE);
+    if (t) {
+        t->lent = TRUE;
+        t->name = name;
+        t->format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        t->target = GL_TEXTURE_2D;
+        t->w = (GLsizei)w, t->h = (GLsizei)h;
+        t->samples = t->levels = 1;
+    }
+    return give(t, o);
 }
 
 HRESULT d3d_view(Thing *of, DXGI_FORMAT list, Thing **o)

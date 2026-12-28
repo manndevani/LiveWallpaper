@@ -98,17 +98,27 @@ static const struct { const char *key; int lo, hi; } kShow[SHOW_KEYS] = {
     [SHOW_SPEED] = {"speed", 10, 400},
     [SHOW_BRIGHTNESS] = {"brightness", 10, 100},
     [SHOW_BREATH] = {"breathing", 0, BREATHS - 1},
+    [SHOW_LOOK] = {"look", 0, LOOKS - 1},
 };
+const char *const g_looks[LOOKS] = {"studio", "dots", "letters", "pencil", "pixels"};
+
+int look_named(const char *name)
+{
+    int i = LOOKS;
+    while (i-- && strcasecmp(name, g_looks[i])) {}
+    return i;
+}
 
 int show_clamp(ShowKey k, int v) { return clampi(v, kShow[k].lo, kShow[k].hi); }
 
 int *config_show(Config *c, ShowKey k)
 {
-    return k == SHOW_SPEED ? &c->speed : k == SHOW_BRIGHTNESS ? &c->brightness : &c->breath;
+    return k == SHOW_SPEED ? &c->speed : k == SHOW_BRIGHTNESS ? &c->brightness : k == SHOW_LOOK ? &c->look : &c->breath;
 }
 
 void config_for_lock(Config *c)
 {
+    c->for_lock = true;
     for (int k = 0; k < SHOW_KEYS; k++)
         if (c->lock_show[k] != SHOW_SAME) *config_show(c, (ShowKey)k) = c->lock_show[k];
 }
@@ -165,9 +175,9 @@ bool config_load(Config *c)
         if (*s == ';' || *s == '#' || !*s) continue;
         if (*s == '[') {
             snprintf(section, sizeof section, "%.*s", (int)strcspn(s + 1, "]"), s + 1);
-            if (strncmp(section, "page.", 5)) continue;
+            if (strncmp(section, "page.", 5) && strncmp(section, "model.", 6)) continue;
         }
-        if (!strncmp(section, "page.", 5)) { /* pages' own settings, kept as they are written (page_value) */
+        if (!strncmp(section, "page.", 5) || !strncmp(section, "model.", 6)) { /* pages' and 3D models' own settings, kept as they are written (page_next, model_words) */
             size_t n = strlen(s);
             if (pages + n + 2 < sizeof c->pages) {
                 memcpy(c->pages + pages, s, n);
@@ -183,11 +193,14 @@ bool config_load(Config *c)
         const char *k = s, *v = eq + 1;
         int n = atoi(v);
         int show = show_named(k);
+        if (show == SHOW_LOOK) n = look_named(v);
         if (!strcmp(section, "wallpaper")) {
             if (!strcmp(k, "current")) snprintf(c->current, sizeof c->current, "%s", v);
             else if (!strcmp(k, "fit")) c->fit = (Fit)clampi(n, 0, 2);
-            else if (show >= 0) *config_show(c, (ShowKey)show) = show_clamp((ShowKey)show, n);
+            else if (show >= 0 && show != SHOW_LOOK) *config_show(c, (ShowKey)show) = show_clamp((ShowKey)show, n);
             else if (!strcmp(k, "sound")) c->own_sound = n != 0;
+        } else if (!strcmp(section, "model")) {
+            if (show == SHOW_LOOK) c->look = show_clamp(SHOW_LOOK, n);
         } else if (!strcmp(section, "engine")) {
             if (!strcmp(k, "fps")) c->fps = clampi(n, 1, 240);
             else if (!strcmp(k, "resolution")) c->resolution = clampi(n, 0, 4);
@@ -281,7 +294,8 @@ void config_save(const Config *c)
     fprintf(f, "[lockscreen]\n"); /* only what is its own: the rest goes with the desktop */
     if (c->lock[0]) fprintf(f, "wallpaper=%s\n", c->lock);
     for (int k = 0; k < SHOW_KEYS; k++)
-        if (c->lock_show[k] != SHOW_SAME) fprintf(f, "%s=%d\n", kShow[k].key, c->lock_show[k]);
+        if (c->lock_show[k] != SHOW_SAME && k == SHOW_LOOK) fprintf(f, "look=%s\n", g_looks[c->lock_show[k]]);
+        else if (c->lock_show[k] != SHOW_SAME) fprintf(f, "%s=%d\n", kShow[k].key, c->lock_show[k]);
     fputc('\n', f);
     fprintf(f, "[library]\ncount=%d\n", c->lib_count);
     for (int i = 0; i < c->lib_count; i++) fprintf(f, "item%d=%s\n", i, c->lib[i]);
@@ -296,18 +310,19 @@ void config_save(const Config *c)
     fprintf(f, "\n[update]\ncheck=%d\nchecked=%u\nlatest=%s\ntold=%s\n",
             c->update_check, c->update_checked, c->update_latest, c->update_told);
     fprintf(f, "\n[web]\ninternet=%d\n\n[scene]\nultra=%d\nsound=%d\nmedia=%d\n", c->web_internet, c->scene_ultra, c->scene_sound, c->scene_media);
+    if (c->look) fprintf(f, "\n[model]\nlook=%s\n", g_looks[c->look]);
     if (c->pages[0]) fprintf(f, "\n%s", c->pages);
     fclose(f);
     rename(tmp, path); /* atomic: the engine never reads half a file */
 }
 
-/* ---- pages' own settings: [page.<hash of its path>], as on Windows (props.h) ---- */
+/* ---- pages' own settings: [page.<hash of its path>], as on Windows (props.h), and 3D models': [model.<hash>] (pose.h) ---- */
 
 static void page_head(const char *page, char *out, size_t cap)
 {
     unsigned h = 2166136261u; /* FNV-1a */
     for (const unsigned char *p = (const unsigned char *)page; *p; p++) h = (h ^ *p) * 16777619u;
-    snprintf(out, cap, "[page.%08x]\n", h);
+    snprintf(out, cap, "[%s.%08x]\n", kind_of(page) == KIND_MODEL ? "model" : "page", h);
 }
 
 /* The page's section in c->pages, after its [page.…] line, and its end. */
@@ -318,7 +333,7 @@ static char *page_section(const Config *c, const char *page, char **end)
     char *s = strstr((char *)c->pages, head);
     if (!s) return NULL;
     s += strlen(head);
-    char *e = strstr(s, "\n[page.");
+    char *e = strstr(s, "\n["); /* the next one's: a line of a section never starts with one */
     *end = e ? e + 1 : s + strlen(s);
     return s[0] == '[' ? (*end = s) : s; /* an empty section */
 }
@@ -361,7 +376,8 @@ bool page_put(Config *c, const char *page, const char *key, const char *lit)
         s = page_section(c, page, &end);
         len += (size_t)n;
     }
-    size_t k = (size_t)snprintf(line, sizeof line, "p.%s=", key);
+    bool model = kind_of(page) == KIND_MODEL;
+    size_t k = (size_t)snprintf(line, sizeof line, model ? "%s=" : "p.%s=", key);
     if (k >= sizeof line) return false;
     for (char *p = s; p < end; ) { /* the old one goes */
         char *nl = memchr(p, '\n', (size_t)(end - p)), *next = nl ? nl + 1 : end;
@@ -369,11 +385,27 @@ bool page_put(Config *c, const char *page, const char *key, const char *lit)
         p = next;
     }
     if (!lit) return true;
-    int n = snprintf(line + k, sizeof line - k, "v%s\n", lit);
+    int n = snprintf(line + k, sizeof line - k, model ? "%s\n" : "v%s\n", lit);
     if (n < 0 || k + (size_t)n >= sizeof line || len + k + (size_t)n + 1 >= sizeof c->pages) return false;
     memmove(end + k + n, end, strlen(end) + 1);
     memcpy(end, line, k + (size_t)n);
     return true;
+}
+
+void model_words(const Config *c, const char *path, bool lock, char *out, size_t cap)
+{
+    char *end, *from = page_section(c, path, &end);
+    size_t n = 0;
+    out[0] = 0;
+    for (int own = lock; from && own >= 0; own--) /* the lock screen's own first; the desktop's where it has none */
+        for (char *s = from; s < end; ) {
+            bool locks = !strncmp(s, "lock.", 5);
+            size_t len = strcspn(s, "\n"), at = locks ? 5 : 0, k = strcspn(s + at, "=\n") + 1;
+            bool take = len > at + k && locks == (own != 0) && strncmp(s, "path=", 5);
+            for (const char *p = out; take && *p; p += strcspn(p, ","), p += *p == ',') take = strncmp(p, s + at, k) != 0;
+            if (take && n + len - at + 2 < cap) n += (size_t)snprintf(out + n, cap - n, "%s%.*s", n ? "," : "", (int)(len - at), s + at);
+            s += len + (s[len] == '\n');
+        }
 }
 
 int config_lock(void)
@@ -618,6 +650,9 @@ Kind kind_of(const char *id)
     if (ends_with(id, ".glsl") || ends_with(id, ".frag")) return KIND_CUSTOM_SHADER;
     if (ends_with(id, ".hlsl") || ends_with(id, ".fx")) return KIND_CUSTOM_SHADER; /* Windows' kind, through kHlslNames (gl.c) */
     if (ends_with(id, ".html") || ends_with(id, ".htm")) return KIND_WEB;
+#ifndef __ANDROID__ /* not there yet */
+    if (ends_with(id, ".glb")) return KIND_MODEL;
+#endif
     const char *name = strrchr(id, '/');
     if (!strcasecmp(name ? name + 1 : id, "project.json")) return KIND_SCENE;
     return media_kind(id) != MEDIA_NONE ? KIND_MEDIA : KIND_UNKNOWN;

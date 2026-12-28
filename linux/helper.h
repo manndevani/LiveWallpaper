@@ -1,5 +1,6 @@
 /* helper.h - what the programs that read other people's files share: the video
- * helper (decoder.c) and the scene helper (scenehelp.c). Each runs locked in
+ * helper (decoder.c), the scene helper (scenehelp.c) and the model helper
+ * (modelhelp.c). Each runs locked in
  * (helper_enter), gets what it needs as open files, and hands its frames back
  * over a socket: on the graphics card as dma-bufs, or in shared memory where
  * the driver can't share them. The engine's side is frames.c.
@@ -39,6 +40,8 @@ enum {
     SCN_SONG,       /* livewall-playing, and from the engine on to the scene helper: news of the playing song. value: its kind
                        (playing.h), with it as a file in memory; none with a cover: the song has none */
     DEC_SOUND,      /* helper: the wallpaper's own sound, as a pipe of samples (sound.h, sound_play) */
+    MDL_SAME,       /* model helper: the answer to SCN_ASK when nothing changed, or its scene is still being drawn. value: as asked */
+    MDL_DONE,       /* model helper: the last frame is the only one there will be. It isn't needed any more */
     DEC_PAUSE = 16, /* engine: value 1 pause, 0 play */
     DEC_SEEK,       /* engine: to t seconds; value numbers the seeks, so frames from before it can be told apart */
     DEC_RELEASE,    /* engine: done with buffer index of generation gen */
@@ -52,6 +55,10 @@ enum {
     SCN_ULTRA,      /* engine: value */
     SCN_ASK,        /* engine: draw the frame at t seconds and send it as value; index 1: play up to it from the start;
                        count 1: the left mouse button is down */
+    MDL_OPEN,       /* engine, to the model helper: text: how the user set the model up (pose.h, pose_words), value: its look,
+                       count: the speed in percent, planes: a moving one is drawn so many times smaller; index 1: shown early,
+                       still grainy, on the lock screen */
+    MDL_SET,        /* engine: text and count have changed */
 };
 typedef struct {
     int type, gen, index, count, w, h, planes, value;

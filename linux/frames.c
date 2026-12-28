@@ -61,6 +61,23 @@ void frames_stop(Frames *f)
     f->pid = 0;
 }
 
+void frames_settle(Frames *f)
+{
+    GLuint t = f->shm ? 0 : frames_tex(f);
+    int i = f->shown;
+    frames_stop(f);
+    if (f->map) munmap(f->map, f->map_size);
+    f->map = NULL;
+    if (!t) return;
+    EGLImageKHR img = f->img[i];
+    f->tex[i] = 0;
+    f->img[i] = NULL;
+    drop_buffers(f);
+    f->shown = i;
+    f->tex[i] = t;
+    f->img[i] = img;
+}
+
 void frames_close(Frames *f)
 {
     frames_stop(f);

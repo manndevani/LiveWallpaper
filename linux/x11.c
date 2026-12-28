@@ -258,10 +258,10 @@ static void x_pointer(int i, Frame *f, double now)
 {
     (void)i;
     Window r, child;
-    int rx, ry, wx, wy;
+    int rx, ry, ix, iy; /* ix, iy: inside the root window, so the same again */
     unsigned mask;
     now_s = now;
-    if (XQueryPointer(dpy, root, &r, &child, &rx, &ry, &wx, &wy, &mask)) {
+    if (XQueryPointer(dpy, root, &r, &child, &rx, &ry, &ix, &iy, &mask)) {
         f->mouse[0] = (float)(rx - wx);
         f->mouse[1] = (float)(ry - wy);
         f->mouse_on = (child == None || child == win) ? 1.0f : 0.0f;

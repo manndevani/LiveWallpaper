@@ -23,6 +23,7 @@ typedef struct {
     RoomRays rays;
     ID3D11Query *mark; /* the card has done what it was last given */
     UINT done, bite; /* strips done, and how many it gets at a time */
+    UINT gap;        /* ms: the shortest time between giving it some and finding them done */
     UINT least;      /* and never fewer: once something is shown, the card's answer comes late however little it had to do */
     UINT shows;      /* it can be shown after so many of the pictures that are added up */
     LONGLONG given;  /* when it got the last ones */

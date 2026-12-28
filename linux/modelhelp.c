@@ -1,11 +1,14 @@
 /* modelhelp.c - livewall-model, which draws 3D models: src/src_model.c with what it needs of Windows' livewall around it
  * (gfx.h, model.h, room.h), here on OpenGL ES (d3d.h).
  *
- * So far it only makes pictures, to compare with Windows (docs/STAGE.md, "On Linux"):
+ * Started by scene.c with the model's file and a socket, and locked in like the other helpers (helper.h). It draws only
+ * when asked, and says so when nothing has changed (MDL_SAME). A model that stands still is one picture: once the engine
+ * has that, this program ends.
+ *
+ * Started by hand it makes pictures, to compare with Windows (docs/STAGE.md, "On Linux"):
  *     livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [move=still,turn=30,...] [look, 0..4] [frames]
  * With more than one frame it draws those before it too, 30 a second, and says how long they took. After that, "pieces"
- * draws a scene a little at a time, as on the desktop, and "early" shows it while it is still grainy, as on the lock screen.
- * livewall doesn't start it yet. */
+ * draws a scene a little at a time, as on the desktop, and "early" shows it while it is still grainy, as on the lock screen. */
 #include "../src/config.h"
 #include "../src/model.h"
 #include "../src/room.h"
@@ -14,11 +17,15 @@
 #include "helper.h"
 #include <GLES3/gl3.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <malloc.h>
 #include <math.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,9 +44,6 @@ UINT source_look, source_breath;
 
 /* ---- what common.h has on Windows ------------------------------------------------ */
 
-void *nat_alloc(size_t n) { return calloc(1, n ? n : 1); }
-void nat_free(void *p) { free(p); }
-
 void str_copy(WCHAR *d, const WCHAR *s, int cap)
 {
     int i = 0;
@@ -54,7 +58,6 @@ void str_cat(WCHAR *d, const WCHAR *s, int cap)
     if (n < cap)
         str_copy(d + n, s, cap - n);
 }
-BOOL str_ieq(const WCHAR *a, const WCHAR *b) { return !wcscasecmp(a, b); }
 const WCHAR *path_file(const WCHAR *p)
 {
     const WCHAR *slash = wcsrchr(p, '/');
@@ -75,13 +78,19 @@ DWORD GetTickCount(void)
     return (DWORD)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+static BOOL helps; /* started by livewall, and locked in: it has no other place to say something */
+
 void lw_log(const char *fmt, ...)
 {
+    char s[1024];
     va_list a;
     va_start(a, fmt);
-    vfprintf(stderr, fmt, a);
+    vsnprintf(s, sizeof s, fmt, a);
     va_end(a);
-    fputc('\n', stderr);
+    if (helps)
+        helper_say(DEC_LOG, "%.190s", s);
+    else
+        fprintf(stderr, "%s\n", s);
 }
 void log_line(const WCHAR *fmt, ...)
 {
@@ -353,8 +362,180 @@ static int snapshot(int n, char **a)
     return code;
 }
 
+/* ---- for livewall ------------------------------------------------------------------- */
+
+#define MODEL_MEMORY (1024ull << 20) /* on top of what every helper gets: the file may have 512 MB, and is unpacked beside it */
+#define RETRY_MS 16   /* its room is still being drawn, a piece at a time (../src/room.c) */
+#define PARK_MS 10000 /* paused this long: what it is drawn into goes, as on Windows (engine.c) */
+
+static struct {
+    SourceInfo info;
+    ID3D11Texture2D *tex[HELPER_BUFFERS];
+    ID3D11RenderTargetView *rtv[HELPER_BUFFERS];
+    int smaller, w, h;
+    BOOL open, force, told; /* force: nothing of this size has been handed over; told: what went wrong is in the log */
+} pl;
+
+/* False: livewall is gone. */
+static BOOL hear(DecMsg *m)
+{
+    ssize_t r;
+    while ((r = recv(HELPER_SOCK, m, sizeof *m, 0)) < 0 && errno == EINTR) {}
+    m->text[sizeof m->text - 1] = 0;
+    return r == (ssize_t)sizeof *m;
+}
+
+static void set_up(const DecMsg *m)
+{
+    WCHAR words[sizeof m->text];
+    swprintf(words, sizeof words / sizeof *words, L"%s", m->text);
+    pose_first(&source_pose);
+    pose_words(words, &source_pose);
+    source_speed = (float)min(max(m->count, 1), 1000) / 100;
+}
+
+static BOOL open_model(const DecMsg *m)
+{
+    set_up(m);
+    source_look = m->value >= 0 && m->value < LOOKS ? (UINT)m->value : LOOK_STUDIO;
+    source_patient = TRUE;
+    source_early = m->index != 0;
+    pl.smaller = min(max(m->planes, 1), 4);
+    pl.open = start() && src_model.open(L"the 3D model", &pl.info);
+    if (pl.open)
+        helper_send(&(DecMsg){.type = SCN_READY}, NULL, 0);
+    else
+        helper_say(DEC_ERROR, "the 3D model can't be opened");
+    return pl.open;
+}
+
+/* The frames that are shared, as pictures to draw into. One that stands still is as sharp as the screen, whatever the setting. */
+static BOOL surfaces(void)
+{
+    int by = pl.info.full_res ? 1 : pl.smaller, w = (pl.w + by - 1) / by, h = (pl.h + by - 1) / by;
+    gfx_unbind();
+    gfx.rtv = NULL;
+    gfx.backbuf = NULL;
+    for (int i = 0; i < HELPER_BUFFERS; i++) {
+        RELEASE(pl.rtv[i]);
+        RELEASE(pl.tex[i]);
+    }
+    if (!helper_frames(w, h))
+        return FALSE;
+    d3d_forget();
+    for (int i = 0; i < HELPER_BUFFERS; i++)
+        if (FAILED(d3d_wrap(g_frames.tex[i], (UINT)w, (UINT)h, &pl.tex[i])) || FAILED(d3d_view(pl.tex[i], DXGI_FORMAT_UNKNOWN, &pl.rtv[i]))) {
+            helper_say(DEC_ERROR, "can't draw a 3D model at %dx%d", w, h);
+            return FALSE;
+        }
+    gfx.bw = gfx.ww = (UINT)w;
+    gfx.bh = gfx.wh = (UINT)h;
+    pl.force = TRUE;
+    return TRUE;
+}
+
+/* One try at the frame that was asked for, into buffer i. Answers if it was asked for just now. */
+static BOOL try_frame(const DecMsg *ask, int i, BOOL asked)
+{
+    FrameInfo f = {.time = ask->t, .mouse = {ask->x * (float)gfx.bw, ask->y * (float)gfx.bh}, .mouse_on = 1};
+    BOOL drawn;
+    const char *wrong;
+    gfx.backbuf = pl.tex[i];
+    gfx.rtv = pl.rtv[i];
+    drawn = src_model.draw(&f, pl.force);
+    if (!pl.told && (wrong = d3d_trouble())) {
+        lw_log("model helper: something went wrong: %s", wrong);
+        pl.told = TRUE;
+    }
+    if (drawn) {
+        pl.force = FALSE;
+        helper_done(i, ask->value); /* waits for the card */
+        d3d_forget();
+        if (!pl.info.animated && !src_model.waiting())
+            helper_send(&(DecMsg){.type = MDL_DONE}, NULL, 0);
+    } else if (src_model.failed() && !src_model.waiting()) {
+        helper_say(DEC_ERROR, "the graphics card could not draw the 3D model");
+        return FALSE;
+    } else if (asked) {
+        helper_send(&(DecMsg){.type = MDL_SAME, .value = ask->value}, NULL, 0);
+    }
+    return TRUE;
+}
+
+static int play(void)
+{
+    DecMsg m, ask = {0};
+    BOOL want = FALSE, parked = FALSE;
+    helps = TRUE;
+    helper_memory(MODEL_MEMORY);
+    helper_enter("model helper");
+    for (;;) {
+        BOOL busy = pl.open && ask.value && src_model.waiting();
+        struct pollfd pf = {HELPER_SOCK, POLLIN, 0};
+        int i, r = poll(&pf, 1, want && busy ? 0 : busy ? RETRY_MS : pl.open && pl.info.animated && !parked ? PARK_MS : -1);
+        if (r < 0 && errno != EINTR)
+            return 1;
+        if (!r && !busy) {
+            src_model.park(TRUE);
+            malloc_trim(0);
+            parked = TRUE;
+            continue;
+        }
+        if (r > 0) {
+            if (!hear(&m))
+                return 0; /* ending the process frees the rest */
+            switch (m.type) {
+            case MDL_OPEN:
+                if (pl.open || !open_model(&m))
+                    return 1;
+                break;
+            case DEC_SIZE:
+                if (!pl.open || m.w < 1 || m.h < 1 || m.w > HELPER_SIDE || m.h > HELPER_SIDE)
+                    return 1;
+                pl.w = m.w;
+                pl.h = m.h;
+                if (!surfaces())
+                    return 1;
+                break;
+            case DEC_NO_IMPORT:
+                if (helper_no_import()) {
+                    if (!surfaces())
+                        return 1;
+                    want = ask.value != 0; /* the frame it couldn't use, again */
+                }
+                break;
+            case DEC_RELEASE:
+                helper_release(&m);
+                break;
+            case MDL_SET:
+                set_up(&m);
+                if (!pl.info.animated || (!pl.info.moves && source_pose.v[POSE_MOVE] == MOVE_STATIC)) { /* as on Windows (engine.c, model_anew) */
+                    helper_send(&(DecMsg){.type = SCN_AGAIN}, NULL, 0);
+                } else if (pl.open) {
+                    src_model.again();
+                    pl.force = TRUE;
+                }
+                break;
+            case SCN_ASK:
+                ask = m;
+                want = TRUE;
+                break;
+            }
+        }
+        i = helper_free();
+        if (!pl.tex[0] || i < 0 || !(want || (!r && busy)))
+            continue;
+        parked = FALSE;
+        if (!try_frame(&ask, i, want))
+            return 1;
+        want = FALSE;
+    }
+}
+
 int main(int n, char **a)
 {
+    if (n == 2 && !strcmp(a[1], LW_VERSION)) /* the livewall it came with */
+        return play();
     if (n >= 4 && !strcmp(a[1], "-snapshot"))
         return snapshot(n - 2, a + 2);
     fprintf(stderr, "livewall-model %s: part of livewall, not started by hand\n", LW_VERSION);

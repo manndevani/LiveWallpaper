@@ -235,6 +235,7 @@ static const char *type_label(const char *id)
     case KIND_CUSTOM_SHADER: return "Yours";
     case KIND_WEB: return "Web page";
     case KIND_SCENE: return "Scene";
+    case KIND_MODEL: return "3D model";
     case KIND_MEDIA: return media_kind(id) == MEDIA_VIDEO ? "Video" : media_kind(id) == MEDIA_GIF ? "GIF" : "Picture";
     default: return "";
     }

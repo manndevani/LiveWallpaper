@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #define PROGRAM "livewall-scene"
+#define MODEL_PROGRAM "livewall-model"
 #define SONG_PROGRAM "livewall-playing"
 #define KEPT_MOST (32 << 20) /* compiled shaders kept for one scene: the most taken from a helper */
 #define KEPT_FILES 80        /* shaders and answers together; the oldest go */
@@ -53,6 +54,8 @@ typedef struct {
     Frames f;
     int w, h;                /* 0: not in use */
     int asked, got;          /* the last frame asked for */
+    int same;                /* the last one that would have been no other than the one before (a 3D model) */
+    bool done;               /* a 3D model that stands still: its picture is here, and its program has ended */
     bool ready, kept, hears, asks, redraw; /* redraw: something but the time changed, so a paused scene is drawn again too */
     float x, y;              /* the mouse, as a part of the screen */
     double clicked, up;      /* when its button was last pressed on the desktop there, and until when it counts as down */
@@ -66,6 +69,9 @@ typedef struct {
 static struct Scene {
     Copy copy[SCREEN_MAX];
     char path[PATH_LEN], pkg[PATH_LEN], *settings;
+    bool model, early;       /* a 3D model, not a scene; it is shown while its room is still grainy */
+    char words[MODEL_WORDS]; /* how it is set up */
+    int look, speed, smaller;
     bool open, ultra, media, aloud, shown, listening, deaf, again;
     bool shot;               /* for one picture: what its scripts keep isn't written */
     char *stored;            /* what its scripts keep (JSON), or NULL */
@@ -327,11 +333,39 @@ static void font_find(Copy *c, const char *name)
     while (pid > 0 && waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
 }
 
+static const char *what(void) { return S.model ? "model" : "scene"; } /* for the log */
+
+/* The 3D model's file, and only a plain one. */
+static int model_file(void)
+{
+    struct stat st;
+    int fd = open(S.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode))) { close(fd); fd = -1; }
+    return fd;
+}
+
+static bool model_start(Copy *c)
+{
+    char prog[PATH_LEN + 32];
+    int file = model_file();
+    DecMsg open = {.type = MDL_OPEN, .value = S.look, .count = S.speed, .planes = S.smaller, .index = S.early}, size = {.type = DEC_SIZE, .w = c->w, .h = c->h};
+    memcpy(open.text, S.words, sizeof S.words);
+    snprintf(prog, sizeof prog, "%s", sibling(MODEL_PROGRAM));
+    char *argv[] = {prog, LW_VERSION, NULL};
+    bool ok = file >= 0 && frames_start(&c->f, "model helper", argv, file) && frames_send(&c->f, &open, NULL, 0, NULL, 0) &&
+              frames_send(&c->f, &size, NULL, 0, NULL, 0);
+    if (file >= 0) close(file);
+    else lw_log("model: %s can't be opened", S.path);
+    if (!ok) S.failed = true;
+    return ok;
+}
+
 static bool copy_start(Copy *c, int w, int h)
 {
+    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s(), .clicked = now_s()};
+    if (S.model) return model_start(c);
     char file[PATH_LEN + 64], prog[PATH_LEN + 32];
     int pkg = S.pkg[0] ? own_file(S.pkg) : scenefold_pack(S.path), fds[HELPER_FDS] = {own_file(S.path), text_file(S.settings), text_file(S.stored ? S.stored : "{}"), -1};
-    *c = (Copy){.f = FRAMES_NONE, .w = w, .h = h, .x = 0.5f, .y = 0.5f, .redraw = true, .used = now_s(), .looked = now_s(), .clicked = now_s()};
     if (kept_file(S.path, "shaders", file, sizeof file)) fds[3] = open(file, O_RDONLY | O_CLOEXEC);
     c->f.aloud = S.aloud;
     for (int i = 0; i < SCREEN_MAX; i++) if (&S.copy[i] != c && S.copy[i].w) c->f.aloud = false; /* once is enough */
@@ -353,11 +387,27 @@ static void copy_close(Copy *c)
     c->w = 0;
 }
 
+/* What config.ini says about the 3D model. */
+static void model_config(const Config *c)
+{
+    model_words(c, S.path, c->for_lock, S.words, sizeof S.words);
+    S.look = c->look;
+    S.speed = c->speed;
+    S.smaller = pick_scale(c->resolution);
+}
+
 bool scene_open(const Config *c, const char *path)
 {
     scene_close();
     if (!strcmp(bad.path, path) && bad.n >= TRIES) { bad.n = 0; return false; } /* choosing it once more tries again */
     snprintf(S.path, sizeof S.path, "%s", path);
+    if ((S.model = kind_of(path) == KIND_MODEL)) {
+        model_config(c);
+        S.early = c->for_lock; /* it has nothing else to show */
+        S.open = true;
+        lw_log("model: opening %s", path);
+        return true;
+    }
     if (!package_of(path, S.pkg, sizeof S.pkg)) S.pkg[0] = 0; /* loose files (scenefold.c) */
     if (!(S.settings = props_page_json(c, path, NULL))) {
         lw_log("scene: %s can't be opened: its settings can't be read", path);
@@ -470,13 +520,26 @@ bool scene_fresh(void)
 
 void scene_drawn(void) { for (int i = 0; i < SCREEN_MAX; i++) S.copy[i].f.fresh = false; }
 
+bool scene_moves(void)
+{
+    bool any = false;
+    for (int i = 0; i < SCREEN_MAX; i++) if (S.copy[i].w) { any = true; if (!S.copy[i].done) return true; }
+    return !any;
+}
+
 void scene_let_go(void) { for (int i = 0; i < SCREEN_MAX; i++) S.copy[i].held = false; }
+
+void scene_mouse(int w, int h, float mx, float my)
+{
+    Copy *c = copy_of(w, h);
+    if (c && mx >= 0 && mx <= 1 && my >= 0 && my <= 1) { c->x = mx; c->y = my; }
+}
 
 void scene_draw(int w, int h, float mx, float my, double clicked, bool held, int who)
 {
     Copy *c = copy_of(w, h);
     scene_want(w, h);
-    if (c && mx >= 0 && mx <= 1 && my >= 0 && my <= 1) { c->x = mx; c->y = my; }
+    scene_mouse(w, h, mx, my);
     if (c && held) { c->held = true; c->by = who; }
     else if (c && c->by == who) c->held = false; /* two screens of one size share it */
     if (c && clicked > c->clicked + 1e-3) { /* a new press, not the last one again */
@@ -498,13 +561,13 @@ void scene_ask(const Config *cfg, double t, bool tick)
     for (int i = 0; i < SCREEN_MAX; i++) if (S.copy[i].w) { hears |= S.copy[i].hears; asks |= S.copy[i].asks; }
     for (int i = 0; i < SCREEN_MAX; i++) {
         Copy *c = &S.copy[i];
-        if (!c->w || !c->ready || c->asked != c->got || !(tick || c->redraw)) continue;
+        if (!c->w || !c->ready || c->done || c->asked != c->got || !(tick || c->redraw)) continue;
         if (!any && tick) { S.asked = now_s(); listen(hears && cfg->scene_sound); if (S.listening) sound_read(S.heard); watch(asks && S.media); }
         any = true;
         /* A press reaches the scene for one frame at least, but not one from before a pause. */
         bool down = c->held || now < c->up || (c->press && now < c->up + 1);
         DecMsg m = {.type = SCN_ASK, .t = t, .x = c->x, .y = c->y, .value = c->asked + 1, .count = down};
-        if (frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0)) { c->asked++; c->redraw = c->press = false; }
+        if (frames_send(&c->f, &m, S.model ? NULL : S.heard, sizeof S.heard, NULL, 0)) { c->asked++; c->redraw = c->press = false; }
     }
 }
 
@@ -525,8 +588,8 @@ void scene_poll(void)
     stored_write(false);
     for (int i = 0; i < SCREEN_MAX; i++)
         if (S.copy[i].w && now - S.copy[i].used > UNUSED_S) copy_close(&S.copy[i]);
-        else if (S.copy[i].w && !S.failed && stuck(&S.copy[i], now)) {
-            lw_log("scene: the player for %s doesn't answer any more", S.path);
+        else if (S.copy[i].w && !S.copy[i].done && !S.failed && stuck(&S.copy[i], now)) {
+            lw_log("%s: the player for %s doesn't answer any more", what(), S.path);
             S.failed = true;
         }
 }
@@ -562,6 +625,12 @@ static bool on_message(void *with, const DecMsg *m, const int *fds, int nfds)
     else if (m->type == SCN_FONT) font_find(c, m->text);
     else if (m->type == SCN_CANNOT) lw_log("scene: %s is shown without: %.180s", S.path, m->text);
     else if (m->type == SCN_AGAIN) { S.again = true; return false; }
+    else if (m->type == MDL_SAME) c->same = m->value;
+    else if (m->type == MDL_DONE && c->f.ready) { /* not when its frame can't be used here: then it comes once more, another way */
+        c->done = true;
+        frames_settle(&c->f);
+        return false;
+    }
     return true;
 }
 
@@ -569,9 +638,10 @@ SceneEvent scene_service(void)
 {
     for (int i = 0; i < SCREEN_MAX && !S.failed && !S.again; i++) {
         Copy *c = &S.copy[i];
-        if (!c->w) continue;
-        if (!frames_service(&c->f, on_message, c)) S.failed = true;
+        if (!c->w || c->done) continue;
+        if (!frames_service(&c->f, on_message, c) && !c->done) S.failed = true;
         c->got = c->f.ready ? c->f.value : c->got;
+        if (c->same > c->got && c->same <= c->asked) c->got = c->same;
     }
     if (S.again) { S.again = false; return SCENE_ENDED; }
     if (!S.failed) return SCENE_PLAYS;
@@ -579,14 +649,34 @@ SceneEvent scene_service(void)
     if (strcmp(bad.path, S.path) || now_s() - bad.at > TRIES_S) bad.n = 0;
     snprintf(bad.path, sizeof bad.path, "%s", S.path);
     bad.at = now_s();
-    lw_log(++bad.n < TRIES ? "scene: %s stopped; trying once more" : "scene: %s stopped again; it is given up", S.path);
+    lw_log(++bad.n < TRIES ? "%s: %s stopped; trying once more" : "%s: %s stopped again; it is given up", what(), S.path);
     S.failed = false; /* said once */
     return SCENE_ENDED;
+}
+
+/* A 3D model's part of scene_again. Its program says so itself if it has to be opened again (SCN_AGAIN). */
+static void model_again(const Config *c)
+{
+    char was[MODEL_WORDS];
+    int look = S.look, speed = S.speed, smaller = S.smaller;
+    memcpy(was, S.words, sizeof was);
+    model_config(c);
+    bool set = strcmp(was, S.words);
+    DecMsg m = {.type = MDL_SET, .count = S.speed};
+    memcpy(m.text, S.words, sizeof S.words);
+    if (look != S.look) S.again = true;
+    for (int i = 0; i < SCREEN_MAX; i++) {
+        Copy *p = &S.copy[i];
+        if (!p->w) continue;
+        if (p->done ? set : smaller != S.smaller) S.again = true;
+        else if (!p->done && (set || speed != S.speed)) { frames_send(&p->f, &m, NULL, 0, NULL, 0); p->redraw = true; }
+    }
 }
 
 /* config.ini may have changed. */
 void scene_again(const Config *c)
 {
+    if (S.model) { model_again(c); return; }
     char *now = props_page_json(c, S.path, NULL);
     bool other = now && S.settings && strcmp(now, S.settings), ultra = S.ultra != c->scene_ultra;
     S.deaf = false;
@@ -610,6 +700,7 @@ bool scene_snapshot(const Config *cfg, const char *path, double at, int w, int h
     bool sent = false, ok = false;
     if (!scene_open(cfg, path)) return false;
     S.shot = true;
+    S.early = false;
     scene_want(w, h);
     Copy *c = copy_of(w, h);
     while (c && now_s() < (sent ? until : load)) {
@@ -618,7 +709,9 @@ bool scene_snapshot(const Config *cfg, const char *path, double at, int w, int h
         if (scene_service() != SCENE_PLAYS) break;
         if (c->ready && !sent) {
             DecMsg m = {.type = SCN_ASK, .t = at, .x = 0.5f, .y = 0.5f, .value = 1, .index = 1};
-            sent = frames_send(&c->f, &m, S.heard, sizeof S.heard, NULL, 0);
+            Frame f = {0};
+            if (S.model) { fake_mouse(&f, w, h, at); m.x = f.mouse[0] / w; m.y = f.mouse[1] / h; } /* as Windows' pictures */
+            sent = frames_send(&c->f, &m, S.model ? NULL : S.heard, sizeof S.heard, NULL, 0);
         }
         if (c->f.ready) {
             glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);

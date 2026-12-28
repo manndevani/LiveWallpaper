@@ -307,7 +307,9 @@ static UINT next_bite(RoomView *o)
     QueryPerformanceFrequency(&q);
     if (o->done) {
         UINT ms = (UINT)((now.QuadPart - o->given) * 1000 / q.QuadPart);
-        o->bite = ms < BITE_MS ? min(o->bite * 2, BITE_MOST) : ms > BITE_MS * 2 ? max(o->bite / 2, o->least) : o->bite;
+        /* With a low frame limit the calls are further apart than BITE_MS however little the card had to do. */
+        o->gap = min(o->gap, ms);
+        o->bite = ms < max(BITE_MS, o->gap + BITE_MS / 2) ? min(o->bite * 2, BITE_MOST) : ms > BITE_MS * 2 ? max(o->bite / 2, o->least) : o->bite;
     }
     o->given = now.QuadPart;
     return o->bite;
@@ -327,6 +329,7 @@ RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, RoomHow h
     if (!o->mark) {
         o->rays = *rays;
         o->bite = o->least = 1;
+        o->gap = ~0u;
         o->done = 0;
         o->shows = how == ROOM_EARLY ? FIRST_TIMES : TIMES;
         if (!target(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, &o->sum_to[0], &o->sum[0]) ||

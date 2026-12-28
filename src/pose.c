@@ -45,7 +45,12 @@ void pose_range(PoseKey k, int *lo, int *hi)
     *hi = kPose[k].hi;
 }
 
-#ifdef _WIN32 /* Linux keeps them in a file of its own kind */
+#ifndef _WIN32
+const WCHAR *pose_key(PoseKey k) { return kPose[k].key; }
+const WCHAR *pose_name(PoseKey k, int v) { return kPose[k].names ? kPose[k].names[v] : NULL; }
+#endif
+
+#ifdef _WIN32 /* Linux keeps them in a file of its own kind (linux/config.c, model_words) */
 static void key_of(WCHAR *out, UINT k, BOOL lock)
 {
     str_copy(out, lock ? L"lock." : L"", 32);

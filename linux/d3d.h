@@ -79,6 +79,7 @@ BOOL d3d_start(void);         /* the OpenGL ES context is there: can it draw all
 void d3d_forget(void);        /* someone else drew with it: nothing is bound as it was */
 const char *d3d_trouble(void); /* what went wrong while drawing, or NULL; asked once */
 unsigned d3d_target(Thing *texture); /* the framebuffer that draws into it */
+HRESULT d3d_wrap(unsigned name, UINT w, UINT h, Thing **o); /* somebody else's picture, to draw into */
 void d3d_release(Thing *t);
 
 HRESULT d3d_buffer(const D3D11_BUFFER_DESC *d, const D3D11_SUBRESOURCE_DATA *s, Thing **o);

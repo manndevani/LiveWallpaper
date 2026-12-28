@@ -18,7 +18,7 @@ The same seven animated wallpapers as on Windows, plus your own videos, GIFs, pi
    - Ubuntu, Debian, Mint: `sudo apt install libmpv2`
    - Fedora: `sudo dnf install mpv-libs`
    - Arch: `sudo pacman -S mpv`
-3. For web pages, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene` and `livewall-playing` in the same folder as `livewall`. Wallpaper Engine scenes are drawn by `livewall-scene` and don't need WebKitGTK:
+3. For web pages, install **WebKitGTK** and **gtk-layer-shell** (everything else works without them), and keep `livewall-web`, `livewall-scene`, `livewall-model` and `livewall-playing` in the same folder as `livewall`. Wallpaper Engine scenes are drawn by `livewall-scene`, 3D models by `livewall-model`; neither needs WebKitGTK:
    - Ubuntu, Debian, Mint: `sudo apt install libwebkit2gtk-4.1-0 libgtk-layer-shell0`
    - Fedora: `sudo dnf install webkit2gtk4.1 gtk-layer-shell`
    - Arch: `sudo pacman -S webkit2gtk-4.1 gtk-layer-shell`
@@ -62,6 +62,10 @@ Everything can also be done with commands:
 | `livewall -set dunes` | Switch to a built-in wallpaper |
 | `livewall -set ~/Videos/rain.mp4` | Use your own video, GIF, picture or shader (`.glsl`, or a `.hlsl` made for Windows) |
 | `livewall -set ~/Downloads/rain.zip` | A Wallpaper Engine or Lively wallpaper (scene, web page, video, GIF or picture): its folder, its `project.json` or `LivelyInfo.json`, or its `.zip`, `.rar` or `.7z` (a `.zip` needs `unzip` or `bsdtar`, the others `bsdtar`) |
+| `livewall -set ~/robot.glb` | A 3D model |
+| `livewall -model` | How this model is set up, and what each setting can be |
+| `livewall -model scene water` | Change one: `move` (still, spin, mouse), `spin` (how fast), `scale`, `turn`, `tilt`, `lean`, `x`, `y`, `light`, `scene`. `default` puts one back, `-model reset` all |
+| `livewall -look pencil` | How every model is drawn: studio, dots, letters, pencil, pixels |
 | `livewall -set ~/page/index.html` | A web page (see [Web pages and scenes](#web-pages-and-scenes)) |
 | `livewall -speed 150` | Animation speed in percent (10–400) |
 | `livewall -clock bold` | A clock on the desktop: `bold`, `thin`, `hands`, `small` or `off`. `-clock size 150` (percent), `-clock place 50 20` (percent across and down), `-clock screen DP-1`, `-clock reset`. On X11 without a compositor it can't show over web pages and scenes |
@@ -75,6 +79,7 @@ Everything can also be done with commands:
 | `livewall -lock` | Lock now (see [Lock screen](#lock-screen)) |
 | `livewall -lock-set nightsky` | The lock screen wallpaper (`same` = as the desktop) |
 | `livewall -lock-brightness 50` | The lock screen's own brightness; also `-lock-speed` and `-lock-breathing` (`same` = as the desktop) |
+| `livewall -lock-model light night` | A 3D model set up differently on the lock screen; also `-lock-look` (`same` = as the desktop) |
 | `livewall -lock-picture` | A still picture of it, for lockers that take a picture |
 
 **Change wallpaper by itself**, from a list you make:
@@ -195,9 +200,9 @@ sudo apt install libgtk-3-dev   # for the Settings window (comes with the line a
 make -C linux
 ```
 
-The result is `linux/build/livewall` (about 245 KB), `linux/build/livewall-scene` (about 1.1 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-playing` (about 31 KB, reads the playing song for scenes; needs `libglib2.0-dev`, which comes with the lines above), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
+The result is `linux/build/livewall` (about 270 KB), `linux/build/livewall-scene` (about 3.2 MB, most of it the pictures and shaders scenes share), `linux/build/livewall-model` (about 2 MB, for 3D models), `linux/build/livewall-playing` (about 31 KB, reads the playing song for scenes; needs `libglib2.0-dev`, which comes with the lines above), `linux/build/livewall-web` (about 1.8 MB, most of it the scene player) and `linux/build/livewall-settings` (about 450 KB). What can't be built is left out, and `make` says so. `make -C linux install` puts them in `~/.local/bin`.
 
 ## Uninstall
 
 1. `livewall -autostart off`, then `livewall -quit`
-2. Delete the `livewall`, `livewall-scene`, `livewall-playing`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`
+2. Delete the `livewall`, `livewall-scene`, `livewall-model`, `livewall-playing`, `livewall-web` and `livewall-settings` files, `~/.local/share/applications/livewall-settings.desktop`, `~/.config/livewall`, `~/.local/share/livewall` and `~/.cache/livewall`

@@ -102,7 +102,7 @@ static const Backend *B;
 
 static bool screen_mine(const char *id);
 
-static bool own_scene(void) { return E.kind == KIND_SCENE; }
+static bool own_scene(void) { return KIND_PLAYED(E.kind); } /* a scene or a 3D model: a program of its own hands its frames over */
 
 /* On X11 one surface covers every screen; a scene is drawn on each by itself. None: a surface is one screen. */
 static struct { int x, y, w, h; } area[SCREEN_MAX];
@@ -128,15 +128,29 @@ static void scene_sizes(void)
     if (memcmp(now, before, sizeof now)) { memcpy(before, now, sizeof now); owed = ~0u; scene_let_go(); } /* a screen came, went or moved */
 }
 
-static void scene_on(int i, int w, int h, const Frame *f, double now) /* on surface i */
+static int seen[SCREEN_MAX][2]; /* each surface's size when it was last drawn */
+
+static void scene_on(int i, int w, int h, const Frame *f, double now, bool draw) /* on surface i. draw no: only the mouse */
 {
     /* A drag that began on the desktop is followed off it. */
     bool on = f->mouse_on > 0 || f->held, click = f->click_age < 2; /* seconds; an older one was seen already */
     for (int k = 0; k < (areas ? areas : 1); k++) {
         int x = areas ? area[k].x : 0, y = areas ? area[k].y : 0, aw = areas ? area[k].w : w, ah = areas ? area[k].h : h;
+        if (!draw) { scene_mouse(aw, ah, on ? (f->mouse[0] - x) / aw : -1, on ? (f->mouse[1] - y) / ah : -1); continue; }
         glViewport(x, h - y - ah, aw, ah);
         bool here = (click || f->held) && f->click[0] >= x && f->click[0] < x + aw && f->click[1] >= y && f->click[1] < y + ah;
         scene_draw(aw, ah, on ? (f->mouse[0] - x) / aw : -1, on ? (f->mouse[1] - y) / ah : -1, here ? now - f->click_age : 0, here && f->held, areas ? k : i);
+    }
+}
+
+/* A 3D model that looks at the mouse draws nothing until that moves, and it is told of it with a frame. */
+static void model_mouse(double now)
+{
+    for (int i = 0; i < B->outputs() && i < SCREEN_MAX; i++) {
+        Frame f = {0};
+        if (!seen[i][0]) continue;
+        B->pointer(i, &f, now);
+        scene_on(i, seen[i][0], seen[i][1], &f, now, false);
     }
 }
 
@@ -151,10 +165,11 @@ static void draw_one(int i, int w, int h, double now, int fbo)
     B->pointer(i, &f, now);
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
     if (E.kind == KIND_MEDIA) media_draw(fbo, w, h, true);
-    else if (E.kind == KIND_SCENE) scene_on(i, w, h, &f, now);
+    else if (own_scene()) scene_on(i, w, h, &f, now, true);
     else shader_draw(E.shader, w, h, &f, pick_scale(E.cfg.resolution));
+    if (!fbo && i < SCREEN_MAX) { seen[i][0] = w; seen[i][1] = h; }
     if (!i && !fbo) {
-        int s = E.kind == KIND_MEDIA || E.kind == KIND_SCENE ? 1 : pick_scale(E.cfg.resolution);
+        int s = E.kind == KIND_MEDIA || own_scene() ? 1 : pick_scale(E.cfg.resolution);
         E.frames++;
         E.draw_w = (w + s - 1) / s;
         E.draw_h = (h + s - 1) / s;
@@ -222,7 +237,7 @@ static void page_screens_update(void)
 
 static void next_swap(void)
 {
-    if (E.next_kind == KIND_SCENE) scene_swap();
+    if (KIND_PLAYED(E.next_kind)) scene_swap();
     else media_swap();
 }
 
@@ -230,7 +245,7 @@ static void next_drop(void)
 {
     if (!E.next) return;
     next_swap();
-    if (E.next_kind == KIND_SCENE) scene_close();
+    if (KIND_PLAYED(E.next_kind)) scene_close();
     else media_close();
     next_swap();
     E.next = false;
@@ -255,7 +270,7 @@ static void next_tick(bool now_and_then)
 {
     bool ok = true, ready;
     next_swap();
-    if (E.next_kind == KIND_SCENE) {
+    if (KIND_PLAYED(E.next_kind)) {
         ok = scene_service() == SCENE_PLAYS;
         if (ok && now_and_then) { scene_sizes(); scene_poll(); }
         if (ok) scene_ask(&E.cfg, E.anim, false); /* its first frame, which nobody sees yet */
@@ -280,10 +295,10 @@ static void change_wallpaper(void)
     E.next_kind = kind_of(E.cfg.current);
     E.next_since = now_s();
     E.next_frames = 0;
-    if ((E.next_kind == KIND_SCENE || E.next_kind == KIND_MEDIA) && !E.stand_in && plays()) {
+    if ((KIND_PLAYED(E.next_kind) || E.next_kind == KIND_MEDIA) && !E.stand_in && plays()) {
         next_swap();
-        E.next = E.next_kind == KIND_SCENE ? scene_open(&E.cfg, E.cfg.current) : media_open(E.cfg.current, E.cfg.fit, false);
-        if (E.next && E.next_kind == KIND_SCENE) scene_sizes();
+        E.next = KIND_PLAYED(E.next_kind) ? scene_open(&E.cfg, E.cfg.current) : media_open(E.cfg.current, E.cfg.fit, false);
+        if (E.next && KIND_PLAYED(E.next_kind)) scene_sizes();
         else if (E.next) media_sizes();
         next_swap();
     }
@@ -310,9 +325,9 @@ static void open_wallpaper(void)
     E.page = kind == KIND_WEB;
     snprintf(E.shown, sizeof E.shown, "%s", E.cfg.current);
     if (ready) next_swap();
-    if (ready && kind == KIND_SCENE) scene_again(&E.cfg); /* a setting may have changed meanwhile */
+    if (ready && KIND_PLAYED(kind)) scene_again(&E.cfg); /* a setting may have changed meanwhile */
     if (ready && kind == KIND_MEDIA) { media_aloud(E.cfg.own_sound); media_pause(E.paused); }
-    E.stand_in = kind == KIND_SCENE && !ready && !scene_open(&E.cfg, E.cfg.current);
+    E.stand_in = KIND_PLAYED(kind) && !ready && !scene_open(&E.cfg, E.cfg.current);
     if (E.page) fade_stop();
     if (!E.page && E.page_shown) {
         E.page_shown = false;
@@ -343,7 +358,7 @@ static void open_wallpaper(void)
 static bool can_draw(void)
 {
     if (E.page) return page_running();
-    if (E.kind == KIND_SCENE) return true; /* one that failed has given way to the built-in */
+    if (own_scene()) return true; /* one that failed has given way to the built-in */
     if (E.kind == KIND_MEDIA) return media_ready() || media_fd() >= 0;
     return E.shader && !E.stand_in;
 }
@@ -652,7 +667,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* Shaders tick on a timer; media draws when mpv has a new frame.
            The timer is off while paused or while the compositor holds us. */
         /* While fading, media ticks too: a picture has no more frames to come. */
-        bool want_timer = !E.paused && (E.shader || own_scene() || fade_on() || E.next) && !B->waiting();
+        bool want_timer = !E.paused && (E.shader || (own_scene() && scene_moves()) || fade_on() || E.next) && !B->waiting();
         if (want_timer != timer_on) {
             /* On Wayland it goes off and on around every frame, so it goes on
                from when the next frame is due: starting over here would add the
@@ -705,7 +720,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                         /* a page is given these when it starts, as on Windows */
                         (E.page && (old_fps != E.cfg.fps || old_net != E.cfg.web_internet))) open_wallpaper();
                     else if (E.page) page_reload();
-                    else if (E.kind == KIND_SCENE) scene_again(&E.cfg);
+                    else if (own_scene()) scene_again(&E.cfg);
                     if (E.kind == KIND_MEDIA) { media_aloud(E.cfg.own_sound); media_pause(E.paused); }
                     timer_on = -1; /* re-arm with the new fps */
                     next_poll = 0;
@@ -736,6 +751,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
                     scene_said = scene_service() == SCENE_ENDED;
                     if (fade_on()) owed = ~0u;
                     draw_owed(now);
+                    if (E.kind == KIND_MODEL) model_mouse(now);
                     scene_ask(&E.cfg, E.anim, true);
                 }
                 bool there = E.kind == KIND_MEDIA ? media_ready() : !own_scene() || scene_ready();
@@ -761,7 +777,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         }
         for (int i = 0; i < scenes; i++) if (pf[8 + i].revents && !scene_said) scene_said = scene_service() == SCENE_ENDED;
         if (scene_said) { open_wallpaper(); timer_on = -1; next_poll = 0; }
-        else if (E.paused) draw_owed(now);
+        else if (E.paused || (own_scene() && !scene_moves())) draw_owed(now);
         if (pf[4].revents & (POLLIN | POLLHUP | POLLERR) && pf[4].fd == page_fd()) { /* not one that was closed just now */
             PageEvent ev = page_service();
             if (ev != PAGE_NOTHING) {
@@ -840,10 +856,11 @@ static int snapshot(const char *id, const char *out, double at, int w, int h)
         } else {
             fprintf(stderr, "livewall: can't open %s\n", id);
         }
-    } else if (k == KIND_SCENE) {
+    } else if (KIND_PLAYED(k)) {
         config_load(&E.cfg); /* as the user set it up */
+        if (lock_bg) config_for_lock(&E.cfg);
         ok = scene_snapshot(&E.cfg, id, at, w, h, (int)fbo);
-        if (!ok) fprintf(stderr, "livewall: the scene can't be shown (see ~/.config/livewall/livewall.log)\n");
+        if (!ok) fprintf(stderr, "livewall: it can't be shown (see ~/.config/livewall/livewall.log)\n");
     } else {
         Shader *s = shader_load(id);
         if (s) {
@@ -1057,13 +1074,20 @@ static int breath_named(const char *name)
     return -1;
 }
 
+static int look_typed(const char *name)
+{
+    int i = look_named(name);
+    if (i < 0 && strcmp(name, "same")) fprintf(stderr, "livewall: the looks are studio, dots, letters, pencil and pixels\n");
+    return i;
+}
+
 static void usage(void)
 {
     puts("livewall " LW_VERSION " - live wallpaper\n\n"
          "  livewall                     start the wallpaper\n"
          "  livewall -settings           open the Settings window\n"
-         "  livewall -set <id|file>      switch wallpaper (see -list), or a video, GIF, picture, web page (.html) or\n"
-         "                               .glsl file, or a Wallpaper Engine or Lively wallpaper (its folder or archive)\n"
+         "  livewall -set <id|file>      switch wallpaper (see -list), or a video, GIF, picture, 3D model (.glb),\n"
+         "                               web page (.html) or .glsl file, or a Wallpaper Engine or Lively wallpaper (its folder or archive)\n"
          "  livewall -list               show the built-in wallpapers and your library\n"
          "  livewall -speed <10-400>     animation speed in percent\n"
          "  livewall -brightness <10-100>\n"
@@ -1076,7 +1100,8 @@ static void usage(void)
          "  livewall -lock [-f]          lock now, with the live wallpaper if swaylock-plugin is installed\n"
          "                               (-f: return right away; use it from swayidle or hypridle)\n"
          "  livewall -lock-set <id|file|same>   the lock screen wallpaper (same = as the desktop)\n"
-         "  livewall -lock-speed / -lock-brightness / -lock-breathing <value|same>   the lock screen's own (same = as the desktop)\n"
+         "  livewall -lock-speed / -lock-brightness / -lock-breathing / -lock-look <value|same>   the lock screen's own\n"
+         "                               (same = as the desktop)\n"
          "  livewall -lock-picture [out.png] [WxH]   a still picture of it, for swaylock -i or hyprlock\n"
          "  livewall -snapshot <id|file> <out.png> [seconds] [WxH]\n"
          "  livewall -check <file>       can this shader be shown? Says why not\n"
@@ -1085,6 +1110,13 @@ static void usage(void)
          "  livewall -set <id|file> -screen <name>   just this screen (e.g. DP-1)\n"
          "  livewall -set same -screen <name>        back to the wallpaper of the others\n"
          "  (a plain -set puts one wallpaper on every screen)\n"
+         "\n3D models:\n"
+         "  livewall -look studio|dots|letters|pencil|pixels   how every model is drawn\n"
+         "  livewall -model              how this model is set up: movement, size, place, light, scene\n"
+         "  livewall -model <setting> <value>     change one (-model <setting> default: put it back)\n"
+         "  livewall -model reset        put them all back\n"
+         "                               (add -screen <name> for a screen with its own wallpaper)\n"
+         "  livewall -lock-model <setting> <value|same>   the lock screen's own (-lock-model reset: all as the desktop)\n"
          "\nChange wallpaper by itself:\n"
          "  livewall -change             show the list and the timing\n"
          "  livewall -change add|remove <id|file>\n"
@@ -1217,6 +1249,39 @@ static int page_cmd(Config *c, int argc, char **argv)
     return 0;
 }
 
+/* livewall -model [<setting> <value>|<setting> default|reset] [-screen <name>], and -lock-model with "same" for "default" */
+static int model_cmd(Config *c, int argc, char **argv, bool lock)
+{
+    const char *model = lock && c->lock[0] ? c->lock : c->current, *back = lock ? "same" : "default";
+    char words[MODEL_WORDS], key[32];
+    if (!lock && argc > 3 && (!strcmp(argv[argc - 2], "-screen") || !strcmp(argv[argc - 2], "--screen"))) {
+        model = screen_wall_of(c, argv[argc - 1]);
+        if (!model) { fprintf(stderr, "livewall: %s has no wallpaper of its own (see livewall -screens)\n", argv[argc - 1]); return 1; }
+        argc -= 2;
+    }
+    if (kind_of(model) != KIND_MODEL) { fprintf(stderr, "livewall: the wallpaper isn't a 3D model\n"); return 1; }
+    if (argc == 3 && !strcmp(argv[2], "reset")) {
+        for (int i = 0; model_set_key(i); i++) {
+            snprintf(key, sizeof key, "%s%s", lock ? "lock." : "", model_set_key(i));
+            page_put(c, model, key, NULL);
+        }
+    } else if (argc == 4) {
+        int ok = !strcmp(argv[3], back) ? model_set_ok(argv[2], NULL) : model_set_ok(argv[2], argv[3]);
+        if (ok < 1) {
+            fprintf(stderr, ok ? "livewall: a 3D model has no setting \"%s\". These it has:\n" : "livewall: \"%s\" can't be that. What it can be:\n", argv[2]);
+            model_words(c, model, lock, words, sizeof words);
+            model_set_show(words);
+            return 1;
+        }
+        snprintf(key, sizeof key, "%s%s", lock ? "lock." : "", argv[2]);
+        if (!page_put(c, model, key, strcmp(argv[3], back) ? argv[3] : NULL)) { fprintf(stderr, "livewall: no room for more settings\n"); return 1; }
+    } else if (argc != 2) { usage(); return 1; }
+    if (argc > 2) set_and_reload(c);
+    model_words(c, model, lock, words, sizeof words);
+    model_set_show(words);
+    return 0;
+}
+
 static int set_and_reload(Config *c)
 {
     config_save(c);
@@ -1332,7 +1397,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "updates") && argc > 2 && !strcmp(argv[2], "check")) return update_run(true);
     /* A command that changes settings holds the config lock until it ends (a
        moment), so it never loses a change the engine makes at the same time. */
-    static const char *writers[] = {"set", "lock-set", "lock-speed", "lock-brightness", "lock-breathing", "speed", "breathing", "brightness", "fps", "resolution", "fit",
+    static const char *writers[] = {"set", "lock-set", "lock-speed", "lock-brightness", "lock-breathing", "lock-look", "lock-model", "look", "model", "speed", "breathing", "brightness", "fps", "resolution", "fit",
                                     "autostart", "change", "pause-apps", "updates", "page", "web-internet",
                                     "react-to-sound", "show-playing", "sound", "ultra", "clock"};
     for (size_t i = 0; i < sizeof writers / sizeof *writers; i++)
@@ -1383,6 +1448,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "change")) { config_load(&c); return change_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "clock")) { config_load(&c); return clock_cmd(&c, argc, argv); }
     if (!strcmp(cmd, "pause-apps")) { config_load(&c); return pause_apps_cmd(&c, argc, argv); }
+    if (!strcmp(cmd, "model") || !strcmp(cmd, "lock-model")) { config_load(&c); return model_cmd(&c, argc, argv, *cmd == 'l'); }
     if (!strcmp(cmd, "page")) { config_load(&c); return page_cmd(&c, argc, argv); }
     if ((!strcmp(cmd, "web-internet") || !strcmp(cmd, "react-to-sound") || !strcmp(cmd, "show-playing") || !strcmp(cmd, "sound") || !strcmp(cmd, "ultra")) && argc > 2) {
         config_load(&c);
@@ -1411,6 +1477,7 @@ int main(int argc, char **argv)
         if (argc > 3) sscanf(argv[3], "%dx%d", &w, &h);
         if (w < 16 || h < 16 || w > 7680 || h > 4320) { fprintf(stderr, "livewall: size must be between 16x16 and 7680x4320\n"); return 1; }
         const char *wall = c.lock[0] ? c.lock : c.current;
+        lock_bg = true;
         int r = snapshot(wall, out, breathes(wall) ? 4.5 : 8.0, w, h);
         if (!r) puts(out);
         return r;
@@ -1419,8 +1486,9 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "lock-speed")) own = SHOW_SPEED;
     else if (!strcmp(cmd, "lock-brightness")) own = SHOW_BRIGHTNESS;
     else if (!strcmp(cmd, "lock-breathing")) own = SHOW_BREATH;
+    else if (!strcmp(cmd, "lock-look")) own = SHOW_LOOK;
     if (own >= 0 && argc > 2) {
-        int v = own == SHOW_BREATH ? breath_named(argv[2]) : atoi(argv[2]);
+        int v = own == SHOW_BREATH ? breath_named(argv[2]) : own == SHOW_LOOK ? look_typed(argv[2]) : atoi(argv[2]);
         bool same = !strcmp(argv[2], "same");
         if (v < 0 && !same) return 1;
         config_load(&c);
@@ -1437,11 +1505,11 @@ int main(int argc, char **argv)
         else c.resolution = v < 0 ? 0 : v > 4 ? 4 : v;
         return set_and_reload(&c);
     }
-    if (!strcmp(cmd, "breathing") && argc > 2) {
-        int i = breath_named(argv[2]);
+    if ((!strcmp(cmd, "breathing") || !strcmp(cmd, "look")) && argc > 2) {
+        int i = *cmd == 'l' ? look_typed(argv[2]) : breath_named(argv[2]);
         if (i < 0) return 1;
         config_load(&c);
-        c.breath = i;
+        *(*cmd == 'l' ? &c.look : &c.breath) = i;
         return set_and_reload(&c);
     }
     if (!strcmp(cmd, "fit") && argc > 2) {

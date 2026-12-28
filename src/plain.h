@@ -30,7 +30,7 @@ void nat_free(void *p);
 /* As in common.h, for the 3D model's program (linux/modelhelp.c). */
 void str_copy(WCHAR *dst, const WCHAR *src, int cap);
 void str_cat(WCHAR *dst, const WCHAR *src, int cap);
-BOOL str_ieq(const WCHAR *a, const WCHAR *b);
+static inline BOOL str_ieq(const WCHAR *a, const WCHAR *b) { return !wcscasecmp(a, b); }
 const WCHAR *path_file(const WCHAR *path);
 void log_line(const WCHAR *fmt, ...);
 DWORD GetTickCount(void);

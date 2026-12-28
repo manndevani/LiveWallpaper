@@ -34,4 +34,5 @@ typedef bool (*FramesOther)(void *with, const DecMsg *m, const int *fds, int nfd
 bool frames_service(Frames *f, FramesOther other, void *with);
 GLuint frames_tex(const Frames *f);     /* the newest frame, 0 if there is none; its first row is the top */
 void frames_stop(Frames *f);            /* ends the helper; the frame stays */
+void frames_settle(Frames *f);          /* the same, and what else it had for frames goes */
 void frames_close(Frames *f);           /* and drops the frame */
