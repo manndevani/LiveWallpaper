@@ -41,7 +41,7 @@ enum { D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_BORDER, D3D11_TEXTURE_A
 enum { D3D11_COMPARISON_NEVER, D3D11_COMPARISON_LESS, D3D11_COMPARISON_LESS_EQUAL };
 enum { D3D11_FILL_SOLID, D3D11_CULL_NONE = 1, D3D11_CULL_FRONT, D3D11_CULL_BACK };
 enum { D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_SRC_COLOR, D3D11_BLEND_INV_SRC_COLOR, D3D11_BLEND_SRC_ALPHA,
-       D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_BLEND_FACTOR };
+       D3D11_BLEND_INV_SRC_ALPHA }; /* and no blend factor: WSL's driver takes it for 0 */
 enum { D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_MAX, D3D11_COLOR_WRITE_ENABLE_ALL = 15 };
 #define D3D11_FLOAT32_MAX 3.402823466e+38f
 
@@ -100,7 +100,7 @@ void d3d_set_consts(BOOL vertex, UINT from, UINT n, Thing *const *b);
 void d3d_set_samplers(UINT from, UINT n, Thing *const *s);
 void d3d_set_targets(UINT n, Thing *const *rtv, Thing *z);
 void d3d_set_corners(UINT slot, Thing *b, UINT stride, UINT at);
-void d3d_set_states(Thing *const *raster, Thing *const *depth, Thing *const *blend, const float *factor); /* NULL: as it is */
+void d3d_set_states(Thing *const *raster, Thing *const *depth, Thing *const *blend); /* NULL: as it is */
 void d3d_set_index(Thing *b);
 void d3d_set_layout(Thing *l);
 void d3d_set_view(const D3D11_VIEWPORT *v);
@@ -142,7 +142,7 @@ HRESULT d3d_marked(Thing *query); /* S_FALSE: not yet */
 #define ID3D11DeviceContext_PSSetConstantBuffers(c, from, n, b) d3d_set_consts(FALSE, from, n, b)
 #define ID3D11DeviceContext_PSSetSamplers(c, from, n, s) d3d_set_samplers(from, n, s)
 #define ID3D11DeviceContext_OMSetRenderTargets(c, n, r, z) d3d_set_targets(n, r, z)
-#define ID3D11DeviceContext_OMSetBlendState(c, b, f, m) d3d_set_blend(b, f)
+#define ID3D11DeviceContext_OMSetBlendState(c, b, f, m) ((void)(f), d3d_set_blend(b))
 #define ID3D11DeviceContext_OMSetDepthStencilState(c, s, r) d3d_set_depth(s)
 #define ID3D11DeviceContext_RSSetState(c, s) d3d_set_raster(s)
 #define ID3D11DeviceContext_RSSetViewports(c, n, v) d3d_set_view(v)
@@ -169,6 +169,6 @@ static inline HRESULT d3d_srv(Thing *of, const D3D11_SHADER_RESOURCE_VIEW_DESC *
 {
     return d3d_view(of, d && d->ViewDimension == D3D11_SRV_DIMENSION_BUFFER ? d->Format : DXGI_FORMAT_UNKNOWN, o);
 }
-static inline void d3d_set_raster(Thing *s) { d3d_set_states(&s, NULL, NULL, NULL); }
-static inline void d3d_set_depth(Thing *s) { d3d_set_states(NULL, &s, NULL, NULL); }
-static inline void d3d_set_blend(Thing *s, const float *f) { d3d_set_states(NULL, NULL, &s, f); }
+static inline void d3d_set_raster(Thing *s) { d3d_set_states(&s, NULL, NULL); }
+static inline void d3d_set_depth(Thing *s) { d3d_set_states(NULL, &s, NULL); }
+static inline void d3d_set_blend(Thing *s) { d3d_set_states(NULL, NULL, &s); }

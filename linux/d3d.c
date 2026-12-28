@@ -75,7 +75,7 @@ static const struct { GLenum inside, order, type; int bytes; BOOL depth; } kForm
     [DXGI_FORMAT_R32G32B32A32_FLOAT] = {GL_RGBA32F, GL_RGBA, GL_FLOAT, 16, 0},
     [DXGI_FORMAT_R32G32B32A32_UINT] = {GL_RGBA32UI, GL_RGBA_INTEGER, GL_UNSIGNED_INT, 16, 0},
 };
-static const GLenum kBlend[] = {GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_CONSTANT_COLOR};
+static const GLenum kBlend[] = {GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA};
 
 typedef struct {
     Thing *vs, *ps;
@@ -100,7 +100,6 @@ static struct {
     Thing *vs, *ps, *vt[LISTS], *pt[TEXTURES], *vc[CONSTS], *pc[CONSTS], *samp[SAMPLERS], *rt[2], *z, *raster, *depth, *blend, *vb[2], *ib,
         *layout;
     UINT stride[2], at[2];
-    float factor[4];
     D3D11_VIEWPORT view;
     D3D11_RECT cut;
     /* as OpenGL has it now */
@@ -475,7 +474,7 @@ void d3d_set_targets(UINT n, Thing *const *rtv, Thing *z)
 void d3d_set_corners(UINT slot, Thing *b, UINT stride, UINT at) { g.vb[slot] = b, g.stride[slot] = stride, g.at[slot] = at; }
 void d3d_set_index(Thing *b) { g.ib = b; }
 void d3d_set_layout(Thing *l) { g.layout = l; }
-void d3d_set_states(Thing *const *raster, Thing *const *depth, Thing *const *blend, const float *factor)
+void d3d_set_states(Thing *const *raster, Thing *const *depth, Thing *const *blend)
 {
     if (raster)
         g.raster = *raster;
@@ -483,8 +482,6 @@ void d3d_set_states(Thing *const *raster, Thing *const *depth, Thing *const *ble
         g.depth = *depth;
     if (blend)
         g.blend = *blend;
-    if (factor)
-        memcpy(g.factor, factor, sizeof g.factor);
 }
 void d3d_set_view(const D3D11_VIEWPORT *v) { g.view = *v; }
 void d3d_set_scissor(const D3D11_RECT *r) { g.cut = *r; }
@@ -727,7 +724,6 @@ static BOOL apply(void)
                             kBlend[b->RenderTarget[0].SrcBlendAlpha], kBlend[b->RenderTarget[0].DestBlendAlpha]);
         glBlendEquationSeparate(b->RenderTarget[0].BlendOp == D3D11_BLEND_OP_MAX ? GL_MAX : GL_FUNC_ADD,
                                 b->RenderTarget[0].BlendOpAlpha == D3D11_BLEND_OP_MAX ? GL_MAX : GL_FUNC_ADD);
-        glBlendColor(g.factor[0], g.factor[1], g.factor[2], g.factor[3]);
     } else {
         glDisable(GL_BLEND);
     }

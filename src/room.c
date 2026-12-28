@@ -232,7 +232,7 @@ BOOL room_open(int nr)
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     memset(&b, 0, sizeof b);
     b.RenderTarget[0].BlendEnable = TRUE;
-    b.RenderTarget[0].SrcBlend = b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR;
+    b.RenderTarget[0].SrcBlend = b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     b.RenderTarget[0].DestBlend = b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
     b.RenderTarget[0].BlendOp = b.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     b.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
@@ -272,11 +272,10 @@ static UINT strips(UINT times, UINT h) { return times * ((h + STRIP - 1) / STRIP
 static void add_up(RoomConsts *c, int what, UINT times, UINT w, UINT h, ID3D11RenderTargetView *a, ID3D11RenderTargetView *b,
                    UINT from, UINT to, UINT apart)
 {
-    float share[4];
+    static const float kNone[4] = {0, 0, 0, 0};
     UINT i, high = strips(1, h);
-    share[0] = share[1] = share[2] = share[3] = 1.0f / times;
     begin(a, b, !from);
-    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, rm.add, share, 0xFFFFFFFF);
+    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, rm.add, kNone, 0xFFFFFFFF);
     for (i = from; i < to; i++) {
         UINT y = i % high * STRIP;
         pass(c, what, i / high * apart % times, times, w, h, y, min(y + STRIP, h));

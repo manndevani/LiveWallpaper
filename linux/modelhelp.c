@@ -3,7 +3,8 @@
  *
  * So far it only makes pictures, to compare with Windows (docs/STAGE.md, "On Linux"):
  *     livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [move=still,turn=30,...] [look, 0..4] [frames]
- * With more than one frame it draws those before it too, 30 a second, and says how long they took.
+ * With more than one frame it draws those before it too, 30 a second, and says how long they took. After that, "pieces"
+ * draws a scene a little at a time, as on the desktop, and "early" shows it while it is still grainy, as on the lock screen.
  * livewall doesn't start it yet. */
 #include "../src/config.h"
 #include "../src/model.h"
@@ -304,7 +305,9 @@ static int snapshot(int n, char **a)
         pose_words(words, &source_pose);
     }
     source_look = n > 6 ? (UINT)atoi(a[6]) : LOOK_STUDIO;
-    int frames = n > 7 ? atoi(a[7]) : 1;
+    int frames = n > 7 ? atoi(a[7]) : 1, tries = 0, shown = 0;
+    source_early = n > 8 && !strcmp(a[8], "early");
+    source_patient = source_early || (n > 8 && !strcmp(a[8], "pieces"));
     BYTE *px = nat_alloc((size_t)w * h * 4);
     if (px && make_picture(w, h) && src_model.open(path, &info)) {
         if (frames > 1) {
@@ -325,6 +328,16 @@ static int snapshot(int n, char **a)
         }
         DWORD t = GetTickCount();
         BOOL drawn = src_model.draw(&f, TRUE);
+        for (; src_model.waiting && src_model.waiting() && tries < 10000; tries++) {
+            struct timespec nap = {0, 5000000};
+            shown += drawn;
+            if (drawn)
+                glFinish(); /* as when a picture is handed over. WSL's driver locks itself out when hundreds of drawings pile up */
+            nanosleep(&nap, NULL);
+            drawn = src_model.draw(&f, FALSE);
+        }
+        if (tries)
+            lw_log("after %d tries, shown %d times before", tries, shown);
         glFinish();
         lw_log("%s in %u ms", drawn ? "drawn" : "NOT drawn", GetTickCount() - t);
         glBindFramebuffer(GL_FRAMEBUFFER, d3d_target(gfx.backbuf));

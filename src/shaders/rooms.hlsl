@@ -344,7 +344,7 @@ float3 bounced(float3 p, float3 n)
 }
 
 struct Out { float4 rest : SV_Target0, sun : SV_Target1; };
-Out ps_main(float4 at : SV_Position)
+Out one(float4 at)
 {
     Out o;
     o.rest = o.sun = 0;
@@ -406,6 +406,15 @@ Out ps_main(float4 at : SV_Position)
     }
     if (what == WHAT_SUN)
         o.rest = o.sun;
+    return o;
+}
+
+// Its share of the sum. Not as a blend factor, which the driver in WSL takes for 0.
+Out ps_main(float4 at : SV_Position)
+{
+    Out o = one(at);
+    o.rest *= 1 / step_.z;
+    o.sun *= 1 / step_.z;
     return o;
 }
 #endif
