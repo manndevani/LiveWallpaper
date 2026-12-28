@@ -59,12 +59,12 @@ A test program outside the project: a round studio room, one soft shadow, a made
 | 1. Reading the file | **Done.** `glbdec.c` with `linux/modelread.c` for pictures (PNG, JPEG; WebP through the system's libwebp) and threads. Not yet part of a program |
 | 2. The shaders as GLSL ES | **Done.** All 41 compile on two drivers in WSL (d3d12, llvmpipe) |
 | 3. The drawing layer, a model that stands still in the studio | **Done.** `livewall-model` (`linux/modelhelp.c`) makes pictures; nothing starts it yet and it isn't installed. The same picture as on Windows, see below |
-| 4. Movement, glass, the looks | next. One moment of an animation is right already. To do: drawing on and on, glass (18 textures in one shader, ES 3.0 promises 16), the looks, the letters (`write_letters` is empty on Linux) |
-| 5. The twelve scenes | |
+| 4. Movement, glass, the looks | **Done.** Frames drawn one after another are the same to the last bit as each drawn alone. Glass takes 16 pictures instead of 18 (`LW_GLES` in `room_unseen`), as many as every card has. The Letters look has Monofur, made bolder, where Windows has Consolas, so its letters are others |
+| 5. The twelve scenes | next. `room.c` adds its pictures up with a blend factor, which WSL's d3d12 driver takes for 0 (FINDINGS.md) |
 | 6. `livewall -set`, the lock screen, a wallpaper per screen, `-snapshot` | |
 | 7. Settings: the 3D tab, the preview, all choices | |
 
-**Test for part 3:** `livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [turn=30,light=night,...] [look]`, beside `livewall.exe -snapshot` of the same (always 960 x 540). Compared 2026-12-28: 15 pictures (four kinds of light, turned, moved, bones, shapes, files up to 26 MB), also two at 3840 x 2160: about 0.3 of 255 apart on average. More only at the rims of see-through pictures (decoded differently, part 1), and where a model's flat underside lies exactly in the floor: there both flicker between the two, each its own way.
+**Test for part 3:** `livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [turn=30,light=night,...] [look, 0..4] [frames]` (with more than one frame it says how long they take), beside `livewall.exe -snapshot` of the same (always 960 x 540). Compared 2026-12-28: 15 pictures (four kinds of light, turned, moved, bones, shapes, files up to 26 MB), also two at 3840 x 2160: about 0.3 of 255 apart on average. More only at the rims of see-through pictures (decoded differently, part 1), and where a model's flat underside lies exactly in the floor: there both flicker between the two, each its own way.
 
 **Test for part 1:** `tools/stage/read.c` writes down what the reader makes of a file, on either system, and `tools/stage/blocks.js` compares.
 

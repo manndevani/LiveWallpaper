@@ -419,6 +419,13 @@ float3 through_glass(float3 p)
 }
 
 // How much of the light reaches the floor at p.
+float3 floor_shade(float3 p, float lit, float close)
+{
+    float3 shade = lerp(low.w, 1, lit) * (1 - high.w * saturate(close));
+    [branch] if (pane.w > 0)
+        shade *= through_glass(p);
+    return shade;
+}
 float3 on_floor(float3 p, float2 px)
 {
     float lit, close;
@@ -429,10 +436,7 @@ float3 on_floor(float3 p, float2 px)
         lit = lamp(p, px, soft.x);
         close = contact(p, px);
     }
-    float3 shade = lerp(low.w, 1, lit) * (1 - high.w * saturate(close));
-    [branch] if (pane.w > 0)
-        shade *= through_glass(p);
-    return shade;
+    return floor_shade(p, lit, close);
 }
 
 float4 ps_room(VsOut i) : SV_Target
@@ -644,7 +648,11 @@ float3 room_unseen(float3 at, float2 px)
         return seen_around(normalize(at - float3(0, 1, 0)), 0);
     float3 c = room_at(at, normalize(at - eye.xyz)) * floor_.w;
     if (at.y < 0.01 && length(at.xz) < soft.z * 0.75)
+#ifdef LW_GLES // OpenGL ES promises only 16 pictures: without the two that are there to save time (tFall, tContact)
+        c *= floor_shade(at, lamp(at, px, soft.x), contact(at, px));
+#else
         c *= on_floor(at, px);
+#endif
     return c;
 }
 float3 behind(float2 uv, float lod) // tBehind, never beyond its edge

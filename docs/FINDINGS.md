@@ -2312,3 +2312,5 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **OpenGL ES 3 can't read a depth picture smoothly** unless it compares: by the standard it gives black, without an error (not tried). The layer keeps a copy as plain numbers for that, made again only after the picture was drawn into.
 - **A texture and a renderbuffer can have the same number.** A list of framebuffers by those numbers must tell them apart.
 - **WSL shuts down when nothing runs in it, and `/tmp` is empty afterwards.** Test builds belong in the home folder.
+- **WSL's d3d12 driver takes a constant blend factor for 0** (`GL_CONSTANT_COLOR` and `GL_CONSTANT_ALPHA`, Mesa 26.2.4, into RGBA16F; llvmpipe does it right). A sum of pictures came out black, without an error. For glass each picture's share is now taken in the shader (`dim` in `blit.hlsl`): on Windows the same to the last bit.
+- **What the layer costs:** about 0.3 ms of the processor's time a frame (robot, 53 draws), the driver 1.3 ms. The copies of depth pictures (512 x 512, two a frame) can't be measured: 11.6 ms with them, 11.7 without.

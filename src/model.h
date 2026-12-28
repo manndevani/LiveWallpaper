@@ -157,6 +157,9 @@ void work_together(void (*work)(void *arg), void *arg, UINT most);
 LONG model_read(const WCHAR *path, UINT side, ModelShare *got, const BYTE **block);
 void model_read_end(void);
 
+/* The Letters look's letters to choose from. */
+enum { FROM = '!', MANY = '~' - '!' + 1 };
+
 #ifdef _WIN32
 /* The helper's main: "-model <share> <kick> <done> <parent>". */
 int glbdec_run(const WCHAR *args);

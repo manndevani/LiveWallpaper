@@ -1096,7 +1096,7 @@ static BOOL make_state(void)
     b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_SRC_ALPHA;
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.times);
-    b.RenderTarget[0].SrcBlend = b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR;
+    b.RenderTarget[0].SrcBlend = b.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
     b.RenderTarget[0].DestBlend = b.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
     if (SUCCEEDED(hr))
         hr = ID3D11Device_CreateBlendState(gfx.dev, &b, &md.add);
@@ -2001,8 +2001,6 @@ static void sort_parts(const StageConsts *c)
             swap_parts(k, k - 1);
 }
 
-enum { FROM = '!', MANY = '~' - '!' + 1 }; /* the letters to choose from */
-
 /* All of them, white on black, w x h each, side by side: a byte for each pixel. */
 #ifdef _WIN32
 static BOOL write_letters(int w, int h, BYTE *px)
@@ -2051,7 +2049,7 @@ static BOOL write_letters(int w, int h, BYTE *px)
     return bmp && font;
 }
 #else
-static BOOL write_letters(int w, int h, BYTE *px) { return (void)w, (void)h, (void)px, FALSE; } /* not yet: docs/STAGE.md, "On Linux" */
+BOOL write_letters(int w, int h, BYTE *px); /* linux/modelhelp.c */
 #endif
 
 /* The letters of the Letters look, w x h each, side by side in one picture: a
@@ -2691,7 +2689,7 @@ static BOOL draw_model(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv, double 
 #define AVERAGE 16
 static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
 {
-    static const float kShare[4] = {1.0f / AVERAGE, 1.0f / AVERAGE, 1.0f / AVERAGE, 1.0f / AVERAGE}, kNone[4] = {0, 0, 0, 0};
+    static const float kNone[4] = {0, 0, 0, 0};
     ID3D11RenderTargetView *was = gfx.rtv;
     Small sum = {NULL, NULL};
     FrameConsts c;
@@ -2701,6 +2699,7 @@ static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
     c.res[0] = (float)gfx.bw;
     c.res[1] = (float)gfx.bh;
     c.fit[0] = c.fit[1] = 1;
+    c.dim = 1 - 1.0f / AVERAGE; /* each one's share; not as a blend factor, which the driver in WSL takes for 0 */
     if (ok)
         ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, sum.rtv, kNone);
     for (i = 0; i < AVERAGE && ok; i++) { /* 4 x 4, each row and column a little further: no two on one line */
@@ -2709,7 +2708,7 @@ static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
         md.picture = i + 1;
         ok = draw_model(to, rtv, 0);
         gfx.rtv = sum.rtv;
-        ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.add, kShare, 0xFFFFFFFF);
+        ID3D11DeviceContext_OMSetBlendState(gfx.ctx, md.add, kNone, 0xFFFFFFFF);
         gfx_draw(md.blit, md.pic, &c);
         ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, kNone, 0xFFFFFFFF);
         gfx.rtv = was;
@@ -2718,6 +2717,7 @@ static BOOL draw_many(ID3D11Texture2D *to, ID3D11RenderTargetView *rtv)
     }
     md.nudge[0] = md.nudge[1] = 0;
     md.picture = 0;
+    c.dim = 0;
     if (ok) {
         gfx.rtv = rtv;
         gfx_draw(md.blit, sum.s, &c);

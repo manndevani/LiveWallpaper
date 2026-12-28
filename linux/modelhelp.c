@@ -2,7 +2,8 @@
  * (gfx.h, model.h, room.h), here on OpenGL ES (d3d.h).
  *
  * So far it only makes pictures, to compare with Windows (docs/STAGE.md, "On Linux"):
- *     livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [move=still,turn=30,...] [look, 0..4]
+ *     livewall-model -snapshot <model.glb> <out.png> [width] [height] [seconds] [move=still,turn=30,...] [look, 0..4] [frames]
+ * With more than one frame it draws those before it too, 30 a second, and says how long they took.
  * livewall doesn't start it yet. */
 #include "../src/config.h"
 #include "../src/model.h"
@@ -21,6 +22,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <wctype.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
 #include "ps_blit.h"
 #include "vs_full.h"
 
@@ -169,6 +173,41 @@ BYTE *pack_file(const WCHAR *resource, const WCHAR *name, DWORD *size)
     return p;
 }
 
+/* ---- the Letters look's letters ---------------------------------------------------- */
+
+extern const BYTE letters_font[], letters_font_end[]; /* build/rooms.S */
+
+BOOL write_letters(int w, int h, BYTE *px)
+{
+    FT_Library lib;
+    FT_Face f;
+    BOOL ok = FALSE;
+    if (FT_Init_FreeType(&lib))
+        return FALSE;
+    if (!FT_New_Memory_Face(lib, letters_font, letters_font_end - letters_font, 0, &f)) {
+        /* As wide as its place, so that they stand as close as on Windows; the tallest and the deepest one in the middle of it. */
+        FT_Size_RequestRec size = {.type = FT_SIZE_REQUEST_TYPE_NOMINAL, .width = (FT_Long)w * 64 * f->units_per_EM / f->max_advance_width};
+        size.height = size.width * 9 / 8;
+        ok = !FT_Request_Size(f, &size);
+        FT_Pos line = (h * 64 + f->size->metrics.ascender + f->size->metrics.descender) / 2;
+        for (int i = 0; i < MANY && ok; i++) {
+            if (FT_Load_Char(f, (FT_ULong)(FROM + i), FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) {
+                ok = FALSE;
+                break;
+            }
+            FT_Outline *o = &f->glyph->outline;
+            FT_Pos bold = size.width / 17; /* about as heavy as Consolas Bold, which Windows takes */
+            FT_Bitmap to = {.rows = (unsigned)h, .width = (unsigned)w, .pitch = w * MANY, .buffer = px + w * i, .num_grays = 256, .pixel_mode = FT_PIXEL_MODE_GRAY};
+            FT_Outline_Embolden(o, bold);
+            FT_Outline_Translate(o, (w * 64 - f->glyph->metrics.horiAdvance - bold) / 2, h * 64 - line);
+            ok = !FT_Outline_Get_Bitmap(lib, o, &to);
+        }
+        FT_Done_Face(f);
+    }
+    FT_Done_FreeType(lib);
+    return ok;
+}
+
 /* ---- what gfx.h has on Windows -------------------------------------------------------- */
 
 void gfx_unbind(void) { d3d_set_targets(0, NULL, NULL); }
@@ -265,8 +304,25 @@ static int snapshot(int n, char **a)
         pose_words(words, &source_pose);
     }
     source_look = n > 6 ? (UINT)atoi(a[6]) : LOOK_STUDIO;
+    int frames = n > 7 ? atoi(a[7]) : 1;
     BYTE *px = nat_alloc((size_t)w * h * 4);
     if (px && make_picture(w, h) && src_model.open(path, &info)) {
+        if (frames > 1) {
+            LARGE_INTEGER from, to;
+            clock_t busy = 0;
+            FrameInfo g = f;
+            QueryPerformanceCounter(&from);
+            for (int i = 1; i < frames; i++) {
+                g.time = f.time - (frames - i) / 30.0;
+                src_model.draw(&g, i == 1);
+                glFinish();
+                if (i == 1) /* that one makes everything first */
+                    QueryPerformanceCounter(&from), busy = clock();
+            }
+            QueryPerformanceCounter(&to);
+            lw_log("%.2f ms a frame, %.2f of them the processor's", (double)(to.QuadPart - from.QuadPart) / 1000 / max(frames - 2, 1),
+                   (double)(clock() - busy) * 1000 / CLOCKS_PER_SEC / max(frames - 2, 1));
+        }
         DWORD t = GetTickCount();
         BOOL drawn = src_model.draw(&f, TRUE);
         glFinish();

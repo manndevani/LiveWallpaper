@@ -54,7 +54,7 @@ OBJ          += $(BUILD)/native/voice_mpv.o $(BUILD)/native/mpv_lib.o # a video'
 # livewall-model: 3D models (../src/src_model.c), drawn by the code Windows draws them with, on OpenGL ES (d3d.c). Its
 # shaders are made by tools/stage/glsl.js. Not installed yet: livewall doesn't start it so far (docs/STAGE.md, "On Linux").
 MODEL_OBJ    := $(BUILD)/model/src_model.o $(BUILD)/model/room.o $(BUILD)/model/pose.o $(BUILD)/model/glbdec.o $(BUILD)/modelhelp.o \
-                $(BUILD)/modelread.o $(BUILD)/d3d.o $(BUILD)/png.o $(BUILD)/egl.o $(BUILD)/rooms.o
+                $(BUILD)/modelread.o $(BUILD)/d3d.o $(BUILD)/png.o $(BUILD)/egl.o $(BUILD)/rooms.o $(FREETYPE:%=$(BUILD)/freetype/%.o)
 
 SET_OBJ := $(BUILD)/settings.o $(BUILD)/gallery.o $(BUILD)/files.o $(BUILD)/config.o $(BUILD)/ctl.o $(BUILD)/import.o $(BUILD)/json.o \
            $(BUILD)/page.o $(BUILD)/props.o $(BUILD)/clocktext.o $(BUILD)/clockface.o
@@ -133,9 +133,10 @@ $(BUILD)/model/%.o: ../src/%.c $(wildcard ../src/*.h) d3d.h $(STAGE) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(APART) -Wno-missing-field-initializers -I$(BUILD)/stage -c -o $@ $<
 $(BUILD)/modelhelp.o $(BUILD)/d3d.o: d3d.h $(STAGE) $(wildcard ../src/*.h)
+$(BUILD)/modelhelp.o: CFLAGS := $(FT) $(CFLAGS)
 $(BUILD)/modelhelp.o: CFLAGS += -I$(BUILD)/stage -Wno-format-truncation
 $(BUILD)/modelread.o: ../src/model.h ../src/plain.h
-$(BUILD)/rooms.S: rooms.sh $(wildcard ../src/rooms/*.jpg) $(wildcard ../shaders/stage/room*.glsl) | $(BUILD)
+$(BUILD)/rooms.S: rooms.sh ../src/scene/fonts/Monofur-PK7og.ttf $(wildcard ../src/rooms/*.jpg) $(wildcard ../shaders/stage/room*.glsl) | $(BUILD)
 	sh rooms.sh > $@
 $(BUILD)/rooms.o: $(BUILD)/rooms.S
 	$(CC) -c -o $@ $<
