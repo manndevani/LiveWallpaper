@@ -2279,3 +2279,9 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Points in the shadow picture are enough for soft shadows, not for sharp ones.** Leaving out points as a part is clear (`ps_veil`) gives a clean shadow in the studio, where every look takes in a wide circle. In the sunlit scenes the edge near the object is only a few points wide, and the shadow was speckled. There a picture of how much light is stopped (`ps_cover`: colour adds up as 1 - (1 - a)(1 - b), alpha keeps the nearest distance) is blurred instead.
 - **What it costs:** in the studio nothing that can be told (8.6 against 8.5 ms a frame, Intel UHD), in Blinds about 1.1 ms (11.1 against 10.0), 4 MB on the graphics card, only for models with such parts.
 - **`sClamp` has white beyond the edges:** a picture where white means something needs its places held inside, or a line shows where it ends.
+
+## Twenty minutes of a moving 3D model (2026-12-28, Intel UHD, 1920x1080)
+
+- **Nothing grows for long.** A made-up walking figure of 200,000 triangles and 21 bones in Blinds, on two half screens of a test engine, set to 60 fps with power-saving graphics. The private working set went from 5.5 to 7.9 MB in the first five minutes and was 8.0 at the end; committed memory stayed at 132 MB, shared graphics memory at 106 to 111 MB, handles at 384 to 394.
+- **The speed holds:** the guard went to 30 fps after ten seconds (94% busy at 60), then about 30 a second all the way, 9.4 to 10.0 ms a frame (median of every two minutes). Two single seconds were slower (80 and 125 ms a frame on average); the PC was in use, and the cause was not looked for.
+- **Warmth and work:** 61 to 74 °C on the processor, about 1.5% of one processor core.
