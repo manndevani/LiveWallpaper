@@ -23,15 +23,19 @@ typedef struct {
     RoomRays rays;
     ID3D11Query *mark; /* the card has done what it was last given */
     UINT done, bite; /* strips done, and how many it gets at a time */
+    UINT least;      /* and never fewer: once something is shown, the card's answer comes late however little it had to do */
+    UINT shows;      /* it can be shown after so many of the pictures that are added up */
     LONGLONG given;  /* when it got the last ones */
 } RoomView;
-typedef enum { ROOM_FAILED, ROOM_WAIT, ROOM_READY } RoomState;
+typedef enum { ROOM_ALL, ROOM_PIECES, ROOM_EARLY } RoomHow;
+typedef enum { ROOM_FAILED, ROOM_WAIT, ROOM_ROUGH, ROOM_READY } RoomState;
 
 BOOL room_open(int nr);  /* its program and its light; TRUE too if it is open already */
 void room_close(void);
-/* whole: all at once. Otherwise as much as the card does between two calls: ROOM_WAIT until it is done, and rays count
-   at the first call (o is empty then). */
-RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, BOOL whole);
+/* ROOM_ALL: all at once. ROOM_PIECES: as much as the card does between two calls, ROOM_WAIT until it is done, and rays
+   count at the first call (o is empty then). ROOM_EARLY: the same, and now and then ROOM_ROUGH: o has pictures that
+   can be shown already, a little grainy; ROOM_WAIT leaves them as they are. */
+RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, RoomHow how);
 BOOL room_part(RoomView *o, UINT x, UINT y, UINT w, UINT h); /* from then on only this part of it */
 void room_view_free(RoomView *o);
 /* What of the sun's light comes to the model: a picture around mid, x and y its half sides. */

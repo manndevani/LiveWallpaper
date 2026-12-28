@@ -43,6 +43,7 @@ extern Pose source_pose;
 /* What takes long is done a little with each draw(), which returns FALSE until then: the engine and the screen saver
    go on answering meanwhile. FALSE: all of it at once (pictures of it). */
 extern BOOL source_patient;
+extern BOOL source_early; /* and shows it as soon as it can be told what it is, grainy at first: the lock screen, which has nothing else to show */
 extern BOOL source_live;  /* it stays ready to be drawn anew, also if nothing moves: Settings' preview */
 /* For wallpaper id: its pose and this look. id NULL: as every model starts, for the library's pictures. */
 void source_model(const WCHAR *id, BOOL lock, UINT look);

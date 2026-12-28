@@ -30,7 +30,7 @@ static const struct {
 };
 
 Pose source_pose = {{MOVE_STATIC, 100, 100}};
-BOOL source_live, source_patient;
+BOOL source_live, source_patient, source_early;
 
 void pose_first(Pose *p)
 {

@@ -170,7 +170,7 @@ static void render(BOOL force)
     double dt;
     QueryPerformanceCounter(&now);
     dt = (double)(now.QuadPart - v.last) / (double)v.qpf;
-    if (dt < 0 || dt > 0.25)
+    if (dt < 0 || dt > 0.25 || !v.animate) /* on battery it stands still, also while its scene gets finer */
         dt = 0;
     v.last = now.QuadPart;
     v.anim += v.info.breathes ? dt : dt * cfg.speed / 100.0;
@@ -215,7 +215,7 @@ static BOOL open_source(void)
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_model(id, TRUE, cfg.model_look);
-    source_patient = TRUE;
+    source_patient = source_early = TRUE;
     source_fps = cfg.fps;
     source_breath = cfg.breath;
     memset(&v.info, 0, sizeof v.info);
@@ -397,8 +397,10 @@ static int run(HWND parent)
 
     for (;;) {
         /* Until its first frame is up, always: a video has none yet when it
-           opens, and on battery that one is all it shows. */
-        BOOL want = v.src && !v.lost && timer && (!v.shown || (v.animate && !v.display_off));
+           opens, and on battery that one is all it shows. A 3D model's scene is
+           shown early and gets finer (source_early). */
+        BOOL finer = v.src && v.src->waiting && v.src->waiting();
+        BOOL want = v.src && !v.lost && timer && (!v.shown || finer || (v.animate && !v.display_off));
         DWORD wr;
         if (want != ticking) {
             if (want) {

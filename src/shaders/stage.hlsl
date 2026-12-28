@@ -530,14 +530,15 @@ Place ps_place(float4 at : SV_Position)
 // The sum of a room's many pictures -> what is kept of it: roots, finer than the screen shows.
 Texture2D tSum : register(t1);
 Texture2D tSumSun : register(t2);
+cbuffer Sum : register(b3) { float4 sum_ : packoffset(c6); } // rooms.hlsl's step_; x: 1 / how much of it is there
 struct Settled { float4 rest : SV_Target0, sun : SV_Target1; };
 Settled ps_settle(float4 at : SV_Position)
 {
     Settled o;
     int3 px = int3(at.xy, 0);
     float fine = (hash(at.xy) - 0.5) / 1023;
-    o.rest = float4(sqrt(tSum.Load(px).rgb) / 2 + fine, 1);
-    float3 s = sqrt(tSumSun.Load(px).rgb) / 2;
+    o.rest = float4(sqrt(tSum.Load(px).rgb * sum_.x) / 2 + fine, 1);
+    float3 s = sqrt(tSumSun.Load(px).rgb * sum_.x) / 2;
     o.sun = float4(s > 0 ? s + fine : 0, 1);
     return o;
 }

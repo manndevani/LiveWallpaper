@@ -20,6 +20,8 @@ const RoomDef kRoom[ROOMS] = {DEF(0), DEF(1), DEF(2), DEF(3), DEF(4), DEF(5), DE
 #define BLURS 5
 
 #define TIMES 64       /* so many pictures are added up: the soft edge of the sun, and smooth edges */
+#define FIRST_TIMES 8  /* ROOM_EARLY shows it after so many, and each time there are twice as many */
+#define APART 11       /* and takes them in this order, every 11th: so the first few are spread out too */
 #define SUN_TIMES 256
 #define SUN_SIDE 256
 #define STRIP 135      /* they are drawn so many rows at a time, so that the desktop can draw in between */
@@ -261,10 +263,10 @@ BOOL room_open(int nr)
     return ok;
 }
 
-/* `times` pictures into a (and b), added up: the strips from..to of all of them. */
+/* `times` pictures into a (and b), added up: the strips from..to of all of them. apart: picture i is number i * apart. */
 static UINT strips(UINT times, UINT h) { return times * ((h + STRIP - 1) / STRIP); }
 static void add_up(RoomConsts *c, int what, UINT times, UINT w, UINT h, ID3D11RenderTargetView *a, ID3D11RenderTargetView *b,
-                   UINT from, UINT to)
+                   UINT from, UINT to, UINT apart)
 {
     float share[4];
     UINT i, high = strips(1, h);
@@ -273,7 +275,7 @@ static void add_up(RoomConsts *c, int what, UINT times, UINT w, UINT h, ID3D11Re
     ID3D11DeviceContext_OMSetBlendState(gfx.ctx, rm.add, share, 0xFFFFFFFF);
     for (i = from; i < to; i++) {
         UINT y = i % high * STRIP;
-        pass(c, what, i / high, times, w, h, y, min(y + STRIP, h));
+        pass(c, what, i / high * apart % times, times, w, h, y, min(y + STRIP, h));
         if (high > 1)
             ID3D11DeviceContext_Flush(gfx.ctx);
     }
@@ -302,27 +304,28 @@ static UINT next_bite(RoomView *o)
     QueryPerformanceFrequency(&q);
     if (o->done) {
         UINT ms = (UINT)((now.QuadPart - o->given) * 1000 / q.QuadPart);
-        o->bite = ms < BITE_MS ? min(o->bite * 2, BITE_MOST) : ms > BITE_MS * 2 ? max(o->bite / 2, 1) : o->bite;
+        o->bite = ms < BITE_MS ? min(o->bite * 2, BITE_MOST) : ms > BITE_MS * 2 ? max(o->bite / 2, o->least) : o->bite;
     }
     o->given = now.QuadPart;
     return o->bite;
 }
 
-RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, BOOL whole)
+RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, RoomHow how)
 {
     static RoomConsts c;
     static ID3D11ShaderResourceView *none[2];
     ID3D11RenderTargetView *to[2] = {NULL, NULL}, *far_ = NULL;
     D3D11_QUERY_DESC qd = {D3D11_QUERY_EVENT, 0};
     D3D11_VIEWPORT vp;
-    UINT all = strips(TIMES, h), n;
-    BOOL ok;
+    UINT all = strips(TIMES, h), goal, n;
+    BOOL ok, last;
     if (!rm.nr)
         return ROOM_FAILED;
     if (!o->mark) {
         o->rays = *rays;
-        o->bite = 1;
+        o->bite = o->least = 1;
         o->done = 0;
+        o->shows = how == ROOM_EARLY ? FIRST_TIMES : TIMES;
         if (!target(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, &o->sum_to[0], &o->sum[0]) ||
             !target(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, &o->sum_to[1], &o->sum[1]) ||
             FAILED(ID3D11Device_CreateQuery(gfx.dev, &qd, &o->mark))) {
@@ -332,27 +335,36 @@ RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, BOOL whol
     }
     memset(&c, 0, sizeof c);
     c.rays = o->rays;
-    if (o->done < all) {
-        n = whole ? all : next_bite(o);
+    goal = strips(o->shows, h);
+    last = goal == all;
+    if (o->done < goal) {
+        n = how == ROOM_ALL ? all : next_bite(o);
         if (!n)
             return ROOM_WAIT;
-        n = min(n, all - o->done);
-        add_up(&c, WHAT_VIEW, TIMES, w, h, o->sum_to[0], o->sum_to[1], o->done, o->done + n);
+        n = min(n, goal - o->done);
+        add_up(&c, WHAT_VIEW, TIMES, w, h, o->sum_to[0], o->sum_to[1], o->done, o->done + n,
+               how == ROOM_EARLY ? APART : 1);
         o->done += n;
         ID3D11DeviceContext_End(gfx.ctx, (ID3D11Asynchronous *)o->mark);
-        if (!whole) {
+        if (how != ROOM_ALL) {
             ID3D11DeviceContext_Flush(gfx.ctx);
             return ROOM_WAIT;
         }
     } else if (ID3D11DeviceContext_GetData(gfx.ctx, (ID3D11Asynchronous *)o->mark, NULL, 0, 0) == S_FALSE) {
         return ROOM_WAIT;
     }
+    RELEASE(o->rest); /* the ones before, grainier */
+    RELEASE(o->sun);
+    RELEASE(o->far_);
     ok = target(w, h, DXGI_FORMAT_R10G10B10A2_UNORM, &to[0], &o->rest) &&
          target(w, h, DXGI_FORMAT_R10G10B10A2_UNORM, &to[1], &o->sun) && target(w, h, DXGI_FORMAT_R32_FLOAT, &far_, &o->far_);
     if (ok) {
         begin(far_, NULL, TRUE);
         pass(&c, WHAT_FAR, 0, 1, w, h, 0, h);
         end();
+        c.step[0] = (float)TIMES / o->shows;
+        ID3D11DeviceContext_UpdateSubresource(gfx.ctx, (ID3D11Resource *)rm.cb, 0, NULL, &c, 0, 0);
+        ID3D11DeviceContext_PSSetConstantBuffers(gfx.ctx, 3, 1, &rm.cb);
         ID3D11DeviceContext_OMSetRenderTargets(gfx.ctx, 2, to, NULL);
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 2, o->sum);
         ID3D11DeviceContext_PSSetShader(gfx.ctx, rm.settle, NULL, 0);
@@ -364,18 +376,23 @@ RoomState room_view(RoomView *o, UINT w, UINT h, const RoomRays *rays, BOOL whol
         ID3D11DeviceContext_Draw(gfx.ctx, 3, 0);
         gfx_unbind();
         ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 1, 2, none);
-        RELEASE(o->sum_to[0]);
-        RELEASE(o->sum_to[1]);
-        RELEASE(o->sum[0]);
-        RELEASE(o->sum[1]);
-        RELEASE(o->mark);
+        if (last) {
+            RELEASE(o->sum_to[0]);
+            RELEASE(o->sum_to[1]);
+            RELEASE(o->sum[0]);
+            RELEASE(o->sum[1]);
+            RELEASE(o->mark);
+        }
+        if (o->shows == FIRST_TIMES)
+            o->least = max(o->bite / 2, 1);
+        o->shows *= 2;
     } else {
         room_view_free(o);
     }
     RELEASE(to[0]);
     RELEASE(to[1]);
     RELEASE(far_);
-    return ok ? ROOM_READY : ROOM_FAILED;
+    return !ok ? ROOM_FAILED : last ? ROOM_READY : ROOM_ROUGH;
 }
 
 BOOL room_part(RoomView *o, UINT x, UINT y, UINT w, UINT h)
@@ -419,7 +436,7 @@ BOOL room_sun(ID3D11ShaderResourceView **o, const float mid[3], const float x[3]
     RELEASE(*o);
     ok = rm.nr && target(SUN_SIDE, SUN_SIDE, DXGI_FORMAT_R16G16B16A16_FLOAT, &rtv, o);
     if (ok)
-        add_up(&c, WHAT_SUN, SUN_TIMES, SUN_SIDE, SUN_SIDE, rtv, NULL, 0, strips(SUN_TIMES, SUN_SIDE));
+        add_up(&c, WHAT_SUN, SUN_TIMES, SUN_SIDE, SUN_SIDE, rtv, NULL, 0, strips(SUN_TIMES, SUN_SIDE), 1);
     RELEASE(rtv);
     return ok;
 }

@@ -2285,3 +2285,10 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 - **Nothing grows for long.** A made-up walking figure of 200,000 triangles and 21 bones in Blinds, on two half screens of a test engine, set to 60 fps with power-saving graphics. The private working set went from 5.5 to 7.9 MB in the first five minutes and was 8.0 at the end; committed memory stayed at 132 MB, shared graphics memory at 106 to 111 MB, handles at 384 to 394.
 - **The speed holds:** the guard went to 30 fps after ten seconds (94% busy at 60), then about 30 a second all the way, 9.4 to 10.0 ms a frame (median of every two minutes). Two single seconds were slower (80 and 125 ms a frame on average); the PC was in use, and the cause was not looked for.
 - **Warmth and work:** 61 to 74 °C on the processor, about 1.5% of one processor core.
+
+## A scene on the lock screen (2026-12-28, Intel UHD, 1920x1080)
+
+- **The lock screen stayed black until a scene was finished:** Blinds 2.6 s, Sand 7, Clay 9, a still glass model in Clay 16.6. On the desktop the old wallpaper covers that; the lock screen has nothing else to show. Now it shows the sum after 8 of the 64 pictures and again after 16, 32 and 64: something is there after 0.9 (Blinds), 1.5 (Sand), 1.8 (Clay) and 1.6 s.
+- **The first few of the 64 have to be spread out.** Taken in order, the first 8 look only at the middle of the sun. Every 11th leaves the smallest gaps for 8, 16 and 32, in the sun and inside the pixel (tried by sums: 2.7 times the ideal gap, against 16.5 in order).
+- **Once something is shown, the card's answer says nothing about the work:** it came after about 33 ms for one strip as for sixteen, so the pieces shrank to one strip and Blinds took 10 to 22 s. The size learned before anything shows is now the lower limit (half of it): 6 s for Blinds, with the model moving meanwhile; Clay 26.
+- **Two screens:** each gets its first picture before any gets finer, and they get finer one after the other.

@@ -194,6 +194,7 @@ static struct {
     BOOL loaded;
     BOOL broken;           /* the card couldn't draw it moving */
     BOOL waiting;          /* its room is still being drawn (source_patient) */
+    BOOL rough, anew;      /* it is there, but still grainy (source_early); and it has just changed */
     BOOL moving;           /* drawn anew each frame */
     BOOL live;             /* Settings' preview: how it stands may change at any moment */
     UINT look;             /* config.h, LOOK_... */
@@ -248,7 +249,7 @@ static struct {
     int sunny_nr;                    /* there, */
     int sunny_scale;                 /* for a model of this size */
     View view[SCREEN_MAX];
-    UINT views;
+    UINT views, vw, vh;   /* made for a back buffer of this size */
     /* what stays: the finished picture */
     ID3D11PixelShader *blit;
     ID3D11ShaderResourceView *pic;
@@ -2166,6 +2167,8 @@ static BOOL make_views(void)
     UINT i, side, wide = 0;
     BOOL ok = TRUE;
     free_views();
+    md.vw = gfx.bw;
+    md.vh = gfx.bh;
     for (i = 0; i < max(gfx.parts, 1u) && ok; i++) {
         UINT x0 = 0, y0 = 0, x1 = gfx.bw, y1 = gfx.bh;
         if (gfx.parts) {
@@ -2442,15 +2445,24 @@ static BOOL make_room_view(View *v, const StageConsts *c)
     }
     if (v->room_nr != nr || v->room_x != md.set.v[POSE_X] || v->room_y != md.set.v[POSE_Y])
         room_view_free(&v->room);
-    else if (v->room.rest)
+    else if (v->room.rest && !v->room.mark)
         return TRUE;
     v->room_nr = nr;
     v->room_x = md.set.v[POSE_X];
     v->room_y = md.set.v[POSE_Y];
-    st = room_view(&v->room, v->w, v->h, &c->rays, !source_patient);
-    md.waiting = st == ROOM_WAIT;
-    if (st != ROOM_READY)
+    st = room_view(&v->room, v->w, v->h, &c->rays, !source_patient ? ROOM_ALL : source_early ? ROOM_EARLY : ROOM_PIECES);
+    if (st == ROOM_FAILED)
         return FALSE;
+    if (st == ROOM_WAIT && !v->room.rest) {
+        md.waiting = TRUE;
+        return FALSE;
+    }
+    if (v->room.mark)
+        md.rough = TRUE;
+    if (st == ROOM_WAIT)
+        return TRUE;
+    md.anew = TRUE;
+    v->room_done = FALSE;
     if (c->around[2] > -90 && !v->mirror.s)
         return make_small(&v->mirror, v->aw, v->ah, DXGI_FORMAT_R8G8B8A8_UNORM) && make_depth(&v->mirror_z, v->aw, v->ah, 1, FALSE);
     return TRUE;
@@ -2461,13 +2473,17 @@ static BOOL make_rooms(void)
 {
     static StageConsts c;
     float look_to[2];
-    UINT i;
-    md.waiting = FALSE;
-    for (i = 0; i < md.views && room_of(); i++) {
-        looks_at(&md.view[i], look_to);
-        set_stage(&c, &md.view[i], md.spun, look_to);
-        if (!make_room_view(&md.view[i], &c))
-            return FALSE;
+    UINT i, round;
+    md.waiting = md.rough = md.anew = FALSE;
+    for (round = 0; round < 2 && room_of(); round++) { /* first those that have nothing to show yet, before others get finer */
+        for (i = 0; i < md.views; i++) {
+            if (round ? md.rough && md.view[i].room.mark : md.view[i].room.rest != NULL)
+                continue; /* finer one after the other: each is given as much as the card does between two calls */
+            looks_at(&md.view[i], look_to);
+            set_stage(&c, &md.view[i], md.spun, look_to);
+            if (!make_room_view(&md.view[i], &c))
+                return FALSE;
+        }
     }
     return TRUE;
 }
@@ -2674,11 +2690,19 @@ static BOOL make_picture(void)
     D3D11_TEXTURE2D_DESC d;
     ID3D11Texture2D *t = NULL;
     ID3D11RenderTargetView *rtv = NULL;
-    BOOL ok;
+    BOOL ok, rough;
     if (!md.loaded && !load())
         return FALSE;
+    if (md.views && (md.vw != gfx.bw || md.vh != gfx.bh)) /* the screen changed while its room was being drawn */
+        free_views();
     if ((md.views || make_views()) && !make_rooms() && md.waiting)
         return FALSE;
+    rough = md.rough;
+    if (rough && !md.anew) { /* nothing new to show yet */
+        md.waiting = TRUE;
+        return FALSE;
+    }
+    RELEASE(md.pic);
     memset(&d, 0, sizeof d);
     d.Width = gfx.bw;
     d.Height = gfx.bh;
@@ -2691,12 +2715,16 @@ static BOOL make_picture(void)
     if (ok) {
         ID3D11DeviceContext_ClearRenderTargetView(gfx.ctx, rtv, kBlack);
         ok = SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &md.pic)) &&
-             (one_by_one() ? draw_many(t, rtv) : draw_model(t, rtv, 0));
+             (one_by_one() && !rough ? draw_many(t, rtv) : draw_model(t, rtv, 0));
     }
     if (!ok)
         RELEASE(md.pic);
     RELEASE(rtv);
     RELEASE(t);
+    if (ok && rough) { /* a better one follows */
+        md.waiting = TRUE;
+        return TRUE;
+    }
     unload(); /* it is all in the picture now */
     gfx_give_back();
     md.pw = gfx.bw;
@@ -2774,13 +2802,16 @@ static BOOL step(const FrameInfo *f)
     return new;
 }
 
+static BOOL md_waiting(void) { return md.waiting || md.rough; }
+
 static BOOL md_draw(const FrameInfo *f, BOOL force)
 {
     FrameConsts c;
     if (!gfx.rtv || !md.blit)
         return FALSE;
     if (md.moving) {
-        if (!step(f) && !force && !md.waiting && md.pw == gfx.bw && md.ph == gfx.bh)
+        if (!step(f) && !force && !md.waiting && md.pw == gfx.bw && md.ph == gfx.bh &&
+            (!md.rough || !make_rooms() || !md.anew)) /* the model stands still: only when its room got finer */
             return FALSE;
         if (md.pw != gfx.bw || md.ph != gfx.bh) {
             free_views();
@@ -2799,7 +2830,8 @@ static BOOL md_draw(const FrameInfo *f, BOOL force)
         return !md.broken;
     }
     if (md.pw != gfx.bw || md.ph != gfx.bh) { /* the first time, or another screen size */
-        RELEASE(md.pic);
+        if (!md.rough)
+            RELEASE(md.pic);
         if (!make_picture() && md.waiting)
             return FALSE;
         force = TRUE;
@@ -2814,8 +2846,6 @@ static BOOL md_draw(const FrameInfo *f, BOOL force)
 
 /* It could be read, but not drawn. */
 static BOOL md_failed(void) { return md.moving ? md.broken : md.pw && !md.pic; }
-
-static BOOL md_waiting(void) { return md.waiting; }
 
 /* A long pause: what it is drawn into goes. The next frame makes it again. */
 static void md_park(BOOL park)
