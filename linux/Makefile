@@ -139,6 +139,7 @@ $(BUILD)/model/%.o: ../src/%.c $(wildcard ../src/*.h) d3d.h $(STAGE) Makefile
 	$(CC) $(CFLAGS) $(APART) -Wno-missing-field-initializers -I$(BUILD)/stage -c -o $@ $<
 $(BUILD)/modelset.o: modelset.h ../src/pose.h ../src/plain.h
 $(BUILD)/main.o: modelset.h
+$(patsubst %.c,$(BUILD)/%.o,$(shell grep -lw LW_VERSION *.c)): ../src/version.h # the parts only work with their own version
 $(BUILD)/modelhelp.o $(BUILD)/d3d.o: d3d.h $(STAGE) $(wildcard ../src/*.h)
 $(BUILD)/modelhelp.o: CFLAGS := $(FT) $(CFLAGS)
 $(BUILD)/modelhelp.o: CFLAGS += -I$(BUILD)/stage -Wno-format-truncation
