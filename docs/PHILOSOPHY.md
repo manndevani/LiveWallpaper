@@ -91,7 +91,7 @@ Casey Muratori calls *waste* (work the program didn't need to do at all) the big
 2. **Do it only when it can be seen.** All the pausing rules.
 3. **Do it less often.** Frame cap, 500 ms checks with coalescing, the version check every few hours.
 4. **Do it once and keep the result.** Thumbnails, the exe name of the front window looked up only when the window changes.
-5. **Do it cheaper.** Fewer frames for a wallpaper that is too heavy (never a lower resolution), hardware video decoding.
+5. **Do it cheaper.** Hardware video decoding, a wallpaper that works out less for the same picture. Never a lower resolution or fewer frames than the user set.
 6. **Do it somewhere else.** Web pages, videos and picture decoding run in separate helper processes, and everything with a window (Settings, the add dialog) is its own short-lived process, so none of it weighs on the engine.
 
 ### How new optimizations are found

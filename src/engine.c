@@ -7,6 +7,7 @@
  * the wallpaper is visible and animated. */
 #include "common.h"
 #include "config.h"
+#include "screens.h"
 #include "autostart.h"
 #include "ipc.h"
 #include "desktop.h"
@@ -100,8 +101,7 @@ static struct {
     double click_at;
 
     UINT frames, fps;  /* presented frames, and the rate over the last second */
-    UINT ease;         /* speed guard level, 0..3 (see speed_guard) */
-    WCHAR ease_for[MAX_PATH]; /* the wallpaper that level is for */
+    UINT hz;           /* the refresh rate of the screen it is on (fps_cap) */
     UINT heavy;        /* seconds in a row the shader or scene was too heavy */
     BOOL gpu_logged;   /* GPU cost of this wallpaper logged once */
     LONGLONG fps_since;
@@ -225,18 +225,23 @@ static void arm_timer(LONGLONG due)
     SetWaitableTimerEx(e.timer, &rel, 0, NULL, NULL, NULL, 0);
 }
 
-/* What the speed guard does to a wallpaper that is too heavy, step by step: at most so many frames a second (0: as
-   set). Never a smaller picture: that looks blurry, and is the user's own choice in Settings (the user, 2026-12-27). */
-static const UINT kGuardFps[] = {0, 30, 20, 15};
-#define GUARD_STEPS (sizeof kGuardFps / sizeof kGuardFps[0])
+/* At most so many frames a second: the user's choice, or the screen's own rate. livewall never lowers it by itself
+   (the user, 2026-12-28); a wallpaper the card can't keep up with moves to the faster card (speed_guard). */
+static UINT fps_cap(void) { return cfg.fps != FPS_SCREEN ? cfg.fps : e.hz ? e.hz : 60; }
+
+/* What every wallpaper should reach. More than 60 is welcome, but no reason to wake the faster card. */
+static UINT fps_floor(void) { return min(fps_cap(), 60); }
 
 static void update_interval(void)
 {
-    UINT fps = e.info.tick_fps ? max(e.info.tick_fps, cfg.fps) : cfg.fps;
-    UINT most = kGuardFps[e.ease];
-    if (most && fps > most)
-        fps = most;
-    e.interval = e.qpf / (fps ? fps : 30);
+    e.interval = e.qpf / max(e.info.tick_fps, fps_cap());
+}
+
+static void set_fps(void)
+{
+    e.hz = screen_hz(e.has_area ? &e.area : NULL);
+    source_fps = fps_cap();
+    update_interval();
 }
 
 /* The ones the engine draws itself, frame by frame: what they cost the graphics card is timed (speed_guard). */
@@ -817,7 +822,7 @@ static void next_drop(void)
 
 static Card card_for(const WCHAR *id)
 {
-    return kind_of(id) == KIND_SCENE && scene_on_fast(id) ? CARD_FAST : cfg.low_power ? CARD_SAVING : CARD_SCREEN;
+    return wall_on_fast(id) ? CARD_FAST : cfg.low_power ? CARD_SAVING : CARD_SCREEN;
 }
 
 /* Open cfg.current, or a built-in if that fails (or fallback is set). */
@@ -870,7 +875,7 @@ static void load_source(BOOL fallback)
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
-    source_fps = cfg.fps;
+    set_fps();
     source_breath = cfg.breath;
     source_ultra = cfg.scene_ultra;
     source_sound = cfg.scene_sound;
@@ -937,14 +942,7 @@ static void load_source(BOOL fallback)
             s = NULL;
     }
     e.src = s;
-    /* The speed guard starts over for another wallpaper (or a fallback),
-       but keeps its level when the same one is loaded again (a setting
-       changed, the GPU was reset). */
-    if (!timed(s) || e.error || !str_ieq(e.ease_for, cfg.current)) {
-        e.ease = 0;
-        e.gpu_logged = FALSE;
-    }
-    str_copy(e.ease_for, timed(s) && !e.error ? cfg.current : L"", MAX_PATH);
+    e.gpu_logged = FALSE;
     e.heavy = 0;
     gfx.gpu_sum = 0;
     gfx.gpu_n = 0;
@@ -1041,27 +1039,19 @@ static void start_quiet(BOOL attached)
     boot_sync();
 }
 
-/* Speed guard, once a second: a shader or moving model that keeps the graphics card busy
-   more than GUARD_BUSY_PCT of the time for GUARD_SECS seconds in a row is
-   drawn less often (kGuardFps).
-   It drains the battery and spins up the fans otherwise, and a wallpaper
-   should never be what makes the PC feel slow.
-   The limit is high on purpose: a lightly loaded card lowers its own clock,
-   so the same frame can measure 3x slower a few seconds later (FINDINGS).
-   Only a card that stays half busy is really working hard. */
-#define GUARD_BUSY_PCT 50
 #define GUARD_SECS 5
+#define CARD_LATE_PCT 70 /* of the time there is for a frame */
 
 static BOOL next_start(void);
 
-/* A Steam scene may keep the card busy, but not lag: when fewer than nine in ten of its frames come in time for
-   GUARD_SECS seconds in a row, the PC's fastest card draws it, now and the next time. Where it is drawn there already
-   nothing is done: drawing it smaller was tried and didn't help, as its effects keep their own size (FINDINGS). */
-static void scene_faster(void)
+/* A wallpaper may keep the card busy, but not lag: when fewer than nine in ten of its frames (of 60 a second, or of
+   fewer when the user set that) come in time for GUARD_SECS seconds in a row, the PC's fastest card draws it, now and
+   the next time. Where it is drawn there already nothing is done: it shows what the card can do. */
+static void draw_faster(void)
 {
     log_line(L"%s shows only %u of %u frames a second here; the faster graphics card draws it now", cfg.current, e.fps,
-             (UINT)(e.qpf / e.interval));
-    scene_to_fast(cfg.current);
+             fps_floor());
+    wall_to_fast(cfg.current);
     if (!next_start()) { /* it plays on here until it is ready there */
         load_source(FALSE);
         poll(); /* its window now, not in half a second */
@@ -1137,7 +1127,7 @@ static void next_slow(UINT us)
         log_line(L"%s takes %u ms a frame here; the faster graphics card will draw it", cfg.current, us / 1000);
     else
         log_line(L"%s is ready first on the faster graphics card, which will draw it", cfg.current);
-    scene_to_fast(cfg.current);
+    wall_to_fast(cfg.current);
     if (scene_spare_take()) {
         e.next_elsewhere = gfx.card != CARD_FAST;
         e.next_timed = e.hold = FALSE;
@@ -1160,7 +1150,7 @@ static void spare_open(void)
 static void next_tick(void)
 {
     LARGE_INTEGER now;
-    UINT us = 0, room = 1000000 / cfg.fps;
+    UINT us = 0, room = 1000000 / fps_floor();
     double s, at;
     NextState n, spare;
     QueryPerformanceCounter(&now);
@@ -1232,59 +1222,32 @@ static void change_source(void)
     }
 }
 
-static void scene_guard(void)
+/* Once a second. */
+static void speed_guard(void)
 {
-    UINT want = (UINT)(e.qpf / e.interval);
-    if (!e.running || !gfx.sc || !e.fps || e.fps * 10 >= want * 9) { /* 0: it is still loading */
+    UINT n = gfx.gpu_n, us, pct;
+    double per = n ? gfx.gpu_sum / n : 0;
+
+    gfx.gpu_n = 0;
+    gfx.gpu_sum = 0;
+    if (e.next || !e.running || !gfx.sc || !e.fps || (e.src != &src_scene && !timed(e.src))) {
+        e.heavy = 0; /* two are drawn, it is still loading, or its frames come from a file */
+        return;
+    }
+    us = (UINT)(per * 1e6);
+    if (timed(e.src) && n >= 5 && !e.gpu_logged) {
+        e.gpu_logged = TRUE;
+        pct = (UINT)(per * e.fps * 100.0 + 0.5);
+        log_line(L"graphics card: %u us per frame at %ux%u, %u fps (%u%% busy)", us, gfx.bw, gfx.bh, e.fps, pct);
+    }
+    /* A card that is done in good time isn't why frames are late: another program keeps the processor busy. */
+    if (e.fps * 10 >= fps_floor() * 9 || (n >= 5 && us < 1000000 / fps_floor() * CARD_LATE_PCT / 100)) {
         e.heavy = 0;
         return;
     }
     if (++e.heavy != GUARD_SECS || !gfx_has_faster()) /* asked once, not every few seconds */
         return;
-    scene_faster();
-}
-
-static void speed_guard(void)
-{
-    UINT level;
-    UINT n = gfx.gpu_n, us, pct;
-    double per;
-
-    if (e.next) { /* two are drawn, and cfg.current isn't the one that shows */
-        e.heavy = 0;
-        return;
-    }
-    gfx.gpu_n = 0;
-    per = n ? gfx.gpu_sum / n : 0;
-    gfx.gpu_sum = 0;
-    if (e.src == &src_scene) {
-        scene_guard();
-        return;
-    }
-    if (!timed(e.src) || !e.running || n < 5 || !e.fps)
-        return;
-    us = (UINT)(per * 1e6);
-    pct = (UINT)(per * e.fps * 100.0 + 0.5);
-    if (!e.gpu_logged) {
-        e.gpu_logged = TRUE;
-        log_line(L"graphics card: %u us per frame at %ux%u, %u fps (%u%% busy)", us, gfx.bw, gfx.bh, e.fps, pct);
-    }
-    if (pct <= GUARD_BUSY_PCT) {
-        e.heavy = 0;
-        return;
-    }
-    if (++e.heavy < GUARD_SECS || e.ease >= GUARD_STEPS - 1)
-        return;
-    e.heavy = 0;
-    for (level = e.ease + 1; level < GUARD_STEPS - 1 && kGuardFps[level] >= cfg.fps; level++)
-        ; /* past those that change nothing: 30 fps when that is what is set */
-    if (kGuardFps[level] >= cfg.fps)
-        return;
-    e.ease = level;
-    log_line(L"%s keeps the graphics card %u%% busy (%u us per frame at %ux%u); now drawing at %u fps",
-             cfg.current, pct, us, gfx.bw, gfx.bh, kGuardFps[level]);
-    update_interval();
-    e.gpu_logged = FALSE; /* log the cost at the new level too */
+    draw_faster();
 }
 
 /* ---- a wallpaper per screen -------------------------------------------- */
@@ -1742,7 +1705,7 @@ static void reload(void)
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
-    source_fps = cfg.fps;
+    set_fps();
     source_breath = cfg.breath;
     source_ultra = cfg.scene_ultra;
     source_sound = cfg.scene_sound;
@@ -1955,7 +1918,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m && m == e.wm_status) {
         return (LRESULT)e.status | ((LRESULT)(e.running ? e.fps : 0) << 8) | ((LRESULT)gfx.bw << 24) |
-               ((LRESULT)gfx.bh << 40) | ((LRESULT)e.ease << 56);
+               ((LRESULT)gfx.bh << 40);
     }
     if (m && m == e.wm_pause) {
         set_paused(w == 2 ? !e.user_paused : w != 0);
@@ -2012,6 +1975,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_DISPLAYCHANGE:
         screens_changed();
         poll();
+        set_fps(); /* perhaps another refresh rate */
         boot_sync(); /* the picture is made at the size of the desktop */
         return 0;
     case WM_WTSSESSION_CHANGE:

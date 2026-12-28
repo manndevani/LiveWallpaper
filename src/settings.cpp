@@ -110,8 +110,17 @@ const WCHAR *const kTabLabel[] = {L"Desktop", L"Lock screen"};
 const UINT kWait[] = {1, 5, 10, 15, 30}; /* minutes */
 const WCHAR *const kWaitLabel[] = {L"1", L"5", L"10", L"15", L"30"};
 
-const UINT kFps[] = {15, 30, 60};
-const WCHAR *const kFpsLabel[] = {L"15", L"30", L"60"};
+const UINT kFps[] = {15, 30, 60, FPS_SCREEN};
+const WCHAR *const kFpsLabel[] = {L"15", L"30", L"60", L"Screen"};
+#define FPS_N ((int)(sizeof kFps / sizeof kFps[0]))
+/* The choice that is lit: a number typed into config.ini counts as the next one up. */
+static int fps_choice(UINT fps)
+{
+    int i = 0;
+    while (i < FPS_N - 1 && (fps == FPS_SCREEN || kFps[i] < fps))
+        i++;
+    return fps > 60 ? FPS_N - 2 : i;
+}
 const UINT kQuality[] = {1, 2}; /* config scale */
 const WCHAR *const kQualityLabel[] = {L"Full", L"Half"};
 const WCHAR *const kFitLabel[] = {L"Cover", L"Contain", L"Stretch"};
@@ -3786,7 +3795,10 @@ void draw_desktop(float x, float y, float w)
     /* When and how it plays: its own panel. */
     {
         WCHAR fv[24];
-        wsprintfW(fv, L"%u fps \x203A", cfg.fps <= 15 ? 15u : cfg.fps <= 30 ? 30u : 60u);
+        if (cfg.fps == FPS_SCREEN)
+            str_copy(fv, L"Screen's rate \x203A", 24);
+        else
+            wsprintfW(fv, L"%u fps \x203A", kFps[fps_choice(cfg.fps)]);
         link_row(x, y, w, L"Playback rules", fv, ID_RULES);
     }
     y += 26;
@@ -3819,8 +3831,7 @@ void draw_rules(float x, float y, float w)
 
     text(L"Frames per second, at most", R(x, y, x + w, y + 18), s.f_label, s.th.sub);
     y += 22;
-    int fsel = cfg.fps <= 15 ? 0 : cfg.fps <= 30 ? 1 : 2;
-    segmented(x, y, w, kFpsLabel, 3, fsel, ID_FPS);
+    segmented(x, y, w, kFpsLabel, FPS_N, fps_choice(cfg.fps), ID_FPS);
     y += 36;
     Kind k = kind_of(desk_wall());
     if (k == KIND_VIDEO || k == KIND_GIF || k == KIND_IMAGE) {
@@ -3925,12 +3936,7 @@ void draw_footer()
         tc = s.th.bad;
     } else if (e.status == ST_NOT_RUNNING)
         str_copy(t, L"The wallpaper is not running", 128);
-    else if (e.status == ST_RUNNING && e.fps && e.eased) {
-        /* the engine's speed guard draws a heavy one less often */
-        wsprintfW(t, L"%u frames a second at %u\x00D7%u \x00B7 fewer, as it is heavy for your graphics card", e.fps, e.w,
-                  e.h);
-        tc = s.th.warn;
-    } else {
+    else {
         /* What the wallpaper costs right now: livewall and the helpers it
            started, as Task Manager counts them. */
         WCHAR mem[80], ram[24], gpu[24];
@@ -4320,7 +4326,7 @@ void refresh_engine()
         GetWindowThreadProcessId(h, &pid);
     if (!pid || !memuse_measure(pid, &m))
         m = MemUse{};
-    if (e.status != s.engine.status || e.fps != s.engine.fps || e.w != s.engine.w || e.eased != s.engine.eased ||
+    if (e.status != s.engine.status || e.fps != s.engine.fps || e.w != s.engine.w ||
         m.procs != s.mem.procs || m.ram_kb / 100 != s.mem.ram_kb / 100 || m.gpu_kb / 100 != s.mem.gpu_kb / 100) {
         s.engine = e;
         s.mem = m;
@@ -5066,7 +5072,7 @@ void activate(int id)
         }
         SetCursor(old);
         apply(false);
-    } else if (id >= ID_FPS && id < ID_FPS + 3) {
+    } else if (id >= ID_FPS && id < ID_FPS + FPS_N) {
         cfg.fps = kFps[id - ID_FPS];
         apply(false);
     } else if (id >= ID_QUALITY && id < ID_QUALITY + 2) {
@@ -5234,7 +5240,7 @@ void activate(int id)
 /* A row of choices (filters, frame cap, ...): the id of its first, else 0. */
 int row_of(int id)
 {
-    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, 3},       {ID_QUALITY, 2}, {ID_FIT, 3},
+    static const int range[][2] = {{ID_FILTER, FILTERS}, {ID_FPS, FPS_N},       {ID_QUALITY, 2}, {ID_FIT, 3},
                                    {ID_TAB, 2},          {ID_LOCK_WAIT, 5}, {ID_RORDER, 2},
                                    {ID_BREATH, BREATHS}, {ID_LOOK, LOOKS}, {ID_CLSTYLE, CLOCK_STYLES},
                                    {ID_MOVE, MOVES}, {ID_ROOM, ROOMS + 1}};

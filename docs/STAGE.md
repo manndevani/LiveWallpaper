@@ -27,7 +27,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 - `.glb` files (glTF 2.0) first: the open format most model sites and Blender can save, with animations inside.
 - The file is opened in the locked-down helper, like videos: it comes from strangers.
 - Limits: pictures shrunk to 2048 pixels and compressed; at most 1,000,000 triangles. Above that livewall says why it can't show it.
-- Edge smoothing is lowered at 4K on a slow card, and the speed guard stays on. Since 2026-12-27 it never makes a model blurry: fewer frames a second, always at full resolution.
+- Edge smoothing is lowered at 4K on a slow card, always at full resolution. Since 2026-12-28 livewall never lowers the frames a second either: a model too heavy for the power-saving card moves to the faster one.
 - A model that doesn't move, with a still camera, is drawn once.
 
 ## Steps
@@ -122,7 +122,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 - The pattern stays in place on the screen and the model moves behind it, so what doesn't move doesn't flicker.
 - Studio costs nothing extra: no more memory, and no more work for each frame.
 - A model that stands still is drawn once, as now, and the extra pictures are freed.
-- The speed guard stays as it is: fewer frames a second, never a blurry picture.
+- Never a blurry picture. (The speed guard gave fewer frames a second until 2026-12-28; now the faster card takes over.)
 
 **Ways to build it**
 
@@ -139,7 +139,7 @@ A test program outside the project: a round studio room, one soft shadow, a made
 
 **Measured in the drafts** (Intel, 1920×1080, the moving test robot, about 13 ms without a look): Dots about +6 ms the new way. The others still the first way: Letters about +8, Pencil about +7, Pixels about +5.
 
-**Measured when built** (the same robot and size): on Intel at full load Studio takes 12 to 14 ms a frame, Dots, Letters and Pixels about 14 to 15, Pencil about 16. On the RTX A3000 the difference is lost in the noise (4.5 to 4.8 ms). Memory: about 26 MB more, Pencil about 34. The speed guard takes this robot to 30 frames a second on Intel, also in Studio.
+**Measured when built** (the same robot and size): on Intel at full load Studio takes 12 to 14 ms a frame, Dots, Letters and Pixels about 14 to 15, Pencil about 16. On the RTX A3000 the difference is lost in the noise (4.5 to 4.8 ms). Memory: about 26 MB more, Pencil about 34. The speed guard took this robot to 30 frames a second on Intel, also in Studio (until 2026-12-28).
 
 **Checks planned** (what was and wasn't done: STATUS.md): each look standing still and moving, looked at up close at 1920×1080 and 4K; cost on both chips; memory with and without a look; changing the look while it runs; two screens of different sizes; the lock screen with settings other than the desktop's, with none of its own, and with *Same as desktop*; `tools\stage\check.js` still passes, and Studio's pictures are the same as before.
 

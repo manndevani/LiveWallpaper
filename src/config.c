@@ -112,7 +112,7 @@ BOOL config_load(Config *c)
         *config_show(c, (ShowKey)i) = get_show(path, kShow[i].sec, i, kShow[i].def);
         c->lock_show[i] = get_show(path, L"lockscreen", i, SHOW_SAME);
     }
-    c->fps = get_uint(path, L"engine", L"fps", 60, 1, 240);
+    c->fps = get_uint(path, L"engine", L"fps", 60, FPS_SCREEN, 240);
     /* "resolution" replaced the old "scale" key (default half) in 0.1.1, so
        existing installs move to the new default, Auto. */
     c->scale = get_uint(path, L"engine", L"resolution", 0, 0, 4);

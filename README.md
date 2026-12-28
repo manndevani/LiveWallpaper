@@ -16,7 +16,7 @@
 
 <p align="center"><img src="docs/images/preview.gif" alt="five of livewall's built-in live wallpapers playing: Aurora, Dunes, Night Sky, Ripples and Glow Grid" width="820"><br><sub>Five of the seven built-in wallpapers, shown at 2× speed.</sub></p>
 
-<p align="center"><img src="docs/images/glance.svg" alt="One 3.4 MB file, about 3 MB of memory for a built-in wallpaper, no graphics use when hidden, up to 60 frames a second" width="820"></p>
+<p align="center"><img src="docs/images/glance.svg" alt="One 3.4 MB file, about 3 MB of memory for a built-in wallpaper, no graphics use when hidden, 60 frames a second unless you change it" width="820"></p>
 
 ## Why livewall?
 
@@ -89,7 +89,7 @@ Your Steam Workshop scenes play in livewall's own player. **Wallpaper Engine doe
 - **No Wallpaper Engine needed:** scenes are built partly from files that come with Wallpaper Engine. livewall has its own versions of all of them and never reads Wallpaper Engine's folder, so a scene plays the same with or without Wallpaper Engine. A few particle pictures and fonts are livewall's own, which makes a few scenes look a little different ([details](docs/BASE_FILES.md)).
 - **How to add them:** if you have Wallpaper Engine on Steam, the wallpapers you subscribed to are already in Settings under **Steam**, and new ones show up there by themselves. You can also drag a wallpaper's folder, or its `.zip`, `.rar` or `.7z`, onto Settings, or drop Steam's whole Workshop folder to bring them all in. *Choose a folder…* on the Add tile does the same without dragging. Wallpaper Engine's videos, GIFs, pictures and web pages work too, and so do Lively wallpapers. Application wallpapers are programs, so livewall doesn't run them.
 - **How it runs:** in a player of our own, locked away from your files and the internet. All 62 scenes play in it. If a scene is damaged and can't be shown, Aurora plays instead and the log says why.
-- **Heavy scenes:** some need a strong graphics card. On a Windows PC with two, livewall moves a scene that is too slow for the power-saving one to the faster one by itself. With only a slow card, such a scene can stutter.
+- **Heavy scenes:** some need a strong graphics card. On a Windows PC with two, livewall moves a scene (or any other wallpaper it draws) that is too slow for the power-saving one to the faster one by itself. With only a slow card, such a scene can stutter.
 
 </details>
 

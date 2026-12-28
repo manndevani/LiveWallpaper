@@ -202,7 +202,7 @@ bool config_load(Config *c)
         } else if (!strcmp(section, "model")) {
             if (show == SHOW_LOOK) c->look = show_clamp(SHOW_LOOK, n);
         } else if (!strcmp(section, "engine")) {
-            if (!strcmp(k, "fps")) c->fps = clampi(n, 1, 240);
+            if (!strcmp(k, "fps")) c->fps = clampi(n, FPS_SCREEN, 240);
             else if (!strcmp(k, "resolution")) c->resolution = clampi(n, 0, 4);
             else if (!strcmp(k, "pause_when_covered")) c->pause_covered = n != 0;
             else if (!strcmp(k, "pause_on_battery")) c->pause_battery = n != 0;

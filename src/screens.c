@@ -1,5 +1,6 @@
 /* screens.c - see screens.h. */
 #include "common.h"
+#include "config.h"
 #include "screens.h"
 
 typedef struct {
@@ -81,3 +82,46 @@ BOOL screens_find(const WCHAR *id, RECT *rc)
     }
     return FALSE;
 }
+
+typedef struct {
+    const RECT *area;
+    UINT hz;
+} Fastest;
+
+static BOOL CALLBACK add_hz(HMONITOR m, HDC dc, LPRECT r, LPARAM lp)
+{
+    Fastest *f = (Fastest *)lp;
+    MONITORINFOEXW mi;
+    DEVMODEW dm;
+    RECT both;
+    UINT hz;
+    (void)dc;
+    (void)r;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    if (!GetMonitorInfoW(m, (MONITORINFO *)&mi) || (f->area && !IntersectRect(&both, f->area, &mi.rcMonitor)) ||
+        !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
+        return TRUE;
+    hz = dm.dmDisplayFrequency; /* 0 and 1: "the default" */
+    if (hz > 1 && (hz + 1) % 12 == 0)
+        hz++; /* Windows cuts 59.94 to 59 and 143.9 to 143: at 59 a frame would be missing every second */
+    if (hz > f->hz)
+        f->hz = hz;
+    return TRUE;
+}
+
+UINT screen_hz(const RECT *area)
+{
+    Fastest f;
+    f.area = area;
+    f.hz = 0;
+    EnumDisplayMonitors(NULL, NULL, add_hz, (LPARAM)&f);
+#ifdef LW_TEST_HZ
+    return LW_TEST_HZ; /* test builds: as if the screen were this fast */
+#endif
+    return f.hz > 1 ? f.hz : 60;
+}
+
+UINT screen_fps(UINT cap, const RECT *area) { return cap != FPS_SCREEN ? cap : screen_hz(area); }

@@ -50,8 +50,8 @@ typedef enum { V_DESKTOP, V_RULES, V_APPS, V_ROT, V_SCENES, V_CLOCK, V_PLACE, V_
 
 static const char *const kFilters[] = {"All", "Animated", "Videos", "Pictures", "Scenes", "3D", "Steam", "Community"};
 static const char *const kTabs[] = {"Desktop", "Lock screen"};
-static const char *const kFpsLabel[] = {"15", "30", "60"};
-static const int kFps[] = {15, 30, 60};
+static const char *const kFpsLabel[] = {"15", "30", "60", "Screen"};
+static const int kFps[] = {15, 30, 60, FPS_SCREEN};
 static const char *const kQuality[] = {"Full", "Half"};
 static const char *const kBreath[] = {"Calm", "Box", "4-7-8"}; /* lw.h, Breath */
 static const char *const kBreathSay[] = {"In 5 s, out 5 s", "In, hold, out, hold: 4 s each", "In 4 s, hold 7 s, out 8 s"};
@@ -3866,7 +3866,8 @@ static void refresh(void)
     view_place();
     props_refresh();
     clock_refresh();
-    snprintf(t, sizeof t, "%d fps", c->fps);
+    if (c->fps == FPS_SCREEN) strcpy(t, "Screen's rate");
+    else snprintf(t, sizeof t, "%d fps", c->fps);
     link_value(S.rules_v, t, true);
 
     /* Playback rules */
@@ -3875,7 +3876,7 @@ static void refresh(void)
     if (c->app_count) snprintf(t, sizeof t, "%d app%s", c->app_count, c->app_count == 1 ? "" : "s");
     else strcpy(t, "None");
     link_value(S.apps_v, t, true);
-    segment_set(S.fps, c->fps <= 15 ? 0 : c->fps <= 30 ? 1 : 2);
+    segment_set(S.fps, c->fps == FPS_SCREEN ? 3 : c->fps <= 15 ? 0 : c->fps <= 30 ? 1 : 2);
     segment_set(S.fit, (int)c->fit);
     segment_set(S.quality, c->resolution >= 2);
     set_shown(S.fit_box, k == KIND_MEDIA);

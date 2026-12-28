@@ -28,6 +28,7 @@
         <item>15</item>
         <item>30</item>
         <item>60</item>
+        <item>Screen</item>
     </string-array>
     <string-array name="resolution">
         <item>Full</item>

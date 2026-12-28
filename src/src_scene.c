@@ -294,14 +294,14 @@ static void note(const WCHAR *what, const WCHAR *path)
     }
 }
 
-BOOL scene_on_fast(const WCHAR *path)
+BOOL wall_on_fast(const WCHAR *path)
 {
     if (!str_ieq(fast_for, path))
         str_copy(fast_for, noted(L"fast", path) ? path : L"", MAX_PATH);
     return fast_for[0] != 0;
 }
 
-void scene_to_fast(const WCHAR *path)
+void wall_to_fast(const WCHAR *path)
 {
     str_copy(fast_for, path, MAX_PATH);
     note(L"fast", path);

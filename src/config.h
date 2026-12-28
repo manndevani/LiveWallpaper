@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 #define LIB_MAX 64
+#define FPS_SCREEN 0 /* as many frames a second as the screen shows */
 #define PAUSE_APP_MAX 10 /* as many as fit in Settings' panel */
 #define PAUSE_APP_NAME 64
 #define ROT_MAX 32 /* wallpapers in the rotation */
@@ -40,7 +41,7 @@ extern const UINT g_builtin_count;
 
 typedef struct {
     WCHAR current[MAX_PATH]; /* "builtin:<name>" or a file path */
-    UINT fps;                /* frame cap while visible */
+    UINT fps;                /* frame cap while visible; FPS_SCREEN: the screen's own rate */
     UINT scale;              /* shaders render at 1/scale resolution, 0 as 1: only ever what the user chose */
     UINT speed;              /* animation speed, percent */
     UINT brightness;         /* percent */

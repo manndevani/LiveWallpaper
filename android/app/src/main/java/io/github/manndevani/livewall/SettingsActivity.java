@@ -22,7 +22,7 @@ public final class SettingsActivity extends Activity {
         boolean animated = Native.isShader(Native.current());
         if (animated) rows.slider(R.string.speed, "speed", 25, 200, 5);
         rows.slider(R.string.brightness, "brightness", 20, 100, 1);
-        rows.choice(R.string.fps, "fps", R.array.fps, new int[] {15, 30, 60});
+        rows.choice(R.string.fps, "fps", R.array.fps, new int[] {15, 30, 60, 0});
         if (animated) rows.choice(R.string.resolution, "resolution", R.array.resolution, new int[] {1, 2});
         else rows.choice(R.string.fit, "fit", R.array.fit, new int[] {0, 1, 2});
         change = rows.link(R.string.change, v -> startActivity(new Intent(this, ChangeActivity.class)));

@@ -163,6 +163,18 @@ static BOOL open_builtin(void)
     return v.src->open(g_builtins[0].id, &v.info);
 }
 
+/* The timer fires at the next frame's time, `every` after the last one's (due). Fell behind: don't catch up. */
+static void next_frame(HANDLE timer, LARGE_INTEGER *due, LONGLONG every)
+{
+    LARGE_INTEGER now, rel;
+    QueryPerformanceCounter(&now);
+    due->QuadPart += every;
+    if (due->QuadPart < now.QuadPart)
+        due->QuadPart = now.QuadPart + every;
+    rel.QuadPart = -max((due->QuadPart - now.QuadPart) * 10000000 / v.qpf, 1);
+    SetWaitableTimer(timer, &rel, 0, NULL, NULL, FALSE);
+}
+
 static void render(BOOL force)
 {
     LARGE_INTEGER now;
@@ -211,12 +223,13 @@ static BOOL open_source(void)
 {
     const WCHAR *id = cfg.lock[0] ? cfg.lock : config_wall_for(&cfg, v.screen);
     Kind k = kind_of(id);
+    RECT on;
     source_fit = cfg.fit;
     source_dim = 1.0f - cfg.brightness / 100.0f;
     source_speed = cfg.speed / 100.0f;
     source_model(id, TRUE, cfg.model_look);
     source_patient = source_early = TRUE;
-    source_fps = cfg.fps;
+    source_fps = screen_fps(cfg.fps, GetWindowRect(v.wnd, &on) ? &on : NULL);
     source_breath = cfg.breath;
     memset(&v.info, 0, sizeof v.info);
     if (k != KIND_UNKNOWN && !KIND_IN_HELPER(k)) { /* web pages: desktop only (web.h) */
@@ -327,6 +340,7 @@ static int run(HWND parent)
     HPOWERNOTIFY pn;
     LARGE_INTEGER q;
     UINT fps;
+    LARGE_INTEGER due;
     BOOL ticking = FALSE;
     MSG msg;
 
@@ -388,9 +402,7 @@ static int run(HWND parent)
     if (!parent)
         own_screens();
 
-    fps = v.info.tick_fps ? max(v.info.tick_fps, cfg.fps) : cfg.fps;
-    if (!fps)
-        fps = 30;
+    fps = max(v.info.tick_fps, source_fps);
     timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer)
         timer = CreateWaitableTimerW(NULL, FALSE, NULL);
@@ -404,9 +416,8 @@ static int run(HWND parent)
         DWORD wr;
         if (want != ticking) {
             if (want) {
-                LARGE_INTEGER due;
-                due.QuadPart = -1;
-                SetWaitableTimer(timer, &due, (LONG)(1000 / fps), NULL, NULL, FALSE);
+                QueryPerformanceCounter(&due);
+                next_frame(timer, &due, 0);
             } else {
                 CancelWaitableTimer(timer);
             }
@@ -415,8 +426,10 @@ static int run(HWND parent)
                 v.src->play(want);
         }
         wr = MsgWaitForMultipleObjectsEx(ticking ? 1 : 0, &timer, ticking || v.trimmed ? INFINITE : 5500, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (ticking && wr == WAIT_OBJECT_0)
+        if (ticking && wr == WAIT_OBJECT_0) {
             render(!v.shown);
+            next_frame(timer, &due, v.qpf / fps);
+        }
         if (!v.trimmed && GetTickCount() - v.started > 5000) {
             /* Like the engine: most of what start-up needed is not needed again. */
             HeapCompact(GetProcessHeap(), 0);

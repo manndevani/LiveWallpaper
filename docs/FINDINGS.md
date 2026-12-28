@@ -2335,3 +2335,11 @@ A particle file's `flags` 1 ("world space") was read before as "sizes don't foll
 
 - **The first "graphics card: N us per frame" lines in the log can be several times too high.** The chip changes its own speed: Aurora read 12.4 ms in its first second and 3 to 9 ms after that in a test copy, against 1.5 ms in the installed livewall the same evening. Compare wallpapers with many frames in a row: a test copy whose `-check` drew 200 frames to warm up and then 300 at 1920x1080 gave the same number within 3% at first, and up to 15% apart once the chip was warm.
 - In that test (about 2.1 ms of it is reading the picture back) Veil took 9 to 10.5 ms. Of its cost, stepping into the picture was a little over half. Working out the folds once instead of at every step saved under 1 ms; skipping body parts that are far away, and the light outside the figure, saved nothing that could be measured.
+
+## The frame guard punished light wallpapers (2026-12-28)
+
+- **Time per frame doesn't tell whether a wallpaper is heavy.** On the user's Intel chip Glow Grid (1.5 to 2 ms a frame) was measured at 9.4 ms for a few seconds, "55% busy", and was halved to 30 frames. The chip runs slower when there is little to do. What counts is whether frames are missing; the time is now only used to rule the card out.
+- **Short dips to 2 to 9 frames a second, for a second at a time, happen on this PC with the old and the new engine alike**, so another program causes them.
+- **Windows reports 59 for a 59.94 Hz screen and 143 for 143.9**; taken literally, a frame would be missing every second. `screen_hz` rounds those up.
+- **Presenting without waiting is still held back by the screen:** at 120 a second on a 60 Hz screen 55 to 98 frames came through, and all 120 when two of three were not presented.
+- **A still figure doesn't need to be stepped into.** Seen straight from the front, each rounded shape needs only its outline and how far it stands out. That took Veil from about 8.6 to 5.8 ms in the test above (about 2.1 of it is reading back). Shapes must start well behind the others, or their rims show as circles.

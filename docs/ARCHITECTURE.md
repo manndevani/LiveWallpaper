@@ -41,7 +41,7 @@ Running `livewall.exe` while the engine is already up opens settings instead of 
 ```
 
 IPC uses registered window messages to the engine's hidden window (class `livewall_engine`); see `ipc.c`.
-`livewall.status` returns a packed `LRESULT`: status in bits 0–7, fps in 8–23, width in 24–39, height in 40–55, and the speed guard level in 56–57 (0–3: how much less often a heavy shader or 3D model is drawn; `kGuardFps` in `engine.c`).
+`livewall.status` returns a packed `LRESULT`: status in bits 0–7, fps in 8–23, width in 24–39, height in 40–55.
 
 ## Modules (`src/`)
 
@@ -115,7 +115,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 `MsgWaitForMultipleObjectsEx` waits on a high-resolution waitable timer, and the timer is armed only while something animates. A still image draws once, and then the engine just sleeps.
 
 - **A change to a scene or video** (since 2026-12-27): while the old wallpaper plays, `change_source()` has the new one's source open it beside the old (`next_open`: a second helper; `ahead` in `src_scene.c` and `src_video.c`), and each tick `next_tick()` asks how far it is (`next_step`). A scene not seen before is timed there, also on the other card (into a texture of the helper's own). `load_source()` then takes it (`next_ready`), or the engine goes back to the old one, or tries the faster card. A change of card opens that card on a thread (`gfx_early`). Paused, nothing is prepared: it opens as before. A scene that may be too heavy for the card in use is also opened on the fastest one meanwhile (`spare` in `src_scene.c`, `spare_open()` in `engine.c`); `next_slow()` puts it in the other's place.
-- **Frame tick** (`fps` from the config; 60 for video, which presents only when a new frame arrives, and no more often than the `fps` cap, through `source_fps`) → `render()`.
+- **Frame tick** (`fps` from the config; 0, "Screen" in Settings, is the refresh rate of the fastest screen the wallpaper is on: `screen_fps` in `screens.c`; 60 for video, which presents only when a new frame arrives, and no more often than the `fps` cap, through `source_fps`) → `render()`.
 - **Poll** (500 ms, coalescable timer): attach or re-attach to the desktop, fix the z-order, check whether the desktop is covered, resize, check the source for failure, update the fps counter.
 - **Pause reasons** (any one stops the frame timer and video playback):
   - user pause;
@@ -136,7 +136,7 @@ IPC uses registered window messages to the engine's hidden window (class `livewa
 ## Rendering
 
 - One swap chain covers the whole virtual desktop: FLIP_DISCARD with `DXGI_SCALING_STRETCH`.
-- **livewall never lowers the resolution by itself** (the user's rule, 2026-12-27; Windows, Linux and Android): a shader is drawn 1:1 on any screen, `resolution` 0 or 1. Only the user makes it smaller, with Half (`2`) in Settings. A wallpaper too heavy for the graphics card gets fewer frames from the speed guard: 30, 20, then 15 a second. The one exception is a desktop wider than the largest picture a card can hold (16,384 pixels).
+- **livewall never lowers the resolution by itself** (the user's rule, 2026-12-27; Windows, Linux and Android): a shader is drawn 1:1 on any screen, `resolution` 0 or 1. Only the user makes it smaller, with Half (`2`) in Settings. **Nor the frames a second** (the user's rule, 2026-12-28): on a Windows PC with two graphics cards, a shader, scene or moving 3D model that shows under 90% of its frames (counted up to 60 a second) for 5 seconds is drawn by the faster card from then on (`speed_guard` in `engine.c`; remembered in `scenes.ini`). The one exception is a desktop wider than the largest picture a card can hold (16,384 pixels).
 - Video and images ignore the shader resolution setting. A video that the fit mode would stretch up (smaller than the screen) asks for a back buffer at its own size with `gfx_content_size`, and DWM stretches it. `TransferVideoFrame` then only converts colours, and every frame is presented at the smaller size. `v_close` forgets the size, and the next `gfx_resize` goes back to the window size.
 - `FrameConsts` (64 bytes) carries:
   - resolution;

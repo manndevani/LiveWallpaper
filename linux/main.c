@@ -101,6 +101,19 @@ typedef struct {
 static Engine E;
 static const Backend *B;
 
+/* At most so many frames a second: the user's choice, or the screen's own rate. */
+static double fps_cap(void)
+{
+    static int hz;
+    static double asked = -1e9;
+    if (E.cfg.fps != FPS_SCREEN) return E.cfg.fps;
+    if (now_s() - asked > 2) { /* X11 has to ask the server: not for every frame */
+        asked = now_s();
+        hz = B->hz();
+    }
+    return hz > 0 ? hz : 60;
+}
+
 static bool screen_mine(const char *id);
 
 static bool own_scene(void) { return KIND_PLAYED(E.kind); } /* a scene or a 3D model: a program of its own hands its frames over */
@@ -673,7 +686,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             /* On Wayland it goes off and on around every frame, so it goes on
                from when the next frame is due: starting over here would add the
                compositor's answer time to every frame (24 a second for 30). */
-            arm(tfd, want_timer ? 1.0 / E.cfg.fps : 0, due);
+            arm(tfd, want_timer ? 1.0 / fps_cap() : 0, due);
             timer_on = want_timer;
             if (want_timer && now - E.last > HELD_S) E.last = now; /* paused or hidden: the animation stood still */
         }
@@ -688,7 +701,7 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         int scenes = own_scene() && (E.paused || !scene_ready()) ? scene_fds(pf + 8) : 0;
         bool scene_said = false;
         double wake = next_poll;
-        if (E.held && E.kind == KIND_MEDIA && !E.paused && !B->waiting()) wake = fmin(wake, E.open - CAP_SLACK / E.cfg.fps);
+        if (E.held && E.kind == KIND_MEDIA && !E.paused && !B->waiting()) wake = fmin(wake, E.open - CAP_SLACK / fps_cap());
         if (mine) wake = fmin(wake, now + clock_wait());
         int timeout = (int)((wake - now) * 1000) + 1;
         if (poll(pf, 8 + (nfds_t)scenes, timeout < 1 ? 1 : timeout) < 0 && errno != EINTR) break;
@@ -745,8 +758,8 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
             if (read(tfd, &ticks, sizeof ticks) > 0 && !E.paused) {
                 E.anim += (now - E.last) * (breathes(E.shown) || E.kind == KIND_SCENE ? 100 : E.cfg.speed) / 100.0;
                 E.last = now;
-                due += 1.0 / E.cfg.fps;
-                if (due < now) due = now + 1.0 / E.cfg.fps; /* fell behind: no rush to catch up */
+                due += 1.0 / fps_cap();
+                if (due < now) due = now + 1.0 / fps_cap(); /* fell behind: no rush to catch up */
                 if (E.next) next_tick(false);
                 if (own_scene()) { /* the frame asked for a tick ago, then the next */
                     scene_said = scene_service() == SCENE_ENDED;
@@ -767,12 +780,12 @@ static int engine_run(bool lockbg, bool startup, const char *screen, bool paused
         /* A frame that comes while paused or hidden is kept: a picture has only the one. */
         if (E.kind == KIND_MEDIA && !E.paused && !B->waiting()) {
             if (media_has_frame() || (media_still() && B->missed && B->missed())) E.held = true;
-            if (E.held && media_ready() && now >= E.open - CAP_SLACK / E.cfg.fps) {
+            if (E.held && media_ready() && now >= E.open - CAP_SLACK / fps_cap()) {
                 E.held = false;
-                E.open += 1.0 / E.cfg.fps; /* in step with the cap, not with when this one came: else 15 would give 20 */
+                E.open += 1.0 / fps_cap(); /* in step with the cap, not with when this one came: else 15 would give 20 */
                 /* A slower video, or a pause: one frame of leeway, no more. With none, the
                    frames after a late one would count as early, and be dropped. */
-                E.open = fmax(E.open, now - 1.0 / E.cfg.fps);
+                E.open = fmax(E.open, now - 1.0 / fps_cap());
                 draw_all(now);
             }
         }
@@ -1105,7 +1118,7 @@ static void usage(void)
          "  livewall -speed <10-400>     animation speed in percent\n"
          "  livewall -brightness <10-100>\n"
          "  livewall -breathing calm|box|4-7-8   Halo's rhythm: 5 s in and 5 out; 4 in, hold, out, hold; 4 in, hold 7, 8 out\n"
-         "  livewall -fps <1-240>        frame rate cap\n"
+         "  livewall -fps <1-240|screen> frame rate cap; screen: as many as the screen shows\n"
          "  livewall -fit cover|contain|stretch   for videos and pictures\n"
          "  livewall -pause / -resume\n"
          "  livewall -autostart on|off   start with the desktop\n"
@@ -1510,7 +1523,7 @@ static int run(int argc, char **argv)
         int v = atoi(argv[2]);
         if (!strcmp(cmd, "speed")) c.speed = show_clamp(SHOW_SPEED, v);
         else if (!strcmp(cmd, "brightness")) c.brightness = show_clamp(SHOW_BRIGHTNESS, v);
-        else if (!strcmp(cmd, "fps")) c.fps = v < 1 ? 1 : v > 240 ? 240 : v;
+        else if (!strcmp(cmd, "fps")) c.fps = !strcmp(argv[2], "screen") ? FPS_SCREEN : v < 1 ? 1 : v > 240 ? 240 : v;
         else c.resolution = v < 0 ? 0 : v > 4 ? 4 : v;
         return set_and_reload(&c);
     }

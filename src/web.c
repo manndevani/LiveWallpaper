@@ -18,6 +18,7 @@
 #include "audiocap.h"
 #include "nowplaying.h"
 #include "config.h"
+#include "screens.h"
 #include "props.h"
 #include "web.h"
 #include "page_js.h"
@@ -183,7 +184,7 @@ HANDLER(on_hears, ICoreWebView2ExecuteScriptCompletedHandler, kScriptDone, HRESU
 #define AUDIO_MS 15     /* how often it looks: there is new sound some 30 times a second (spectrum.c), and a timer set to
                            that itself fires every 31 or 47 ms, too late for many frames */
 
-static UINT screen_hz(void);
+static UINT page_hz(void);
 static WCHAR *cat(WCHAR *o, const WCHAR *s);
 static void mouse_update(void);
 
@@ -636,19 +637,10 @@ static void fit_view(void)
     ICoreWebView2Controller_put_Bounds(w.ctl, rc);
 }
 
-/* The refresh rate of the screen the page is on; 60 if Windows doesn't say. */
-static UINT screen_hz(void)
+static UINT page_hz(void)
 {
-    MONITORINFOEXW mi;
-    DEVMODEW dm;
-    memset(&mi, 0, sizeof mi);
-    mi.cbSize = sizeof mi;
-    memset(&dm, 0, sizeof dm);
-    dm.dmSize = sizeof dm;
-    if (GetMonitorInfoW(MonitorFromWindow(w.wnd, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mi) &&
-        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
-        return dm.dmDisplayFrequency;
-    return 60;
+    RECT rc;
+    return screen_hz(GetWindowRect(w.wnd, &rc) ? &rc : NULL);
 }
 
 /* The frame cap (Settings' frame cap, as for livewall's own wallpapers). A
@@ -660,7 +652,7 @@ static UINT screen_hz(void)
 static void frame_cap(void)
 {
     static WCHAR js[1024];
-    if (!w.fps || w.fps >= screen_hz())
+    if (!w.fps || w.fps >= page_hz())
         return;
     wsprintfW(js, L"" PAGE_JS_CAP,
               w.fps);
@@ -829,7 +821,7 @@ static void page_properties(void)
     js = (WCHAR *)mem_alloc(((SIZE_T)n * 6 + 65536 * 6 + 4096) * sizeof(WCHAR));
     if (user && js) {
         u = props_page_json(w.file, user, 65536, L"https://" HOST_FILES L"/");
-        hz = screen_hz();
+        hz = page_hz();
         if (lively)
             str_copy(tail, lively_tail, 1024);
         else

@@ -349,7 +349,7 @@ void gfx_free(void)
 
 /* As sharp as the screen (0 or 1), whatever its size and however slow the
    card: a stretched picture looks blurry, so only the user makes it smaller.
-   A wallpaper that is too heavy gets fewer frames (engine.c, speed_guard).
+   A wallpaper that is too heavy moves to the faster card (engine.c, speed_guard).
    The one exception is a desktop wider than the largest picture a card can hold. */
 static UINT pick_scale(UINT w, UINT h, UINT scale)
 {

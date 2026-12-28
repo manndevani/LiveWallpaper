@@ -53,9 +53,9 @@ ID3D11PixelShader *picture_shader(void);
    picture. Waits (up to ~3 s) for the length to be known and the jump done. */
 void video_preview_seek(double at);
 
-/* A scene that was too slow on the card it was drawn on: remembered, for these files, settings and this livewall. */
-BOOL scene_on_fast(const WCHAR *path);
-void scene_to_fast(const WCHAR *path);
+/* A wallpaper that was too slow on the card it was drawn on: remembered, for these files, settings and this livewall. */
+BOOL wall_on_fast(const WCHAR *path);
+void wall_to_fast(const WCHAR *path);
 BOOL scene_was_fine(const WCHAR *path); /* timed before, and it kept up */
 void scene_is_fine(const WCHAR *path);
 /* The next scene once more, for the case that it is too slow: made ready like next_open, stepped like next_step until its

@@ -2,6 +2,7 @@
  * target, lets the normal source draw into it, and reads it back. */
 #include "common.h"
 #include "config.h"
+#include "screens.h"
 #include "source.h"
 #include "preview.h"
 #include "deskwall.h"
@@ -430,7 +431,7 @@ int bootstill_run(void)
     source_dim = 0; /* brightness is applied below, the same way for every kind */
     source_model(cfg.current, FALSE, cfg.model_look);
     source_speed = cfg.speed / 100.0f;
-    source_fps = cfg.fps;
+    source_fps = screen_fps(cfg.fps, NULL);
     g_no_mouse = TRUE;
     gfx_screens(NULL);
     if (!px || !preview_begin() || !preview_render(cfg.current, w, h, 0.0, px)) {

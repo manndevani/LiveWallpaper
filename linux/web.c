@@ -256,7 +256,7 @@ static void add_properties(int hz)
         g_string_append(js, lively ? PAGE_JS_LIVELY_SET : PAGE_JS_WE_SET);
         add_escaped(js, user, strlen(user));
         if (lively) g_string_append(js, PAGE_JS_LIVELY_TAIL);
-        else g_string_append_printf(js, PAGE_JS_WE_TAIL, (unsigned)MIN(W.cfg.fps, hz));
+        else g_string_append_printf(js, PAGE_JS_WE_TAIL, (unsigned)(W.cfg.fps != FPS_SCREEN ? MIN(W.cfg.fps, hz) : hz));
         add_script(js->str);
         g_string_free(js, TRUE);
         if (!lively) add_script(PAGE_JS_FILES("lwfile:\\/\\/picked\\/", FILES));
@@ -269,7 +269,7 @@ static void add_properties(int hz)
 static void add_scripts(void)
 {
     int hz = screen_hz();
-    if (W.cfg.fps < hz) {
+    if (W.cfg.fps != FPS_SCREEN && W.cfg.fps < hz) {
         char *js = g_strdup_printf(PAGE_JS_CAP, (unsigned)W.cfg.fps);
         add_script(js);
         g_free(js);

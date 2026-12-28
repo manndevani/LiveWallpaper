@@ -20,6 +20,7 @@
 #endif
 #define PERIOD_S 120.0 /* built-in shaders loop seamlessly every PERIOD_S seconds */
 #define LIB_MAX 64
+#define FPS_SCREEN 0 /* as many frames a second as the screen shows */
 #define PATH_LEN 1024
 #define ROT_MAX 32  /* wallpapers in the rotation (as on Windows) */
 #define APP_MAX 10  /* programs that pause the wallpaper (as on Windows) */
@@ -41,7 +42,7 @@ typedef enum { SHOW_SPEED, SHOW_BRIGHTNESS, SHOW_BREATH, SHOW_LOOK, SHOW_KEYS } 
 
 typedef struct {
     char current[PATH_LEN]; /* "builtin:<name>" or a file path */
-    int fps;                /* frame cap while visible */
+    int fps;                /* frame cap while visible; FPS_SCREEN: the screen's own rate */
     int resolution;         /* shaders: 0 and 1 full, 2 half; only ever what the user chose */
     int speed;              /* animation speed, percent */
     int brightness;         /* percent */
@@ -270,6 +271,7 @@ typedef struct {
     bool (*clock_show)(const ClockPic *p); /* NULL: gone. False: this desktop can't show it by itself (clock_over) */
     void (*pointer)(int i, Frame *f, double now); /* fill mouse/click for surface i */
     void (*shutdown)(void);
+    int (*hz)(void); /* the refresh rate of the fastest screen it draws on; 0: not known */
 } Backend;
 extern const Backend wayland_backend, x11_backend;
 /* Which screens this process draws on (main.c). A screen without a name

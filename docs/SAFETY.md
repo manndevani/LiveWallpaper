@@ -65,9 +65,9 @@ A live wallpaper runs all day, opens files that other people made, and sits next
 - The gallery measures how much work each shader takes and turns down one that takes more than 15 times the work of a simple reference shader.
 - **New (2026-11-22):** if the graphics card is reset twice within 2 minutes while the same wallpaper is showing, livewall shows a built-in wallpaper instead and doesn't load that one again until it restarts. Before, it loaded the same shader again after each reset, which could freeze the screen over and over. Windows may block a program from the graphics card after many resets.
 
-- **New (2026-11-22):** livewall measures how long each shader frame takes on the graphics card. If a shader keeps the card more than half busy for 5 seconds in a row, livewall draws it less often, in steps: 30, 20, then 15 frames per second (since 2026-12-27; before that it also lowered the resolution, which looked blurry). Settings says when that happens. Before, a shader that was heavy but not heavy enough for a reset kept the card working hard and drained the battery.
+- **Changed (2026-12-28):** from 2026-11-22 livewall drew a shader that kept the graphics card more than half busy less often (30, 20, then 15 frames a second). The user decided that livewall never lowers the frames by itself. Now, on a Windows PC with two graphics cards, one that can't keep up is moved to the faster card. On a PC with one card, a heavy shader runs as fast as the card allows, so it can keep the card working hard and drain the battery; the frame limit in Settings, *Pause on battery* and *Pause when covered* still help, and the gallery still turns down heavy ones.
 
-**Still open.** A shader so heavy that a single frame takes seconds still causes a reset before livewall can lower it. The reset guard above handles that case.
+**Still open.** A shader so heavy that a single frame takes seconds still causes a reset. The reset guard above handles that case.
 
 ### A fake DLL in the same folder
 

@@ -15,6 +15,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/Xrandr.h>
+#include <math.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +62,39 @@ static int monitors(Display *d, Mon *m, int max)
         k = 1;
     }
     return k;
+}
+
+/* The refresh rate of the fastest monitor (one window covers them all). */
+static int x_hz(void)
+{
+    static XRRScreenResources *(*all)(Display *, Window);
+    static void (*free_all)(XRRScreenResources *);
+    static XRRCrtcInfo *(*one)(Display *, XRRScreenResources *, RRCrtc);
+    static void (*free_one)(XRRCrtcInfo *);
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        void *lib = dlopen("libXrandr.so.2", RTLD_NOW | RTLD_LOCAL);
+        if (lib) {
+            all = (XRRScreenResources *(*)(Display *, Window))dlsym(lib, "XRRGetScreenResourcesCurrent");
+            free_all = (void (*)(XRRScreenResources *))dlsym(lib, "XRRFreeScreenResources");
+            one = (XRRCrtcInfo *(*)(Display *, XRRScreenResources *, RRCrtc))dlsym(lib, "XRRGetCrtcInfo");
+            free_one = (void (*)(XRRCrtcInfo *))dlsym(lib, "XRRFreeCrtcInfo");
+        }
+    }
+    if (!all || !free_all || !one || !free_one) return 0;
+    XRRScreenResources *r = all(dpy, RootWindow(dpy, DefaultScreen(dpy)));
+    double most = 0;
+    for (int i = 0; r && i < r->ncrtc; i++) {
+        XRRCrtcInfo *c = one(dpy, r, r->crtcs[i]);
+        for (int k = 0; c && k < r->nmode; k++) {
+            const XRRModeInfo *m = &r->modes[k];
+            if (m->id == c->mode && m->hTotal && m->vTotal) most = fmax(most, (double)m->dotClock / ((double)m->hTotal * m->vTotal));
+        }
+        if (c) free_one(c);
+    }
+    if (r) free_all(r);
+    return (int)ceil(most - 0.01);
 }
 
 static bool ck_restack = true; /* the wallpaper's window was mapped: the clock's goes above it again */
@@ -412,5 +446,5 @@ static void x_shutdown(void)
 }
 
 const Backend x11_backend = {
-    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_part, x_covered, x_waiting, NULL /* never skipped */, x_focused_pid, place, x_screens, x_clock_size, x_clock_show, x_pointer, x_shutdown,
+    x_init, x_fd, x_dispatch, x_outputs, x_begin, x_begin /* X11 has no frame pacing */, x_end, x_part, x_covered, x_waiting, NULL /* never skipped */, x_focused_pid, place, x_screens, x_clock_size, x_clock_show, x_pointer, x_shutdown, x_hz,
 };

@@ -50,6 +50,16 @@ final class Media {
     private SurfaceTexture texture; // where the frames pass through, if not direct
     private Surface through;
 
+    /** The frame limit as a number; 0 in config.ini is the fastest this screen can show. */
+    private int limit() {
+        int set = Native.get("fps");
+        if (set > 0) return set;
+        float most = 60;
+        Display d = context.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        if (d != null) for (Display.Mode m : d.getSupportedModes()) most = Math.max(most, m.getRefreshRate());
+        return (int) Math.ceil(most);
+    }
+
     Media(Context context, Handler main, Runnable changed) {
         this.context = context;
         this.main = main;
@@ -68,8 +78,8 @@ final class Media {
                 return;
             }
             Native.reload();
-            if (video != null) video.limit(Native.get("fps"));
-            if (gif != null) gif.limit = Native.get("fps");
+            if (video != null) video.limit(limit());
+            if (gif != null) gif.limit = limit();
             return;
         }
         if (!id.equals(last)) Native.keep(true);
@@ -101,8 +111,8 @@ final class Media {
 
     /** Frames a second of what is shown, for Android to choose the screen's rate; 0: doesn't move. */
     float rate() {
-        if (shown == null || missing) return Native.get("fps");
-        return video != null ? Math.min(info.rate, Native.get("fps")) : 0;
+        if (shown == null || missing) return limit();
+        return video != null ? Math.min(info.rate, limit()) : 0;
     }
 
     boolean missing() {
@@ -234,7 +244,7 @@ final class Media {
             Native.video(texture, info.width, info.height);
             through = new Surface(texture);
         }
-        video = new Video(context, Files.uri(shown), direct, Native.get("fit") == COVER, Native.get("fps"),
+        video = new Video(context, Files.uri(shown), direct, Native.get("fit") == COVER, limit(),
                 () -> main.post(() -> failed(mine)));
         video.start();
         play();
@@ -254,7 +264,7 @@ final class Media {
     /* ---- GIFs and other pictures that move: drawn here, frame by frame, when each is due ---- */
 
     private final class Gif implements Drawable.Callback {
-        volatile int limit = Native.get("fps");
+        volatile int limit = limit();
         private final AnimatedImageDrawable drawable;
         private final Object mine;
         private final Bitmap frame;

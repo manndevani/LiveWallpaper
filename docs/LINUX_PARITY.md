@@ -38,7 +38,7 @@ How to test Linux on this PC: WSL with `GALLIUM_DRIVER=d3d12` draws on the real 
 
 ## Missing on Linux, to catch up
 
-- The speed guard: Windows draws a shader less often when it keeps the graphics card more than half busy. Linux has none, so a shader that is too heavy runs as fast as the card can; the user can lower the frame limit or choose Half. The resolution is never lowered by itself on either (2026-12-27).
+- Moving a wallpaper that is too heavy to the faster graphics card: Windows does it by itself for shaders, scenes and 3D models (`speed_guard`). On Linux the wallpaper stays on the card the system gives livewall; the user can lower the frame limit or choose Half. Neither ever lowers the frames or the resolution by itself (2026-12-28).
 
 ## Can't work on Linux, or not needed
 

@@ -42,6 +42,7 @@ typedef struct {
     int mode[3];       /* the monitor's size in pixels and its turn: when they change, the clock starts over */
     unsigned changes;
     int x, y;          /* its place on the desktop */
+    int mhz;           /* refresh rate, thousandths of a frame a second; 0: not told */
     struct zxdg_output_v1 *xdg; /* tells the place where wl_output doesn't (sway) */
 } Out;
 
@@ -81,8 +82,8 @@ static void out_turn(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t
 }
 static void out_size(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
 {
-    (void)o; (void)r;
-    if (f & WL_OUTPUT_MODE_CURRENT) { changed(d, 0, w); changed(d, 1, h); }
+    (void)o;
+    if (f & WL_OUTPUT_MODE_CURRENT) { changed(d, 0, w); changed(d, 1, h); ((Out *)d)->mhz = r; }
 }
 static void make_surface(Out *o);
 static void out_done(void *d, struct wl_output *o)
@@ -597,6 +598,14 @@ static void w_shutdown(void)
     dpy = NULL;
 }
 
+static int w_hz(void)
+{
+    int most = 0;
+    for (int i = 0; i < n_out; i++)
+        if (out[i].surface && out[i].mhz > most) most = out[i].mhz;
+    return (most + 999) / 1000; /* up: at 59 of 59.94 a frame would be missing every second */
+}
+
 const Backend wayland_backend = {
-    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, NULL, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_clock_size, w_clock_show, w_pointer, w_shutdown,
+    w_init, w_fd, w_dispatch, w_outputs, w_begin, w_target, w_end, NULL, w_covered, w_waiting, w_missed, NULL /* focused_pid: apps.c asks the compositor */, w_refresh, w_screens, w_clock_size, w_clock_show, w_pointer, w_shutdown, w_hz,
 };

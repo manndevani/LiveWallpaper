@@ -195,7 +195,7 @@ static void schedule(void)
 {
     if (R.scheduled) return;
     R.scheduled = true;
-    AChoreographer_postFrameCallbackDelayed(R.clock, tick, NULL, (long)fmax(0.0, (R.last + 1.0 / R.conf.fps - EARLY_S - now_s()) * 1000.0));
+    AChoreographer_postFrameCallbackDelayed(R.clock, tick, NULL, (long)fmax(0.0, (R.last + (R.conf.fps != FPS_SCREEN ? 1.0 / R.conf.fps : 0) - EARLY_S - now_s()) * 1000.0));
 }
 
 /* A picture is drawn once, or until the fade to it is over; a video's next frame comes from its decoder. */

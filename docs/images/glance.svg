@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 124" width="760" height="124" role="img" aria-labelledby="t d">
   <title id="t">livewall at a glance</title>
-  <desc id="d">3.4 MB one small file no admin rights; 3 MB of memory for a built-in wallpaper; 0% graphics when hidden it stops behind a game; 60 frames a second or fewer, you choose</desc>
+  <desc id="d">3.4 MB one small file no admin rights; 3 MB of memory for a built-in wallpaper; 0% graphics when hidden it stops behind a game; 60 frames a second or what you choose</desc>
 <style>
   .t { font: 600 17px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
   .l { font: 14px -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0b0b0b; }
@@ -29,5 +29,5 @@
   <rect class="tile" x="579" y="0" width="181" height="124" rx="12"/>
   <text class="big" x="669.5" y="52" text-anchor="middle">60</text>
   <text class="v" x="669.5" y="80" text-anchor="middle">frames a second</text>
-  <text class="n" x="669.5" y="101" text-anchor="middle">or fewer, you choose</text>
+  <text class="n" x="669.5" y="101" text-anchor="middle">or what you choose</text>
 </svg>
