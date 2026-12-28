@@ -3,8 +3,8 @@
 <h1 align="center">livewall</h1>
 
 <p align="center">
-  <b>Free, open-source live wallpaper for Windows 10, 11 and Linux.</b><br>
-  Plays your Wallpaper Engine scenes from the Steam Workshop, plus animated, video, GIF and web page wallpapers, behind your desktop icons.
+  <b>One small, free app for almost any live wallpaper.</b><br>
+  Wallpaper Engine scenes, videos, GIFs, web pages and 3D models, on Windows 10, 11 and Linux.
 </p>
 
 <p align="center">
@@ -18,7 +18,11 @@
 
 <p align="center"><img src="docs/images/glance.svg" alt="One 3.4 MB file, about 3 MB of memory for a built-in wallpaper, no graphics use when hidden, up to 60 frames a second" width="820"></p>
 
-<p align="center"><b>Free forever · no ads · no tracking · no account</b></p>
+## Why livewall?
+
+- **Light.** On Windows it's one 3.4 MB file. A built-in wallpaper uses about 3 MB of memory, and livewall stops drawing behind a full-screen game.
+- **Plays almost anything.** That includes your Steam Workshop scenes, without Wallpaper Engine installed. Of 62 we compared, 48 look right and 14 still differ ([see each one](docs/SCENE_RESULTS.md)).
+- **Free and open.** No ads, no tracking, no account.
 
 ## Get started
 

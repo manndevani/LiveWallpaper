@@ -189,6 +189,7 @@ Last updated: 2026-12-28
   - Auto renders 1:1 on this 1920×1080 screen, measured at ~100 ms/s GPU vs ~27 at half.
   - The settings switch saves `resolution=` and removes the old `scale=` key; both directions were clicked and checked.
   - Released in v0.1.1.
+- [x] The README opens with "One small, free app for almost any live wallpaper" and three reasons under **Why livewall?** (2026-12-28; the user chose "light and complete"). **Put it online only with the release that has 3D models on Linux:** the README names them for Linux too, and 0.11.0 has them on Windows only. No comparison with other apps in it, because none was measured here. Not seen on GitHub's own page yet; the wiki still has the old wording.
 - [x] The README and the wiki say it with pictures (2026-12-27): number tiles, the scene result as one bar, a strip of a wallpaper change, short tables, longer text folded away. Both describe 0.10.0; the wiki went online with it.
 - [x] Animated preview in the README (`docs/images/preview.gif`, 2026-11-20): five built-ins at 2× speed, made from `-snapshot` frames. An MP4 version for posts is made the same way (not in the repo).
 - [x] `livewall.exe` carries version info (product name `livewall`, version from `src/version.h`).
