@@ -19,10 +19,16 @@ HRESULT deskwall_set(const WCHAR *path, DESKTOP_WALLPAPER_POSITION pos);
 /* Puts the saved background back, if Windows still shows livewall's
    picture (a background the user chose since then is left alone). */
 void deskwall_restore(void);
+/* The same as the engine closes for good. No other process can set a picture
+   until this one has ended, and -bootstill then sees that it has. */
+void deskwall_close(void);
+/* Waits for other livewall processes to be done with the background, and
+   keeps them from it until deskwall_release. FALSE: gave up waiting. */
+BOOL deskwall_hold(void);
+void deskwall_release(void);
 BOOL deskwall_ours(void);      /* Windows shows the picture livewall set last */
 BOOL deskwall_changed(void);   /* livewall has set a picture that isn't put back yet */
 BOOL deskwall_spotlight(void); /* the background is Windows Spotlight (can't be saved) */
-void deskwall_ini(WCHAR *path); /* config.ini */
 
 #ifdef __cplusplus
 }

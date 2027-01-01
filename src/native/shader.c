@@ -71,13 +71,6 @@ static int upto(const char *p, const char *e, const char *word) /* how long word
     return n;
 }
 
-static const char *blanks(const char *p, const char *e)
-{
-    while (p < e && (*p == ' ' || *p == '\t'))
-        p++;
-    return p;
-}
-
 static const char *word(const char *p, const char *e)
 {
     while (p < e && ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_'))
@@ -243,13 +236,12 @@ typedef struct {
     int vertex, coord, front;
 } Half;
 
-static int same(const PpTok *a, const PpTok *b) { return a->len == b->len && !memcmp(a->s, b->s, a->len); }
 
 static Decl *declared(Half *h, const PpTok *name, int kind)
 {
     uint32_t i;
     for (i = 0; i < h->n; i++)
-        if ((kind < 0 || h->d[i].kind == kind) && same(h->d[i].name, name))
+        if ((kind < 0 || h->d[i].kind == kind) && pp_same(h->d[i].name, name))
             return &h->d[i];
     return NULL;
 }
@@ -366,7 +358,7 @@ static int uses(Half *h)
         if (h->drop[i] == 1 || t[i].kind != PP_NAME)
             continue;
         for (k = slot[SLOT(&t[i])]; k; k = nexts[k - 1])
-            if (same(h->d[k - 1].name, &t[i]))
+            if (pp_same(h->d[k - 1].name, &t[i]))
                 h->d[k - 1].used = 1;
         if (pp_is(&t[i], "gl_FragCoord"))
             h->coord = 1;
@@ -735,7 +727,7 @@ static int finds(const Half *h, const PpTok *name)
 {
     uint32_t i;
     for (i = 0; i < h->text->n; i++)
-        if (h->drop[i] != 1 && same(&h->text->t[i], name))
+        if (h->drop[i] != 1 && pp_same(&h->text->t[i], name))
             return 1;
     return 0;
 }

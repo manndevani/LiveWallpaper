@@ -1,5 +1,6 @@
 /* frames.c - see frames.h. */
 #include "frames.h"
+#include "sendfd.h"
 #include "sound.h"
 #include <GLES2/gl2ext.h>
 #include <errno.h>
@@ -25,15 +26,7 @@ bool frames_send(Frames *f, const DecMsg *m, const void *more, size_t size, cons
     char ctl[CMSG_SPACE(4 * sizeof(int))] = {0};
     struct msghdr h = {.msg_iov = io, .msg_iovlen = more ? 2 : 1};
     if (f->sock < 0) return false;
-    if (nfds > 0) {
-        h.msg_control = ctl;
-        h.msg_controllen = CMSG_SPACE((size_t)nfds * sizeof(int));
-        struct cmsghdr *c = CMSG_FIRSTHDR(&h);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = CMSG_LEN((size_t)nfds * sizeof(int));
-        memcpy(CMSG_DATA(c), fds, (size_t)nfds * sizeof(int));
-    }
+    if (nfds > 0) message_files(&h, ctl, fds, nfds);
     ssize_t r;
     while ((r = sendmsg(f->sock, &h, MSG_NOSIGNAL | MSG_DONTWAIT)) < 0 && errno == EINTR) {}
     return r >= 0;

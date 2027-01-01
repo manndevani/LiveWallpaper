@@ -335,8 +335,7 @@ void wall_section(const WCHAR *kind, const WCHAR *page, WCHAR *path, WCHAR *sec)
     WCHAR low[MAX_PATH];
     DWORD h = 2166136261u;
     int i;
-    app_dir(path);
-    str_cat(path, L"\\config.ini", MAX_PATH);
+    config_path(path);
     str_copy(low, page, MAX_PATH);
     CharLowerBuffW(low, (DWORD)str_len(low));
     for (i = 0; low[i]; i++) {
@@ -447,7 +446,7 @@ static void add_value(const WCHAR *key, const WCHAR *lit, void *ctx)
     put(o, lit);
 }
 
-static int user_json(const WCHAR *page, WCHAR *out, int cap, EachFn add)
+int props_values_json(const WCHAR *page, WCHAR *out, int cap)
 {
     Out o;
     o.o = out;
@@ -455,7 +454,7 @@ static int user_json(const WCHAR *page, WCHAR *out, int cap, EachFn add)
     o.cap = cap;
     o.full = FALSE;
     put(&o, L"{");
-    each_user(page, add, &o);
+    each_user(page, add_value, &o);
     put(&o, L"}");
     if (o.full) {
         str_copy(out, L"{}", cap);
@@ -463,9 +462,6 @@ static int user_json(const WCHAR *page, WCHAR *out, int cap, EachFn add)
     }
     return o.n;
 }
-
-int props_user_json(const WCHAR *page, WCHAR *out, int cap) { return user_json(page, out, cap, add_user); }
-int props_values_json(const WCHAR *page, WCHAR *out, int cap) { return user_json(page, out, cap, add_value); }
 
 typedef struct {
     Out o;

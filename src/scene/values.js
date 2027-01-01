@@ -29,24 +29,6 @@ function sceneTimers(clock) {
   };
 }
 
-// Some of Wallpaper Engine's JSON files have // comments and trailing commas.
-function parseLoose(text) {
-  try { return JSON.parse(text); } catch { /* fall through */ }
-  let out = '';
-  for (let i = 0; i < text.length;) {
-    const c = text[i];
-    if (c === '"') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      out += text.slice(i, j + 1); i = j + 1;
-    } else if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; }
-    else if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? text.length : e + 2; }
-    // A number with a leading zero ("range":[0,01] in 3601699317's shift_hue): Wallpaper Engine reads
-    // it, and the setting it names ("Speed") only works when the line is read.
-    else if (c === '0' && /\d/.test(text[i + 1] || '') && !/[\w.]/.test(out[out.length - 1] || '')) i++;
-    else { out += c; i++; }
-  }
-  return JSON.parse(out.replace(/,(\s*[\]}])/g, '$1'));
 }
 
 // ---- values: plain, bound to a user setting, or driven by a script ---------------------------

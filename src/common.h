@@ -68,6 +68,18 @@ const WCHAR *path_file(const WCHAR *path);
 const WCHAR *path_ext(const WCHAR *path); /* includes the dot, "" if none */
 
 void app_dir(WCHAR *out); /* %APPDATA%\livewall, created if missing */
+void config_path(WCHAR *out); /* config.ini there */
+BOOL is_file(const WCHAR *path);
+BOOL is_dir(const WCHAR *path);
+int hex_digit(char c); /* 0..15, or -1 */
+static __inline float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
+
+/* Starts a program. cmd: its whole command line; exe may be NULL (then cmd names it); startup: STARTUPINFO.dwFlags,
+   such as QUIET_START; create: CREATE_NO_WINDOW and the like. process may be NULL; else the caller closes it. */
+BOOL start_process(const WCHAR *exe, WCHAR *cmd, DWORD startup, DWORD create, HANDLE *process);
+/* Hands the memory this process no longer touches back to Windows; what is needed again pages back in. */
+void memory_back(void);
+
 void log_line(const WCHAR *fmt, ...);
 void log_text(const char *text, int len);
 /* Reads a whole file of at most max bytes, with a 0 after it. The caller frees *text. */

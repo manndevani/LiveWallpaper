@@ -64,13 +64,6 @@ static GfxTex *out[HELPER_BUFFERS];
 static double at, last; /* the scene's own time; the engine's at the last frame */
 static int frames;
 
-static double now_s(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec + t.tv_nsec * 1e-9;
-}
-
 /* What the engine sends next; false: it is gone. */
 static bool receive(Said *s, int fds[HELPER_FDS], int *nfds)
 {

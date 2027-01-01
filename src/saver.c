@@ -288,8 +288,6 @@ static void own_screens(void)
     n = screens_list(all, SCREEN_MAX);
     for (i = 0; i < n; i++) {
         const RECT *r = &all[i].rc;
-        STARTUPINFOW si;
-        PROCESS_INFORMATION pi;
         HWND box;
         if (str_ieq(config_wall_for(&cfg, all[i].id), cfg.current))
             continue;
@@ -299,16 +297,11 @@ static void own_screens(void)
         if (!box)
             continue;
         wsprintfW(cmd, L"\"%s\" /p %u \"%s\"", exe, (UINT)(ULONG_PTR)box, all[i].id);
-        memset(&si, 0, sizeof si);
-        si.cb = sizeof si;
-        si.dwFlags = QUIET_START;
-        if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        if (!start_process(exe, cmd, QUIET_START, 0, NULL)) {
             log_line(L"screen saver: could not start the copy for screen %s (%u)", all[i].id, GetLastError());
             DestroyWindow(box); /* the main wallpaper shows there instead */
             continue;
         }
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
         v.box[v.boxes++] = box;
     }
 }
@@ -432,8 +425,7 @@ static int run(HWND parent)
         }
         if (!v.trimmed && GetTickCount() - v.started > 5000) {
             /* Like the engine: most of what start-up needed is not needed again. */
-            HeapCompact(GetProcessHeap(), 0);
-            SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+            memory_back();
             v.trimmed = TRUE;
         }
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {

@@ -376,8 +376,7 @@ struct Undo {
    cheaply on the next paint. */
 void trim_memory()
 {
-    HeapCompact(GetProcessHeap(), 0);
-    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+    memory_back();
     s.trimmed = true;
 }
 
@@ -415,7 +414,6 @@ D2D1_RECT_F R(float l, float t, float r, float b)
 
 bool inside(D2D1_RECT_F r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 
-float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
 
 UINT item_count() { return g_builtin_count + cfg.lib_count; }
 const WCHAR *item_id(UINT i) { return i < g_builtin_count ? g_builtins[i].id : cfg.lib[i - g_builtin_count]; }

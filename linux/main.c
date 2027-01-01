@@ -37,13 +37,6 @@
 #include <sys/prctl.h>
 #include <math.h>
 
-static double now_s(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
-
 /* ---- battery ------------------------------------------------------------ */
 
 static bool on_battery(void)
@@ -1257,15 +1250,24 @@ static int pause_apps_cmd(Config *c, int argc, char **argv)
     return 0;
 }
 
+static bool screen_option(const char *s) { return !strcmp(s, "-screen") || !strcmp(s, "--screen"); }
+
+/* A command that ends in "-screen <name>": takes that off, and puts the screen's own wallpaper in *wall. False: it has none, and says so. */
+static bool screen_said(const Config *c, int *argc, char **argv, const char **wall)
+{
+    if (*argc <= 3 || !screen_option(argv[*argc - 2])) return true;
+    const char *name = argv[*argc - 1];
+    *wall = screen_wall_of(c, name);
+    if (!*wall) { fprintf(stderr, "livewall: %s has no wallpaper of its own (see livewall -screens)\n", name); return false; }
+    *argc -= 2;
+    return true;
+}
+
 /* livewall -page [<setting> <value>|<setting> default|reset] [-screen <name>] */
 static int page_cmd(Config *c, int argc, char **argv)
 {
     const char *page = c->current;
-    if (argc > 3 && (!strcmp(argv[argc - 2], "-screen") || !strcmp(argv[argc - 2], "--screen"))) {
-        page = screen_wall_of(c, argv[argc - 1]);
-        if (!page) { fprintf(stderr, "livewall: %s has no wallpaper of its own (see livewall -screens)\n", argv[argc - 1]); return 1; }
-        argc -= 2;
-    }
+    if (!screen_said(c, &argc, argv, &page)) return 1;
     if (argc == 3 && !strcmp(argv[2], "reset")) page_put(c, page, NULL, NULL);
     else if (argc == 4) {
         if (!props_set(c, page, argv[2], strcmp(argv[3], "default") ? argv[3] : NULL)) return 1;
@@ -1280,11 +1282,7 @@ static int model_cmd(Config *c, int argc, char **argv, bool lock)
 {
     const char *model = lock && c->lock[0] ? c->lock : c->current, *back = lock ? "same" : "default";
     char words[MODEL_WORDS], key[32];
-    if (!lock && argc > 3 && (!strcmp(argv[argc - 2], "-screen") || !strcmp(argv[argc - 2], "--screen"))) {
-        model = screen_wall_of(c, argv[argc - 1]);
-        if (!model) { fprintf(stderr, "livewall: %s has no wallpaper of its own (see livewall -screens)\n", argv[argc - 1]); return 1; }
-        argc -= 2;
-    }
+    if (!lock && !screen_said(c, &argc, argv, &model)) return 1;
     if (kind_of(model) != KIND_MODEL) { fprintf(stderr, "livewall: the wallpaper isn't a 3D model\n"); return 1; }
     if (argc == 3 && !strcmp(argv[2], "reset")) model_forget(c, model, lock);
     else if (argc == 4) {
@@ -1454,7 +1452,7 @@ static int run(int argc, char **argv)
             config_save(&c);
             return 0;
         }
-        if (!lock && argc > 4 && (!strcmp(argv[3], "-screen") || !strcmp(argv[3], "--screen")))
+        if (!lock && argc > 4 && screen_option(argv[3]))
             return set_screen(&c, argv[4], argv[2]);
         if (!resolve_id(argv[2], id, sizeof id)) return 1;
         if (!can_show(id, argv[2])) return 1;

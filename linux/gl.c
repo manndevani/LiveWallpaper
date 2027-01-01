@@ -316,18 +316,24 @@ Shader *shader_load(const char *id)
 static GLuint low_fbo, low_tex, blit_prog;
 static int low_w, low_h;
 
-static void ensure_low(int w, int h)
+/* What is drawn from now on goes into fbo, whose picture is tex, made anew at w x h. */
+static void draw_into(GLuint fbo, GLuint tex, int w, int h)
 {
-    if (low_fbo && low_w == w && low_h == h) return;
-    if (!low_fbo) { glGenFramebuffers(1, &low_fbo); glGenTextures(1, &low_tex); }
-    glBindTexture(GL_TEXTURE_2D, low_tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindFramebuffer(GL_FRAMEBUFFER, low_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, low_tex, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+}
+
+static void ensure_low(int w, int h)
+{
+    if (low_fbo && low_w == w && low_h == h) return;
+    if (!low_fbo) { glGenFramebuffers(1, &low_fbo); glGenTextures(1, &low_tex); }
+    draw_into(low_fbo, low_tex, w, h);
     low_w = w;
     low_h = h;
     if (!blit_prog) {
@@ -483,14 +489,7 @@ int fade_target(int i, int w, int h)
     if (i < 0 || i >= FADE_MAX) return -1;
     if (!fade_fbo) glGenFramebuffers(1, &fade_fbo);
     if (!fade_tex[i]) glGenTextures(1, &fade_tex[i]);
-    glBindTexture(GL_TEXTURE_2D, fade_tex[i]);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindFramebuffer(GL_FRAMEBUFFER, fade_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fade_tex[i], 0);
+    draw_into(fade_fbo, fade_tex[i], w, h);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDeleteTextures(1, &fade_tex[i]);

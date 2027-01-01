@@ -61,7 +61,7 @@ static int ptr_out = -1;        /* surface the pointer is on */
 static float ptr_x, ptr_y;      /* surface-local, logical pixels */
 static float click_x, click_y;
 static int click_out = -1;
-static double click_at = -1e9, now_s;
+static double click_at = -1e9, drawn_at;
 static bool held; /* the left button is down since then */
 enum { LEFT_BUTTON = 0x110 }; /* BTN_LEFT, linux/input-event-codes.h */
 
@@ -227,7 +227,7 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
         click_out = ptr_out;
         click_x = ptr_x;
         click_y = ptr_y;
-        click_at = now_s;
+        click_at = drawn_at;
     }
 }
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v)
@@ -402,7 +402,7 @@ static bool w_waiting(void)
 static void w_pointer(int i, Frame *f, double now)
 {
     Out *o = &out[i];
-    now_s = now;
+    drawn_at = now;
     float s = (float)o->scale;
     f->mouse_on = ptr_out == i ? 1.0f : 0.0f;
     f->mouse[0] = ptr_x * s;

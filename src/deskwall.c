@@ -15,17 +15,12 @@
 #define SEC L"desktop"
 #define MAX_MON 16
 #define MAX_SHOW 64
-
-void deskwall_ini(WCHAR *path)
-{
-    app_dir(path);
-    str_cat(path, L"\\config.ini", MAX_PATH);
-}
+#define HOLD_MS 5000 /* making and setting a picture takes well under a second */
 
 static void put(const WCHAR *key, const WCHAR *v)
 {
     static WCHAR ini[MAX_PATH];
-    deskwall_ini(ini);
+    config_path(ini);
     WritePrivateProfileStringW(SEC, key, v, ini);
 }
 
@@ -39,14 +34,14 @@ static void put_u(const WCHAR *key, UINT v)
 static void get(const WCHAR *key, WCHAR *out, DWORD cap)
 {
     static WCHAR ini[MAX_PATH];
-    deskwall_ini(ini);
+    config_path(ini);
     GetPrivateProfileStringW(SEC, key, L"", out, cap, ini);
 }
 
 static UINT get_u(const WCHAR *key, UINT def)
 {
     static WCHAR ini[MAX_PATH];
-    deskwall_ini(ini);
+    config_path(ini);
     return GetPrivateProfileIntW(SEC, key, def, ini);
 }
 
@@ -83,13 +78,53 @@ BOOL deskwall_changed(void)
     return ours[0] != 0;
 }
 
-/* Does every monitor show `path` (and no slideshow runs)? */
+/* A picture livewall wrote itself: the sign-in picture or a dimmed copy. */
+static BOOL is_ours(const WCHAR *path)
+{
+    const WCHAR *f = path_file(path);
+    return str_starts(f, L"livewall_boot_") || str_starts(f, L"livewall_still_");
+}
+
+/* One process at a time changes the background and its [desktop] record: the
+   engine and -bootstill would otherwise read each other's half-done work.
+   Sent messages are still answered: Windows tells every window about a new
+   background, and the other process may be waiting for that. */
+static HANDLE turn(void)
+{
+    static HANDLE m;
+    if (!m)
+        m = CreateMutexW(NULL, FALSE, ENGINE_MUTEX L".background");
+    return m;
+}
+
+BOOL deskwall_hold(void)
+{
+    HANDLE m = turn();
+    DWORD start = GetTickCount(), gone, r;
+    MSG msg;
+    if (!m)
+        return FALSE;
+    while ((gone = GetTickCount() - start) < HOLD_MS) {
+        r = MsgWaitForMultipleObjects(1, &m, FALSE, HOLD_MS - gone, QS_SENDMESSAGE);
+        if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED_0)
+            return TRUE;
+        if (r != WAIT_OBJECT_0 + 1)
+            return FALSE;
+        PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    return FALSE;
+}
+
+void deskwall_release(void) { ReleaseMutex(turn()); }
+
+/* Does every monitor show `path`, or with NULL any picture livewall made
+   (and no slideshow runs)? */
 static BOOL shows(IDesktopWallpaper *dw, const WCHAR *path)
 {
     DESKTOP_SLIDESHOW_STATE st = 0;
     UINT n = 0, i;
     BOOL all = TRUE;
-    if (!path[0])
+    if (path && !path[0])
         return FALSE;
     if (SUCCEEDED(IDesktopWallpaper_GetStatus(dw, &st)) && (st & DSS_SLIDESHOW))
         return FALSE;
@@ -98,7 +133,7 @@ static BOOL shows(IDesktopWallpaper *dw, const WCHAR *path)
     for (i = 0; i < n && all; i++) {
         LPWSTR id = NULL, cur = NULL;
         all = SUCCEEDED(IDesktopWallpaper_GetMonitorDevicePathAt(dw, i, &id)) &&
-              SUCCEEDED(IDesktopWallpaper_GetWallpaper(dw, id, &cur)) && cur && str_ieq(cur, path);
+              SUCCEEDED(IDesktopWallpaper_GetWallpaper(dw, id, &cur)) && cur && (path ? str_ieq(cur, path) : is_ours(cur));
         CoTaskMemFree(cur);
         CoTaskMemFree(id);
     }
@@ -118,14 +153,15 @@ BOOL deskwall_ours(void)
     return r;
 }
 
-static void clear(void) { put(NULL, NULL); } /* the whole [desktop] section */
-
-/* A picture livewall wrote itself: the sign-in picture or a dimmed copy. */
-static BOOL is_ours(const WCHAR *path)
+/* Is the background still livewall's, so that the saved one is the user's?
+   Also when the picture isn't the one noted last: livewall can be ended
+   between giving Windows a picture and noting it. */
+static BOOL still_ours(IDesktopWallpaper *dw, const WCHAR *ours)
 {
-    const WCHAR *f = path_file(path);
-    return str_starts(f, L"livewall_boot_") || str_starts(f, L"livewall_still_");
+    return ours[0] && (shows(dw, ours) || shows(dw, NULL));
 }
+
+static void clear(void) { put(NULL, NULL); } /* the whole [desktop] section */
 
 /* Records what Windows shows now as the user's own background. */
 static void save_original(IDesktopWallpaper *dw)
@@ -208,10 +244,12 @@ HRESULT deskwall_set(const WCHAR *path, DESKTOP_WALLPAPER_POSITION pos)
     static WCHAR ours[MAX_PATH];
     IDesktopWallpaper *dw = open_dw();
     HRESULT hr;
+    BOOL held;
     if (!dw)
         return E_FAIL;
+    held = deskwall_hold();
     get(L"ours", ours, MAX_PATH);
-    if (!shows(dw, ours))
+    if (!still_ours(dw, ours))
         save_original(dw); /* first time, or the user picked another background since */
     IDesktopWallpaper_SetPosition(dw, pos);
     hr = IDesktopWallpaper_SetWallpaper(dw, NULL, path); /* NULL: every monitor */
@@ -219,6 +257,8 @@ HRESULT deskwall_set(const WCHAR *path, DESKTOP_WALLPAPER_POSITION pos)
         put(L"ours", path);
         put(L"boot_for", NULL); /* -bootstill writes it again for its own picture */
     }
+    if (held)
+        deskwall_release();
     IDesktopWallpaper_Release(dw);
     return hr;
 }
@@ -255,7 +295,7 @@ static HRESULT restore_slideshow(IDesktopWallpaper *dw)
     return hr;
 }
 
-void deskwall_restore(void)
+static void restore(void)
 {
     static WCHAR ours[MAX_PATH], saved[16], key[16], mon[MAX_PATH], pic[MAX_PATH];
     IDesktopWallpaper *dw;
@@ -268,7 +308,7 @@ void deskwall_restore(void)
     dw = open_dw();
     if (!dw)
         return;
-    if (!shows(dw, ours)) {
+    if (!still_ours(dw, ours)) {
         log_line(L"your Windows background was changed since livewall set it; leaving it as it is");
         IDesktopWallpaper_Release(dw);
         clear();
@@ -319,4 +359,18 @@ void deskwall_restore(void)
     else
         log_line(L"put your Windows background back (%s)", saved[0] ? saved : L"colour");
     clear();
+}
+
+void deskwall_restore(void)
+{
+    BOOL held = deskwall_hold();
+    restore();
+    if (held)
+        deskwall_release();
+}
+
+void deskwall_close(void)
+{
+    deskwall_hold();
+    restore();
 }

@@ -95,7 +95,6 @@ UINT *config_show(Config *c, ShowKey k);
 void config_for_lock(Config *c);
 
 Kind kind_of(const WCHAR *id);
-const WCHAR *kind_label(Kind k);
 const Builtin *builtin_find(const WCHAR *id);
 const WCHAR *display_name(const WCHAR *id);
 BOOL lib_add(Config *c, const WCHAR *path);

@@ -62,11 +62,9 @@ BOOL props_load(const WCHAR *page, Props *out);
 /* Keep the user's value (JSON), or forget it (NULL) so the default is used. */
 void props_set(const WCHAR *page, const WCHAR *key, const WCHAR *lit);
 void props_reset(const WCHAR *page);
-/* The user's values as a JSON object of JSON texts, {"speed":"7"}. Returns its length. */
-int props_user_json(const WCHAR *page, WCHAR *out, int cap);
-/* The same as plain values, {"speed":7}, as the scene player in C reads them. */
+/* The user's values as a JSON object, {"speed":7}, as the scene player in C reads them. Returns its length. */
 int props_values_json(const WCHAR *page, WCHAR *out, int cap);
-/* The same for the page itself: a file the user picked for a Wallpaper Engine
+/* The same for the page itself, as JSON texts, {"speed":"7"}: a file the user picked for a Wallpaper Engine
    "file" setting is given as base + key + "/" + a hash of its path + its extension, the address
    the web helper serves it at (web.c), not as a path on this PC. */
 int props_page_json(const WCHAR *page, WCHAR *out, int cap, const WCHAR *base);

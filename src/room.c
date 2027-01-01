@@ -46,7 +46,7 @@ static struct {
     float full;                /* 255 in light's picture is this much of 255 in the others */
 } rm;
 
-static BOOL target(UINT w, UINT h, DXGI_FORMAT f, ID3D11RenderTargetView **rtv, ID3D11ShaderResourceView **s)
+BOOL picture_target(UINT w, UINT h, DXGI_FORMAT f, UINT levels, ID3D11RenderTargetView **rtv, ID3D11ShaderResourceView **s)
 {
     D3D11_TEXTURE2D_DESC d;
     ID3D11Texture2D *t = NULL;
@@ -54,14 +54,21 @@ static BOOL target(UINT w, UINT h, DXGI_FORMAT f, ID3D11RenderTargetView **rtv, 
     memset(&d, 0, sizeof d);
     d.Width = w;
     d.Height = h;
-    d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.MipLevels = levels;
+    d.ArraySize = d.SampleDesc.Count = 1;
     d.Format = f;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = levels == 1 ? 0 : D3D11_RESOURCE_MISC_GENERATE_MIPS;
     ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)) &&
          SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, rtv)) &&
          SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, s));
     RELEASE(t);
     return ok;
+}
+
+static BOOL target(UINT w, UINT h, DXGI_FORMAT f, ID3D11RenderTargetView **rtv, ID3D11ShaderResourceView **s)
+{
+    return picture_target(w, h, f, 1, rtv, s);
 }
 
 /* n pictures of w x h, `apart` bytes from one to the next. */

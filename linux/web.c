@@ -87,8 +87,6 @@ static struct {
     int shot_w, shot_h;
 } W;
 
-static double now_s(void) { return g_get_monotonic_time() / 1e6; }
-
 static void quit(int code)
 {
     W.exit_code = code;

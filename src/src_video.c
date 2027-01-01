@@ -12,6 +12,7 @@
 #include "source.h"
 #include "decoder.h"
 #include "sandbox.h"
+#include "cardshare.h"
 #include <d3d11_1.h>
 
 #define FIRST_MS 5000 /* made ready ahead: with no picture by then it is shown as it is */
@@ -196,33 +197,10 @@ static void v_play(BOOL on)
 /* A texture the size of our back buffer (or what that will be), shared with the helper. */
 static BOOL make_texture(UINT w, UINT h)
 {
-    D3D11_TEXTURE2D_DESC d;
-    IDXGIResource1 *res = NULL;
-    HANDLE share = NULL, theirs = NULL;
-    BOOL ok;
-
+    UINT64 theirs;
     drop_texture();
-    memset(&d, 0, sizeof d);
-    d.Width = w;
-    d.Height = h;
-    d.MipLevels = 1;
-    d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    d.SampleDesc.Count = 1;
-    d.Usage = D3D11_USAGE_DEFAULT;
-    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; /* the helper draws into it */
-    d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
-    ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &v.tex)) &&
-         SUCCEEDED(ID3D11Texture2D_QueryInterface(v.tex, &IID_IDXGIKeyedMutex, (void **)&v.km)) &&
-         SUCCEEDED(ID3D11Texture2D_QueryInterface(v.tex, &IID_IDXGIResource1, (void **)&res)) &&
-         SUCCEEDED(IDXGIResource1_CreateSharedHandle(res, NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-                                                     NULL, &share)) &&
-         DuplicateHandle(GetCurrentProcess(), share, v.helper.process, &theirs, 0, FALSE,
-                         DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE);
-    RELEASE(res);
-    if (!ok) {
-        if (share && !theirs)
-            CloseHandle(share);
+    if (!texture_share(w, h, DXGI_FORMAT_B8G8R8A8_UNORM,
+                       v.helper.process, &v.tex, NULL, &v.km, &theirs)) {
         drop_texture();
         if (!v.broken)
             log_line(L"video: cannot share a picture with the helper (0x%08X)", GetLastError());
@@ -231,7 +209,7 @@ static BOOL make_texture(UINT w, UINT h)
     }
     v.tex_w = w;
     v.tex_h = h;
-    v.sh->tex = (UINT64)(ULONG_PTR)theirs;
+    v.sh->tex = theirs;
     v.sh->tex_w = v.tex_w;
     v.sh->tex_h = v.tex_h;
     InterlockedIncrement(&v.sh->tex_gen);

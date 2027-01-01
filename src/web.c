@@ -78,12 +78,6 @@ static struct {
 
 /* ---- finding the runtime ------------------------------------------------ */
 
-static BOOL file_exists(const WCHAR *p)
-{
-    DWORD a = GetFileAttributesW(p);
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 /* <runtime folder>\EBWebView\x64\EmbeddedBrowserWebView.dll. The runtime's
    updater records the folder as "EBWebView" under ClientState, per machine
    or per user. */
@@ -98,7 +92,7 @@ static BOOL runtime_dll(WCHAR *out)
         if (RegGetValueW(roots[i / 2], key, L"EBWebView", flags, NULL, out, &size) != ERROR_SUCCESS || !out[0])
             continue;
         str_cat(out, L"\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", MAX_PATH);
-        if (file_exists(out))
+        if (is_file(out))
             return TRUE;
     }
     return FALSE;
@@ -121,7 +115,7 @@ BOOL web_preview_image(const WCHAR *html, WCHAR *out)
     for (i = 0; i < sizeof names / sizeof names[0]; i++) {
         out[n] = 0;
         str_cat(out, names[i], MAX_PATH);
-        if (file_exists(out))
+        if (is_file(out))
             return TRUE;
     }
     out[0] = 0;
@@ -1190,7 +1184,7 @@ static int run(void)
     str_copy(w.dir, w.file, MAX_PATH);
     w.dir[path_file(w.dir) - w.dir] = 0;
     read_settings(FALSE);
-    if (!file_exists(w.file)) {
+    if (!is_file(w.file)) {
         log_line(L"web: %s can't be found", w.file);
         return WEB_EXIT_FAILED;
     }

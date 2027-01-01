@@ -6,6 +6,7 @@
  * It ends when the engine closes its socket. */
 #include "playing.h"
 #include "helper.h"
+#include "sendfd.h"
 #include <errno.h>
 #include <gio/gio.h>
 #include <glib-unix.h>
@@ -21,15 +22,7 @@ static void say(DecMsg *m, int fd)
     char ctl[CMSG_SPACE(sizeof(int))] = {0};
     struct iovec io = {m, sizeof *m};
     struct msghdr h = {.msg_iov = &io, .msg_iovlen = 1};
-    if (fd >= 0) {
-        h.msg_control = ctl;
-        h.msg_controllen = sizeof ctl;
-        struct cmsghdr *c = CMSG_FIRSTHDR(&h);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = CMSG_LEN(sizeof(int));
-        memcpy(CMSG_DATA(c), &fd, sizeof(int));
-    }
+    if (fd >= 0) message_files(&h, ctl, &fd, 1);
     while (sendmsg(HELPER_SOCK, &h, MSG_NOSIGNAL) < 0 && errno == EINTR) {}
 }
 

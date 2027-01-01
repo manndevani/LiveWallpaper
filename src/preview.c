@@ -6,6 +6,7 @@
 #include "source.h"
 #include "preview.h"
 #include "deskwall.h"
+#include "ipc.h"
 #include "web.h"
 #include <wincodec.h>
 
@@ -408,16 +409,18 @@ void bootstill_sig(const Config *c, WCHAR *out)
 int bootstill_run(void)
 {
     static Config cfg;
-    static WCHAR path[MAX_PATH], prev[MAX_PATH], sig[MAX_PATH + 64], ini[MAX_PATH];
+    static WCHAR path[MAX_PATH], prev[MAX_PATH], sig[MAX_PATH + 64], now[MAX_PATH + 64], ini[MAX_PATH];
     Kind k;
     UINT w, h, mul, i;
     SIZE_T size;
     BYTE *px = NULL;
     BOOL ok = FALSE;
+    BOOL held = FALSE;
     HRESULT hr = E_FAIL;
 
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     config_load(&cfg);
+    bootstill_sig(&cfg, sig);
     k = kind_of(cfg.current);
     if (!cfg.autostart || k == KIND_IMAGE || KIND_IN_HELPER(k) || k == KIND_UNKNOWN || deskwall_spotlight())
         goto done;
@@ -446,10 +449,20 @@ int bootstill_run(void)
         px[i + 2] = (BYTE)(px[i + 2] * mul >> 8);
         px[i + 3] = 255;
     }
+    /* Drawing took a while. If livewall was closed meanwhile, the user's own
+       background is back; if the settings changed, the engine starts this
+       again when a picture is still wanted. */
+    held = deskwall_hold();
+    config_load(&cfg);
+    bootstill_sig(&cfg, now);
+    if (!held || !engine_window() || !cfg.autostart || !str_ieq(now, sig)) {
+        log_line(L"sign-in picture not set: livewall was closed or changed while it was drawn");
+        goto done;
+    }
     /* Two names in turn: Windows may keep using a file it has seen before
        under the same name, and its "Recent images" list gets at most two
        of ours. */
-    deskwall_ini(ini);
+    config_path(ini);
     GetPrivateProfileStringW(L"desktop", L"ours", L"", prev, MAX_PATH, ini);
     app_dir(path);
     str_cat(path, str_ieq(path_file(prev), L"livewall_boot_a.png") ? L"\\livewall_boot_b.png" : L"\\livewall_boot_a.png",
@@ -464,7 +477,6 @@ int bootstill_run(void)
             hr = deskwall_set(path, DWPOS_SPAN);
     }
     if (SUCCEEDED(hr)) {
-        bootstill_sig(&cfg, sig);
         WritePrivateProfileStringW(L"desktop", L"boot_for", sig, ini);
         log_line(L"sign-in picture: the first frame of %s (%ux%u)", cfg.current, w, h);
         ok = TRUE;
@@ -473,6 +485,8 @@ int bootstill_run(void)
     }
 
 done:
+    if (held)
+        deskwall_release();
     preview_end();
     mem_free(px);
     CoUninitialize();

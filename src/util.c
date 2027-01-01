@@ -206,7 +206,6 @@ void log_text(const char *text, int len)
 
 /* ---- app icon, drawn in code so there is no resource file -------------- */
 
-static float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
 static float absf(float x) { return x < 0 ? -x : x; }
 static float sqrtf_(float x) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x))); }
 
@@ -286,6 +285,52 @@ void allow_dark_menus(void)
         set(1); /* AllowDark: follow the system setting */
     if (flush)
         flush();
+}
+
+void config_path(WCHAR *out)
+{
+    app_dir(out);
+    str_cat(out, L"\\config.ini", MAX_PATH);
+}
+
+BOOL is_file(const WCHAR *path)
+{
+    DWORD a = GetFileAttributesW(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+BOOL is_dir(const WCHAR *path)
+{
+    DWORD a = GetFileAttributesW(path);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+int hex_digit(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+BOOL start_process(const WCHAR *exe, WCHAR *cmd, DWORD startup, DWORD create, HANDLE *process)
+{
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = startup;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, create, NULL, NULL, &si, &pi))
+        return FALSE;
+    CloseHandle(pi.hThread);
+    if (process)
+        *process = pi.hProcess;
+    else
+        CloseHandle(pi.hProcess);
+    return TRUE;
+}
+
+void memory_back(void)
+{
+    HeapCompact(GetProcessHeap(), 0);
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
 UINT64 parse_u64(const WCHAR **s)

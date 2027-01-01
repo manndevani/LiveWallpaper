@@ -63,7 +63,6 @@ struct Text {
     size_t ink, work;
     double pad[2], space[2] /* more between letters and between rows */, outline, blur, shadow, off[2], opacity;
     float outline_color[3], shadow_color[3];
-    double max_width;
     uint32_t max_rows, rows_said; /* rows_said: "maxrows", which counts while rows_on */
     int32_t prop;
     uint8_t field, limit, dots, fill, left, right, top, bottom, changed, rows_on, fixed; /* fixed: nothing changes it */

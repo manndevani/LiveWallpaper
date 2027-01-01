@@ -598,19 +598,25 @@ void gfx_draw_in(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, const Fra
     ID3D11DeviceContext_Draw(gfx.ctx, 3, 0);
 }
 
-void gfx_dim(float amount)
+/* Draws ps over the whole picture, blended with what is there; amount (at most 1) reaches it as its dim. */
+static void draw_over(ID3D11PixelShader *ps, ID3D11ShaderResourceView *srv, float amount)
 {
     static const float factor[4] = {0, 0, 0, 0};
     FrameConsts c;
-    if (amount <= 0.002f || !gfx.rtv || gfx.dimmed)
-        return; /* nothing to do, or the shader already did it (only video needs this pass) */
     memset(&c, 0, sizeof c);
     c.res[0] = (float)gfx.bw;
     c.res[1] = (float)gfx.bh;
     c.dim = amount > 1.0f ? 1.0f : amount;
     ID3D11DeviceContext_OMSetBlendState(gfx.ctx, gfx.blend, factor, 0xFFFFFFFF);
-    gfx_draw(gfx.ps_dim, NULL, &c);
+    gfx_draw(ps, srv, &c);
     ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, factor, 0xFFFFFFFF);
+}
+
+void gfx_dim(float amount)
+{
+    if (amount <= 0.002f || !gfx.rtv || gfx.dimmed)
+        return; /* nothing to do, or the shader already did it (only video needs this pass) */
+    draw_over(gfx.ps_dim, NULL, amount);
 }
 
 void gfx_clear(void)
@@ -646,18 +652,10 @@ BOOL gfx_fade_save(void)
 
 void gfx_fade_draw(float opacity)
 {
-    static const float factor[4] = {0, 0, 0, 0};
     static ID3D11ShaderResourceView *const none = NULL;
-    FrameConsts c;
     if (!gfx.fade || !gfx.rtv || opacity <= 0.0f)
         return;
-    memset(&c, 0, sizeof c);
-    c.res[0] = (float)gfx.bw;
-    c.res[1] = (float)gfx.bh;
-    c.dim = opacity > 1.0f ? 1.0f : opacity;
-    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, gfx.blend, factor, 0xFFFFFFFF);
-    gfx_draw(gfx.ps_fade, gfx.fade, &c);
-    ID3D11DeviceContext_OMSetBlendState(gfx.ctx, NULL, factor, 0xFFFFFFFF);
+    draw_over(gfx.ps_fade, gfx.fade, opacity);
     ID3D11DeviceContext_PSSetShaderResources(gfx.ctx, 0, 1, &none);
 }
 

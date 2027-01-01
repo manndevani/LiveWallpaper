@@ -76,19 +76,10 @@ static BOOL spawn(const WCHAR *args, DWORD flags)
 {
     static WCHAR cmd[MAX_PATH + 64];
     WCHAR exe[MAX_PATH];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
 
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     wsprintfW(cmd, L"\"%s\" %s", exe, args);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = flags;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-        return FALSE;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return TRUE;
+    return start_process(exe, cmd, flags, 0, NULL);
 }
 
 BOOL spawn_self(const WCHAR *args) { return spawn(args, 0); }

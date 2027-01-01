@@ -13,12 +13,6 @@ const Builtin g_builtins[] = {
 };
 const UINT g_builtin_count = sizeof g_builtins / sizeof g_builtins[0];
 
-static void ini_path(WCHAR *p)
-{
-    app_dir(p);
-    str_cat(p, L"\\config.ini", MAX_PATH);
-}
-
 static UINT get_uint(const WCHAR *path, const WCHAR *sec, const WCHAR *key, UINT def, UINT lo, UINT hi)
 {
     UINT v = GetPrivateProfileIntW(sec, key, def, path);
@@ -103,7 +97,7 @@ BOOL config_load(Config *c)
     UINT i, n;
     BOOL exists;
 
-    ini_path(path);
+    config_path(path);
     exists = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 
     GetPrivateProfileStringW(L"wallpaper", L"current", g_builtins[0].id, c->current, MAX_PATH, path);
@@ -190,7 +184,7 @@ void config_save(const Config *c)
     WCHAR path[MAX_PATH], key[16];
     UINT i;
 
-    ini_path(path);
+    config_path(path);
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
         /* A UTF-16 BOM makes the profile API store Unicode, so non-ASCII
            paths survive. */
@@ -306,21 +300,6 @@ Kind kind_of(const WCHAR *id)
         if (str_ieq(e, image[i]))
             return KIND_IMAGE;
     return KIND_UNKNOWN;
-}
-
-const WCHAR *kind_label(Kind k)
-{
-    switch (k) {
-    case KIND_SHADER: return L"Shader";
-    case KIND_CUSTOM_SHADER: return L"Shader";
-    case KIND_VIDEO: return L"Video";
-    case KIND_GIF: return L"GIF";
-    case KIND_IMAGE: return L"Image";
-    case KIND_WEB: return L"Web page";
-    case KIND_SCENE: return L"Scene";
-    case KIND_MODEL: return L"3D model";
-    default: return L"File";
-    }
 }
 
 const Builtin *builtin_find(const WCHAR *id)
@@ -466,7 +445,7 @@ const WCHAR *rot_next(const Config *c)
 void config_rotated(const WCHAR *id)
 {
     WCHAR path[MAX_PATH];
-    ini_path(path);
+    config_path(path);
     if (id)
         WritePrivateProfileStringW(L"wallpaper", L"current", id, path);
     put_uint(path, L"rotation", L"changed", config_minutes());
@@ -475,6 +454,6 @@ void config_rotated(const WCHAR *id)
 void config_current_on_disk(WCHAR *out)
 {
     WCHAR path[MAX_PATH];
-    ini_path(path);
+    config_path(path);
     GetPrivateProfileStringW(L"wallpaper", L"current", g_builtins[0].id, out, MAX_PATH, path);
 }

@@ -3,6 +3,7 @@
  * read the system's own folders and use the graphics card, but not your files,
  * the network, other programs or new processes. */
 #include "helper.h"
+#include "sendfd.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -226,15 +227,7 @@ void helper_send(const DecMsg *m, const int *fds, int nfds)
     struct iovec io = {(void *)m, sizeof *m};
     char ctl[CMSG_SPACE(HELPER_FDS * sizeof(int))] = {0};
     struct msghdr h = {.msg_iov = &io, .msg_iovlen = 1};
-    if (nfds > 0) {
-        h.msg_control = ctl;
-        h.msg_controllen = CMSG_SPACE((size_t)nfds * sizeof(int));
-        struct cmsghdr *c = CMSG_FIRSTHDR(&h);
-        c->cmsg_level = SOL_SOCKET;
-        c->cmsg_type = SCM_RIGHTS;
-        c->cmsg_len = CMSG_LEN((size_t)nfds * sizeof(int));
-        memcpy(CMSG_DATA(c), fds, (size_t)nfds * sizeof(int));
-    }
+    if (nfds > 0) message_files(&h, ctl, fds, nfds);
     ssize_t r;
     while ((r = sendmsg(HELPER_SOCK, &h, MSG_NOSIGNAL)) < 0 && errno == EINTR) {}
     if (r < 0 && nfds > 0 && getenv("LW_DEBUG_DECODER")) {

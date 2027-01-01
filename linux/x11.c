@@ -124,19 +124,26 @@ static void place(void)
     XFlush(dpy);
 }
 
-int x11_list_screens(char ids[][SCREEN_ID], int max)
+static int names_of(Display *d, char ids[][SCREEN_ID], int max)
 {
-    Display *d = XOpenDisplay(NULL);
-    if (!d) return -1;
     Mon m[SCREEN_MAX];
     int n = monitors(d, m, SCREEN_MAX), k = 0;
     for (int i = 0; i < n && k < max; i++)
         if (m[i].id[0]) memcpy(ids[k++], m[i].id, SCREEN_ID);
+    return k;
+}
+
+int x11_list_screens(char ids[][SCREEN_ID], int max)
+{
+    Display *d = XOpenDisplay(NULL);
+    if (!d) return -1;
+    int k = names_of(d, ids, max);
     XCloseDisplay(d);
     return k;
 }
+
 static float click_x, click_y;
-static double click_at = -1e9, now_s;
+static double click_at = -1e9, drawn_at;
 static bool held; /* the left button is down since then */
 static Atom a_active, a_state, a_fs, a_max_v, a_max_h, a_hidden, a_pid;
 
@@ -200,7 +207,7 @@ static bool x_dispatch(bool readable)
             held = true;
             click_x = (float)e.xbutton.x;
             click_y = (float)e.xbutton.y;
-            click_at = now_s;
+            click_at = drawn_at;
         } else if (e.type == ConfigureNotify && e.xconfigure.window == win) {
             sw = e.xconfigure.width;
             sh = e.xconfigure.height;
@@ -294,7 +301,7 @@ static void x_pointer(int i, Frame *f, double now)
     Window r, child;
     int rx, ry, ix, iy; /* ix, iy: inside the root window, so the same again */
     unsigned mask;
-    now_s = now;
+    drawn_at = now;
     if (XQueryPointer(dpy, root, &r, &child, &rx, &ry, &ix, &iy, &mask)) {
         f->mouse[0] = (float)(rx - wx);
         f->mouse[1] = (float)(ry - wy);
@@ -306,14 +313,7 @@ static void x_pointer(int i, Frame *f, double now)
     f->held = held;
 }
 
-static int x_screens(char ids[][SCREEN_ID], int max)
-{
-    Mon m[SCREEN_MAX];
-    int n = monitors(dpy, m, SCREEN_MAX), k = 0;
-    for (int i = 0; i < n && k < max; i++)
-        if (m[i].id[0]) memcpy(ids[k++], m[i].id, SCREEN_ID);
-    return k;
-}
+static int x_screens(char ids[][SCREEN_ID], int max) { return names_of(dpy, ids, max); }
 
 /* ---- the clock: a small see-through window over the wallpaper's (clock.c) --
    See-through windows need a compositor. Without one it is drawn into the

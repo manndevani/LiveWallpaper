@@ -51,7 +51,7 @@ typedef struct {
     Str start, *why;
     Ty returns;
     uint32_t ids, helpers;
-    int deep, bad, scope;  /* scope: where the innermost block's variables start */
+    int deep, bad;
 } P;
 
 static const Ty kFloat = { VALUE, SV_FLOAT, 1, 1, 0 }, kInt = { VALUE, SV_INT, 1, 1, 0 }, kBool = { VALUE, SV_BOOL, 1, 1, 0 };
@@ -268,7 +268,6 @@ static int size_of(P *p, Ty a, Ty b, Ty *r)
 
 /* ---- the tokens ---- */
 
-static int same(const PpTok *a, const PpTok *b) { return a->len == b->len && !memcmp(a->s, b->s, a->len); }
 
 static int at(const P *p, const char *z) { return p->t < p->end && pp_is(p->t, z); }
 static int at2(const P *p, int i, const char *z) { return p->end - p->t > i && pp_is(p->t + i, z); }
@@ -301,7 +300,7 @@ static int type_at(const P *p, const PpTok *t, Ty *r) /* float3, int, bool2, flo
         return 1;
     }
     for (i = 0; i < p->struct_count; i++)
-        if (same(p->structs[i], t)) {
+        if (pp_same(p->structs[i], t)) {
             r->kind = STRUCT;
             r->type = (uint8_t)i;
             return 1;
@@ -331,7 +330,7 @@ static Var *find_var(P *p, const PpTok *name)
 {
     uint32_t i;
     for (i = p->var_count; i--;)
-        if (same(p->vars[i].name, name))
+        if (pp_same(p->vars[i].name, name))
             return &p->vars[i];
     return NULL;
 }
@@ -667,7 +666,7 @@ static int call_own(P *p, Ex *e, Ex *a, uint32_t n, const PpTok *name)
     for (i = 0; i < p->fn_count; i++) {
         const Fn *f = &p->fns[i];
         int cost = 0;
-        if (f->count != n || !same(f->name, name))
+        if (f->count != n || !pp_same(f->name, name))
             continue;
         for (k = 0; k < n; k++) {
             const Param *q = &p->params[f->first + k];
@@ -718,7 +717,7 @@ static int call(P *p, Ex *e)
     }
     p->t++;
     for (i = 0; i < p->fn_count; i++) /* its own come first */
-        if (same(p->fns[i].name, name))
+        if (pp_same(p->fns[i].name, name))
             return call_own(p, e, a, n, name);
     for (i = 0; i < sizeof kCalls / sizeof *kCalls; i++)
         if (pp_is(name, kCalls[i].name)) {
@@ -881,7 +880,7 @@ static int postfix(P *p, Ex *e)
         if (e->t.kind == STRUCT && !e->t.count && take(p, ".")) {
             uint32_t i;
             for (i = 0; p->t < p->end && i < p->field_count; i++)
-                if (p->fields[i].of == e->t.type && same(p->fields[i].name, p->t))
+                if (p->fields[i].of == e->t.type && pp_same(p->fields[i].name, p->t))
                     break;
             if (i == p->field_count || p->t == p->end)
                 return fail(p, "a part nobody knows");
@@ -1490,9 +1489,9 @@ static int function(P *p, int only_list) /* only_list: the first time round, to 
     if (only_list) {
         for (i = 0; i < p->fn_count; i++) {
             const Fn *g = &p->fns[i];
-            for (k = 0; g->count == f.count && same(g->name, f.name) && k < f.count && same_ty(p->params[g->first + k].t, p->params[first + k].t); k++)
+            for (k = 0; g->count == f.count && pp_same(g->name, f.name) && k < f.count && same_ty(p->params[g->first + k].t, p->params[first + k].t); k++)
                 ;
-            if (g->count == f.count && same(g->name, f.name) && k == f.count)
+            if (g->count == f.count && pp_same(g->name, f.name) && k == f.count)
                 break;
         }
         if (i == p->fn_count) {

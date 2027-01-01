@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
@@ -73,6 +74,14 @@ typedef struct {
     float x, y;       /* the mouse, as a part of the screen from its top left */
     char text[200];
 } DecMsg;
+
+/* Seconds, on a clock that is never set back. */
+static inline double now_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+}
 
 /* egl.c */
 extern EGLDisplay g_egl_dpy;

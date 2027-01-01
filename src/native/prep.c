@@ -66,13 +66,6 @@ void str_free(Str *s)
 
 typedef struct Seen { const char *name; size_t len; struct Seen *before; } Seen;
 
-static const char *spaces(const char *p, const char *e)
-{
-    while (p < e && (*p == ' ' || *p == '\t'))
-        p++;
-    return p;
-}
-
 static int include(Str *out, Bytes text, FindFile find, void *with, Str *missing, Seen **seen, int deep)
 {
     const char *p = (const char *)text.p, *e = p + text.n;
@@ -82,8 +75,8 @@ static int include(Str *out, Bytes text, FindFile find, void *with, Str *missing
         const char *l = p, *s, *q;
         while (p < e && *p != '\n' && *p != '\r')
             p++;
-        s = spaces(l, p);
-        if (p - s > 9 && !memcmp(s, "#include", 8) && (s[8] == ' ' || s[8] == '\t') && *(s = spaces(s + 8, p)) == '"') {
+        s = blanks(l, p);
+        if (p - s > 9 && !memcmp(s, "#include", 8) && (s[8] == ' ' || s[8] == '\t') && *(s = blanks(s + 8, p)) == '"') {
             for (q = ++s; q < p && *q != '"'; q++)
                 ;
             if (q < p && q > s) {
@@ -213,7 +206,6 @@ int pp_is(const PpTok *t, const char *z)
     return !z[i];
 }
 
-static int same(const PpTok *a, const PpTok *b) { return a->len == b->len && !memcmp(a->s, b->s, a->len); }
 static int letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 static int digit(char c) { return c >= '0' && c <= '9'; }
 
@@ -228,7 +220,7 @@ static uint32_t slot_of(const PpTok *t)
 static Macro *find_macro(Pp *x, const PpTok *t)
 {
     Macro *m;
-    for (m = x->slot[slot_of(t)]; m && !same(&m->name, t); m = m->next)
+    for (m = x->slot[slot_of(t)]; m && !pp_same(&m->name, t); m = m->next)
         ;
     return m;
 }
@@ -340,7 +332,7 @@ static void undefine(Pp *x)
     Macro **m;
     if (name.kind == PP_NAME)
         for (m = &x->slot[slot_of(&name)]; *m; m = &(*m)->next)
-            if (same(&(*m)->name, &name)) {
+            if (pp_same(&(*m)->name, &name)) {
                 if (!(*m)->busy)
                     *m = (*m)->next;
                 return;
@@ -658,7 +650,7 @@ static void use(Pp *x, Macro *m, const PpTok *at)
         uint32_t from = out.n;
         if (pp_is(b, "##"))
             continue;
-        for (j = 0; j < m->param_count && !(b->kind == PP_NAME && same(b, &m->params[j])); j++)
+        for (j = 0; j < m->param_count && !(b->kind == PP_NAME && pp_same(b, &m->params[j])); j++)
             ;
         if (j == m->param_count) {
             push(x, &out, *b);

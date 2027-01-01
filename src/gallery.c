@@ -325,11 +325,6 @@ static BOOL eat(Json *j, char c)
     return FALSE;
 }
 
-static int hexval(char c)
-{
-    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-}
-
 /* A JSON string into out (UTF-16, cut at cap). FALSE if it isn't one. */
 static BOOL jstring(Json *j, WCHAR *out, int cap)
 {
@@ -358,7 +353,7 @@ static BOOL jstring(Json *j, WCHAR *out, int cap)
                 if (j->end - j->p < 4)
                     return FALSE;
                 for (k = 0; k < 4; k++) {
-                    int h = hexval(*j->p++);
+                    int h = hex_digit(*j->p++);
                     if (h < 0)
                         return FALSE;
                     v = v * 16 + h;
@@ -552,7 +547,7 @@ static BOOL hex_bytes(const char *s, BYTE *out, int n)
 {
     int i, a, b;
     for (i = 0; i < n; i++) {
-        if ((a = hexval(s[2 * i])) < 0 || (b = hexval(s[2 * i + 1])) < 0)
+        if ((a = hex_digit(s[2 * i])) < 0 || (b = hex_digit(s[2 * i + 1])) < 0)
             return FALSE;
         out[i] = (BYTE)(a * 16 + b);
     }

@@ -6,6 +6,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /* Given by the program around it (util.c on Windows). nat_alloc gives zeroed memory, or NULL. */
 void *nat_alloc(size_t n);
@@ -104,6 +105,13 @@ int pp_include(Str *out, Bytes text, FindFile find, void *with, Str *missing);
 int pp_run(PpText *out, const char *defines, Bytes text); /* defines: "#define A 1\n..." 0: too big, or no memory */
 void pp_free(PpText *t);
 int pp_is(const PpTok *t, const char *name);
+static inline int pp_same(const PpTok *a, const PpTok *b) { return a->len == b->len && !memcmp(a->s, b->s, a->len); }
+static inline const char *blanks(const char *p, const char *e) /* past spaces and tabs */
+{
+    while (p < e && (*p == ' ' || *p == '\t'))
+        p++;
+    return p;
+}
 int32_t pp_number(const PpTok *t, uint32_t n); /* a sum of whole numbers, such as an array's size */
 
 /* ---- shaders (shader.c) ---- */

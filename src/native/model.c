@@ -173,24 +173,6 @@ void path_step(Scene *s, double dt)
     p->t = 0;
 }
 
-/* For one chosen moment: played in steps of 1/30 second. */
-void path_at(Scene *s, double t)
-{
-    float none[3];
-    uint32_t n = t > 0 && t < 1e5 ? (uint32_t)nat_floor(t * 30) : 0;
-    if (!s->path)
-        return;
-    s->path->now = s->path->k = 0;
-    s->path->t = 0;
-    while (n--) {
-        if (s->path->shot[s->path->now].keys)
-            on_path(s->path, none, none, none);
-        else
-            s->path->end = 0;
-        path_step(s, 1 / 30.0);
-    }
-}
-
 /* Where the view is from this frame, and its matrices. Depth runs from 0 to 1. */
 void camera_frame(Scene *s)
 {

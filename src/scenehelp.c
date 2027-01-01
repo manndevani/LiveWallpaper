@@ -2,6 +2,7 @@
  * player has a gfx.h of its own (src/native). */
 #include "common.h"
 #include "scenehelp.h"
+#include "cardshare.h"
 #include "scenepack.h"
 #include "libc.h"
 #include "native/scene.h"
@@ -53,41 +54,13 @@ static LONG CALLBACK libc_missed(EXCEPTION_POINTERS *x)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-static HANDLE next_handle(const WCHAR **s)
-{
-    UINT64 v = 0;
-    while (**s == ' ')
-        (*s)++;
-    for (; **s >= '0' && **s <= '9'; (*s)++)
-        v = v * 10 + (UINT64)(**s - '0');
-    return (HANDLE)(ULONG_PTR)v;
-}
+static HANDLE next_handle(const WCHAR **s) { return (HANDLE)(ULONG_PTR)parse_u64(s); }
 
-/* The device has to be on the engine's graphics card to share a texture. */
+/* One thread draws, here and in the driver: a wallpaper's frames are small, and each thread costs memory. Several
+   make shaders and textures while the scene opens (work.h). */
 static HRESULT make_device(void)
 {
-    static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
-    IDXGIFactory1 *fac = NULL;
-    IDXGIAdapter1 *ad = NULL;
-    DXGI_ADAPTER_DESC1 d;
-    UINT i;
-    HRESULT hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fac);
-    for (i = 0; SUCCEEDED(hr) && IDXGIFactory1_EnumAdapters1(fac, i, &ad) == S_OK; i++) {
-        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)) && d.AdapterLuid.LowPart == sh->adapter.LowPart &&
-            d.AdapterLuid.HighPart == sh->adapter.HighPart)
-            break;
-        RELEASE(ad);
-    }
-    RELEASE(fac);
-    if (!ad)
-        return FAILED(hr) ? hr : DXGI_ERROR_NOT_FOUND;
-    /* One thread draws, here and in the driver: a wallpaper's frames are small, and each thread costs memory. Several
-       make shaders and textures while the scene opens (work.h). */
-    hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL,
-                           D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
-                           levels, sizeof levels / sizeof levels[0], D3D11_SDK_VERSION, &dev, NULL, &ctx);
-    RELEASE(ad);
-    return hr;
+    return device_on(&sh->adapter, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, &dev, &ctx);
 }
 
 /* A file as memory: its pages are the file's own, not this program's. */
@@ -297,19 +270,13 @@ static void give_shaders(void)
 
 static HRESULT open_texture(void)
 {
-    ID3D11Device1 *d1 = NULL;
     ID3D11Texture2D *t = NULL;
     D3D11_TEXTURE2D_DESC d;
-    HANDLE h = (HANDLE)(ULONG_PTR)sh->tex;
     HRESULT hr;
     gfx_drop(out);
     out = NULL;
     RELEASE(km);
-    hr = ID3D11Device_QueryInterface(dev, &IID_ID3D11Device1, (void **)&d1);
-    if (SUCCEEDED(hr))
-        hr = ID3D11Device1_OpenSharedResource1(d1, h, &IID_ID3D11Texture2D, (void **)&t);
-    if (SUCCEEDED(hr))
-        hr = ID3D11Texture2D_QueryInterface(t, &IID_IDXGIKeyedMutex, (void **)&km);
+    hr = texture_open(dev, sh->tex, &t, &km);
     if (SUCCEEDED(hr)) {
         ID3D11Texture2D_GetDesc(t, &d);
         out_w = d.Width;
@@ -318,8 +285,6 @@ static HRESULT open_texture(void)
         hr = out ? S_OK : E_FAIL;
     }
     RELEASE(t);
-    RELEASE(d1);
-    CloseHandle(h);
     return hr;
 }
 
@@ -440,12 +405,6 @@ static void hear_song(void)
     InterlockedExchange(&sh->song_seen, sh->song_gen);
 }
 
-static void give_back(void)
-{
-    HeapCompact(GetProcessHeap(), 0);
-    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
-}
-
 int scenehelp_run(const WCHAR *args)
 {
     HANDLE share = next_handle(&args), waits[2];
@@ -486,7 +445,7 @@ int scenehelp_run(const WCHAR *args)
     for (;;) {
         r = WaitForMultipleObjects(2, waits, FALSE, idle ? INFINITE : IDLE_MS);
         if (r == WAIT_TIMEOUT) { /* paused */
-            give_back();
+            memory_back();
             idle = TRUE;
             continue;
         }
@@ -552,7 +511,7 @@ int scenehelp_run(const WCHAR *args)
                 say(sh->notes, scene_notes(scene));
                 say(sh->cannot, scene_cannot(scene)); /* a script may have made more layers by now */
                 InterlockedExchange(&sh->notes_there, 1);
-                give_back();
+                memory_back();
                 settled = TRUE;
             }
         }

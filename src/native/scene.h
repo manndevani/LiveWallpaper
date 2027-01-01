@@ -474,7 +474,6 @@ GfxMesh *mesh_make(Scene *s, const MdlMesh *m, const MeshPart mesh[MESH_PARTS], 
 
 /* ---- 3D: the camera and models (model.c) ---- */
 void path_open(Scene *s, Ref camera);
-void path_at(Scene *s, double t);     /* where it is after t seconds */
 void path_step(Scene *s, double dt);
 void camera_frame(Scene *s);
 typedef struct { uint8_t how, world; float axis[3]; } Facing; /* how: 0 to the screen, 1 upright, 2 fixed; world: the layer doesn't turn it */

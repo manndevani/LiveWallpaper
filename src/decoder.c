@@ -6,6 +6,7 @@
 #include "config.h"
 #include "gfx.h"
 #include "decoder.h"
+#include "cardshare.h"
 #include "native/voice.h"
 #include <d3d11_1.h>
 #include <mfapi.h>
@@ -214,32 +215,12 @@ static int fail(LONG at, HRESULT hr)
     return 1;
 }
 
-/* The device has to be on the engine's graphics card to share a texture. */
 static HRESULT make_device(void)
 {
-    static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
-    IDXGIFactory1 *fac = NULL;
-    IDXGIAdapter1 *ad = NULL;
     ID3D10Multithread *mt = NULL;
-    DXGI_ADAPTER_DESC1 d;
-    UINT i, flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
-    HRESULT hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fac);
-    for (i = 0; SUCCEEDED(hr) && IDXGIFactory1_EnumAdapters1(fac, i, &ad) == S_OK; i++) {
-        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)) && d.AdapterLuid.LowPart == sh->adapter.LowPart &&
-            d.AdapterLuid.HighPart == sh->adapter.HighPart)
-            break;
-        RELEASE(ad);
-    }
-    RELEASE(fac);
-    if (!ad)
-        return FAILED(hr) ? hr : DXGI_ERROR_NOT_FOUND;
-    hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL, flags, levels, 3,
-                           D3D11_SDK_VERSION, &dev, NULL, &ctx);
+    HRESULT hr = device_on(&sh->adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, &dev, &ctx);
     if (FAILED(hr))
-        hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL,
-                               flags & ~D3D11_CREATE_DEVICE_VIDEO_SUPPORT, levels, 3, D3D11_SDK_VERSION, &dev,
-                               NULL, &ctx);
-    RELEASE(ad);
+        hr = device_on(&sh->adapter, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &dev, &ctx);
     if (SUCCEEDED(hr) && SUCCEEDED(ID3D11Device_QueryInterface(dev, &IID_ID3D10Multithread, (void **)&mt))) {
         ID3D10Multithread_SetMultithreadProtected(mt, TRUE); /* the media engine uses it from its threads */
         RELEASE(mt);
@@ -1123,20 +1104,8 @@ static void drop_texture(void)
 
 static HRESULT open_texture(void)
 {
-    ID3D11Device1 *d1 = NULL;
-    HANDLE h = (HANDLE)(ULONG_PTR)sh->tex;
-    HRESULT hr;
     drop_texture();
-    hr = ID3D11Device_QueryInterface(dev, &IID_ID3D11Device1, (void **)&d1);
-    if (SUCCEEDED(hr))
-        hr = ID3D11Device1_OpenSharedResource1(d1, h, &IID_ID3D11Texture2D, (void **)&tex);
-    RELEASE(d1);
-    CloseHandle(h); /* the texture keeps itself alive */
-    if (SUCCEEDED(hr))
-        hr = ID3D11Texture2D_QueryInterface(tex, &IID_IDXGIKeyedMutex, (void **)&km);
-    if (FAILED(hr))
-        drop_texture();
-    return hr;
+    return texture_open(dev, sh->tex, &tex, &km);
 }
 
 static void arm(HANDLE timer, LONGLONG wait)
@@ -1287,8 +1256,7 @@ int decoder_run(const WCHAR *args)
         if (playing && !play_since)
             play_since = now.QuadPart;
         if (!trimmed && play_since && now.QuadPart - play_since >= 5 * qpf.QuadPart) {
-            HeapCompact(GetProcessHeap(), 0);
-            SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+            memory_back();
             trimmed = TRUE;
         }
         /* Ask for frames even while jumping and before there is a texture:

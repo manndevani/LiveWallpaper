@@ -167,16 +167,8 @@ static void drop_leftovers(void)
 static BOOL launch(const WCHAR *exe, const WCHAR *args)
 {
     static WCHAR cmd[MAX_PATH * 2 + 64];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
     wsprintfW(cmd, L"\"%s\" %s", exe, args);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-        return FALSE;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return TRUE;
+    return start_process(exe, cmd, 0, 0, NULL);
 }
 
 /* A Settings window left open runs the old version's code, and opening

@@ -88,13 +88,6 @@ static struct Scene {
 
 static struct { char path[PATH_LEN]; double at; int n; } bad; /* the scene that failed last, when, and how often in a row */
 
-static double now_s(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
-
 /* ---- what is kept: ~/.cache/livewall/scenes ------------------------------- */
 
 static uint64_t hash(uint64_t h, const char *p, size_t n)

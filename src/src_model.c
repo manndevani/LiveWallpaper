@@ -1828,30 +1828,9 @@ static BOOL make_depth(Depth *o, UINT w, UINT h, UINT samples, BOOL read)
            (!read || SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)o->t, &sd, &o->s)));
 }
 
-/* A picture to draw into and then read. */
-static BOOL make_picture_of(Small *o, UINT w, UINT h, DXGI_FORMAT format, UINT levels)
-{
-    D3D11_TEXTURE2D_DESC d;
-    ID3D11Texture2D *t = NULL;
-    BOOL ok;
-    memset(&d, 0, sizeof d);
-    d.Width = w;
-    d.Height = h;
-    d.MipLevels = levels;
-    d.ArraySize = 1;
-    d.Format = format;
-    d.SampleDesc.Count = 1;
-    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    d.MiscFlags = levels == 1 ? 0 : D3D11_RESOURCE_MISC_GENERATE_MIPS;
-    ok = SUCCEEDED(ID3D11Device_CreateTexture2D(gfx.dev, &d, NULL, &t)) &&
-         SUCCEEDED(ID3D11Device_CreateRenderTargetView(gfx.dev, (ID3D11Resource *)t, NULL, &o->rtv)) &&
-         SUCCEEDED(ID3D11Device_CreateShaderResourceView(gfx.dev, (ID3D11Resource *)t, NULL, &o->s));
-    RELEASE(t);
-    return ok;
-}
-static BOOL make_small(Small *o, UINT w, UINT h, DXGI_FORMAT format) { return make_picture_of(o, w, h, format, 1); }
+static BOOL make_small(Small *o, UINT w, UINT h, DXGI_FORMAT format) { return picture_target(w, h, format, 1, &o->rtv, &o->s); }
 /* The same with smaller and smaller copies of it (GenerateMips). */
-static BOOL make_mipped(Small *o, UINT w, UINT h, DXGI_FORMAT format) { return make_picture_of(o, w, h, format, 0); }
+static BOOL make_mipped(Small *o, UINT w, UINT h, DXGI_FORMAT format) { return picture_target(w, h, format, 0, &o->rtv, &o->s); }
 
 /* One full pass of `ps` from one picture into another. */
 static void draw_small(const Small *to, UINT side, ID3D11ShaderResourceView *from, ID3D11PixelShader *ps)

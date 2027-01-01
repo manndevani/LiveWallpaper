@@ -15,20 +15,16 @@ static BOOL schtasks(const WCHAR *args)
 {
     static WCHAR cmd[1400];
     WCHAR sys[MAX_PATH];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
+    HANDLE process;
     DWORD code = 1;
 
     GetSystemDirectoryW(sys, MAX_PATH);
     wsprintfW(cmd, L"\"%s\\schtasks.exe\" %s", sys, args);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+    if (!start_process(NULL, cmd, 0, CREATE_NO_WINDOW, &process))
         return FALSE;
-    WaitForSingleObject(pi.hProcess, 15000);
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    WaitForSingleObject(process, 15000);
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
     return code == 0;
 }
 

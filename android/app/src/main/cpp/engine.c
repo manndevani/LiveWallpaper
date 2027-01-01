@@ -81,13 +81,6 @@ static struct {
     double anim, last;      /* last: the screen refresh the last frame was for */
 } R = {.lock = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER, .tail = &R.jobs};
 
-static double now_s(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
-}
-
 /* ---- drawing -------------------------------------------------------------- */
 
 static bool use(EGLSurface s)

@@ -293,8 +293,7 @@ float2 unspread(float2 uv)
     float2 s = (uv - 0.5) * float2(2, -2);
     return SPREAD * s / (1.0001 - abs(s));
 }
-// A direction <-> its place in the picture of all that is around the model.
-float2 to_around(float3 d) { return float2(atan2(d.x, -d.z) / 6.2831853 + 0.5, acos(clamp(d.y, -1, 1)) / 3.14159265); }
+// The direction of a place in the picture of all that is around the model.
 float3 from_around(float2 uv)
 {
     float a = (uv.x - 0.5) * 6.2831853, b = uv.y * 3.14159265;

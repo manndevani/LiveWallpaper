@@ -31,6 +31,9 @@ typedef struct {
 typedef enum { ROOM_ALL, ROOM_PIECES, ROOM_EARLY } RoomHow;
 typedef enum { ROOM_FAILED, ROOM_WAIT, ROOM_ROUGH, ROOM_READY } RoomState;
 
+/* A picture to draw into and then read. levels 0: with all its smaller sizes. */
+BOOL picture_target(UINT w, UINT h, DXGI_FORMAT f, UINT levels, ID3D11RenderTargetView **rtv, ID3D11ShaderResourceView **s);
+
 BOOL room_open(int nr);  /* its program and its light; TRUE too if it is open already */
 void room_close(void);
 /* ROOM_ALL: all at once. ROOM_PIECES: as much as the card does between two calls, ROOM_WAIT until it is done, and rays

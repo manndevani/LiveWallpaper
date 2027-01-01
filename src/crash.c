@@ -24,20 +24,15 @@ static DWORD g_tid;
 static DWORD WINAPI start_helper(void *unused)
 {
     static WCHAR exe[MAX_PATH], cmd[MAX_PATH + 128];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
+    HANDLE process;
     ULONG64 a = (ULONG64)(ULONG_PTR)g_ep;
     (void)unused;
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     wsprintfW(cmd, L"\"%s\" -" CRASH_FLAG L" %lu %lu %08lx%08lx %s %lu", exe, GetCurrentProcessId(), g_tid,
               (DWORD)(a >> 32), (DWORD)a, g_role, (DWORD)((GetTickCount64() - g_start) / 1000));
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = QUIET_START;
-    if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        WaitForSingleObject(pi.hProcess, 120 * 1000); /* it ends this process once the dump is saved */
-        CloseHandle(pi.hProcess);
+    if (start_process(exe, cmd, QUIET_START, 0, &process)) {
+        WaitForSingleObject(process, 120 * 1000); /* it ends this process once the dump is saved */
+        CloseHandle(process);
     }
     return 0;
 }
@@ -125,12 +120,6 @@ static void crash_dir(WCHAR *out)
     app_dir(out);
     str_cat(out, L"\\crashes", MAX_PATH);
     CreateDirectoryW(out, NULL);
-}
-
-static void ini_path(WCHAR *p)
-{
-    app_dir(p);
-    str_cat(p, L"\\config.ini", MAX_PATH);
 }
 
 static const WCHAR *arg_next(const WCHAR *s, WCHAR *out, int cap)
@@ -379,7 +368,7 @@ int crash_run(const WCHAR *args)
                                         : L"");
 
     /* Settings shows it, and the engine says so once (crash_pending). */
-    ini_path(ini);
+    config_path(ini);
     str_cat(name, L".txt", 64);
     WritePrivateProfileStringW(L"crash", L"report", name, ini);
     WritePrivateProfileStringW(L"crash", L"told", L"0", ini);
@@ -394,7 +383,7 @@ int crash_run(const WCHAR *args)
 BOOL crash_pending(WCHAR *name, int cap, BOOL *told)
 {
     static WCHAR ini[MAX_PATH], path[MAX_PATH];
-    ini_path(ini);
+    config_path(ini);
     GetPrivateProfileStringW(L"crash", L"report", L"", name, (DWORD)cap, ini);
     if (!name[0] || str_len(name) > 64)
         return FALSE;
@@ -411,14 +400,14 @@ BOOL crash_pending(WCHAR *name, int cap, BOOL *told)
 void crash_mark_told(void)
 {
     WCHAR ini[MAX_PATH];
-    ini_path(ini);
+    config_path(ini);
     WritePrivateProfileStringW(L"crash", L"told", L"1", ini);
 }
 
 void crash_forget(void)
 {
     WCHAR ini[MAX_PATH];
-    ini_path(ini);
+    config_path(ini);
     WritePrivateProfileStringW(L"crash", NULL, NULL, ini);
 }
 

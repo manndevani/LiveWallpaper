@@ -27,13 +27,6 @@ static struct {
     double starts[3];    /* the last three starts: at most 3 a minute */
 } S = {.now = {.sock = -1}, .old = {.sock = -1}};
 
-static double now_s(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
-
 /* Runs the helper with these arguments; sock (or -1) becomes its HELPER_FD. */
 static pid_t start(int sock, char *const argv[])
 {

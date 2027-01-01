@@ -30,14 +30,6 @@ static void j_ws(Json *j)
         j->p++;
 }
 
-static int hexval(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 /* Reads a string at j->p (which is '"') into out as UTF-16. FALSE if broken. */
 static BOOL j_string(Json *j, WCHAR *out, int cap)
 {
@@ -62,7 +54,7 @@ static BOOL j_string(Json *j, WCHAR *out, int cap)
                 if (j->end - j->p < 4)
                     return FALSE;
                 for (i = 0; i < 4; i++) {
-                    int h = hexval(j->p[i]);
+                    int h = hex_digit(j->p[i]);
                     if (h < 0)
                         return FALSE;
                     v = v * 16 + h;
@@ -197,18 +189,6 @@ static BOOL j_get(const char *text, int len, const char *key, WCHAR *out, int ca
 
 static BOOL read_small(const WCHAR *path, char **text, int *len) { return file_read(path, JSON_MAX, text, len); }
 
-static BOOL is_dir(const WCHAR *p)
-{
-    DWORD a = GetFileAttributesW(p);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
-static BOOL exists(const WCHAR *p)
-{
-    DWORD a = GetFileAttributesW(p);
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 static void join(WCHAR *out, const WCHAR *dir, const WCHAR *name)
 {
     WCHAR *p;
@@ -263,7 +243,7 @@ static ImportResult we_scene(const WCHAR *dir, const WCHAR *file, WCHAR *out, WC
     join(path, dir, file);
     str_copy(pkg, path, MAX_PATH);
     pkg_beside(pkg);
-    if (!file[0] || !safe_relative(file) || (!exists(path) && !exists(pkg))) {
+    if (!file[0] || !safe_relative(file) || (!is_file(path) && !is_file(pkg))) {
         say(why, max, L"the scene its project.json names isn't there");
         return IMPORT_BROKEN;
     }
@@ -401,7 +381,7 @@ static ImportResult from_wallpaper_engine(const WCHAR *dir, WCHAR *out, WCHAR *w
         return r;
     }
     join(path, dir, file);
-    if (!safe_relative(file) || !exists(path) ||
+    if (!safe_relative(file) || !is_file(path) ||
         kind_of(path) != (ieq_ascii(type, "web") ? KIND_WEB : KIND_VIDEO)) {
         say(why, max, L"the file its project.json names isn't there");
         return IMPORT_BROKEN;
@@ -469,7 +449,7 @@ static ImportResult lively_check(UINT type, const WCHAR *path, BOOL ok_file, WCH
         return type == 99 ? IMPORT_BROKEN : IMPORT_UNSUPPORTED;
     }
     k = kind_of(path);
-    if (!ok_file || !exists(path) || (k != KIND_VIDEO && k != KIND_GIF && k != KIND_IMAGE && k != KIND_WEB)) {
+    if (!ok_file || !is_file(path) || (k != KIND_VIDEO && k != KIND_GIF && k != KIND_IMAGE && k != KIND_WEB)) {
         say(why, max, L"the file its LivelyInfo.json names isn't there, or isn't a video, GIF, picture or web page");
         return IMPORT_BROKEN;
     }
@@ -500,24 +480,20 @@ static ImportResult from_lively_dir(const WCHAR *dir, WCHAR *out, WCHAR *why, in
 static BOOL run_tar(const WCHAR *args)
 {
     static WCHAR exe[MAX_PATH], cmd[3 * MAX_PATH + 64];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
+    HANDLE process;
     DWORD code = 1;
     if (!GetSystemDirectoryW(exe, MAX_PATH))
         return FALSE;
     str_cat(exe, L"\\tar.exe", MAX_PATH);
-    if (!exists(exe))
+    if (!is_file(exe))
         return FALSE;
     wsprintfW(cmd, L"\"%s\" %s", exe, args);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+    if (!start_process(exe, cmd, 0, CREATE_NO_WINDOW, &process))
         return FALSE;
-    if (WaitForSingleObject(pi.hProcess, 120000) != WAIT_OBJECT_0)
-        TerminateProcess(pi.hProcess, 1);
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (WaitForSingleObject(process, 120000) != WAIT_OBJECT_0)
+        TerminateProcess(process, 1);
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
     return code == 0;
 }
 
@@ -545,7 +521,7 @@ static BOOL zip_package(const WCHAR *dir, WCHAR *pkg, WCHAR *prefix, BOOL *livel
     int d;
     for (d = 0; d < 2; d++) {
         join(probe, dir, desc[d]);
-        if (exists(probe)) {
+        if (is_file(probe)) {
             str_copy(pkg, dir, MAX_PATH);
             prefix[0] = 0;
             *lively = d == 0;
@@ -562,7 +538,7 @@ static BOOL zip_package(const WCHAR *dir, WCHAR *pkg, WCHAR *prefix, BOOL *livel
         join(sub, dir, fd.cFileName);
         for (d = 0; d < 2; d++) {
             join(probe, sub, desc[d]);
-            if (exists(probe)) {
+            if (is_file(probe)) {
                 FindClose(h);
                 str_copy(pkg, sub, MAX_PATH);
                 str_copy(prefix, fd.cFileName, MAX_PATH - 1);
@@ -640,7 +616,7 @@ static ImportResult from_zip(const WCHAR *zip, WCHAR *out, WCHAR *why, int max)
     }
 
     join(path, pkg, file);
-    if (!exists(path)) {
+    if (!is_file(path)) {
         zip_member(member, prefix, file);
         if (web) /* a page needs the files beside it: take out everything */
             wsprintfW(args, L"-xf \"%s\" -C \"%s\"", zip, dir);
@@ -684,10 +660,10 @@ ImportResult import_resolve(const WCHAR *path, WCHAR *out, WCHAR *why, int whyma
         return IMPORT_NONE;
     }
     join(probe, dir, L"project.json");
-    if (exists(probe))
+    if (is_file(probe))
         return from_wallpaper_engine(dir, out, why, whymax);
     join(probe, dir, L"LivelyInfo.json");
-    if (exists(probe))
+    if (is_file(probe))
         return from_lively_dir(dir, out, why, whymax);
     return IMPORT_NONE;
 }
@@ -754,7 +730,7 @@ BOOL import_title(const WCHAR *file, WCHAR *out, int cap)
             char *text;
             int len;
             join(probe, dir, desc[d]);
-            if (!exists(probe))
+            if (!is_file(probe))
                 continue;
             /* The nearest package decides: it must be the one showing this file. */
             if (import_resolve(dir, shows, why, 8) != IMPORT_OK || !str_ieq(shows, file) ||

@@ -1,17 +1,12 @@
 /* update.c - see update.h. */
 #include "common.h"
 #include "update.h"
+#include "config.h"
 #include "gallery.h"
 #include "ipc.h"
 #include <shellapi.h>
 
 #define ANSWER_MAX (512u << 10) /* GitHub's answer: the release and its notes */
-
-static void ini(WCHAR *p)
-{
-    app_dir(p);
-    str_cat(p, L"\\config.ini", MAX_PATH);
-}
 
 UINT update_parse(const WCHAR *s)
 {
@@ -38,21 +33,13 @@ UINT update_parse(const WCHAR *s)
 BOOL update_available(WCHAR *out)
 {
     WCHAR p[MAX_PATH];
-    ini(p);
+    config_path(p);
     GetPrivateProfileStringW(L"update", L"latest", L"", out, 16, p);
     return update_parse(out) > UPDATE_THIS;
 }
 
 /* Today, in days since 1601 (UTC). */
-static UINT today(void)
-{
-    FILETIME ft;
-    ULARGE_INTEGER u;
-    GetSystemTimeAsFileTime(&ft);
-    u.LowPart = ft.dwLowDateTime;
-    u.HighPart = ft.dwHighDateTime;
-    return (UINT)(u.QuadPart / 864000000000ull);
-}
+static UINT today(void) { return config_minutes() / (24 * 60); }
 
 /* The value of the top-level "tag_name" in GitHub's answer, as text. The
    release object is the only one in the answer with that key. */
@@ -88,7 +75,7 @@ UpdateResult update_check(void)
     DWORD len = 0;
     UINT ver;
 
-    ini(p);
+    config_path(p);
     if (!net_get_https(L"api.github.com", L"/repos/manndevani/LiveWallpaper/releases/latest",
                        L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28", &body, &len,
                        ANSWER_MAX))
@@ -107,7 +94,7 @@ UpdateResult update_check(void)
 void update_told(void)
 {
     WCHAR p[MAX_PATH], latest[16];
-    ini(p);
+    config_path(p);
     GetPrivateProfileStringW(L"update", L"latest", L"", latest, 16, p);
     WritePrivateProfileStringW(L"update", L"told", latest, p);
 }
@@ -125,7 +112,7 @@ int update_run(const WCHAR *args)
         return 0;
     }
 
-    ini(p);
+    config_path(p);
     if (!GetPrivateProfileIntW(L"update", L"check", 1, p))
         return 0; /* turned off in Settings */
     if (GetPrivateProfileIntW(L"update", L"checked", 0, p) == (int)today())

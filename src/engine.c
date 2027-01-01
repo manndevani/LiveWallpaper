@@ -500,8 +500,6 @@ static void web_tell(void)
 static BOOL web_start(void)
 {
     static WCHAR exe[MAX_PATH], cmd[2 * MAX_PATH + 128], area[64];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
     if (e.no_area)
         return TRUE; /* nothing to show it on; the area coming back starts it */
     GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -512,13 +510,8 @@ static BOOL web_start(void)
         str_copy(area, L"-", 64);
     wsprintfW(cmd, L"\"%s\" -" WEB_FLAG L" %u %s %u %u \"%s\"", exe, cfg.brightness, area, cfg.web_internet ? 1 : 0,
               cfg.fps, cfg.current);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = QUIET_START;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi))
+    if (!start_process(exe, cmd, QUIET_START, BELOW_NORMAL_PRIORITY_CLASS, &e.web_proc))
         return FALSE;
-    CloseHandle(pi.hThread);
-    e.web_proc = pi.hProcess;
     e.web_paused = FALSE; /* it starts running; update_state tells it otherwise */
     e.web_told = TRUE;
     return TRUE;
@@ -672,12 +665,6 @@ static void wall_swap(void)
     e.polling = was;
 }
 
-static void trim_now(void)
-{
-    HeapCompact(GetProcessHeap(), 0);
-    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
-}
-
 /* Another wallpaper, or the same one set up differently: what getting it ready took is handed back too. */
 static void unsettle(void)
 {
@@ -702,7 +689,7 @@ static void trim_memory(void)
     QueryPerformanceCounter(&now);
     if (e.running) {
         if (!e.settled && now.QuadPart - e.run_since >= 5 * e.qpf) {
-            trim_now();
+            memory_back();
             e.settled = TRUE;
         }
         return;
@@ -716,7 +703,7 @@ static void trim_memory(void)
     }
     if (e.trimmed && now.QuadPart - e.trimmed_at < 60 * e.qpf)
         return;
-    trim_now();
+    memory_back();
     e.trimmed = TRUE;
     e.trimmed_at = now.QuadPart;
 }
@@ -800,14 +787,14 @@ static void boot_sync(void)
         want = FALSE; /* Spotlight can't be put back: leave it */
     if (want) {
         bootstill_sig(&cfg, sig);
-        deskwall_ini(ini);
+        config_path(ini);
         GetPrivateProfileStringW(L"desktop", L"boot_for", L"", had, MAX_PATH + 64, ini);
         if (!str_ieq(had, sig) || !deskwall_ours())
             SetTimer(e.msg, BOOT_TIMER, 3000, NULL);
     } else {
         KillTimer(e.msg, BOOT_TIMER);
-        if (k != KIND_IMAGE && deskwall_changed())
-            deskwall_restore();
+        if (k != KIND_IMAGE)
+            deskwall_restore(); /* it waits for a -bootstill first, and then sees what that one set */
     }
 }
 
@@ -1324,19 +1311,10 @@ static BOOL area_update(void)
 static void kid_start(int i, BOOL paused)
 {
     static WCHAR exe[MAX_PATH], cmd[MAX_PATH + SCREEN_ID_MAX + 64];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     wsprintfW(cmd, L"\"%s\" -" SCREEN_FLAG L" \"%s\" %u %u", exe, kids[i].id, GetCurrentProcessId(), paused ? 1 : 0);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = QUIET_START;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    if (!start_process(exe, cmd, QUIET_START, 0, &kids[i].proc))
         log_line(L"could not start the copy for screen %s (%u)", kids[i].id, GetLastError());
-        return;
-    }
-    CloseHandle(pi.hThread);
-    kids[i].proc = pi.hProcess;
 }
 
 /* Starts a copy for each connected screen with its own wallpaper, and again
@@ -1887,7 +1865,7 @@ static void menu_done(HMENU m, UINT cmd)
         config_load(&cfg);
         if (cfg.grace_before[0])
             spawn_self_quiet(L"-" GRACE_RESTORE_FLAG);
-        deskwall_restore(); /* the user's own Windows background */
+        deskwall_close(); /* the user's own Windows background */
         DestroyWindow(e.msg);
     }
 }
@@ -2010,7 +1988,7 @@ static LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM w, LPARAM l)
            done with livewall for now. -quit (updates, rebuilds) and shutting
            down keep the sign-in picture. */
         if (w == ENGINE_STOP_BY_USER && !e.screen[0])
-            deskwall_restore();
+            deskwall_close();
         DestroyWindow(h);
         return 0;
     case WM_DESTROY:
